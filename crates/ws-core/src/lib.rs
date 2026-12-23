@@ -188,8 +188,9 @@ mod transaction;
 mod usage;
 
 pub use activity::{
-    AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations, ProjectAnnounced,
-    ProjectPlace, ProjectPlaceOffered, ProjectPlaces, SupportReceived,
+    AccountInvited, CommentDecided, CommentPublished, Followed, MonthlyChange,
+    MonthlySupportChanged, OpenInvitations, ProjectAnnounced, ProjectPlace, ProjectPlaceOffered,
+    ProjectPlaces, SupportReceived,
 };
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
@@ -272,14 +273,15 @@ pub use commission::FixedRate;
 pub use commission::{CommissionRate, Earned, PaymentCosts, PaymentTotals};
 pub use money::{
     BalanceTransactionId, BasisPoints, ChargeId, CheckoutId, ConnectedAccountId, Currency,
-    DisputeId, Money, PayoutId, ProviderError, RefundId, TransferId, TransferReversalId,
-    WebhookEventId,
+    DisputeId, Money, PayoutId, ProviderError, RefundId, SubscriptionId, TransferId,
+    TransferReversalId, WebhookEventId,
 };
 pub use payment::{
     AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind, Charge, Checkout,
     CheckoutState, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute, DisputeStatus,
-    PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, RefundStatus, SettledCharge,
-    Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
+    PaymentProvider, PaymentSubscription, Payout, PayoutStatus, ProviderFuture, Refund,
+    RefundStatus, SettledCharge, SubscriptionState, Transfer, TransferReversal, VerifiedWebhook,
+    WebhookEvent,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use reading::ReadableByAll;

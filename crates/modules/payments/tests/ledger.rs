@@ -432,6 +432,7 @@ impl<'a> Story<'a> {
             expires_at: site.now + 3600,
             success_url: String::new(),
             cancel_url: String::new(),
+            monthly: false,
         };
         let checkout = site.provider.create_checkout(&params).await.unwrap();
         let charge = site.provider.complete_checkout(&checkout.id).unwrap();

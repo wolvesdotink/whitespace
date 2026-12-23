@@ -504,6 +504,8 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                  WHERE i.payment_id = p.id), \
              'giver_left', (SELECT y.deleted_at FROM payments.support s \
                  JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
+             'stopped_at', (SELECT m.ended_at FROM payments.support s \
+                 JOIN payments.monthly m ON m.id = s.monthly WHERE s.payment = p.id), \
              'payee_left', y.deleted_at, 'suspended', y.suspended, \
              'enabled', y.state = 'enabled') \
          FROM payments.payments p LEFT JOIN payments.payees y USING (payee) WHERE p.id = $1",

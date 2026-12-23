@@ -8222,7 +8222,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced` and `support_received`. The eight\nbefore the last are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `support_received`,\n`monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and\n`monthly_commission_changed`. Those from `comment_not_published` to\n`project_announced` are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -11112,6 +11112,354 @@
           }
         ],
         "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/payments/monthly": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "What the caller gives each month.",
+        "description": "The ones that ended stay in the list. The payments of each month are read\nlike any other.",
+        "operationId": "list_monthly",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many supports at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the monthly supports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/payments/monthly/{id}": {
+      "delete": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Stop a monthly support.",
+        "description": "It holds at once, whether or not the provider answers: the hub returns any\ncharge made after `ended_at`. A month charged just before stays given.\n`last_paid_at` tells of it once its fee is known, which can be after this\nanswer. A repeat changes nothing.",
+        "operationId": "stop_monthly",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Its first payment, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`payment_not_found`: the caller gives nothing like this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/payments/monthly/{id}/terms": {
+      "put": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Agree to the terms for a monthly support.",
+        "description": "The months to come run under them. A support that ended stays as it is. A\nrepeat changes nothing.",
+        "operationId": "agree_monthly",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Its first payment, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonthlyTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`payment_not_found`: the caller gives nothing like this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`terms_not_current`: the hub serves other terms now, show them first.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider, or no terms for supporters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/payments/onboarding": {
@@ -19309,6 +19657,86 @@
                 "description": "The payment's id, 32 lowercase hex digits."
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A month of what the caller gives could not be charged. The support is\nthe one with this id at `GET /payments/monthly`.",
+            "required": [
+              "support",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "monthly_charge_failed"
+                ]
+              },
+              "support": {
+                "type": "string",
+                "description": "The support's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A monthly support of the caller ended, and not because they stopped it.\n`GET /payments/monthly` says why.",
+            "required": [
+              "support",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "monthly_ended"
+                ]
+              },
+              "support": {
+                "type": "string",
+                "description": "The support's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The terms for supporters changed. This monthly support of the caller\nends before its next charge unless they agree to the new ones.",
+            "required": [
+              "support",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "monthly_terms_changed"
+                ]
+              },
+              "support": {
+                "type": "string",
+                "description": "The support's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The commission that the platform takes from this monthly support of the\ncaller changed. What they pay stays the same. `GET /payments/monthly`\nnames the new rate.",
+            "required": [
+              "support",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "monthly_commission_changed"
+                ]
+              },
+              "support": {
+                "type": "string",
+                "description": "The support's id, 32 lowercase hex digits."
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -21527,6 +21955,18 @@
           }
         }
       },
+      "EndReason": {
+        "type": "string",
+        "description": "Why a monthly support ended, as its giver reads it.",
+        "enum": [
+          "giver",
+          "cannot_receive",
+          "money_back",
+          "charge_failed",
+          "terms_changed",
+          "not_renewed"
+        ]
+      },
       "Enrolled": {
         "type": "object",
         "description": "The answer to an enrolment.",
@@ -22705,6 +23145,152 @@
           "device_key_id": {
             "type": "string",
             "description": "The id of the device key, 64 hex digits."
+          }
+        }
+      },
+      "MonthlyList": {
+        "type": "object",
+        "required": [
+          "supports"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or `null` on the last one."
+          },
+          "supports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonthlyView"
+            },
+            "description": "The monthly supports, the newest first."
+          }
+        }
+      },
+      "MonthlyState": {
+        "type": "string",
+        "description": "Whether a monthly support goes on.",
+        "enum": [
+          "active",
+          "charge_failed",
+          "ending",
+          "ended"
+        ]
+      },
+      "MonthlyTerms": {
+        "type": "object",
+        "description": "The terms the giver of a monthly support agrees to.",
+        "required": [
+          "terms"
+        ],
+        "properties": {
+          "terms": {
+            "type": "string",
+            "description": "Their version, as in `POST /payments/support`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MonthlyView": {
+        "type": "object",
+        "description": "What a person gives each month, as only they read it.",
+        "required": [
+          "id",
+          "amount",
+          "visibility",
+          "state",
+          "opened_at",
+          "commission_basis_points",
+          "terms"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The amount in euro cents. It never changes."
+          },
+          "commission_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The commission the platform takes from the next payment, in hundredths\nof a percent. The giver is told when it changes.",
+            "minimum": 0
+          },
+          "end_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when nothing is charged any more, in Unix seconds. A payment\ncharged after that goes back."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id of its first payment, 32 lowercase hex digits."
+          },
+          "last_paid_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_payment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The newest payment that was charged, and when the hub entered it."
+          },
+          "next_charge_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the next charge is due, in Unix seconds. `null` if none is."
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the giver asked for it, in Unix seconds."
+          },
+          "recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is\ndeleted."
+          },
+          "state": {
+            "$ref": "#/components/schemas/MonthlyState"
+          },
+          "terms": {
+            "type": "string",
+            "description": "The terms the giver agreed to for the months to come, see\n`POST /payments/support`."
+          },
+          "terms_changed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when the hub serves other terms, in Unix seconds, or `null`.\nUnless the giver agrees to those with\n`PUT /payments/monthly/{id}/terms`, the support ends before its next\ncharge."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
           }
         }
       },
@@ -26818,6 +27404,10 @@
             "type": "string",
             "description": "An id the client made for this payment, 32 lowercase hex digits. Use a\nrandom one, and the same one for a repeat."
           },
+          "monthly": {
+            "type": "boolean",
+            "description": "Whether to give the same again each month until the giver stops, see\n`DELETE /payments/monthly/{id}`. `false` without it."
+          },
           "recipient": {
             "type": "string",
             "description": "The account of the person who gets the money, 32 lowercase hex digits."
@@ -26979,7 +27569,7 @@
           "expires_at": {
             "type": "integer",
             "format": "int64",
-            "description": "Until when they can or could pay, in Unix seconds."
+            "description": "Until when they can or could pay, in Unix seconds. For a later month,\nthe same as `opened_at`: it is charged without a page to pay on."
           },
           "gone_back": {
             "oneOf": [
@@ -26996,10 +27586,17 @@
             "type": "string",
             "description": "The payment, 32 lowercase hex digits."
           },
+          "monthly": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The support of `GET /payments/monthly` that this is a month of, 32\nlowercase hex digits. `null` for a single payment."
+          },
           "opened_at": {
             "type": "integer",
             "format": "int64",
-            "description": "When the giver asked for it, in Unix seconds."
+            "description": "When the giver asked for it, in Unix seconds. For a later month of a\nmonthly support, when the hub first saw its charge."
           },
           "paid_at": {
             "type": [

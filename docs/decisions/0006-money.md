@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, and of step 21 the split and the fund, to which no request opens a payment yet. The payout of a recipient's connected account to their bank (section 8) is not built. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 19, monthly support, without its screens, and of step 21 the split and the fund, to which no request opens a payment yet. The payout of a recipient's connected account to their bank (section 8) is not built. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -195,7 +195,16 @@ Rejected: a handoff token that signs the browser in, a new bearer credential. Re
 
 The app reads the payment's state with a signed request. It can be "pending" for a short time, and the app says so.
 
-**Monthly support.** A Stripe subscription that creates a charge each month. `invoice.paid` records the month; `invoice.payment_failed` marks it as failed and tells the supporter. Stripe retries up to 8 times within 2 weeks by default (docs.stripe.com/billing/revenue-recovery/smart-retries); after that the subscription moves to the state the account's settings choose, and the hub records it. A supporter can stop at any time; the hub cancels at the end of the paid month.
+**Monthly support.** A Stripe subscription. It charges a month only if the hub asked for that one month, which the hub does in the last three days before it. So while the hub is away, at most the one month it had already asked for is charged, and after that the support ends. Rejected: a subscription that charges until somebody cancels it, which charges every month for as long as the hub is away, also for a recipient who has closed their account.
+
+- **Each month is a payment** like the first: its own id, charge, seven days, commission at the rate of that day, refund and dispute. The caps hold when the support begins. A later month is not refused by a cap, but counts for the day it is charged on. The amount never changes.
+- **A supporter can stop at any time, at once and without a reason.** The hub stores it before it asks Stripe. A charge made after that goes back, and a month charged before it stays given. Rejected: ending it at the end of the paid month, since a gift gives nothing in return that could run on until then.
+- **What ends it besides:** what holds in the last three days before a charge. The recipient cannot receive money, is closed or held back by staff, or one of the two blocked the other. The supporter's account is closed. Money of a month went back or is disputed. A deletion on either side ends it at once. A recipient who can receive again before that loses nothing. The supporter reads why, but not which of the recipient's reasons it was. Rejected: a pause, which would begin to charge again months later without a word. What happens in the last five minutes before a charge comes too late for that month, and while Stripe tries a failed month again, up to an hour late, since Stripe picks the time.
+- **New terms need a new yes.** Within a day the hub tells the supporter that it serves other terms than they agreed to. Unless they agree to those before the next charge, the support ends. If they change while Stripe tries a failed month again, the supporter is told and the support ends at once. Rejected: going on under the old terms, or taking silence for a yes.
+- **Another commission** is told within a day and before the charge it applies to, except a change in the last five minutes before it, or in the last hour while Stripe tries a failed month again. It needs no yes, since the supporter pays the same.
+- **A charge that fails.** Stripe retries up to 8 times within 2 weeks by default (docs.stripe.com/billing/revenue-recovery/smart-retries). The supporter is told once that the month was not charged, and once more that the support ended when Stripe gives up. The hub does not ask them to come back, and the recipient learns nothing of it.
+
+**Before anybody can switch it on:** the app needs the screens on which a supporter sees, stops and agrees, the worker needs the texts of the terms, which only `ws-api` reads today, step 17 has to show what it says below, and the lawyer has to answer question 11.
 
 **A goal.** A target amount with a description. Payments to it are tagged, and the bar shows their total less what was given back. No deadline.
 
@@ -302,7 +311,7 @@ The plan: "a payment is final, except after fraud or a technical error. A charge
 - **Export.** A supporter's export has their payments, a recipient's the payments received and the splits.
 - **Deletion.** In this order, each step safe to repeat:
   1. The hub expires the account's open Checkout sessions, as supporter and as recipient. A charge that still lands is refunded at once.
-  2. It cancels every monthly support the account gives, which would otherwise be charged on, and every one it receives.
+  2. It ends every monthly support the account gives and every one it receives. A charge that still lands is refunded.
   3. A `scheduled` intent to the account that is due is sent; one that is not due is refunded. A `held`, `sent` or `failed` intent keeps its connected account until it is paid or cancelled. So does a due one whose recipient cannot receive transfers, until question 12's rule ends it. For a member of a split only their part follows these rules, and it goes to the project's fund instead of back (section 4). Reversing a later loss needs only the transfer's id.
   4. The account goes from the row that maps it to its payee id, and its payments name only that id, so the records left name nobody. The row itself keeps the connected account and the statement until the questions on retention are answered. A hash of the account id would not do, since the hub keeps deleted account ids for good. Stripe keeps its own records.
 
@@ -350,7 +359,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 16 | One-off support end to end against the double, with refund and dispute (built for people: `apps/admin/e2e/whole-payment.e2e.ts` in both apps against one hub) | Steps 9 to 15 | Nothing |
 | 17 | The same against a Stripe test account | Step 16 | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
-| 19 | Monthly support | Step 16 | Nothing |
+| 19 | Monthly support (built, without its screens) | Steps 14, 16 | Lawyer Q11 |
 | 20 | Goals | Step 16 | Nothing |
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on, and without the splits in the export) | Step 4 | Nothing |
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project | Steps 16, 21 | Nothing |
@@ -365,6 +374,8 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 
 **What no step named:** section 8 has the hub pay a recipient's connected account out to their bank. Nothing does it yet, while the app already says that it happens. It needs a step before step 18.
 
+**For monthly support** it must show, and nobody has read Stripe's pages for it yet: that a subscription can be allowed one month at a time, for example by moving the date on which it cancels, without a charge or a credit for a part of a month; that the charge of a month can carry the hub's id as its `transfer_group`; what a cancellation does to an invoice that Stripe is about to charge or tries again; and, with a real test account, that a subscription ends when Stripe gives up on a month, which depends on the account's settings. If the first does not hold, the hub has to cancel in time instead, and the promise falls that at most the one month it had already asked for is charged while it is away.
+
 ## Questions for the lawyer
 
 1. Does receiving gifts on the platform's own Stripe balance and transferring them seven days later make the platform a payment institution under German or EU law? (Before step 18)
@@ -377,6 +388,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 8. Must a private person who receives gifts have a legal notice, and what must it say? (Before step 18)
 9. How does erasure under Article 17 GDPR meet the retention duty for payment records? (Before step 18)
 10. Does the platform have money-laundering or sanctions duties beyond what Stripe does for connected accounts? (Before step 18)
+11. Is monthly support, a gift with nothing in return, a contract that needs the cancellation button of § 312k BGB, and what must the page say before the first charge? How long before a charge must a supporter be told that the commission or the terms changed, and is a change of the commission, which lowers what the recipient gets and not what the supporter pays, one of them? (Before step 19 is switched on)
 
 ## Questions for the tax adviser
 
@@ -405,6 +417,7 @@ All before step 18.
 13. **A lost dispute below the charge.** Recommended: the hub takes the disputed amount from the recipient by a partial reversal, up to what was transferred; the rest is a loss; the commission stays. Built this way. Alternative: `Finance` settles each case by hand, since version 1 sells nothing in parts and such disputes should be rare.
 14. **Stripe's fees per account and payout.** Answered: the hub pays a recipient out in the month their balance at Stripe reaches 25.00 euros, and otherwise before Stripe's 90 days end (docs.stripe.com/connect/manual-payouts). A recipient paid out in a month costs the platform about 2.10 euros plus 0.25 percent, more than the commission on 20 euros, so a person with small support costs it at most every third month. The platform bears the fee and shows it on the cost page. Rejected: monthly payouts to everyone, which cost the most; and taking the fee from the recipient's first transfer of a month, a quarter of a single gift of 10 euros and more than all of a gift of 2.
 15. **A project's money when somebody goes.** Confirm the answers of section 4: a part that its member cannot receive goes to the fund, the fund goes to whoever owns the project when it is sent, and all bear a lost dispute below the charge by their shares. Two things follow from it. An owner whom staff hold back can hand the project over, and the fund goes to the next owner. And an owner who removes a member after a supporter paid and before the hub hears of it, mostly within seconds, takes that member's part for the fund; to rule it out, the projects module would have to keep who belonged to a project when. Built this way.
+16. **What ends a monthly support.** Confirm the answers of section 3: it ends and never pauses, a support ends when money of one of its months goes back or is disputed, staff who hold back a recipient end the supports to them that fall due, a support that began goes on although a month exceeds a cap, and new terms end it unless the supporter agrees, while another commission is only told. Built this way.
 
 ## What this changes in the plan
 

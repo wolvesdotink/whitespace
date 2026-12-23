@@ -344,7 +344,8 @@ test("a file the composer does not take is named with the reason, and nothing is
   await walkScreen(page, "composer with refused files");
   await expectAccessible(page, "composer with refused files");
   expect(sent).toEqual([]);
-  expect(hub).toEqual([]);
+  // The feed behind the composer may still read who wrote its posts.
+  expect(hub.filter(({ method }) => method !== "GET")).toEqual([]);
 });
 
 test("a sign-out while a photo is still uploading gives the post up first, and registers nothing", async ({

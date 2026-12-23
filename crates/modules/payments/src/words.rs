@@ -114,6 +114,39 @@ pub(crate) enum Visibility {
     Public,
 }
 
+/// Whether a monthly support goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MonthlyState {
+    /// The giver is charged again at `next_charge_at`.
+    Active,
+    /// The month could not be charged. The provider tries again for some
+    /// weeks, and then it ends. The recipient does not learn of it.
+    ChargeFailed,
+    /// It is stopped, and the hub waits for the provider to say so too.
+    Ending,
+    /// Nothing is charged any more.
+    Ended,
+}
+
+/// Why a monthly support ended, as its giver reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EndReason {
+    /// The giver stopped it.
+    Giver,
+    /// The recipient cannot be given this any more. The hub does not say why.
+    CannotReceive,
+    /// The payment of a month went back, or the giver's bank asks for it.
+    MoneyBack,
+    /// The provider could not charge the giver.
+    ChargeFailed,
+    /// The giver did not agree to the terms the hub serves now.
+    TermsChanged,
+    /// The hub did not ask for the next month, or the provider ended it.
+    NotRenewed,
+}
+
 /// What became of a support payment, as its giver reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]

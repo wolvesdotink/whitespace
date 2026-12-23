@@ -94,9 +94,10 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
-    CommentRemoved, ComplaintDecided, Followed, Migration, Module, OrganisationRemoved,
-    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded, Task,
+    CommentRemoved, ComplaintDecided, Followed, Migration, Module, MonthlySupportChanged,
+    OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
+    ProjectRemoved, ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded,
+    Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -206,6 +207,11 @@ impl Module for Notifications {
                 "project_removed",
                 include_str!("../migrations/0017_project_removed.sql"),
             ),
+            Migration::new(
+                18,
+                "monthly_support",
+                include_str!("../migrations/0018_monthly_support.sql"),
+            ),
         ]
     }
 
@@ -232,6 +238,7 @@ impl Module for Notifications {
             events::notify::<ProjectPlaceOffered>("notify_project_place"),
             events::notify::<ProjectAnnounced>("notify_project_announced"),
             events::notify::<SupportReceived>("notify_support_received"),
+            events::notify::<MonthlySupportChanged>("notify_monthly_support"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

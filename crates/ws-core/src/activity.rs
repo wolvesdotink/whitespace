@@ -158,6 +158,43 @@ impl Event for SupportReceived {
     }
 }
 
+/// `payments.monthly_support_changed`: what `giver` has to know of a support
+/// they give each month. The payments module publishes it in the transaction
+/// that stores the change. It names neither the recipient nor an amount: the
+/// giver's list does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonthlySupportChanged {
+    /// The id of the support, which is that of its first payment, as 32
+    /// lowercase hex digits.
+    pub support: String,
+    /// The account that gives it, as 32 lowercase hex digits.
+    pub giver: String,
+    /// What changed.
+    pub change: MonthlyChange,
+}
+
+/// What changed about a support that a person gives each month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonthlyChange {
+    /// The giver could not be charged for a month.
+    ChargeFailed,
+    /// It ended, and the giver did not stop it.
+    Ended,
+    /// The hub serves other terms than the giver agreed to.
+    Terms,
+    /// The platform takes another commission from the months to come.
+    Commission,
+}
+
+impl Event for MonthlySupportChanged {
+    const TOPIC: &'static str = "payments.monthly_support_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.giver).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {

@@ -22,6 +22,9 @@ const KEY_LIFETIME: i64 = 24 * 60 * 60;
 /// How long after its creation a Checkout session can expire, in seconds.
 const CHECKOUT_LIFETIME: std::ops::RangeInclusive<i64> = 30 * 60..=24 * 60 * 60;
 
+/// How long a month of a subscription is, in seconds.
+const MONTH: i64 = 30 * 24 * 60 * 60;
+
 /// How [`InMemoryProvider::fail_next`] fails a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
@@ -59,6 +62,15 @@ struct Session {
     params: CreateCheckout,
 }
 
+/// A subscription with what it charges.
+#[derive(Debug, Clone)]
+struct Recurring {
+    subscription: PaymentSubscription,
+    amount: Money,
+    /// The `transfer_group` of the next month, once somebody asked for it.
+    next: Option<String>,
+}
+
 /// What an idempotency key was used for.
 #[derive(Debug)]
 struct UsedKey {
@@ -77,6 +89,7 @@ struct State {
     keys: HashMap<String, UsedKey>,
     accounts: Table<ConnectedAccount>,
     sessions: Table<Session>,
+    subscriptions: Table<Recurring>,
     charges: Table<Charge>,
     transfers: Table<Transfer>,
     refunds: Table<Refund>,
@@ -142,6 +155,33 @@ impl State {
         };
         table(self).push(stored);
         object
+    }
+
+    /// Charges `amount`. The charge has no fee and is not on the balance yet.
+    fn charge(&mut self, amount: Money, transfer_group: String) -> ChargeId {
+        let created_at = self.now;
+        let charge = self.store(
+            |s| &mut s.charges,
+            "ch",
+            |id| Charge {
+                created_at,
+                id: ChargeId::new(id),
+                amount,
+                settled: None,
+                transfer_group: Some(transfer_group),
+            },
+        );
+        charge.id
+    }
+
+    /// A subscription as it is now: one that nobody renewed in time ended.
+    fn recurring(&mut self, id: &SubscriptionId) -> Result<&mut Recurring, ProviderError> {
+        let now = self.now;
+        let found = find_mut(&mut self.subscriptions, id.as_str())?;
+        if found.next.is_none() && found.subscription.paid_until <= now {
+            found.subscription.state = SubscriptionState::Ended;
+        }
+        Ok(found)
     }
 
     /// Moves the balance of `owner` by `amount - fee`.
@@ -404,22 +444,61 @@ impl InMemoryProvider {
                 return refused("the checkout has ended");
             }
         }
-        let now = state.now;
-        let charge = state.store(
-            |s| &mut s.charges,
-            "ch",
-            |id| Charge {
-                created_at: now,
-                id: ChargeId::new(id),
-                amount: session.params.amount,
-                settled: None,
-                transfer_group: Some(session.params.transfer_group),
-            },
-        );
+        let amount = session.params.amount;
+        let charge = state.charge(amount, session.params.transfer_group);
+        let subscription = session.params.monthly.then(|| {
+            let paid_until = state.now.saturating_add(MONTH);
+            let begun = state.store(
+                |s| &mut s.subscriptions,
+                "sub",
+                |id| Recurring {
+                    subscription: PaymentSubscription {
+                        id: SubscriptionId::new(id),
+                        state: SubscriptionState::Active,
+                        charge_id: charge.clone(),
+                        paid_until,
+                    },
+                    amount,
+                    next: None,
+                },
+            );
+            begun.subscription.id
+        });
         find_mut(&mut state.sessions, id.as_str())?.checkout.state = CheckoutState::Paid {
-            charge_id: charge.id.clone(),
+            charge_id: charge.clone(),
+            subscription,
         };
-        Ok(charge.id)
+        Ok(charge)
+    }
+
+    /// Charges the month that is due, or tries to if it is not `paid`, also
+    /// again after that. Refused before the paid month ends, and once the
+    /// subscription ended.
+    pub fn charge_month(
+        &self,
+        id: &SubscriptionId,
+        paid: bool,
+    ) -> Result<Option<ChargeId>, ProviderError> {
+        let mut state = self.state();
+        let now = state.now;
+        let due = state.recurring(id)?;
+        if due.subscription.state == SubscriptionState::Ended {
+            return refused("the subscription has ended");
+        }
+        if now < due.subscription.paid_until {
+            return refused("the month is not over");
+        }
+        if !paid {
+            due.subscription.state = SubscriptionState::Failing;
+            return Ok(None);
+        }
+        let (amount, group) = (due.amount, due.next.take().unwrap_or_default());
+        let charge = state.charge(amount, group);
+        let charged = &mut find_mut(&mut state.subscriptions, id.as_str())?.subscription;
+        charged.state = SubscriptionState::Active;
+        charged.charge_id = charge.clone();
+        charged.paid_until = charged.paid_until.saturating_add(MONTH);
+        Ok(Some(charge))
     }
 
     /// Settles a charge with the provider's `fee`: the rest is on the
@@ -706,6 +785,47 @@ impl PaymentProvider for InMemoryProvider {
                 end_open(&mut session.checkout, CheckoutState::Expired)
             })
         })
+    }
+
+    fn renew_subscription<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+        paid_until: i64,
+        transfer_group: &'a str,
+    ) -> ProviderFuture<'a, ()> {
+        Box::pin(async move {
+            self.state().change(None, |s| {
+                let found = s.recurring(id)?;
+                let is_active = found.subscription.state == SubscriptionState::Active;
+                if !is_active || found.subscription.paid_until != paid_until {
+                    return refused("the month cannot be renewed");
+                }
+                if found.next.get_or_insert_with(|| transfer_group.to_owned()) != transfer_group {
+                    return refused("the month has another group");
+                }
+                Ok(())
+            })
+        })
+    }
+
+    fn cancel_subscription<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> ProviderFuture<'a, PaymentSubscription> {
+        Box::pin(async move {
+            self.state().change(None, |s| {
+                let found = s.recurring(id)?;
+                found.subscription.state = SubscriptionState::Ended;
+                Ok(found.subscription.clone())
+            })
+        })
+    }
+
+    fn read_subscription<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> ProviderFuture<'a, PaymentSubscription> {
+        Box::pin(async move { Ok(self.state().recurring(id)?.subscription.clone()) })
     }
 
     fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge> {

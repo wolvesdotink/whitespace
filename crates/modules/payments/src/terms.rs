@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -33,9 +34,21 @@ impl SupportTerms {
         Self(bodies.into_iter().map(versioned).collect())
     }
 
-    /// The text that has this version now.
-    pub(crate) fn text(&self, version: &str) -> Option<&str> {
-        self.0.get(version).map(String::as_str)
+    /// Whether a text has this version now.
+    pub(crate) fn serves(&self, version: &str) -> bool {
+        self.0.contains_key(version)
+    }
+
+    /// Stores the text of this version, to which somebody agrees, for good.
+    /// Answers whether there is one now.
+    pub(crate) async fn keep(&self, pool: &PgPool, version: &str) -> Result<bool, sqlx::Error> {
+        let Some(text) = self.0.get(version) else {
+            return Ok(false);
+        };
+        let keep = "INSERT INTO payments.terms_texts VALUES ($1, $2) ON CONFLICT DO NOTHING";
+        let keep = sqlx::query(keep).bind(version).bind(text);
+        keep.execute(pool).await?;
+        Ok(true)
     }
 }
 

@@ -2083,8 +2083,10 @@ export interface paths {
          *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_announced` and `support_received`. The eight
-         *     before the last are left out while the comments, the follow, the
+         *     `project_owned`, `project_announced`, `support_received`,
+         *     `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
+         *     `monthly_commission_changed`. Those from `comment_not_published` to
+         *     `project_announced` are left out while the comments, the follow, the
          *     invitation, the ownership or the announcement do not stand, a follow and an
          *     invitation also while a block stands between the caller and the other
          *     account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
@@ -2552,6 +2554,71 @@ export interface paths {
          *     same id does nothing.
          */
         post: operations["act_on_payment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/monthly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the caller gives each month.
+         * @description The ones that ended stay in the list. The payments of each month are read
+         *     like any other.
+         */
+        get: operations["list_monthly"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/monthly/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop a monthly support.
+         * @description It holds at once, whether or not the provider answers: the hub returns any
+         *     charge made after `ended_at`. A month charged just before stays given.
+         *     `last_paid_at` tells of it once its fee is known, which can be after this
+         *     answer. A repeat changes nothing.
+         */
+        delete: operations["stop_monthly"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/monthly/{id}/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Agree to the terms for a monthly support.
+         * @description The months to come run under them. A support that ended stays as it is. A
+         *     repeat changes nothing.
+         */
+        put: operations["agree_monthly"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4156,6 +4223,26 @@ export interface components {
             kind: "support_received";
             /** @description The payment's id, 32 lowercase hex digits. */
             payment: string;
+        } | {
+            /** @enum {string} */
+            kind: "monthly_charge_failed";
+            /** @description The support's id, 32 lowercase hex digits. */
+            support: string;
+        } | {
+            /** @enum {string} */
+            kind: "monthly_ended";
+            /** @description The support's id, 32 lowercase hex digits. */
+            support: string;
+        } | {
+            /** @enum {string} */
+            kind: "monthly_terms_changed";
+            /** @description The support's id, 32 lowercase hex digits. */
+            support: string;
+        } | {
+            /** @enum {string} */
+            kind: "monthly_commission_changed";
+            /** @description The support's id, 32 lowercase hex digits. */
+            support: string;
         };
         /** @description The share a member read and accepts. */
         AcceptInput: {
@@ -5436,6 +5523,11 @@ export interface components {
              */
             width: number;
         };
+        /**
+         * @description Why a monthly support ended, as its giver reads it.
+         * @enum {string}
+         */
+        EndReason: "giver" | "cannot_receive" | "money_back" | "charge_failed" | "terms_changed" | "not_renewed";
         /** @description The answer to an enrolment. */
         Enrolled: {
             /** @description The staff id of the member, 32 lowercase hex digits. */
@@ -6046,6 +6138,79 @@ export interface components {
             account: string;
             /** @description The id of the device key, 64 hex digits. */
             device_key_id: string;
+        };
+        MonthlyList: {
+            /** @description The cursor of the next page, or `null` on the last one. */
+            next_cursor?: string | null;
+            /** @description The monthly supports, the newest first. */
+            supports: components["schemas"]["MonthlyView"][];
+        };
+        /**
+         * @description Whether a monthly support goes on.
+         * @enum {string}
+         */
+        MonthlyState: "active" | "charge_failed" | "ending" | "ended";
+        /** @description The terms the giver of a monthly support agrees to. */
+        MonthlyTerms: {
+            /** @description Their version, as in `POST /payments/support`. */
+            terms: string;
+        };
+        /** @description What a person gives each month, as only they read it. */
+        MonthlyView: {
+            /**
+             * Format: int64
+             * @description The amount in euro cents. It never changes.
+             */
+            amount: number;
+            /**
+             * Format: int32
+             * @description The commission the platform takes from the next payment, in hundredths
+             *     of a percent. The giver is told when it changes.
+             */
+            commission_basis_points: number;
+            end_reason?: components["schemas"]["EndReason"] | null;
+            /**
+             * Format: int64
+             * @description Since when nothing is charged any more, in Unix seconds. A payment
+             *     charged after that goes back.
+             */
+            ended_at?: number | null;
+            /** @description The id of its first payment, 32 lowercase hex digits. */
+            id: string;
+            /** Format: int64 */
+            last_paid_at?: number | null;
+            /** @description The newest payment that was charged, and when the hub entered it. */
+            last_payment?: string | null;
+            /**
+             * Format: int64
+             * @description When the next charge is due, in Unix seconds. `null` if none is.
+             */
+            next_charge_at?: number | null;
+            /**
+             * Format: int64
+             * @description When the giver asked for it, in Unix seconds.
+             */
+            opened_at: number;
+            /**
+             * @description The account it is for, 32 lowercase hex digits, or `null` if it is
+             *     deleted.
+             */
+            recipient?: string | null;
+            state: components["schemas"]["MonthlyState"];
+            /**
+             * @description The terms the giver agreed to for the months to come, see
+             *     `POST /payments/support`.
+             */
+            terms: string;
+            /**
+             * Format: int64
+             * @description Since when the hub serves other terms, in Unix seconds, or `null`.
+             *     Unless the giver agrees to those with
+             *     `PUT /payments/monthly/{id}/terms`, the support ends before its next
+             *     charge.
+             */
+            terms_changed_at?: number | null;
+            visibility: components["schemas"]["Visibility"];
         };
         /** @description One page of the caller's comments that are not published. */
         MyComments: {
@@ -8319,6 +8484,11 @@ export interface components {
              *     random one, and the same one for a repeat.
              */
             id: string;
+            /**
+             * @description Whether to give the same again each month until the giver stops, see
+             *     `DELETE /payments/monthly/{id}`. `false` without it.
+             */
+            monthly?: boolean;
             /** @description The account of the person who gets the money, 32 lowercase hex digits. */
             recipient: string;
             /**
@@ -8406,15 +8576,22 @@ export interface components {
             commission?: number | null;
             /**
              * Format: int64
-             * @description Until when they can or could pay, in Unix seconds.
+             * @description Until when they can or could pay, in Unix seconds. For a later month,
+             *     the same as `opened_at`: it is charged without a page to pay on.
              */
             expires_at: number;
             gone_back?: components["schemas"]["BackReason"] | null;
             /** @description The payment, 32 lowercase hex digits. */
             id: string;
             /**
+             * @description The support of `GET /payments/monthly` that this is a month of, 32
+             *     lowercase hex digits. `null` for a single payment.
+             */
+            monthly?: string | null;
+            /**
              * Format: int64
-             * @description When the giver asked for it, in Unix seconds.
+             * @description When the giver asked for it, in Unix seconds. For a later month of a
+             *     monthly support, when the hub first saw its charge.
              */
             opened_at: number;
             /**
@@ -15033,6 +15210,198 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_monthly: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many supports at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the monthly supports. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MonthlyList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stop_monthly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Its first payment, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MonthlyView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payment_not_found`: the caller gives nothing like this. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    agree_monthly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Its first payment, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonthlyTerms"];
+            };
+        };
+        responses: {
+            /** @description What it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MonthlyView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payment_not_found`: the caller gives nothing like this. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `terms_not_current`: the hub serves other terms now, show them first. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider, or no terms for supporters. */
+            503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

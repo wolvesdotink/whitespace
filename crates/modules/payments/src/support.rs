@@ -66,6 +66,10 @@ struct SupportInput {
     /// hub's answer to `GET /legal/support/{language}`, 64 lowercase hex
     /// digits. A repeat keeps those of the first request.
     terms: String,
+    /// Whether to give the same again each month until the giver stops, see
+    /// `DELETE /payments/monthly/{id}`. `false` without it.
+    #[serde(default)]
+    monthly: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -94,9 +98,14 @@ pub(crate) struct SupportView {
     gone_back: Option<BackReason>,
     /// The terms the giver agreed to, see `POST /payments/support`.
     terms: String,
-    /// When the giver asked for it, in Unix seconds.
+    /// The support of `GET /payments/monthly` that this is a month of, 32
+    /// lowercase hex digits. `null` for a single payment.
+    monthly: Option<String>,
+    /// When the giver asked for it, in Unix seconds. For a later month of a
+    /// monthly support, when the hub first saw its charge.
     opened_at: i64,
-    /// Until when they can or could pay, in Unix seconds.
+    /// Until when they can or could pay, in Unix seconds. For a later month,
+    /// the same as `opened_at`: it is charged without a page to pay on.
     expires_at: i64,
     /// When the hub entered the payment, in Unix seconds. `null` until then,
     /// which can be a short time after the giver paid.
@@ -116,6 +125,7 @@ impl SupportView {
             visibility: support.visibility,
             amount: support.amount,
             terms: support.terms,
+            monthly: support.monthly.map(|id| hex(id.as_bytes())),
             opened_at: support.opened_at,
             expires_at: support.expires_at,
             paid_at: support.paid_at,
@@ -173,12 +183,7 @@ async fn give(
     }
     let (pool, giver) = (state.pool(), signed.caller().account());
     let version = &input.terms;
-    let agreed = if let Some(text) = terms.text(version) {
-        let keep = "INSERT INTO payments.terms_texts VALUES ($1, $2) ON CONFLICT DO NOTHING";
-        let keep = sqlx::query(keep).bind(version).bind(text);
-        keep.execute(pool).await?;
-        true
-    } else {
+    let agreed = terms.keep(pool, version).await? || {
         // A repeat stands under the terms of its first request.
         let stored =
             "SELECT EXISTS (SELECT FROM payments.support WHERE payment = $1 AND terms = $2)";
@@ -197,6 +202,7 @@ async fn give(
             expires_at,
             success_url: service.support_page.clone(),
             cancel_url: service.support_page.clone(),
+            monthly: input.monthly,
         };
         let made = ask(service.provider.create_checkout(&params)).await;
         let made = made.map_err(unavailable)?.id;
@@ -315,13 +321,16 @@ async fn store(
     // A session keeps its end. Without one, this is a new attempt, which the
     // end of an earlier one, before a closing was reversed, does not touch.
     let (as_stored, checkout, end): (bool, Option<String>, i64) = sqlx::query_as(
-        "INSERT INTO payments.support AS s (payment, giver, visibility, words, expires_at, terms) \
-         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5, $6) ON CONFLICT (payment) DO UPDATE SET \
+        "INSERT INTO payments.support AS s \
+             (payment, giver, visibility, words, expires_at, terms, monthly) \
+         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5, $6, CASE WHEN $7 THEN $1 END) \
+         ON CONFLICT (payment) DO UPDATE SET \
              expires_at = CASE WHEN s.checkout_id IS NULL \
                  THEN EXCLUDED.expires_at ELSE s.expires_at END, \
              ended = s.ended AND s.checkout_id IS NOT NULL, \
              next_try = CASE WHEN s.checkout_id IS NOT NULL THEN s.next_try END \
-         RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}' AND terms = $6, checkout_id, expires_at",
+         RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}' AND terms = $6 \
+             AND $7 = (monthly IS NOT NULL), checkout_id, expires_at",
     )
     .bind(id)
     .bind(giver_row)
@@ -329,6 +338,7 @@ async fn store(
     .bind(WORDS)
     .bind(seconds(now).saturating_add(OPEN_FOR))
     .bind(&input.terms)
+    .bind(input.monthly)
     .fetch_one(&mut *tx)
     .await?;
     if !same || !as_stored {
@@ -337,6 +347,21 @@ async fn store(
     }
     if checkout.is_some() {
         return Ok((checkout, end));
+    }
+    if input.monthly {
+        let commission = service.rates.rate(&mut tx).await?.value();
+        let begin = "INSERT INTO payments.monthly AS m \
+                         (id, next_try, terms, commission_basis_points) VALUES ($1, $2, $3, $4) \
+                     ON CONFLICT (id) DO UPDATE SET next_try = EXCLUDED.next_try \
+                     WHERE m.ended_at IS NULL";
+        let begin = sqlx::query(begin).bind(id).bind(end).bind(&input.terms);
+        let begun = begin.bind(i32::from(commission)).execute(&mut *tx);
+        if begun.await?.rows_affected() == 0 {
+            return Err(Failure::refuse(
+                Code::SupportClosed,
+                "The giver stopped it.",
+            ));
+        }
     }
 
     // What was paid, and what can still be paid: a session until the
@@ -388,6 +413,7 @@ pub(crate) struct Support {
     pub(crate) visibility: Visibility,
     pub(crate) words: i32,
     pub(crate) terms: String,
+    monthly: Option<Uuid>,
     pub(crate) opened_at: i64,
     pub(crate) expires_at: i64,
     pub(crate) paid_at: Option<i64>,
@@ -464,17 +490,28 @@ pub(crate) async fn list(
     .fetch_all(&mut *conn)
     .await?;
     let mut rows: Vec<Support> = rows.into_iter().map(|Jsonb(row)| row).collect();
-    // The hub may have deleted an account and not yet taken it off its row.
-    let named = |row: &Support| {
-        let other = parse_hex(row.other.as_ref()?.as_bytes())?;
+    let others = rows.iter_mut().map(|row| &mut row.other).collect();
+    hide_deleted(conn, standing, others).await?;
+    Ok(rows)
+}
+
+/// Takes out those of `others`, accounts in hex, that the hub deleted: it may
+/// not yet have taken them off their rows.
+pub(crate) async fn hide_deleted(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    others: Vec<&mut Option<String>>,
+) -> Result<(), LookupError> {
+    let account = |other: &Option<String>| {
+        let other = parse_hex(other.as_ref()?.as_bytes())?;
         Some(AccountId::from_bytes(other))
     };
-    let others: Vec<AccountId> = rows.iter().filter_map(named).collect();
-    let gone = standing.deleted(conn, &others).await?;
-    for row in &mut rows {
-        if named(row).is_some_and(|other| gone.contains(&other)) {
-            row.other = None;
+    let named: Vec<AccountId> = others.iter().filter_map(|other| account(other)).collect();
+    let gone = standing.deleted(conn, &named).await?;
+    for other in others {
+        if account(other).is_some_and(|other| gone.contains(&other)) {
+            *other = None;
         }
     }
-    Ok(rows)
+    Ok(())
 }

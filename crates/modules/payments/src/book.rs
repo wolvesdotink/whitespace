@@ -192,6 +192,9 @@ pub(crate) struct Book {
     /// When the account of the giver and of the payee was deleted, if it was.
     giver_left: Option<i64>,
     pub(crate) payee_left: Option<i64>,
+    /// When the monthly support ended of which this is a month, if it did.
+    #[serde(default)]
+    stopped_at: Option<i64>,
     /// Whether the hub still has to ask for a refund of the charge.
     pub(crate) give_back: bool,
     /// Why it last had to.
@@ -481,8 +484,14 @@ impl Book {
             return self.tell("charge_amount");
         }
         let id = charge.id.as_str();
-        if self.has_left() && self.charge_id.is_none() {
-            self.go_back(BackReason::AccountDeleted);
+        if self.charge_id.is_none() {
+            if self.has_left() {
+                self.go_back(BackReason::AccountDeleted);
+            // Whole seconds of two clocks, the provider's and the hub's: a
+            // charge within about a second after the stop can stay.
+            } else if self.stopped_at.is_some_and(|at| charge.created_at > at) {
+                self.go_back(BackReason::Operator);
+            }
         }
         if self.charge_id.get_or_insert_with(|| id.to_owned()) != id {
             return self.tell("second_charge");
@@ -1339,6 +1348,7 @@ mod tests {
                 intents: vec![intent(State::Confirmed, paid), sent],
                 giver_left: None,
                 payee_left: None,
+                stopped_at: None,
                 give_back: false,
                 back_reason: None,
                 enabled: Some(true),

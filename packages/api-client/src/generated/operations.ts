@@ -853,6 +853,30 @@ export const operationTable = {
       }
     }
   },
+  "/payments/monthly": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/monthly/{id}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/monthly/{id}/terms": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/onboarding": {
     "get": {
       "signed": true,
