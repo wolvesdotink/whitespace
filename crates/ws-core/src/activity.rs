@@ -138,6 +138,26 @@ impl Event for ProjectAnnounced {
     }
 }
 
+/// `payments.support_received`: `recipient` got the payment `payment`. The
+/// payments module publishes it in the transaction that enters the charge. It
+/// names neither the giver nor the amount: the recipient's list does, as far
+/// as the giver chose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupportReceived {
+    /// The payment's id, as 32 lowercase hex digits.
+    pub payment: String,
+    /// The account that got it, as 32 lowercase hex digits.
+    pub recipient: String,
+}
+
+impl Event for SupportReceived {
+    const TOPIC: &'static str = "payments.support_received";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.recipient).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {

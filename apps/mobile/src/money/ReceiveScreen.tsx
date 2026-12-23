@@ -9,7 +9,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { leaveFor } from "./leaveFor";
-import { RECEIVE_PATH } from "./routes";
+import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
 import { useRead } from "./useRead";
 
 /** The account screen's way to money. A hub that takes no payments, or did not say, shows none of it. */
@@ -27,6 +27,18 @@ export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boole
       <PillButton
         label={intl.formatMessage({ id: "money.receive.title" })}
         {...linkTo(RECEIVE_PATH)}
+        disabled={disabled}
+      />
+      {answer.value.state !== "not_begun" && (
+        <PillButton
+          label={intl.formatMessage({ id: "money.received.title" })}
+          {...linkTo(RECEIVED_PATH)}
+          disabled={disabled}
+        />
+      )}
+      <PillButton
+        label={intl.formatMessage({ id: "money.given.title" })}
+        {...linkTo(GIVEN_PATH)}
         disabled={disabled}
       />
       {api.money.underWay() !== null && (

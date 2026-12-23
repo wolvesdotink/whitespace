@@ -130,6 +130,43 @@ pub(crate) enum SupportState {
     Disputed,
 }
 
+/// Why money of a payment goes or went back to its giver, in words that both
+/// sides may read. The reason staff write stays with staff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BackReason {
+    /// The account of the giver or of the recipient was deleted.
+    AccountDeleted,
+    /// The recipient could not receive it for 60 days.
+    NotReceived,
+    /// Whoever runs the hub gave it back.
+    Operator,
+    /// The giver's bank took it back.
+    Bank,
+}
+
+/// Where the money of a support is, as its recipient reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReceivedState {
+    /// It goes to the recipient's account at the provider at `due_at`, or
+    /// any moment after that.
+    Arriving,
+    /// It is in the recipient's account at the provider.
+    Transferred,
+    /// The provider lets the recipient receive nothing now. It waits.
+    CannotReceive,
+    /// The giver's bank asks about the payment or disputes it. Money that
+    /// is not transferred waits.
+    Disputed,
+    /// The operator has to look at it, or holds it back. It waits.
+    Held,
+    /// It goes back to the giver.
+    GoingBack,
+    /// It went back to the giver.
+    GivenBack,
+}
+
 /// An account of the ledger, as section 2 of the decision defines it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

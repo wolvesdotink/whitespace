@@ -182,6 +182,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.unknown",
     [],
   ],
+  [
+    "support with money",
+    { kind: "support_received", payment: CASE },
+    "notifications.supportReceived",
+    ["/support-received"],
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
   const words = notificationSentence(notification(1, about), OWN);

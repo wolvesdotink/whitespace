@@ -7643,7 +7643,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned` and `project_announced`. The last eight are left out while\nthe comments, the follow, the invitation, the ownership or the announcement\ndo not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "Newest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced` and `support_received`. The eight\nbefore the last are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -10818,6 +10818,116 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/received": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments the caller got.",
+        "description": "One that nobody paid is in no list. The hub names no giver who chose to\nstay unnamed.",
+        "operationId": "list_received",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many payments at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportReceivedList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/payments/recipients/{account}": {
       "get": {
         "tags": [
@@ -10918,6 +11028,113 @@
       }
     },
     "/payments/support": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments the caller gave.",
+        "operationId": "list_given",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many payments at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGivenList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
       "post": {
         "tags": [
           "payments"
@@ -17751,6 +17968,26 @@
                 "description": "Since when it is public, or when it goes public, in seconds since\nthe Unix epoch. Absent in the account export."
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Somebody supported the caller. The payment is the one with this id at\n`GET /payments/received`.",
+            "required": [
+              "payment",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "support_received"
+                ]
+              },
+              "payment": {
+                "type": "string",
+                "description": "The payment's id, 32 lowercase hex digits."
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -17988,6 +18225,16 @@
             "description": "The removals of the last 184 days that count as a warning, oldest\nfirst. Of several whose content was all sent before the first of them\nwas decided, only that first one counts."
           }
         }
+      },
+      "BackReason": {
+        "type": "string",
+        "description": "Why money of a payment goes or went back to its giver, in words that both\nsides may read. The reason staff write stays with staff.",
+        "enum": [
+          "account_deleted",
+          "not_received",
+          "operator",
+          "bank"
+        ]
       },
       "BlockView": {
         "type": "object",
@@ -23881,6 +24128,19 @@
           }
         }
       },
+      "ReceivedState": {
+        "type": "string",
+        "description": "Where the money of a support is, as its recipient reads it.",
+        "enum": [
+          "arriving",
+          "transferred",
+          "cannot_receive",
+          "disputed",
+          "held",
+          "going_back",
+          "given_back"
+        ]
+      },
       "RecipientView": {
         "type": "object",
         "description": "Whether the caller can support an account now, and on which terms.",
@@ -24823,6 +25083,28 @@
           }
         }
       },
+      "SupportGivenList": {
+        "type": "object",
+        "required": [
+          "payments"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or `null` on the last one."
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportView"
+            },
+            "description": "The payments, the newest first."
+          }
+        }
+      },
       "SupportInput": {
         "type": "object",
         "description": "What a person gives to another.",
@@ -24864,6 +25146,107 @@
         },
         "additionalProperties": false
       },
+      "SupportReceivedList": {
+        "type": "object",
+        "required": [
+          "payments"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or `null` on the last one."
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportReceivedView"
+            },
+            "description": "The payments, the newest first."
+          }
+        }
+      },
+      "SupportReceivedView": {
+        "type": "object",
+        "description": "A payment as its recipient reads it.",
+        "required": [
+          "id",
+          "visibility",
+          "amount",
+          "fee",
+          "commission",
+          "share",
+          "state"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the giver paid, in euro cents."
+          },
+          "commission": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The platform's commission, in euro cents."
+          },
+          "due_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the transfer to the recipient's account at the provider is due,\nin Unix seconds."
+          },
+          "fee": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The provider's fee for it, in euro cents."
+          },
+          "giver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account that gave it, 32 lowercase hex digits. `null` if the giver\nchose to stay unnamed, or if their account is deleted."
+          },
+          "gone_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackReason",
+                "description": "Why money of it goes or went back to the giver. `null` if none does,\nand if the giver chose to stay unnamed: one reason tells of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
+          },
+          "paid_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub entered the payment, in Unix seconds."
+          },
+          "share": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the recipient has of it or is to get, in euro cents: nothing once\nit went back, and less than the fees leave if the giver's bank took a\npart."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReceivedState"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
+          }
+        }
+      },
       "SupportState": {
         "type": "string",
         "description": "What became of a support payment, as its giver reads it.",
@@ -24878,7 +25261,9 @@
       },
       "SupportView": {
         "type": "object",
+        "description": "A payment as its giver reads it.",
         "required": [
+          "id",
           "visibility",
           "amount",
           "state",
@@ -24891,10 +25276,33 @@
             "format": "int64",
             "description": "The amount in euro cents."
           },
+          "commission": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The platform's commission, in euro cents, which it returns when all of\nthe payment goes back. `null` until it is paid."
+          },
           "expires_at": {
             "type": "integer",
             "format": "int64",
             "description": "Until when they can or could pay, in Unix seconds."
+          },
+          "gone_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackReason",
+                "description": "Why money of it goes or went back to the giver. `null` if none does."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
           },
           "opened_at": {
             "type": "integer",

@@ -38,6 +38,8 @@ pub(crate) async fn ended(
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own) = (Vec::new(), Vec::new());
+    // What stands, each with an account behind it.
+    let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
         match row.subject {
             Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
@@ -47,12 +49,12 @@ pub(crate) async fn ended(
             Subject::ProjectInvited(id)
             | Subject::ProjectOwned(id)
             | Subject::ProjectAnnounced(id) => projects.push(id),
+            // What a person got stays theirs to read of, also when it went back.
+            Subject::SupportReceived(_) => stands.push((row.subject, None)),
             // A decision always stands.
             _ => {}
         }
     }
-    // What stands, each with an account behind it.
-    let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     if !posts.is_empty() {
         let served = state.published_posts().ok_or(UNWIRED)?;
         let served = served.post_accounts(conn, &posts).await?;

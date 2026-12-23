@@ -10,7 +10,9 @@ use common::notifications::{a_minute_later, told};
 use common::run_outbox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_core::{AccountDeleted, AccountSuspension, Event, ProfileRemoved, ProjectAnnounced};
+use ws_core::{
+    AccountDeleted, AccountSuspension, Event, ProfileRemoved, ProjectAnnounced, SupportReceived,
+};
 use ws_identity::IdentityDirectory;
 
 /// How many followers the list keeps: `ACTIVITY_KEPT` of the module.
@@ -264,4 +266,22 @@ async fn a_flood_of_followers_keeps_a_decision_on_the_first_page(pool: PgPool) {
     let shown = told(&setup, &quill, 0).await;
     assert_eq!(shown.len(), KEPT + 1);
     assert_eq!(shown.last(), decision.last());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_recipient_is_told_of_each_support_once(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    for payment in ["01", "02", "01"] {
+        let received = SupportReceived {
+            payment: payment.repeat(16),
+            recipient: hex(quill.account.as_bytes()),
+        };
+        deliver(&setup, &received).await;
+    }
+    let about = |id: &str| json!({"kind": "support_received", "payment": id.repeat(16)});
+    let shown = told(&setup, &quill, 0).await;
+    let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
+    assert_eq!(shown, [about("02"), about("01")]);
+    assert_eq!(told(&setup, &moss, 0).await, []);
 }

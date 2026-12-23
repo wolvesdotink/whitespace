@@ -2000,9 +2000,9 @@ export interface paths {
          *     `organisation_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned` and `project_announced`. The last eight are left out while
-         *     the comments, the follow, the invitation, the ownership or the announcement
-         *     do not stand, a follow and an
+         *     `project_owned`, `project_announced` and `support_received`. The eight
+         *     before the last are left out while the comments, the follow, the
+         *     invitation, the ownership or the announcement do not stand, a follow and an
          *     invitation also while a block stands between the caller and the other
          *     account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -2520,6 +2520,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/received": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The payments the caller got.
+         * @description One that nobody paid is in no list. The hub names no giver who chose to
+         *     stay unnamed.
+         */
+        get: operations["list_received"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/recipients/{account}": {
         parameters: {
             query?: never;
@@ -2549,7 +2570,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The payments the caller gave. */
+        get: operations["list_given"];
         put?: never;
         /**
          * Support a person.
@@ -3930,6 +3952,11 @@ export interface components {
              *     the Unix epoch. Absent in the account export.
              */
             public_at?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "support_received";
+            /** @description The payment's id, 32 lowercase hex digits. */
+            payment: string;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -4076,6 +4103,12 @@ export interface components {
              */
             removals: components["schemas"]["CountedRemoval"][];
         };
+        /**
+         * @description Why money of a payment goes or went back to its giver, in words that both
+         *     sides may read. The reason staff write stays with staff.
+         * @enum {string}
+         */
+        BackReason: "account_deleted" | "not_received" | "operator" | "bank";
         /** @description Whether the caller blocks an account. */
         BlockView: {
             /**
@@ -7358,6 +7391,11 @@ export interface components {
              */
             received_at: number;
         };
+        /**
+         * @description Where the money of a support is, as its recipient reads it.
+         * @enum {string}
+         */
+        ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back";
         /** @description Whether the caller can support an account now, and on which terms. */
         RecipientView: {
             /** @description Whether the caller can support this account. `false` never says why. */
@@ -7876,6 +7914,12 @@ export interface components {
             /** @description The provider's page on which the giver pays, to open in a browser. */
             url: string;
         };
+        SupportGivenList: {
+            /** @description The cursor of the next page, or `null` on the last one. */
+            next_cursor?: string | null;
+            /** @description The payments, the newest first. */
+            payments: components["schemas"]["SupportView"][];
+        };
         /** @description What a person gives to another. */
         SupportInput: {
             /** @description The giver is 18 or older. Only `true` is taken. */
@@ -7899,11 +7943,64 @@ export interface components {
              */
             words: number;
         };
+        SupportReceivedList: {
+            /** @description The cursor of the next page, or `null` on the last one. */
+            next_cursor?: string | null;
+            /** @description The payments, the newest first. */
+            payments: components["schemas"]["SupportReceivedView"][];
+        };
+        /** @description A payment as its recipient reads it. */
+        SupportReceivedView: {
+            /**
+             * Format: int64
+             * @description What the giver paid, in euro cents.
+             */
+            amount: number;
+            /**
+             * Format: int64
+             * @description The platform's commission, in euro cents.
+             */
+            commission: number;
+            /**
+             * Format: int64
+             * @description When the transfer to the recipient's account at the provider is due,
+             *     in Unix seconds.
+             */
+            due_at?: number | null;
+            /**
+             * Format: int64
+             * @description The provider's fee for it, in euro cents.
+             */
+            fee: number;
+            /**
+             * @description The account that gave it, 32 lowercase hex digits. `null` if the giver
+             *     chose to stay unnamed, or if their account is deleted.
+             */
+            giver?: string | null;
+            gone_back?: components["schemas"]["BackReason"] | null;
+            /** @description The payment, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the hub entered the payment, in Unix seconds.
+             */
+            paid_at?: number | null;
+            /**
+             * Format: int64
+             * @description What the recipient has of it or is to get, in euro cents: nothing once
+             *     it went back, and less than the fees leave if the giver's bank took a
+             *     part.
+             */
+            share: number;
+            state: components["schemas"]["ReceivedState"];
+            visibility: components["schemas"]["Visibility"];
+        };
         /**
          * @description What became of a support payment, as its giver reads it.
          * @enum {string}
          */
         SupportState: "open" | "ended" | "paid" | "given_back" | "partly_given_back" | "disputed";
+        /** @description A payment as its giver reads it. */
         SupportView: {
             /**
              * Format: int64
@@ -7912,9 +8009,18 @@ export interface components {
             amount: number;
             /**
              * Format: int64
+             * @description The platform's commission, in euro cents, which it returns when all of
+             *     the payment goes back. `null` until it is paid.
+             */
+            commission?: number | null;
+            /**
+             * Format: int64
              * @description Until when they can or could pay, in Unix seconds.
              */
             expires_at: number;
+            gone_back?: components["schemas"]["BackReason"] | null;
+            /** @description The payment, 32 lowercase hex digits. */
+            id: string;
             /**
              * Format: int64
              * @description When the giver asked for it, in Unix seconds.
@@ -14333,6 +14439,64 @@ export interface operations {
             };
         };
     };
+    list_received: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many payments at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the payments. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SupportReceivedList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_recipient: {
         parameters: {
             query?: never;
@@ -14349,6 +14513,64 @@ export interface operations {
             200: {
                 content: {
                     "application/json": components["schemas"]["RecipientView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_given: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many payments at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the payments. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SupportGivenList"];
                 };
             };
             /** @description `malformed`. */

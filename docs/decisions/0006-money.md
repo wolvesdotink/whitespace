@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists and receipts, but not the terms, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -334,7 +334,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 11 | The transfer worker, with the reversals, and the job that pays the platform's share to its bank (built) | Steps 4, 10 | Nothing |
 | 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 (built) | Steps 4, 10, 11 | Nothing |
 | 13 | Reconciliation (built) | Steps 4, 10, 11 | Nothing |
-| 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to. The form of step 9 already says that the recipient learns who gave, and no screen tells them yet, so the recipient's list has to exist before a hub gets a provider | Steps 4, 10 | Nothing |
+| 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to (the lists and receipts are built; the terms have to follow before a hub gets a provider) | Steps 4, 10 | Nothing |
 | 15 | Export and deletion (built for people and one-off support; what was not due at a deletion is refunded) | Steps 4, 10, 11 | Nothing |
 | 16 | One-off support end to end against the double, with refund and dispute | Steps 9 to 15 | Nothing |
 | 17 | The same against a Stripe test account | Step 16 | A Stripe account (owner) |
@@ -386,7 +386,7 @@ All before step 18.
 9. Confirm that support to the platform beyond costs and the reserve is carried into the next quarter.
 10. Decide whether a payment not yet transferred is refunded when its recipient's account is deleted, or paid to the last known payout account. Built: what was not due is refunded, as section 9 says.
 11. Decide whether the founders cover chargeback losses and dispute fees in the early months, or the commission rate carries them from the start.
-12. **Money for a recipient who can no longer receive it.** Stripe wants funds paid out within 90 days. Recommended: the hub refunds the supporter 60 days after the charge, and tells both. Built this way, but for telling them. Alternative: `Finance` decides each case by day 90.
+12. **Money for a recipient who can no longer receive it.** Stripe wants funds paid out within 90 days. Recommended: the hub refunds the supporter 60 days after the charge, and tells both. Built this way: both read it in their lists. Alternative: `Finance` decides each case by day 90.
 13. **A lost dispute below the charge.** Recommended: the hub takes the disputed amount from the recipient by a partial reversal, up to what was transferred; the rest is a loss; the commission stays. Built this way. Alternative: `Finance` settles each case by hand, since version 1 sells nothing in parts and such disputes should be rare.
 14. **Stripe's fees per account and payout.** Answered: the hub pays a recipient out in the month their balance at Stripe reaches 25.00 euros, and otherwise before Stripe's 90 days end (docs.stripe.com/connect/manual-payouts). A recipient paid out in a month costs the platform about 2.10 euros plus 0.25 percent, more than the commission on 20 euros, so a person with small support costs it at most every third month. The platform bears the fee and shows it on the cost page. Rejected: monthly payouts to everyone, which cost the most; and taking the fee from the recipient's first transfer of a month, a quarter of a single gift of 10 euros and more than all of a gift of 2.
 

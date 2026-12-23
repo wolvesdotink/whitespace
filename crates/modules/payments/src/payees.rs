@@ -11,14 +11,15 @@ use sqlx::{Error, PgConnection, PgPool};
 use uuid::Uuid;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AccountStatus, AppState, BlockCheck,
-    ConnectedAccountId, Delivery, ExportError, ExportFuture, ExportSink, Subscription, hex,
-    loggable_database_error, parse_hex,
+    ConnectedAccountId, Delivery, ExportError, ExportFuture, ExportSink, Subscription,
+    loggable_database_error,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{NOT_MADE, SAME_KEY};
+use crate::lists::ReceivedView;
 use crate::store::seconds;
-use crate::support::{self, Support};
+use crate::support::{self, Support, SupportView};
 
 /// How many payments the export reads at once.
 const EXPORT_PAGE: i64 = 100;
@@ -186,50 +187,42 @@ impl AccountExport for PaymentsExport {
                 });
                 sink.record("recipient", &data).await?;
             }
-            let mut after = None;
-            loop {
-                let page = support::list(conn, account, after, None, EXPORT_PAGE).await?;
-                let Some(last) = page.last() else {
-                    return Ok(());
-                };
-                after = Some(last.id);
-                for support in &page {
-                    export_support(conn, standing, support, sink).await?;
+            for gave in [true, false] {
+                let mut after = None;
+                loop {
+                    let from = (after, None);
+                    let page = support::list(conn, standing, (account, gave), from, EXPORT_PAGE);
+                    let page = page.await?;
+                    let Some(last) = page.last() else {
+                        break;
+                    };
+                    after = Some(last.position());
+                    for support in page {
+                        export_support(conn, gave, support, sink).await?;
+                    }
                 }
             }
+            Ok(())
         })
     }
 }
 
-/// Writes a payment for the side that asked.
+/// Writes a payment for the side that asked: what its list answers, and for
+/// the giver also the version of the words they stated.
 async fn export_support(
     conn: &mut PgConnection,
-    standing: &dyn AccountStanding,
-    support: &Support,
+    gave: bool,
+    support: Support,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
-    // The hub may have deleted the account and not yet taken it off its row.
-    let other = support.other.as_ref();
-    let other = other.and_then(|hex| parse_hex(hex.as_bytes()));
-    let other = other.map(AccountId::from_bytes);
-    let gone = standing.deleted(conn, other.as_slice()).await?;
-    let other = support.other.as_ref().filter(|_| gone.is_empty());
-    let state = support.state(conn).await?;
-    let (kind, data) = if support.gave {
-        let data = json!({
-            "id": hex(support.id.as_bytes()), "recipient": other, "amount": support.amount,
-            "currency": support.currency, "visibility": support.visibility,
-            "words": support.words, "opened_at": support.opened_at,
-            "expires_at": support.expires_at, "paid_at": support.paid_at,
-            "state": state,
-        });
-        ("support_given", data)
+    let (currency, words) = (support.currency.clone(), support.words);
+    if gave {
+        let payment = SupportView::of(support, conn).await?;
+        let data = json!({"currency": currency, "words": words, "payment": payment});
+        sink.record("support_given", &data).await
     } else {
-        let data = json!({
-            "giver": other, "amount": support.amount, "currency": support.currency,
-            "paid_at": support.paid_at, "state": state,
-        });
-        ("support_received", data)
-    };
-    sink.record(kind, &data).await
+        let payment = ReceivedView::of(support, conn).await?;
+        let data = json!({"currency": currency, "payment": payment});
+        sink.record("support_received", &data).await
+    }
 }

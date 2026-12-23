@@ -2262,7 +2262,7 @@ export class SessionController {
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
-      money: moneyApi(hub, whileLive(env.payment.of(account))),
+      money: moneyApi(hub, whileLive(env.payment.of(account)), env.saveFile),
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");

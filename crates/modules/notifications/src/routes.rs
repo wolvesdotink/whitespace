@@ -166,6 +166,12 @@ pub enum About {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         public_at: Option<i64>,
     },
+    /// Somebody supported the caller. The payment is the one with this id at
+    /// `GET /payments/received`.
+    SupportReceived {
+        /// The payment's id, 32 lowercase hex digits.
+        payment: String,
+    },
 }
 
 /// One notification of the caller.
@@ -262,6 +268,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
                 .find(|(id, _)| *id == project)
                 .map(|(_, at)| *at),
         },
+        Subject::SupportReceived(payment) => About::SupportReceived {
+            payment: hex(&payment),
+        },
     };
     Notification {
         id: stored.seq,
@@ -306,9 +315,9 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `organisation_removed`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
-/// `project_owned` and `project_announced`. The last eight are left out while
-/// the comments, the follow, the invitation, the ownership or the announcement
-/// do not stand, a follow and an
+/// `project_owned`, `project_announced` and `support_received`. The eight
+/// before the last are left out while the comments, the follow, the
+/// invitation, the ownership or the announcement do not stand, a follow and an
 /// invitation also while a block stands between the caller and the other
 /// account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,
