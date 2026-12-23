@@ -648,7 +648,9 @@ Before it hands a playlist to the player, the viewer MUST:
 2. Reject the playlist if any line that starts with `#EXT` is a tag the two lists above do not allow. This rejects every other tag that carries a URI, known or unknown.
 3. Reject the playlist if any URI is not the text form of a content id, names no entry of D, or names an entry whose role and media type differ from what the table and the rule below it allow.
 
-A rejected playlist is not played at all. The viewer applies the same checks to each playlist a multivariant playlist names, before the player gets it, and verifies each segment by section 5.3 before the player gets its bytes. The player MUST get every playlist and segment through these checks, for example through a local resource loader, and never fetch from the network itself.
+Order. The multivariant playlist is the last entry of D with role HLS playlist, and the version of S itself is the last one it names. The others were made of S by another program. So a viewer that must show what the creator signed, such as a moderator's, plays the last one.
+
+A rejected playlist is not played at all. If it is the playlist of one version, a viewer may play the others. The viewer applies the same checks to each playlist a multivariant playlist names, before the player gets it, and verifies each segment by section 5.3 before the player gets its bytes. The player MUST get every playlist and segment through these checks, for example through a local resource loader, and never fetch from the network itself.
 
 ## 10. Upload grants and leases
 

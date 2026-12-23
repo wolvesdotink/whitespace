@@ -3,9 +3,11 @@
 // segment is downloaded and checked first, and then handed over as bytes.
 // The app and the admin app share it, and it brings no client core with it.
 
+import { choiceOf, mostLines, SHARE, type Size } from "./choice.ts";
 import type { DerivedObject } from "./core.ts";
 import type { DownloadResult } from "./download.ts";
-import type { Playback, PlaybackResult, PlaybackSegment } from "./playback.ts";
+import type { Playback, PlaybackResult, Versions } from "./playback.ts";
+import { refusal } from "./refusal.ts";
 
 /** Why nothing plays. Only `unreachable` can change on another try. */
 export type RecordingFailure =
@@ -25,8 +27,14 @@ export type RecordingFailure =
 /** Fetches one object of a recording. Its bytes come out only once they match what the hub signed. */
 export type LoadObject = (object: DerivedObject, signal: AbortSignal) => Promise<DownloadResult>;
 
+interface ReadyRecording {
+  readonly kind: "ready";
+  readonly versions: Versions;
+  readonly load: LoadObject;
+}
+
 export type RecordingRead =
-  | { readonly kind: "ready"; readonly playback: Playback; readonly load: LoadObject }
+  | ReadyRecording
   | { readonly kind: "failed"; readonly failure: RecordingFailure };
 
 /** What to play, asked for once a person presses play, or the address of a file of this device. */
@@ -48,7 +56,7 @@ function downloadFailure(result: Extract<DownloadResult, { ok: false }>): Record
 export function recordingRead(result: PlaybackResult, load: LoadObject): RecordingRead {
   switch (result.kind) {
     case "ready":
-      return { kind: "ready", playback: result.playback, load };
+      return { kind: "ready", versions: result.versions, load };
     case "failed":
       return { kind: "failed", failure: downloadFailure(result.result) };
     case "rejected":
@@ -59,24 +67,34 @@ export function recordingRead(result: PlaybackResult, load: LoadObject): Recordi
 declare global {
   /** Safari's form of `MediaSource`, the only one an iPhone has. */
   var ManagedMediaSource: typeof MediaSource | undefined;
+  interface Navigator {
+    /** Chromium's alone. `saveData`: the person asked the browser to spare data. */
+    readonly connection?: { readonly saveData?: boolean };
+  }
 }
 
 /** How many seconds past the position are loaded. What was played, the browser drops when it needs the room. */
 const AHEAD = 30;
 
-/** The first segment to load for a player at `at` that holds `held`, if one is missing. */
-function nextSegment(
-  segments: readonly PlaybackSegment[],
-  at: number,
-  held: TimeRanges,
-): PlaybackSegment | undefined {
+/** With less than this many seconds left, a piece that is late gives way to a smaller one. */
+const LAST = 2;
+
+/** A piece of the recording on the element's timeline. Each version has a segment for it. */
+interface Piece {
+  readonly place: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The first piece to load for a player at `at` that holds `held`, if one is missing. */
+function nextPiece(pieces: readonly Piece[], at: number, held: TimeRanges): Piece | undefined {
   // By its middle: the edges of what the browser holds differ from a
   // playlist's times by a frame.
-  const holds = ({ start, end }: PlaybackSegment) =>
+  const holds = ({ start, end }: Piece) =>
     Array.from({ length: held.length }).some(
       (_, i) => held.start(i) <= (start + end) / 2 && (start + end) / 2 <= held.end(i),
     );
-  return segments.find((one) => one.end > at && one.start < at + AHEAD && !holds(one));
+  return pieces.find((one) => one.end > at && one.start < at + AHEAD && !holds(one));
 }
 
 /** Resolves at the first of `events` on `target`, or once `signal` aborts. */
@@ -95,11 +113,24 @@ function next(target: EventTarget, events: readonly string[], signal: AbortSigna
 
 class Failed extends Error {
   readonly failure: RecordingFailure;
-  constructor(failure: RecordingFailure) {
+  /** Whether providers answered, and none with the bytes. Another version may still play. */
+  readonly missing: boolean;
+  constructor(failure: RecordingFailure, missing = false) {
     super(failure);
     this.failure = failure;
+    this.missing = missing;
   }
 }
+
+/** The pixels a video in `element` can use. More than two for each CSS pixel, nobody sees. */
+function boxOf(element: HTMLVideoElement): Size {
+  // Until it shows a picture, the poster stands in its place.
+  const box = element.clientWidth > 0 ? element : (element.parentElement ?? element);
+  const pixels = Math.min(globalThis.devicePixelRatio, 2);
+  return { width: box.clientWidth * pixels, height: box.clientHeight * pixels };
+}
+
+const typeOf = ({ codecs }: Playback) => `video/mp4; codecs="${codecs}"`;
 
 /** Takes what plays off `element`, which then loads nothing. */
 function empty(element: HTMLVideoElement): void {
@@ -138,6 +169,10 @@ function attachFile(
  * in the same press counts as the person's. `failed` hears at most once why
  * it cannot go on. The returned function takes the recording off the
  * element and stops every download.
+ *
+ * Of several versions it plays the first at first, and then as `choiceOf`
+ * says. A version with a missing or altered piece is left out while another
+ * remains. In a browser that cannot change, the first plays on.
  */
 export function attach(
   element: HTMLVideoElement,
@@ -147,9 +182,53 @@ export function attach(
   failed: (failure: RecordingFailure) => void,
 ): () => void {
   if (typeof open === "string") return attachFile(element, open, from, begins, failed);
+  const heard = new AbortController();
+  // Chromium says of an element that failed that it is paused, with no event.
+  let plays = false;
+  for (const event of ["play", "pause"]) {
+    element.addEventListener(event, () => (plays = event === "play"), { signal: heard.signal });
+  }
+  let begin = 0;
+  const began = (at: number) => {
+    begin = at;
+    begins(at);
+  };
+  let detach = attachSource(element, open, from, began, (failure, unchanged) => {
+    if (unchanged === null) return failed(failure);
+    const { currentTime, playbackRate } = element;
+    let at = currentTime - begin;
+    const load: LoadObject = async (object, signal) => {
+      const result = await unchanged.load(object, signal);
+      // Until it has a source, the element keeps the place of a jump. Then it may forget it.
+      if (element.readyState === element.HAVE_NOTHING) at = element.currentTime - begin;
+      return result;
+    };
+    detach();
+    const again = async () => ({ ...unchanged, load });
+    detach = attachSource(element, again, () => at, began, failed);
+    Object.assign(element, { currentTime, playbackRate });
+    if (plays) element.play().catch(() => undefined);
+  });
+  return () => {
+    heard.abort();
+    detach();
+  };
+}
+
+/**
+ * `attach` for what is not a file of this device. `failed` hears beside the
+ * reason what still plays if the browser failed at a change of version.
+ */
+function attachSource(
+  element: HTMLVideoElement,
+  open: Exclude<OpenRecording, string>,
+  from: () => number,
+  begins: (at: number) => void,
+  failed: (failure: RecordingFailure, unchanged: ReadyRecording | null) => void,
+): () => void {
   const Source = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
   if (Source === undefined) {
-    failed("platform");
+    failed("platform", null);
     return () => undefined;
   }
   const stop = new AbortController();
@@ -159,6 +238,7 @@ export function attach(
   // Safari opens a managed source only without playback on other devices.
   element.disableRemotePlayback = true;
   element.src = address;
+  let unchanged: ReadyRecording | null = null;
 
   const feed = async () => {
     const read = await open(stop.signal).catch(() => {
@@ -167,14 +247,28 @@ export function attach(
     await opened;
     if (stop.signal.aborted) return;
     if (read.kind === "failed") throw new Failed(read.failure);
-    const { codecs, init, start } = read.playback;
-    const buffer = source.addSourceBuffer(`video/mp4; codecs="${codecs}"`);
-    /** Loads `object` and hands it over, unless `signal` aborted meanwhile. */
-    const put = async (object: DerivedObject, signal: AbortSignal) => {
+    const [first, ...others] = read.versions.filter((one) => Source.isTypeSupported(typeOf(one)));
+    if (first === undefined) throw new Failed("platform");
+    const buffer = source.addSourceBuffer(typeOf(first));
+    const choice = choiceOf(
+      [first, ...others],
+      navigator.connection?.saveData === true,
+      mostLines(screen, matchMedia("(pointer: coarse)").matches),
+    );
+    /** The version whose initialisation segment the buffer got last, and `null` once its type changed. */
+    let fed: Playback | null = null;
+
+    const load = async (object: DerivedObject, signal: AbortSignal) => {
       const result = await read.load(object, signal);
-      if (signal.aborted) return;
-      if (!result.ok) throw new Failed(downloadFailure(result));
-      const bytes = result.bytes.slice().buffer;
+      if (result.ok || signal.aborted) return result.ok ? result.bytes : null;
+      const missing = result.attempts.every(
+        (attempt) => refusal(attempt) || /_mismatch$/.test(attempt.outcome),
+      );
+      throw new Failed(downloadFailure(result), result.attempts.length > 0 && missing);
+    };
+    /** Hands `loaded` over once there is room. Answers `false` if `signal` aborted before. */
+    const append = async (loaded: Uint8Array, signal: AbortSignal) => {
+      const bytes = loaded.slice().buffer;
       for (;;) {
         try {
           buffer.appendBuffer(bytes);
@@ -184,31 +278,62 @@ export function attach(
         }
         // Full. The browser drops what was played once it has moved on.
         await next(element, ["timeupdate", "seeking"], signal);
-        if (signal.aborted) return;
+        if (signal.aborted) return false;
       }
       await next(buffer, ["updateend"], stop.signal);
+      return true;
     };
-    const [first] = read.playback.segments;
-    await put(init, stop.signal);
-    await put(first.object, stop.signal);
+    /** Loads the segment of `version` at `place` and hands it over, unless `signal` aborted meanwhile. */
+    const put = async (version: Playback, place: number, signal: AbortSignal) => {
+      const segment = version.segments[place];
+      if (segment === undefined) return;
+      const asked = performance.now();
+      // One that fails ends the other.
+      const both = new AbortController();
+      signal.addEventListener("abort", () => both.abort(), { signal: both.signal });
+      const [init, media] = await Promise.all([
+        fed === version ? null : load(version.init, both.signal),
+        load(segment.object, both.signal),
+      ]).finally(() => both.abort());
+      if (media === null || signal.aborted) return;
+      choice.arrived(media.length, (performance.now() - asked) / 1000);
+      if (init !== null) {
+        if (fed !== null) unchanged ??= { ...read, versions: [fed] };
+        if (unchanged !== null) buffer.changeType(typeOf(version));
+        fed = null;
+        if (!(await append(init, signal))) return;
+        fed = version;
+      }
+      if (!signal.aborted) await append(media, signal);
+    };
+    /** `put` of the version to choose, and of another one if that has no such piece. */
+    const putBest = async (place: number, ahead: number, signal: AbortSignal) => {
+      while (!signal.aborted) {
+        const version = choice.next(ahead, boxOf(element));
+        try {
+          return await put(version, place, signal);
+        } catch (error) {
+          if (!(error instanceof Failed && error.missing && choice.leaveOut(version))) throw error;
+        }
+      }
+    };
+    await putBest(0, 0, stop.signal);
     if (stop.signal.aborted) return;
     // A playlist counts from 0 and the media from a time of its own, which
     // only the first segment tells.
     const zero = buffer.buffered.start(0);
-    const segments = read.playback.segments.map((one) => ({
-      object: one.object,
-      start: zero + one.start,
-      end: zero + one.end,
-    }));
-    const last = segments.at(-1) ?? first;
-    source.duration = Math.max(last.end, buffer.buffered.end(0));
-    begins(zero + start);
-    element.currentTime = zero + start + from();
+    const pieces = first.segments.map(
+      ({ start, end }, place): Piece => ({ place, start: zero + start, end: zero + end }),
+    );
+    const last = Math.max(...pieces.map(({ start }) => start));
+    source.duration = Math.max(...pieces.map(({ end }) => end), buffer.buffered.end(0));
+    begins(zero + first.start);
+    element.currentTime = zero + first.start + from();
     // Handed over, and still not held as far as the playlist says it lasts.
-    const short = new Set<PlaybackSegment>();
+    const short = new Set<Piece>();
     const missing = () =>
-      nextSegment(
-        segments.filter((one) => !short.has(one)),
+      nextPiece(
+        pieces.filter((one) => !short.has(one)),
         element.currentTime,
         buffer.buffered,
       );
@@ -218,7 +343,7 @@ export function attach(
       if (wanted === undefined) {
         const { length } = buffer.buffered;
         const end = length === 0 ? 0 : buffer.buffered.end(length - 1);
-        if (source.readyState === "open" && end > last.start) source.endOfStream();
+        if (source.readyState === "open" && end > last) source.endOfStream();
         await next(element, ["timeupdate", "seeking", "error"], stop.signal);
         continue;
       }
@@ -228,16 +353,28 @@ export function attach(
       const moved = () => {
         if (missing() !== wanted) leave.abort();
       };
+      const ahead = () => wanted.start - element.currentTime;
+      const hurry = () => {
+        if (!element.paused && ahead() < LAST && choice.late()) leave.abort();
+        else element.addEventListener("timeupdate", hurry, { signal });
+      };
+      const patience = setTimeout(hurry, (wanted.end - wanted.start) * SHARE * 1000);
       element.addEventListener("seeking", moved, { signal });
       stop.signal.addEventListener("abort", () => leave.abort(), { signal });
-      await put(wanted.object, signal);
-      if (!signal.aborted && missing() === wanted) short.add(wanted);
-      leave.abort();
+      try {
+        await putBest(wanted.place, ahead(), signal);
+        if (!signal.aborted && missing() === wanted) short.add(wanted);
+      } finally {
+        clearTimeout(patience);
+        leave.abort();
+      }
     }
   };
   feed().catch((error: unknown) => {
+    if (stop.signal.aborted) return;
     // Whatever else the browser throws here says that it cannot play this.
-    if (!stop.signal.aborted) failed(error instanceof Failed ? error.failure : "platform");
+    const failure = error instanceof Failed ? error.failure : "platform";
+    failed(failure, failure === "platform" ? unchanged : null);
   });
 
   return () => {

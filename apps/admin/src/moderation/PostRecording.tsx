@@ -2,19 +2,14 @@
 // it, and then in the player of the app people post with, where a video starts
 // without sound and buttons help to look closer. Nothing plays by itself.
 
-import { type CasePostRead, type PostBlock, pictureOf, readPlayback } from "@whitespace/crypto";
-import {
-  attach,
-  type LoadObject,
-  type RecordingRead,
-  recordingRead,
-} from "@whitespace/crypto/feed";
+import { type CasePostRead, type PostBlock, pictureOf } from "@whitespace/crypto";
+import { attach, type LoadObject, type RecordingRead } from "@whitespace/crypto/feed";
 import { PHOTO_MAX_HEIGHT, Photo, PillButton, Text, useTheme } from "@whitespace/ui";
 import { Player } from "@whitespace/ui/player";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
-import type { Frame } from "./images";
+import { type Frame, readOriginal } from "./images";
 import { AltText, FAILURES, type Open } from "./PostImages";
 import { plain } from "./words";
 
@@ -79,7 +74,7 @@ export function PostRecording({
     if (load === null || typeof objects === "string") {
       return { kind: "failed", failure: typeof objects === "string" ? objects : "unreachable" };
     }
-    return recordingRead(await readPlayback(objects, (object) => load(object, signal)), load);
+    return readOriginal(objects, load, signal);
   };
   const picture = (start?: () => void) => (
     <Photo

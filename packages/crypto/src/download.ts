@@ -14,6 +14,7 @@ import type {
 } from "./core.ts";
 import { CryptoError } from "./errors.ts";
 import { isSafeAddress, providerRequest } from "./publish.ts";
+import { refusal } from "./refusal.ts";
 
 export type DisplayHints = components["schemas"]["DisplayHints"];
 
@@ -459,11 +460,6 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
     }
   }
   return end();
-}
-
-/** Whether a status says that the provider does not serve the object, and not that it cannot answer now. */
-function refusal({ outcome, status }: Extract<Fetched, { ok: false }>): boolean {
-  return outcome === "status" && status !== null && status < 500 && status !== 429;
 }
 
 type Fetched =

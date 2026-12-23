@@ -28,7 +28,7 @@ use ws_protocol::{
     AccountId, ContentId, Derivation, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
     ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime,
 };
-use ws_video::ObjectKind;
+use ws_video::{ObjectKind, Rendition};
 
 /// The time the fixture is made for.
 pub const NOW: u64 = 1_800_000_000;
@@ -668,6 +668,8 @@ pub struct Recordings {
     pub audio: ContentId,
     /// The hub's derivations of the video, the recording and the long video.
     pub derivations: [Vec<u8>; 3],
+    /// The one of the long video once it has three smaller versions.
+    pub converted: Vec<u8>,
     /// As the first, signed by the hub directory key.
     pub by_another_key: Vec<u8>,
     /// Every object a provider holds: the poster and the derived ones.
@@ -747,7 +749,27 @@ impl Recordings {
         );
         let mut objects = vec![POSTER.to_vec()];
         let manifest = ContentId::of(published.manifest.as_ref().unwrap());
-        let mut derive = |source: ContentId, file: &[u8], segments| {
+        // ffmpeg -ignore_editlist 1 -i long.mp4 -vf setpts=PTS-STARTPTS,scale=W:H
+        //   -c:v libx264 -profile:v main -preset veryslow -crf 47 -g 999 -sc_threshold 0
+        //   -force_key_frames 'expr:gte(t,n_forced*6)' -pix_fmt yuv420p
+        //   -map_metadata -1 -fflags +bitexact -movflags +faststart long-H.mp4
+        let smaller = [
+            (36, include_bytes!("long-36.mp4").as_slice()),
+            (54, include_bytes!("long-54.mp4")),
+            (72, include_bytes!("long-72.mp4")),
+        ]
+        .map(|(height, file)| {
+            let mut pictures = Vec::new();
+            ws_video::clean_copy(file, 600, &mut pictures).unwrap();
+            (height, pictures)
+        });
+        let renditions = smaller.each_ref().map(|(height, pictures)| Rendition {
+            pictures: pictures.as_slice(),
+            width: height * 16 / 9,
+            height: *height,
+            max_bitrate_bps: 20_000,
+        });
+        let mut derive = |source: ContentId, file: &[u8], segments, renditions: &[_]| {
             let mut entries = Vec::new();
             let mut store = |kind, bytes: Vec<u8>| {
                 let (role, media_type) = match kind {
@@ -760,7 +782,9 @@ impl Recordings {
                 };
                 entries.push(entry(&bytes, media_type, role));
                 let id = ContentId::of(&bytes).to_bytes();
-                objects.push(bytes);
+                if !objects.contains(&bytes) {
+                    objects.push(bytes);
+                }
                 Ok(id)
             };
             let original = source.to_bytes();
@@ -774,7 +798,7 @@ impl Recordings {
                 };
             }
             if segments == MediaType::Mp4 {
-                ws_video::repackage(file, &original, 600, repackaged!()).unwrap();
+                ws_video::repackage_with(file, &original, 600, renditions, repackaged!()).unwrap();
             } else {
                 ws_video::audio::repackage(file, &original, repackaged!()).unwrap();
             }
@@ -784,13 +808,15 @@ impl Recordings {
                 .unwrap()
         };
         let payloads = [
-            derive(video_id, &video, MediaType::Mp4),
-            derive(audio_id, &audio, MediaType::AudioMp4),
-            derive(long_id, &long, MediaType::Mp4),
+            derive(video_id, &video, MediaType::Mp4, &[]),
+            derive(audio_id, &audio, MediaType::AudioMp4, &[]),
+            derive(long_id, &long, MediaType::Mp4, &[]),
         ];
+        let converted = derive(long_id, &long, MediaType::Mp4, &renditions);
         let sign = |payload: &Vec<u8>, key| envelope(StructureType::Derivation, payload, key);
         Self {
             derivations: payloads.each_ref().map(|payload| sign(payload, &k.media)),
+            converted: sign(&converted, &k.media),
             by_another_key: sign(&payloads[0], &k.directory),
             published,
             video: video_id,
@@ -802,9 +828,10 @@ impl Recordings {
     /// The fixture as JSON, every byte string in hex.
     pub fn to_json(&self) -> Value {
         json!({
-            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
+            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, the one of the last video with three smaller versions, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
             "post": published(&self.published),
             "derivations": self.derivations.each_ref().map(|d| hex(d)),
+            "converted": hex(&self.converted),
             "objects": self.objects.iter().map(|o| hex(o)).collect::<Vec<_>>(),
         })
     }

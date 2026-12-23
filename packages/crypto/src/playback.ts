@@ -12,8 +12,13 @@ export interface PlaybackSegment {
   readonly end: number;
 }
 
-/** One rendition, ready to feed to a source buffer. */
+/** One version of a video, or a recording, ready to feed to a source buffer. */
 export interface Playback {
+  /** The most bits a second it takes, as the hub states it. */
+  readonly bandwidth: number;
+  /** The size in pixels, as shown. 0 for sound. */
+  readonly width: number;
+  readonly height: number;
   /** The parameter `codecs` of its MIME type, as the hub states it. */
   readonly codecs: string;
   /** Where playing begins on the timeline: what lies before is not part of the recording. */
@@ -23,8 +28,11 @@ export interface Playback {
   readonly segments: readonly [PlaybackSegment, ...PlaybackSegment[]];
 }
 
+export type Versions = readonly [Playback, ...Playback[]];
+
 export type PlaybackResult =
-  | { readonly kind: "ready"; readonly playback: Playback }
+  /** The versions that may play, the one of the fewest bytes first, with the same times in all. */
+  | { readonly kind: "ready"; readonly versions: Versions }
   /** A playlist did not arrive, or not as the hub signed it. */
   | { readonly kind: "failed"; readonly result: Extract<DownloadResult, { ok: false }> }
   /** A playlist breaks section 9.3, or asks for what this loader cannot play. */
@@ -39,7 +47,8 @@ export type PlaybackResult =
 const PLAIN =
   /^#EXT(?:M3U|-X-(?:INDEPENDENT-SEGMENTS|ENDLIST|PLAYLIST-TYPE:VOD|(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|BITRATE):\d+|PROGRAM-DATE-TIME:[\dTZ:.+-]+))$/;
 
-const STREAM = /^#EXT-X-STREAM-INF:(?!.*URI=).*\bCODECS="([\w.,]+)"/;
+const STREAM = /^#EXT-X-STREAM-INF:(?!.*URI=)(?=.*\bCODECS="([\w.,]+)")(?:.*,)?BANDWIDTH=(\d+)/;
+const RESOLUTION = /,RESOLUTION=(\d+)x(\d+)/;
 const START = /^#EXT-X-START:TIME-OFFSET=(\d+(?:\.\d+)?)(?:,PRECISE=(?:YES|NO))?$/;
 const MAP = /^#EXT-X-MAP:URI="([0-9a-f]{66})"$/;
 const SEGMENT = /^#EXTINF:(\d+(?:\.\d+)?),/;
@@ -53,22 +62,36 @@ function linesOf(bytes: Uint8Array): string[] {
   return lines.filter((line) => line !== "" && (line.startsWith("#EXT") || !line.startsWith("#")));
 }
 
-/** The one rendition a multivariant playlist names, or `null` for a playlist of segments. */
-function variantOf(lines: readonly string[]): { codecs: string; uri: string } | null {
-  const at = lines.findIndex((line) => line.startsWith("#EXT-X-STREAM-INF"));
-  if (at < 0) return null;
-  const codecs = STREAM.exec(lines[at] ?? "")?.[1];
-  const uri = lines[at + 1];
-  const others = lines.filter((_, i) => i !== at && i !== at + 1);
-  if (codecs === undefined || uri === undefined || !others.every((line) => PLAIN.test(line))) {
-    throw new Rejected();
+/** What a multivariant playlist says of a version. */
+interface Variant extends Pick<Playback, "codecs" | "bandwidth" | "width" | "height"> {
+  readonly playlist: DerivedObject;
+}
+
+/** The versions a multivariant playlist names, in its order. */
+function variantsOf(
+  lines: readonly string[],
+  playlist: (uri: string) => DerivedObject,
+): readonly Variant[] {
+  const variants: Variant[] = [];
+  let stream: Omit<Variant, "playlist"> | undefined;
+  for (const line of lines) {
+    const [, codecs, bandwidth] = STREAM.exec(line) ?? [];
+    if (stream !== undefined) {
+      variants.push({ ...stream, playlist: playlist(line) });
+      stream = undefined;
+    } else if (codecs !== undefined) {
+      const [, width = 0, height = 0] = RESOLUTION.exec(line) ?? [];
+      const size = { width: Number(width), height: Number(height) };
+      stream = { codecs, bandwidth: Number(bandwidth), ...size };
+    } else if (!PLAIN.test(line)) throw new Rejected();
   }
-  return { codecs, uri };
+  if (stream !== undefined || variants.length === 0) throw new Rejected();
+  return variants;
 }
 
 function playbackOf(
   lines: readonly string[],
-  codecs: string,
+  { playlist: _, ...stated }: Variant,
   segment: (uri: string) => DerivedObject,
 ): Playback {
   let start = 0;
@@ -90,42 +113,64 @@ function playbackOf(
   const [first, ...rest] = segments;
   const whole = lines.at(-1) === "#EXT-X-ENDLIST" && start < end;
   if (init === undefined || first === undefined || !whole) throw new Rejected();
-  return Object.freeze({ codecs, start, init, segments: [first, ...rest] as const });
+  return Object.freeze({ ...stated, start, init, segments: [first, ...rest] as const });
 }
+
+/** What `read` makes of a playlist, or `null` if that breaks a rule. */
+function unlessRejected<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (error instanceof Rejected) return null;
+    throw error;
+  }
+}
+
+const timesOf = ({ start, segments }: Playback) =>
+  [start, ...segments.map(({ end }) => end)].join();
 
 /**
  * Reads the playlists among `objects`, which `ViewerState.verifyDerivation`
  * gave for one original, and answers what to play. `load` fetches an object
  * and checks its size and content id, as `downloadImage` does. Every URI of
  * a playlist must be the content id of an entry of `objects` of the right
- * kind, and nothing it names is fetched here.
+ * kind, and no segment is fetched here.
+ *
+ * The last playlist names the versions, the original's last. A version whose
+ * own playlist does not arrive, breaks a rule or has other times is left out
+ * while another remains. `which` as `original` answers the original's alone,
+ * the only one that no other program made: a moderator judges that one.
  */
 export async function readPlayback(
   objects: readonly DerivedObject[],
   load: (object: DerivedObject) => Promise<DownloadResult>,
+  which: "every" | "original" = "every",
 ): Promise<PlaybackResult> {
-  const playlists = objects.filter((object) => object.playlist);
-  const loaded = await Promise.all(playlists.map(load));
-  const texts = new Map<string, Uint8Array>();
-  for (const [index, result] of loaded.entries()) {
-    if (!result.ok) return { kind: "failed", result };
-    texts.set(playlists[index]?.contentId ?? "", result.bytes);
-  }
-  try {
-    for (const bytes of texts.values()) {
-      const variant = variantOf(linesOf(bytes));
-      if (variant === null) continue;
-      const media = texts.get(variant.uri);
-      if (media === undefined) break;
-      const playback = playbackOf(linesOf(media), variant.codecs, (uri) => {
-        const named = objects.find((object) => object.contentId === uri && !object.playlist);
-        if (named === undefined) throw new Rejected();
-        return named;
-      });
-      return { kind: "ready", playback };
-    }
-  } catch (error: unknown) {
-    if (!(error instanceof Rejected)) throw error;
-  }
+  const entry = (playlist: boolean) => (uri: string) => {
+    const named = objects.find((one) => one.contentId === uri && one.playlist === playlist);
+    if (named === undefined) throw new Rejected();
+    return named;
+  };
+  const top = objects.findLast((object) => object.playlist);
+  if (top === undefined) return { kind: "rejected" };
+  // Alone and first: a provider that is away then fails once, not once for each version.
+  const listed = await load(top);
+  if (!listed.ok) return { kind: "failed", result: listed };
+  const named = unlessRejected(() => variantsOf(linesOf(listed.bytes), entry(true)));
+  if (named === null) return { kind: "rejected" };
+  const variants = which === "original" ? named.slice(-1) : named;
+  const loaded = await Promise.all(
+    variants.map(async (variant) => ({ variant, result: await load(variant.playlist) })),
+  );
+  const read = loaded.flatMap(({ variant, result }) => {
+    if (!result.ok) return [];
+    return unlessRejected(() => playbackOf(linesOf(result.bytes), variant, entry(false))) ?? [];
+  });
+  const times = read.slice(-1).map(timesOf);
+  const [first, ...others] = read
+    .filter((version) => times.includes(timesOf(version)))
+    .sort((a, b) => a.bandwidth - b.bandwidth);
+  if (first !== undefined) return { kind: "ready", versions: [first, ...others] };
+  for (const { result } of loaded) if (!result.ok) return { kind: "failed", result };
   return { kind: "rejected" };
 }

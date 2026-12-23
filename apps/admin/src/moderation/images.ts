@@ -1,14 +1,18 @@
 // The images of a reported post or story, as pure functions: what one press of
 // "Show" ends in, from the download through the header check to the
 // decoder, and which images the hub delisted. Nothing here fetches before
-// the case screen calls `openImage`, which it does only on that press.
+// the case screen calls `openImage`, which it does only on that press. And
+// what plays of a video or a sound, once the moderator presses play.
 
-import type {
-  DownloadResult,
-  PostRead,
-  ProviderAddresses,
-  VerifiedImage,
+import {
+  type DerivedObject,
+  type DownloadResult,
+  type PostRead,
+  type ProviderAddresses,
+  readPlayback,
+  type VerifiedImage,
 } from "@whitespace/crypto";
+import { type LoadObject, type RecordingRead, recordingRead } from "@whitespace/crypto/feed";
 import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 import type { Decision, StoryShown } from "./words";
@@ -108,6 +112,20 @@ export async function openImage(
     return null;
   }
   return { kind: "shown", image: decoded };
+}
+
+/**
+ * What plays of a reported video or sound, of whose pieces and playlists
+ * `objects` tells: the version its author signed. The smaller ones another
+ * program made, so they may show something else.
+ */
+export async function readOriginal(
+  objects: readonly DerivedObject[],
+  load: LoadObject,
+  signal: AbortSignal,
+): Promise<RecordingRead> {
+  const one = (object: DerivedObject) => load(object, signal);
+  return recordingRead(await readPlayback(objects, one, "original"), load);
 }
 
 function originOf(address: string): string | null {
