@@ -51,6 +51,8 @@ pub(crate) enum Subject {
     ProfileRemoved([u8; 16]),
     /// A decision in the case with this id suspended the account.
     AccountSuspended([u8; 16]),
+    /// A decision in the case with this id closed the account.
+    AccountClosed([u8; 16]),
     /// Another account commented under the account's post with this id.
     PostCommented([u8; 33]),
     /// The account with this id follows the account.
@@ -69,6 +71,7 @@ impl Subject {
             Self::StoryRemoved(_) => "story_removed",
             Self::ProfileRemoved(_) => "profile_removed",
             Self::AccountSuspended(_) => "account_suspended",
+            Self::AccountClosed(_) => "account_closed",
             Self::PostCommented(_) => "post_commented",
             Self::Followed(_) => "followed",
             Self::OrganisationInvited(_) => "organisation_invited",
@@ -84,6 +87,7 @@ impl Subject {
             | Self::StoryRemoved(id)
             | Self::ProfileRemoved(id)
             | Self::AccountSuspended(id)
+            | Self::AccountClosed(id)
             | Self::Followed(id)
             | Self::OrganisationInvited(id) => id,
             Self::PostCommented(id) => id,
@@ -107,6 +111,7 @@ impl Subject {
             "story_removed" => Self::StoryRemoved,
             "profile_removed" => Self::ProfileRemoved,
             "account_suspended" => Self::AccountSuspended,
+            "account_closed" => Self::AccountClosed,
             "followed" => Self::Followed,
             "organisation_invited" => Self::OrganisationInvited,
             "post_commented" => {

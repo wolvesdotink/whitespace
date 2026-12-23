@@ -189,6 +189,13 @@ describe("the sentences of a statement", () => {
       ["statements.suspendedWas"],
       ["statements.suspendedUntil"],
     ],
+    ["a closed account", { account_closed: "grave" }, ["statements.accountClosed"], []],
+    [
+      "a closed account that a reversal opened",
+      { ...REVERSED, account_closed: "after_suspension" },
+      ["statements.accountClosedWas"],
+      ["statements.accountClosed"],
+    ],
     ["automated means", { automated: true }, ["statements.automated"], ["statements.byPerson"]],
     [
       "media kept",

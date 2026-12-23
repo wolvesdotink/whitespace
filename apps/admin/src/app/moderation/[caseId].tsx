@@ -19,6 +19,7 @@ import {
   type ComplaintView,
   outcomesFor,
   reversalOf,
+  sanctionOf,
 } from "../../moderation/complaint";
 import {
   Quoted,
@@ -194,7 +195,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                             reversal={reversal}
                             who={who}
                             firstModerator={read.decision?.staff === step.me.staff}
-                            suspended={read.decision?.suspended_until != null}
+                            sanction={sanctionOf(read.decision ?? null)}
                             onDecided={decide}
                             onFirst={() => {
                               setComplaintDone({ id, first: true });

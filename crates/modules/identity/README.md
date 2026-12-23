@@ -17,6 +17,19 @@ Rate limit classes of `ws-api`: reservations and account creation are `account_c
 
 The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
+## Who can create an account
+
+The operator's setting `WS_API_SIGN_UP` reaches the module as the extension `SignUp`: `everybody`, `invited` or `nobody`. `GET /identity/sign-up` tells the app. `POST /identity/reservations` applies it: with `invited` it takes `invitation`, the code as the person typed it, and refuses with 403 `invitation_unknown`, `invitation_over` or, with `nobody`, `sign_up_closed`. `ws-api --invite USES DAYS` makes a code for that many accounts and prints it.
+
+- **Codes from a command, each with a number of uses and an end.** One code serves a group of friends, and 200 codes of one use serve a list. Rejected: one shared code in the settings, which stands there in clear, spreads without a limit and changes only with a restart; codes made in the admin app, see [deploy.md](../../../docs/deploy.md#decisions).
+- **An invitation ends by its uses or its date, not by hand.** If a code gets around, it lets in at most the accounts it was made for, and `nobody` stops every code. Rejected for now: a command that ends one code, which the operator could name only by keeping the code.
+- **`invited` is the default.** An operator who forgets the setting gets no crowd, and can let people in without a restart. Rejected: `everybody`, which opens a hub by an oversight; `nobody`, where the first person let in costs a restart; no default, which stops every start for a choice that has a safe answer.
+- **The code comes with the reservation, not with the creation.** A person learns that a code is wrong before the app writes a key down, and the hub keeps the body of the creation as its proof of the accepted terms, where the code would stand in clear beside the account for good.
+- **The account spends the use, in the transaction that creates it.** A retry finds the account and spends nothing. If others took the last use since the reservation, the creation gets 403 `invitation_over` and the reservation closes, as after a refusal of the terms. The app creates the account right after the reservation and shows the recovery phrase only after that, so nobody writes down 24 words for nothing. Rejected: holding a use for each open reservation, where a lost answer would block a code of one use for ten minutes.
+- **Setting and end count at the reservation alone.** Who reserved before a change has ten minutes to finish.
+- **The hub stores the SHA-256 of a code, and not which account came with it.** The reservation holds the hash and goes when the account comes, or, if none does, with a later reservation once it expired. Nobody needs the link, and it would tell who knows whom. A code has 60 random bits, so a plain hash is enough: guessing goes through the rate limit, and who steals the database gains nothing worth 2^60 hashes.
+- **The hub reads a code generously:** in any case, without hyphens, with O for 0 and I or L for 1, or inside its link. The codes hold none of these letters.
+
 ## The accepted terms
 
 When the operator publishes terms, the hub binary installs their texts as `CurrentTerms`. `POST /identity/accounts` then takes `terms`, `{"version": "<64 hex digits>", "minimum_age": 16}`, and refuses a new account without it, with a version it does not serve now or with another age: 409 `terms_not_current`. [What the operator must write](../../../docs/legal-texts.md#which-terms-a-person-accepted) defines the version. Without `CurrentTerms` the hub records nothing, and an acceptance is refused with the same code.
@@ -103,6 +116,21 @@ A request that passed the check just before the decision does not publish after 
 - **Encrypted conversations go on, and reach nobody new.** A suspended account starts no group, brings no other account into one and fetches no key packages of others, since that reaches people who did not ask for it. It still adds and removes its own devices, removes members and leaves. Rejected: closing messages too, which would cut a person off from the people they already talk to for something they published.
 - **`DELETE` is open in the classes that `LimitClass::open_to_suspended` names**, where it takes back what the account put there. In an organisation or a project the account ends its own membership, declines an invitation and withdraws one it sent, and touches no other member or invitation. Rejected: every `DELETE`, which let a suspended owner remove other people.
 - **`POST /{id}/leave` waits for the end of the suspension**, as it shares its class with inviting. Rejected: a class of its own, one more setting for a small gain.
+
+## Closed accounts
+
+A decision can also close an account for good. A closed account is one with a row in `suspensions` that has no end, so a closing takes the locks of a suspension, and one complaint, one export and one deletion cover both.
+
+- **What it may do.** The verifier refuses every signed request with 403 `account_closed`, unless the route is wrapped in `ws_core::open_to_closed`. These routes are: the person's own profile, notifications, statements of reasons and withheld posts and comments, a complaint, and the export. Signing in on a new device, signing out, revoking a device and deleting the account check the account's keys and never pass there.
+- **What others see.** `AccountStanding::hidden` answers the public reads which accounts are deleted or closed, in one query, and they leave both out. Keys stay readable, since a verifier needs them for what was signed before, and so does the account id behind a handle, since a sign-in with the recovery phrase starts there. The handle stays taken and media stays stored.
+- **New acts on what is hidden.** The hub refuses a report of it, a comment under and a like of a closed account's post, a follow of the account, its key packages and its adding to a chat, as for a deleted account. Taking back a like or a follow still works.
+- **An organisation or a project can be left with a closed owner alone.** Its last owner counts as an owner also while their account is closed, and nobody is told. It goes on without one until a complaint opens the account.
+
+Decisions:
+
+- **A closing is a suspension without an end.** Rejected: a state or a table of its own, which needs the same lock, reversal, export and deletion a second time, and an end far in the future, which reads as a date.
+- **A route is open to closed accounts only if it says so where it is defined.** Rejected: an answer per rate limit class, as for a suspension, with which a new route in an open class would be open without anyone deciding it.
+- **A closing hides, it does not delete.** Rejected: treating the account as deleted, which no complaint could undo.
 - **An ended row stays until the account is deleted**, for the export. Rejected: a task that removes it.
 
 ## The account export
@@ -177,7 +205,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id), `signed_in_only` (whether the account shows what it publishes only to people who are signed in) |
 | `terms` (one, or none if the hub published no terms) | `version`, `text` (the answer whose SHA-256 the version is), `minimum_age`, `accepted_at`, `request`: `body` and `signature` (the `Whitespace-Signature` header) of the request that created the account |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
-| `suspension` (one per suspension that no complaint ended) | `case_id`, `ends_at` |
+| `suspension` (one per suspension or closing that no complaint ended) | `case_id`, `ends_at`, null for a closing |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
 The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.

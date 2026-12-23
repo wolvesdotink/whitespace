@@ -52,8 +52,8 @@ Refusals are problem details with a `code`:
 | `follow_not_allowed` | 409 | A block between the two accounts prevents the follow |
 | `like_not_allowed` | 409 | A block between the caller and the post's account prevents the like |
 | `block_limit_reached` | 409 | The caller already has 5,000 blocks |
-| `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted |
-| `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
+| `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted, or a follow one it closed |
+| `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted or closed. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
 
 `post_not_found` is the posts module's code for a post it does not serve, with the same meaning, so a client handles both the same way. `malformed` also answers a post id that is not 66 lowercase hex digits, and a `post_ids` that is missing, empty, longer than 50 ids or holds a malformed one.
 
@@ -107,6 +107,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Following oneself | Refused with `cannot_follow_self` (422). `DELETE` and `GET` for oneself answer as for any account the caller does not follow | Accepting it: a follow of oneself means nothing and would count |
 | Accounts that do not exist | Any well-formed account id can be followed or blocked. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
 | A follow of a deleted account | Refused with `account_deleted` (410). The hub's deletion status is public anyway (`GET /identity/accounts/{account}/deletion`), so the answer tells nothing new | Answering as for any account: the edge would land after the deletion and keep the deleted account's id |
+| A closed account | A follow of it and a like of its posts are refused as for a deleted account. The lists and the counts keep it, because a reversal must bring the follow back and the reader must be able to unfollow | Hiding its rows: a filter in the query of each page |
 | Ending a follow with a deleted account | 204 and no change, no event: the deletion handler removes the edge | Removing it in the request: the handler does it anyway, and an event would name the deleted account again |
 | Follow limit | 5,000 accounts per follower, `following_limit_reached` (409) above it. Following an account the caller already follows succeeds at the limit | No limit: one account could store as many rows as it likes |
 | Removing a follower | The follower may follow again at once. To stop it, block the account | A removal that also blocks: the two are separate actions with separate events |

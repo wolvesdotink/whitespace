@@ -26,6 +26,7 @@ pub(crate) enum Code {
     CommentNotFound,
     CannotPublish,
     NoPriorWarning,
+    NoPriorSuspension,
     StoryNotFound,
     ProfileNotFound,
     ReportNotFound,
@@ -51,6 +52,7 @@ impl Code {
             Self::CommentNotFound => "comment_not_found",
             Self::CannotPublish => "cannot_publish",
             Self::NoPriorWarning => "no_prior_warning",
+            Self::NoPriorSuspension => "no_prior_suspension",
             Self::StoryNotFound => "story_not_found",
             Self::ProfileNotFound => "profile_not_found",
             Self::ReportNotFound => "report_not_found",
@@ -78,7 +80,9 @@ impl Code {
             | Self::DecisionNotFound
             | Self::ComplaintNotFound => StatusCode::NOT_FOUND,
             Self::CaseClosed | Self::ComplaintDecided => StatusCode::CONFLICT,
-            Self::CannotPublish | Self::NoPriorWarning => StatusCode::CONFLICT,
+            Self::CannotPublish | Self::NoPriorWarning | Self::NoPriorSuspension => {
+                StatusCode::CONFLICT
+            }
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

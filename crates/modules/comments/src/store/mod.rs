@@ -305,7 +305,8 @@ async fn own_of(
 }
 
 /// Locks the standing of `writer` and of the post's account `author`.
-/// Refuses if the writer is deleted. Returns whether the author is.
+/// Refuses if the writer is deleted. Returns whether nobody is shown the
+/// author's posts: the hub deleted that account, or a decision closed it.
 async fn lock_standing(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
@@ -313,11 +314,11 @@ async fn lock_standing(
     author: &AccountId,
 ) -> Result<bool, Failure> {
     let standings = standing.lock_standing(conn, &[*writer, *author]).await?;
-    match standings.as_slice() {
-        [Standing::Deleted, _] => Err(account_deleted()),
-        [_, author] => Ok(*author == Standing::Deleted),
-        _ => Err(Failure::Internal("the standing of two accounts is not two")),
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
     }
+    let hidden = standing.hidden(conn, std::slice::from_ref(author)).await?;
+    Ok(!hidden.is_empty())
 }
 
 /// The first key of the advisory lock that orders a close or open of a

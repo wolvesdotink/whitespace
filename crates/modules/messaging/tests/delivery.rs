@@ -391,9 +391,10 @@ async fn a_suspended_account_goes_on_with_its_chats_and_reaches_nobody_new(pool:
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_revoked_device_and_a_deleted_account_neither_commit_nor_join(pool: PgPool) {
+async fn a_revoked_device_and_a_deleted_or_closed_account_neither_commit_nor_join(pool: PgPool) {
     let site = site(pool).await;
-    let [mut alice, mut bob, tablet, erin] = [1, 2, 2, 5].map(|n| site.device(account(n)));
+    let [mut alice, mut bob, tablet, erin, closed] =
+        [1, 2, 2, 5, 6].map(|n| site.device(account(n)));
     group(&site, &mut alice, 7, &mut [&mut bob]).await;
 
     revoke(&site, &tablet);
@@ -402,10 +403,13 @@ async fn a_revoked_device_and_a_deleted_account_neither_commit_nor_join(pool: Pg
     refused.assert_refused(422, "wrong_signer");
 
     site.others.world().deleted.insert(account(5));
-    hub::drop_pending(&mut alice.client);
-    let gone = creation(&mut alice, 9, &[&erin]);
-    let refused = post(&site, &alice, "/groups", &gone).await;
-    refused.assert_refused(403, "not_reachable");
+    site.others.world().closed.insert(account(6));
+    for (id, gone) in [(9, &erin), (10, &closed)] {
+        hub::drop_pending(&mut alice.client);
+        let gone = creation(&mut alice, id, &[gone]);
+        let refused = post(&site, &alice, "/groups", &gone).await;
+        refused.assert_refused(403, "not_reachable");
+    }
 
     revoke(&site, &bob);
     let update = change(&mut bob, &[], &[]);
