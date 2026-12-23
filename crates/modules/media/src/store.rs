@@ -73,6 +73,12 @@
 //!   a transaction of its own, 1 (exclusive) and then 5. It then ends the
 //!   account at the hosted provider, see below, and removes its grant rows
 //!   (5) without a lock before them.
+//! - A registration and a derivation take, between 2 and the lease, the
+//!   advisory lock of the account's holds ([`HOLD_LOCK_CLASS`]), shared.
+//!   [`end_holds`] takes it exclusive, once for each object of a deleted
+//!   manifest, then the locks of the provider's state, and nothing else.
+//!   So either it sees the lease of a manifest that names the object too,
+//!   or that lease comes after the ending and finds the object ended.
 //! - A caller of `lock_manifest`, the posts module's publication, takes 1
 //!   (shared) before 3 and 4, as the trait's docs require. Before 1 it
 //!   takes only its post id's lock and the directory module's
@@ -122,7 +128,9 @@
 //! `storage`, on a pool of its own that the binary builds, and it never
 //! takes or waits for a lock of the hub's schemas. The erasure reaches the
 //! same state through [`ws_storage::end_account`] on the hub's pool, in
-//! transactions that hold no lock of the hub's schemas. Registration and
+//! transactions that hold no lock of the hub's schemas, and [`end_holds`]
+//! through [`ws_storage::limit_hold`] in one that holds the lock of the
+//! account's holds. Registration and
 //! renewal hold the exclusive manifest lock while awaiting the in-process
 //! provider. Both wait before taking the hub clock lock. Each also holds
 //! its one connection of the hub's pool meanwhile, and the provider never
@@ -284,16 +292,14 @@
 //! successfully recorded. Stories have no renewals, and an attempted
 //! renewal can fail.
 //!
-//! Deleting a manifest stops future renewals. The provider stops serving
-//! its objects after every lease and upload hold that keeps them ends,
-//! including clock skew, and removes the bytes through cleanup. The hub
-//! records the greatest lease deadline whose acknowledgement it
-//! successfully stored. The provider continues to honor every applied
-//! lease and upload hold through its deadline plus clock skew, including a
-//! lease whose acknowledgement the hub failed to record. An object that
-//! another live manifest names, of any account, stays, because that
-//! manifest's leases keep being renewed, and the provider charges it to
-//! the accounts whose leases or upload holds keep it.
+//! Deleting a manifest stops future renewals, and the handler of
+//! `media.manifest_deleted` ends the account's hold on each of its objects
+//! at the hosted provider ([`end_holds`]): the provider stops serving them
+//! at once, frees their place in the account's limit, and its sweep removes
+//! the bytes. An object that another live manifest of the account names
+//! stays as long as that manifest's lease, and one that another account
+//! holds stays for that account and is charged to it alone. A provider the
+//! hub does not run keeps the objects until its last lease ends.
 //!
 //! # Derived objects
 //!
@@ -437,6 +443,11 @@ const ERASE_PAGE: i64 = 100;
 /// one account, "mdgr" in ASCII.
 const GRANT_LOCK_CLASS: i32 = 0x6d64_6772;
 
+/// The first key of the advisory lock that orders the ending of an
+/// account's holds against the leases of its new manifests, "mdho" in
+/// ASCII.
+const HOLD_LOCK_CLASS: i32 = 0x6d64_686f;
+
 /// Begins a writing transaction at `READ COMMITTED` with
 /// `synchronous_commit` on, see the module docs.
 pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
@@ -466,8 +477,8 @@ pub(crate) fn manifest_lock_key(manifest_id: &ContentId) -> i32 {
     i32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]])
 }
 
-/// The second key of the grant issuance lock of `account`: the 16 bytes
-/// folded into 4. Two accounts that share a key only wait for each other.
+/// The second key of the grant issuance and the hold lock of `account`: the
+/// 16 bytes folded into 4. Two accounts that share a key only wait for each other.
 fn account_lock_key(account: &AccountId) -> i32 {
     let mut folded = [0u8; 4];
     for (i, byte) in account.as_bytes().iter().enumerate() {
@@ -496,6 +507,17 @@ pub(crate) async fn lock_manifest_shared(
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
         .bind(MANIFEST_LOCK_CLASS)
         .bind(manifest_lock_key(manifest_id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Takes the advisory lock of the holds of `account`, shared, for the rest
+/// of the transaction.
+async fn lock_holds_shared(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
+        .bind(HOLD_LOCK_CLASS)
+        .bind(account_lock_key(account))
         .execute(&mut *conn)
         .await?;
     Ok(())
@@ -1060,6 +1082,7 @@ pub(crate) async fn register(
     let mut tx = begin(pool).await?;
     lock_manifest(&mut tx, &manifest_id).await?;
     lock_standing(&mut tx, accounts, &account).await?;
+    lock_holds_shared(&mut tx, &account).await?;
     if let Some(earlier) = row(&mut tx, &manifest_id).await? {
         return retry(tx, directory, caller, signed, earlier).await;
     }
@@ -1719,10 +1742,7 @@ pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
     for object in &untold {
         let told = ws_storage::delist_content(pool, text::content_id_from_db(object)?)
             .await
-            .map_err(|error| match error {
-                ws_storage::StorageError::Database(error) => Failure::Database(error),
-                other => Failure::Storage(other.to_string()),
-            })?;
+            .map_err(provider)?;
         if told {
             sqlx::query("UPDATE media.delisted SET provider_told = true WHERE content_id = $1")
                 .bind(object)
@@ -2065,6 +2085,61 @@ pub(crate) async fn delete(
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// Ends the holds of the account of `manifest_id`, which it deleted, on the
+/// manifest's objects at the hosted provider, each in a transaction of its
+/// own. An object that a manifest of the account under renewal names too is
+/// left alone, and one that only a story of the account names is kept until
+/// that story's lease ends. A repeated call changes nothing more. With no
+/// provider state in the database there is nothing to end.
+pub(crate) async fn end_holds(pool: &PgPool, manifest_id: &ContentId) -> Result<(), Failure> {
+    let objects: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT DISTINCT m.account, o.content_id
+         FROM media.manifests m JOIN media.manifest_objects o USING (manifest_id)
+         WHERE m.manifest_id = $1 AND m.envelope IS NULL ORDER BY o.content_id",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .fetch_all(pool)
+    .await?;
+    if objects.is_empty() || !ws_storage::has_state(pool).await.map_err(provider)? {
+        return Ok(());
+    }
+    for (owner, object) in &objects {
+        let account = text::account_from_db(owner)?;
+        let mut tx = begin(pool).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(HOLD_LOCK_CLASS)
+            .bind(account_lock_key(&account))
+            .execute(&mut *tx)
+            .await?;
+        let (renewed, until): (bool, Option<i64>) = sqlx::query_as(
+            "SELECT coalesce(bool_or(l.renew), false), max(l.retain_until)
+             FROM media.manifest_objects o
+             JOIN media.manifests m USING (manifest_id) JOIN media.leases l USING (manifest_id)
+             WHERE o.content_id = $1 AND m.account = $2 AND m.envelope IS NOT NULL",
+        )
+        .bind(object)
+        .bind(owner)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !renewed {
+            let until = until.map(time).transpose()?;
+            let object = text::content_id_from_db(object)?;
+            ws_storage::limit_hold(&mut tx, account, object, until)
+                .await
+                .map_err(provider)?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+fn provider(error: ws_storage::StorageError) -> Failure {
+    match error {
+        ws_storage::StorageError::Database(error) => Failure::Database(error),
+        other => Failure::Storage(other.to_string()),
+    }
 }
 
 // Reading.
@@ -2670,10 +2745,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .collect::<Result<Vec<_>, Failure>>()?;
     ws_storage::end_account(pool, *account, &grants)
         .await
-        .map_err(|error| match error {
-            ws_storage::StorageError::Database(error) => Failure::Database(error),
-            other => Failure::Storage(other.to_string()),
-        })?;
+        .map_err(provider)?;
     for sql in [
         "DELETE FROM media.video_scans WHERE account = $1",
         "DELETE FROM media.grants WHERE account = $1",

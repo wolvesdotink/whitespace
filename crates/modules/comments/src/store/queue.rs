@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use ws_core::{AccountStanding, BlockCheck, KeyDirectory, PublishedPosts, Standing, Verdict};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::{State, begin, is_closed, lock_switch_shared, publish_comment};
+use super::{State, begin, is_closed, lock_switch_shared, publish_comment, publish_decided};
 use crate::error::Failure;
 use crate::review::Health;
 use crate::text;
@@ -160,7 +160,8 @@ pub(crate) const CLAIM: &str = "WITH due AS (
 /// is deferred, or after, and its handler sees the verdict. The same holds
 /// for a block between the two. A pass takes the post's row of
 /// `commented_posts`, gives the next position, and stamps the publication
-/// time from the hub clock.
+/// time from the hub clock. Any other verdict publishes
+/// `comments.comment_decided`.
 pub(crate) async fn apply(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -229,6 +230,7 @@ pub(crate) async fn apply(
             .bind(reason.code())
             .execute(&mut *tx)
             .await?;
+            publish_decided(&mut tx, &due.comment_id, due.account.as_bytes()).await?;
         }
     }
     tx.commit().await?;
@@ -242,7 +244,8 @@ pub(crate) async fn apply(
 /// as `unreviewable` once it has
 /// [`MAX_COUNTED_FAILURES`](crate::review::MAX_COUNTED_FAILURES) counted
 /// failures and the hub received it at least
-/// [`GIVE_UP_AFTER`](crate::review::GIVE_UP_AFTER) seconds before `now`.
+/// [`GIVE_UP_AFTER`](crate::review::GIVE_UP_AFTER) seconds before `now`,
+/// which publishes `comments.comment_decided`.
 pub(crate) async fn fail(
     pool: &PgPool,
     due: &Due,
@@ -272,6 +275,7 @@ pub(crate) async fn fail(
     } else {
         State::Waiting
     };
+    let mut tx = begin(pool).await?;
     let changed = sqlx::query(
         "UPDATE comments.comments
          SET state = $3, failed_reviews = $4, counted_failures = $5, review_after = $6
@@ -285,9 +289,13 @@ pub(crate) async fn fail(
     .bind(text::u64_to_db(
         now.as_secs().saturating_add(back_off(failed)),
     )?)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    if changed > 0 && state == State::Unreviewable {
+        publish_decided(&mut tx, &due.comment_id, due.account.as_bytes()).await?;
+    }
+    tx.commit().await?;
     Ok(match (changed, state) {
         (0, _) => Failed::Gone,
         (_, State::Unreviewable) => Failed::Unreviewable,

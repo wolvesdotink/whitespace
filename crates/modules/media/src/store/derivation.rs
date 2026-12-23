@@ -92,6 +92,7 @@ impl Hub<'_> {
         lock_manifest(&mut tx, manifest_id).await?;
         let found = row(&mut tx, manifest_id).await?.ok_or_else(not_served)?;
         lock_standing(&mut tx, self.accounts, &found.account).await?;
+        lock_holds_shared(&mut tx, &found.account).await?;
         let standing = standing(&mut tx, self.directory, found.signer).await?;
         let now = self.directory.peek_hub_clock(&mut tx).await?;
         if !standing.is_some_and(|record| found.receipt().is_live(record.revoked_at, now)) {
