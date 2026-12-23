@@ -7014,7 +7014,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`post_commented`, `followed` and `organisation_invited`. The last three\nare left out while the comments, the follow or the invitation do not\nstand, or are those of an account that the caller blocks or that blocks\nthe caller. Pass `cursor` from the last page for the next. Pass\n`newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`post_commented`, `followed` and `organisation_invited`. The last three\nare left out while the comments, the follow or the invitation do not\nstand, a follow and an invitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -15526,21 +15526,21 @@
           },
           {
             "type": "object",
-            "description": "An organisation invited the caller. The invitation is the one with\nthis `invitation_id` at `GET /organisations/invitations`.",
+            "description": "An organisation invited the caller. The invitation is the one of\nthis `organisation` at `GET /organisations/invitations`.",
             "required": [
-              "invitation_id",
+              "organisation",
               "kind"
             ],
             "properties": {
-              "invitation_id": {
-                "type": "string",
-                "description": "The invitation id, 32 lowercase hex digits."
-              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "organisation_invited"
                 ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
               }
             }
           }

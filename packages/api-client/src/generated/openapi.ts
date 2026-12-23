@@ -1865,11 +1865,11 @@ export interface paths {
          *     `organisation_removed`, `account_suspended`, `account_closed`,
          *     `post_commented`, `followed` and `organisation_invited`. The last three
          *     are left out while the comments, the follow or the invitation do not
-         *     stand, or are those of an account that the caller blocks or that blocks
-         *     the caller. Pass `cursor` from the last page for the next. Pass
-         *     `newer_than`, the highest `id` the device has shown, to get only the
-         *     newer ones. The hub keeps no record of what the caller read, and
-         *     reading writes nothing.
+         *     stand, a follow and an invitation also while a block stands between the
+         *     caller and the other account. Pass `cursor` from the last page for the
+         *     next. Pass `newer_than`, the highest `id` the device has shown, to get
+         *     only the newer ones. The hub keeps no record of what the caller read,
+         *     and reading writes nothing.
          */
         get: operations["list_own"];
         put?: never;
@@ -3511,10 +3511,10 @@ export interface components {
             /** @enum {string} */
             kind: "followed";
         } | {
-            /** @description The invitation id, 32 lowercase hex digits. */
-            invitation_id: string;
             /** @enum {string} */
             kind: "organisation_invited";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {

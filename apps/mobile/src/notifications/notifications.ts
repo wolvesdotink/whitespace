@@ -164,7 +164,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
   [
     "organisation_invited",
     {
-      members: new Set(["kind", "invitation_id"]),
+      members: new Set(["kind", "organisation"]),
       sentence: "notifications.organisationInvited",
       links: [{ label: "organisations.link", href: ORGANISATIONS_PATH }],
     },

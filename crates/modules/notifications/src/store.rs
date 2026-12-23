@@ -60,7 +60,7 @@ pub(crate) enum Subject {
     PostCommented([u8; 33]),
     /// The account with this id follows the account.
     Followed([u8; 16]),
-    /// An organisation invited the account, with this invitation id.
+    /// The organisation with this id invited the account.
     OrganisationInvited([u8; 16]),
 }
 
@@ -213,19 +213,22 @@ pub(crate) async fn add(
 }
 
 /// The notifications of what other accounts did, with a `seq` above
-/// `newer_than`: at most [`ACTIVITY_KEPT`] of each kind.
+/// `newer_than` and below `older_than`: at most [`ACTIVITY_KEPT`] of each
+/// kind.
 pub(crate) async fn activity(
     conn: &mut PgConnection,
     account: &AccountId,
     newer_than: i64,
+    older_than: Option<i64>,
 ) -> Result<Vec<Stored>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT seq, kind, subject, made_at FROM notifications.notifications
-         WHERE account = $1 AND seq > $2 AND kind = ANY($3)",
+         WHERE account = $1 AND seq > $2 AND kind = ANY($3) AND seq < $4",
     )
     .bind(account.as_bytes().as_slice())
     .bind(newer_than)
     .bind(ACTIVITY)
+    .bind(older_than.unwrap_or(i64::MAX))
     .fetch_all(conn)
     .await?;
     stored(rows)

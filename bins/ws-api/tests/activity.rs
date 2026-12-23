@@ -103,11 +103,13 @@ async fn a_post_has_one_entry_while_a_comment_the_author_may_read_stands(pool: P
     assert_eq!(moved.len(), 1);
     assert_eq!(told(&setup, &quill, 0).await, moved);
 
-    // The writer's own block leaves the comment public.
-    ok(&setup, &finch, "PUT", &on("blocks", &quill)).await;
+    // The writer's own block leaves the comment public, and the entry does
+    // not tell of it.
     ok(&setup, &quill, "PUT", &format!("{second}/hidden")).await;
-    assert_eq!(told(&setup, &quill, 0).await, moved);
     close(&setup, &moss, true).await;
+    ok(&setup, &finch, "PUT", &on("blocks", &quill)).await;
+    assert_eq!(told(&setup, &quill, 0).await, moved);
+    ok(&setup, &quill, "PUT", &on("blocks", &finch)).await;
     assert_eq!(told(&setup, &quill, 0).await, []);
     close(&setup, &moss, false).await;
     assert_eq!(told(&setup, &quill, 0).await, moved);
@@ -150,13 +152,12 @@ async fn an_invitation_shows_while_it_is_open_and_no_block_stands(pool: PgPool) 
     };
     let key = "ab".repeat(16);
     let body = json!({"name": "Press", "creation_key": key});
-    let path = format!("/organisations/{}/invitations", {
-        post("/organisations", body).await
-    });
-    let quills = hex(quill.account.as_bytes());
-    let invitation = post(&path, json!({"account": quills, "role": "editor"})).await;
+    let press = post("/organisations", body).await;
+    let path = format!("/organisations/{press}/invitations");
+    let quills = json!({"account": hex(quill.account.as_bytes()), "role": "editor"});
+    let invitation = post(&path, quills.clone()).await;
     let shown = told(&setup, &quill, 0).await;
-    let about = json!({"kind": "organisation_invited", "invitation_id": invitation});
+    let about = json!({"kind": "organisation_invited", "organisation": press});
     assert_eq!(shown, [(1, about)]);
     ok(&setup, &quill, "PUT", &on("blocks", &moss)).await;
     assert_eq!(told(&setup, &quill, 0).await, []);
@@ -164,6 +165,9 @@ async fn an_invitation_shows_while_it_is_open_and_no_block_stands(pool: PgPool) 
     assert_eq!(told(&setup, &quill, 0).await, shown);
     ok(&setup, &moss, "DELETE", &format!("{path}/{invitation}")).await;
     assert_eq!(told(&setup, &quill, 0).await, []);
+    // The same organisation asks again: nothing new.
+    post(&path, quills).await;
+    assert_eq!(told(&setup, &quill, 0).await, shown);
 }
 
 #[sqlx::test(migrations = false)]

@@ -122,7 +122,7 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
   ["a follower", { kind: "followed", account: ADA }, "notifications.followed", []],
   [
     "an invitation",
-    { kind: "organisation_invited", invitation_id: CASE },
+    { kind: "organisation_invited", organisation: CASE },
     "notifications.organisationInvited",
     ["/your-organisations"],
   ],
