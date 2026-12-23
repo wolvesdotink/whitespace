@@ -93,6 +93,10 @@ jobs:
       NDK_SHA256: 33e16af1a6bbabe12cad54b2117085c07eab7e4fa67cdd831805f0e94fd826c1
       # Of the Gradle that Expo's template names, 9.4.1, as gradle.org gives it.
       GRADLE_SHA256: 2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
+      # The static builds of QEMU behind Docker's emulation. The digest is the
+      # one GitHub gives for the release archive.
+      QEMU_RELEASE: v10.2.3-68
+      QEMU_SHA256: 8e7d8f4c0c7809fc3fea0085199fd6b16f671e7c73d9bf6bec711e1cb535920a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,6 +130,21 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the native client core
         run: apps/mobile/scripts/build-native.sh android
+      # Linked with Android's C library, so the tests need nothing of a phone
+      # but its CPU. crates/ws-crypto/tests/vectors/README.md says what this
+      # shows.
+      - name: Test the known answers of ws-crypto for Android
+        run: |
+          name="qemu_${QEMU_RELEASE%-*}_linux-amd64.tar.gz"
+          mkdir "$RUNNER_TEMP/qemu"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/$name" \
+            "https://github.com/tonistiigi/binfmt/releases/download/deploy/${QEMU_RELEASE}/${name}"
+          echo "${QEMU_SHA256}  $RUNNER_TEMP/$name" | sha256sum --check --strict
+          tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/qemu" qemu-aarch64
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+crt-static"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER="$RUNNER_TEMP/qemu/qemu-aarch64"
+          cargo test -p ws-crypto --lib --test acvp --test vectors --locked --target aarch64-linux-android
       # The android folder is not committed. Prebuild creates it from app.json.
       - name: Generate the Android project
         working-directory: apps/mobile

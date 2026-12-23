@@ -2,13 +2,13 @@ name: iOS
 
 # Builds the iOS development app for the simulator, so a change that breaks
 # native code on iOS is caught before it merges, as android.yml does for
-# Android. It proves one thing: the Xcode project that expo prebuild makes
-# from app.json compiles and links with the app's dependencies. It signs
-# nothing, starts no simulator and runs no tests. It takes far longer than the
-# other checks, and macOS runners are short: in December 2026 this
-# repository's jobs ran one at a time, and a job that waited 15 minutes for a
-# runner was dropped. So it runs only for a change that
-# can reach the native build: the app's and the packages' files outside their
+# Android. The Xcode project that expo prebuild makes from app.json compiles
+# and links with the app's dependencies. It signs nothing and does not start
+# the app. On main it also runs the known answers of ws-crypto in the
+# simulator. It takes far longer than the other checks, and macOS runners are
+# short: in December 2026 this repository's jobs ran one at a time, and a job
+# that waited 15 minutes for a runner was dropped. So it runs only for a
+# change that can reach the native build: the app's and the packages' files outside their
 # sources, tests, messages and documents (app.json, each package.json, the
 # assets prebuild reads), the lockfile and this file. The Debug build below
 # skips the JavaScript bundle, so a change of TypeScript sources, tests,
@@ -252,6 +252,18 @@ jobs:
           [ "$archs" = "arm64" ]
           compiled=$(grep -cE '^(CompileC|SwiftCompile) ' "$RUNNER_TEMP/xcodebuild.log")
           echo "compile commands: $compiled"
+      # On main only: it takes minutes of a macOS runner, and the same code
+      # runs on arm64 Linux for every pull request (`crypto-aarch64` in
+      # ci.yml). `--standalone` runs a program with the simulator's system
+      # libraries without starting a device.
+      - name: Test the known answers of ws-crypto in the simulator
+        if: github.event_name == 'push'
+        timeout-minutes: 10
+        run: |
+          device=$(xcrun simctl list devices available --json |
+            jq -re '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[]][0].udid')
+          export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn --standalone $device"
+          cargo test -p ws-crypto --lib --test acvp --test vectors --locked --target aarch64-apple-ios-sim
       - name: Keep the build log of a failed build
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

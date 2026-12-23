@@ -53,6 +53,15 @@ CI runs the whole `ws-crypto` test suite, vectors and property tests, in these b
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | portable, `LIBCRUX_DISABLE_SIMD128=1` | `crypto-aarch64` |
 | `wasm32-wasip1` | `ubuntu-latest`, in wasmtime | portable, the only one on wasm | `crypto-wasm` |
 
+The known answers alone, without the property tests, also run for the targets of the phone apps, in the workflows that build those apps:
+
+| Target | Runner | libcrux path | Workflow |
+|---|---|---|---|
+| `aarch64-linux-android` | `ubuntu-latest`, in `qemu-aarch64` | NEON | `android.yml` |
+| `aarch64-apple-ios-sim` | `macos-26`, in the simulator | NEON | `ios.yml`, on `main` only |
+
+A wrong answer in the iOS simulator therefore shows after the merge. Rejected: running it on pull requests too, since macOS runners are short. Neither workflow starts for a change of the tests or vectors alone; the builds above run those, and the phone targets take them with the next change that starts a build.
+
 The vector files are compiled into the test binaries with `include_str!`, so the tests need no file system on any target.
 
 To run the aarch64 and wasm tests on an x86_64 machine, use an emulator or a wasm runtime as the test runner:
@@ -65,6 +74,10 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linu
 CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime \
   cargo test -p ws-crypto --target wasm32-wasip1
 ```
+
+### What the phone runs show
+
+The tests are compiled for the target of the app and linked with its C library: Android's, statically, and that of the iOS simulator. They show that the compiler gives right answers for these targets. They do not show how the CPU of a phone runs the code, and the iOS app is built for `aarch64-apple-ios`, the simulator's sibling. Rejected: an Android emulator, which takes minutes to start and tests the same instructions.
 
 ### What the wasm run shows
 
