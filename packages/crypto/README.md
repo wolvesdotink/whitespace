@@ -199,7 +199,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `createAccountBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts`. It checks the certificate first. |
 | `addDeviceBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts/{account}/certificates`. |
 | `signManifest(draft, provider, createdAt)` | The media manifest of the draft's originals at `provider` (the hosted provider of a grant), with its id and the body of `PUT /media/manifests/{manifest_id}`. |
-| `signPost(draft, { manifest?, createdAt })` | The post of a draft of text and image blocks, with its id and the body of `PUT /posts/{post_id}`. The one way to sign a post. A draft with images takes the manifest envelope `signManifest` returned; one of text alone takes none. It applies the draft's checks, the manifest's and the publish rules first. |
+| `signPost(draft, { manifest?, createdAt })` | The post of a draft, with its id and the body of `PUT /posts/{post_id}`. The one way to sign a post. A draft with originals takes the manifest envelope `signManifest` returned; one of text alone takes none. It applies the draft's checks, the manifest's and the publish rules first. |
 | `signComment(postId, text, { language?, createdAt })` | A comment on a post, with its id and the body of `PUT /comments/{comment_id}`. The publish rule of comments protocol section 8 runs first. |
 | `signStory(text, { language?, paidPartnership?, createdAt })` | A text story, with its id and the body of `PUT /stories/{story_id}`. The hub's publish rule runs first. |
 | `signStoryManifest(draft, provider, createdAt)` | The media manifest of one original for an image story at `provider`, expiring at `createdAt` plus 86400 seconds. Pass the result to `signImageStory`. |
@@ -306,6 +306,8 @@ Decision: the hints stay apart from the signed facts, named as the hub's. Reject
 
 `publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes.
 
+The clean copy of a video or of a file of sound can be 1 GiB, so it goes to `fetch` as the `Blob` it is and is never whole in memory. Its content id was made while it was written, and the provider checks what arrives. An upload that broke off starts again from its first byte (binding section 5.1), so it gets a new grant with all its time.
+
 Each answer and the result it gives. "Fake" names a test of `test/publish.test.ts` against the fake hub of `test/world.ts`, "real" one of `test/limits.hub.test.ts` or `test/media.hub.test.ts` against `ws-api`'s test hub and its hosted provider. Codes the hub answers come back typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
 
 | Request | Answer | Result | Tests |
@@ -331,11 +333,13 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them. Counted per original across grants and runs (`altered`); the third gives `refused`, `bytes_altered` | fake |
 | upload | 403 `delisted`, 403 `account_not_served`, 413 `too_large`, 400 `unknown_media_type` | `refused` with the code, naming the original | fake |
 | upload | 400 format codes, 403 `wrong_provider`, `wrong_signer`, `bad_signature`, `not_yet_valid`, `expired`, any other | a new grant, once per original and run, then `refused`, `unexpected` | fake |
+| upload of a video or a file of sound | the grant expired before the file was there | `refused`, `upload_too_slow`: another try would take as long | fake |
 | `PUT /media/manifests/{manifest_id}` | 200 or 201 | registered | fake; real |
 | `PUT /media/manifests/{manifest_id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
 | `PUT /media/manifests/{manifest_id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
 | `PUT /media/manifests/{manifest_id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
+| `PUT /media/manifests/{manifest_id}` | 409 `scan_pending` | `retry`, `scan_pending`, with the `Retry-After` seconds: the hub checks a video or a file of sound. The next run sends the same manifest and uploads nothing again | fake |
 | `PUT /posts/{post_id}` | 200 or 201 | `published` | fake; real |
 | `PUT /posts/{post_id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
 | `PUT /posts/{post_id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
@@ -376,6 +380,8 @@ A provider that sends a byte every 29 seconds holds one attempt that long at mos
 Decision: this package owns the HTTP code of media: the grant, the upload, the registration, the publication, the abandon and the download. Each request is a step of `PendingPost` or of a download check, and the envelopes, content ids and checks it sends and verifies are this package's. Rejected: a package of its own over `@whitespace/crypto` and `@whitespace/api-client`, which would split one state machine and its tests across two packages and export the internals each step needs.
 
 Decision: progress is counted per original, not per byte. Rejected: byte progress of the upload body, which `fetch` does not report.
+
+Decision: the manifest of a post is its own report of a video or a file of sound: the hub starts the check at the first registration. Rejected: `PUT` and `GET /media/scans`, two more requests and a state of their own, which only a story needs, because its manifest may not be older than 300 seconds.
 
 Decision: a run never sleeps. `retry` says how long to wait and the app schedules the next run. Rejected: waiting inside `publishPost`, which would hold a promise across app suspension and hide the wait from the screen.
 
@@ -514,10 +520,11 @@ A recording holds where and with what it was taken. The device uploads a copy th
 |---|---|
 | `copyVideo(crypto, source, maxDurationSecs, options?)` | The clean copy of a video in a `Blob`. The limit is 600 seconds for a post and 60 for a story. |
 | `copySound(crypto, source, options?)` | The clean copy of a file of sound, or of the sound of a video. |
+| `removeLeftovers()` | Deletes the copies that closed tabs left on the disk. |
 
 Both answer one of three results:
 
-- `copied`, with `copy.file`, a `Blob` that the browser reads from the disk; `contentId` and `size`, taken while the copy was written, so an upload can state them without reading the file; `durationMillis`; and for a video `width` and `height` after its rotation and `hasSound`. Call `copy.release()` once the upload is done or given up: it deletes the file.
+- `copied`, with `copy.file`, a `Blob` that the browser reads from the disk; `contentId` and `size`, taken while the copy was written, so an upload can state them without reading the file; `durationMillis`; and for a video `width` and `height` after its rotation, `hasSound`, and `hiddenStart`: whether up to a second of pictures from before the start of a trim is still in it. Call `copy.release()` once the upload is done or given up: it deletes the file.
 - `refused`, with one code of `copyRefusals`. `CopyRefusal` in `crates/ws-ffi/src/clean.rs` says what each means. `unreadable`, `not_written` and `changed` are about this device, `unexpected` is a bug, and the rest are about the file. A browser without room or without an origin private file system, as in some private windows, gives `not_written`.
 - `aborted`, once `options.signal` fires.
 
@@ -531,7 +538,7 @@ Decision: the core hashes each block of the source and refuses a source whose bl
 
 Decision: the copy is a file of the origin private file system. Rejected: a `Blob` of the pieces, which a browser may keep in memory; and a `Blob` of slices of the source, which is a view of the original that changes with it.
 
-Decision: the worker holds a Web Lock on its copy for as long as the page wants it, and each new copy first deletes those without a lock, which closed tabs left. Rejected: deleting by age, which would take the file from a slow upload in another tab. So a copy that a closed tab left stays on the disk until the next copy, also after a sign-out; the app has to delete it at the sign-out once it uploads videos.
+Decision: the worker holds a Web Lock on its copy for as long as the page wants it, and each new copy first deletes those without a lock, which closed tabs left. Rejected: deleting by age, which would take the file from a slow upload in another tab. So a copy that a closed tab left stays on the disk until the next copy, or until the app calls `removeLeftovers()`, as it does when a session ends.
 
 Decision: the worker runs the module the page has compiled, in an instance of its own. So nothing is downloaded twice, and the parser of a stranger's file does not share its memory with the account's keys. Rejected: a second WebAssembly module for videos, because the parser adds 67 KB with gzip to what the app loads, less than a second build is worth.
 

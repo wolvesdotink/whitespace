@@ -10,7 +10,7 @@ import {
   type CopyRefusal,
   copiesFolder,
   copyRefusals,
-  removeCopy,
+  removeLeftovers,
   type VideoFacts,
 } from "./cleanCopyJob.ts";
 import * as glue from "./generated/ws_ffi.js";
@@ -33,7 +33,7 @@ async function work(job: CopyJob): Promise<CopyAnswer<CopyFacts | VideoFacts>> {
   try {
     const root = await navigator.storage.getDirectory();
     const folder = await root.getDirectoryHandle(copiesFolder, { create: true });
-    await removeLeftovers(folder);
+    await removeLeftovers();
     const entry = await folder.getFileHandle(job.name, { create: true });
     copy = await entry.createSyncAccessHandle();
     await glue.default({ module_or_path: job.module });
@@ -48,15 +48,6 @@ async function work(job: CopyJob): Promise<CopyAnswer<CopyFacts | VideoFacts>> {
     if (copy === undefined) return { kind: "refused", code: "not_written" };
     copy.close();
     return { kind: "refused", code: refusalOf(error) };
-  }
-}
-
-/** Deletes the copies of tabs that closed before they could. */
-async function removeLeftovers(folder: FileSystemDirectoryHandle): Promise<void> {
-  for await (const name of folder.keys()) {
-    await navigator.locks.request(name, { ifAvailable: true }, async (free) => {
-      if (free !== null) await removeCopy(name);
-    });
   }
 }
 
@@ -80,8 +71,8 @@ function write(job: CopyJob, copy: FileSystemSyncAccessHandle): CopyFacts | Vide
   };
   if (maxDurationSecs === null) return factsOf(glue.cleanSound(host));
   const video = glue.cleanVideo(host, maxDurationSecs);
-  const { width, height, hasSound } = video;
-  return { ...factsOf(video.file), width, height, hasSound };
+  const { width, height, hasSound, hiddenStart } = video;
+  return { ...factsOf(video.file), width, height, hasSound, hiddenStart };
 }
 
 function factsOf({ contentIdText: contentId, size, durationMillis }: glue.CleanFile): CopyFacts {

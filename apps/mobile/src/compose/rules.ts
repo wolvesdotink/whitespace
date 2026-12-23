@@ -5,6 +5,7 @@
 // protocol, sections 1 and 8.1).
 
 import { graphemes } from "@whitespace/ui";
+import { TITLE_MAX } from "../recordings/prepare";
 import { constructText } from "../session/controller";
 
 /** The most grapheme clusters the text blocks of a post may hold together (section 9.5). */
@@ -40,6 +41,11 @@ export function roomOf(text: string): Room {
 /** How much room an image's alt text leaves, counted as for the text, after construction. */
 export function altRoomOf(text: string): Room {
   return roomIn(text, ALT_MAX);
+}
+
+/** How much room the title of a sound leaves, counted as for the text, after construction. */
+export function titleRoomOf(text: string): Room {
+  return roomIn(text, TITLE_MAX);
 }
 
 /**

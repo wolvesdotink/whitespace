@@ -1,9 +1,10 @@
 // Where a refusal of a post belongs on the composer, and in which words: at
 // the text, at a photo or its alt text, or on the screen. The client core
 // and the hub name the block at fault, counted from 0, or the originals by
-// content id; the composer's blocks are its photos in order, then the text.
+// content id; the composer's blocks are its recording, its photos in order, then the text.
 
 import type { ImageStoryRefusalCode } from "@whitespace/crypto";
+import type { RecordingRefusal } from "../recordings/prepare";
 import type { PostTextCode, Problem } from "../session/problems";
 
 /** Why the hub did not take a photo of the post, in words a person can act on. */
@@ -21,9 +22,10 @@ export type ComposeProblem =
   | { readonly at: "text"; readonly problem: Problem }
   | { readonly at: "alt"; readonly photo: string; readonly code: PostTextCode }
   | { readonly at: "photo"; readonly photo: string; readonly fault: PhotoFault }
+  | { readonly at: "recording"; readonly refusal: RecordingRefusal }
   | { readonly at: "screen"; readonly problem: Problem };
 
-/** A photo of the post as a refusal can name it: its key in the draft and its content id. */
+/** A photo or the recording of the post as a refusal can name it: its key in the draft and its content id. */
 export type NamedPhoto = { readonly key: string; readonly contentId: string };
 
 const TEXT_CODES: readonly PostTextCode[] = [
@@ -51,6 +53,21 @@ const PHOTO_FAULTS: Readonly<Record<string, PhotoFault>> = {
   aspect_mismatch: "shape",
 };
 
+/** Codes that only the video or the sound of a post gets. */
+const RECORDING_REFUSALS: Readonly<Record<string, RecordingRefusal>> = {
+  video_too_long: "too_long",
+  video_too_large: "too_large",
+  video_quality_too_high: "quality",
+  video_unsupported_format: "codec",
+  video_type_mismatch: "damaged",
+  video_malformed: "damaged",
+  video_not_clean_copy: "damaged",
+  duration_mismatch: "damaged",
+  unsupported_ratio: "shape",
+  poster_missing: "no_picture",
+  upload_too_slow: "too_slow",
+};
+
 /** Codes that are about the account or this device, whatever block they name. */
 const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   storage_full: { kind: "storage_full" },
@@ -64,6 +81,7 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   account_not_served: { kind: "refused" },
   bytes_altered: { kind: "bytes_altered" },
   delisted: { kind: "refused" },
+  media_refused: { kind: "refused" },
 };
 
 function isTextCode(code: string): code is PostTextCode {
@@ -74,7 +92,7 @@ function isTextCode(code: string): code is PostTextCode {
  * Where a refusal with `code` belongs: the code of the client core's check,
  * the hub's problem code, or a code of `publishPost`. `block` and
  * `objects` name what is at fault, as the refusal gives them; `photos` are
- * the post's photos in its order, so block `photos.length` is the text.
+ * the post's recording and photos in its order, so block `photos.length` is the text.
  */
 export function placeOf(
   code: string,
@@ -84,6 +102,8 @@ export function placeOf(
 ): ComposeProblem {
   const screen = SCREEN_PROBLEMS[code];
   if (screen !== undefined) return { at: "screen", problem: screen };
+  const refusal = RECORDING_REFUSALS[code];
+  if (refusal !== undefined) return { at: "recording", refusal };
   const byBlock = block === null ? undefined : photos[block];
   const byObject = photos.find((photo) => objects.includes(photo.contentId));
   const photo = byBlock ?? byObject;
@@ -111,5 +131,6 @@ export function problemOfImageStory(code: ImageStoryRefusalCode, held: boolean):
   if (code === "storage_full") return { kind: "story_photo", fault: "no_room" };
   const placed = placeOf(code, 0, [], [{ key: "", contentId: "" }]);
   if (placed.at === "alt") return { kind: "story_text", code: placed.code };
-  return placed.at === "photo" ? { kind: "story_photo", fault: placed.fault } : placed.problem;
+  if (placed.at === "photo") return { kind: "story_photo", fault: placed.fault };
+  return placed.at === "recording" ? { kind: "unexpected" } : placed.problem;
 }

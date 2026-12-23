@@ -37,6 +37,8 @@ export interface StackOptions {
   readonly hubOrigin?: HubOrigin;
   /** Whether the hub delivers outbox events to the modules' handlers (`--handlers`). */
   readonly handlers?: boolean;
+  /** Whether the composer offers videos and sound. */
+  readonly recordings?: boolean;
 }
 
 /**
@@ -60,7 +62,11 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
   try {
     const other = options.hubOrigin === "other";
     const hubRootKey = Buffer.from(hub.rootKey).toString("base64url");
-    const build = await buildExport({ rootKey: hubRootKey, hubUrl: other ? hub.url : "/" });
+    const build = await buildExport({
+      rootKey: hubRootKey,
+      hubUrl: other ? hub.url : "/",
+      recordings: options.recordings === true,
+    });
     const server = await serveApp(build.dir, other ? null : hub.url);
     return {
       url: server.url,

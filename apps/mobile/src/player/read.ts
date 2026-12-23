@@ -29,8 +29,8 @@ export type PostRecording = {
   readonly title: string;
   /** What the creator says the video shows, or the recording's cover; empty when they said nothing. */
   readonly altText: string;
-  /** The poster or the cover, framed as `ratio` says, or `null` without one. */
-  readonly picture: PostImage | null;
+  /** The poster or the cover, framed as `ratio` says, or `null` without one. A draft gives the address of its file. */
+  readonly picture: PostImage | string | null;
   /** Width over height of the box it stands in (posts protocol sections 8.6 and 8.7). */
   readonly ratio: number;
   /** How long it plays, as its creator signed it. */
@@ -40,9 +40,9 @@ export type PostRecording = {
   /**
    * Asks the hub for the post again and for what to play, so that a video
    * taken down since does not start. Nothing calls it before a person
-   * presses play.
+   * presses play. A draft gives the address of its file instead.
    */
-  readonly open: (signal: AbortSignal) => Promise<RecordingRead>;
+  readonly open: ((signal: AbortSignal) => Promise<RecordingRead>) | string;
 };
 
 /** What a failed download of a playlist or a segment says to a person. */

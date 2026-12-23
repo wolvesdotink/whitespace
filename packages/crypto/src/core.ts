@@ -373,10 +373,35 @@ export interface DraftImage {
   readonly altText?: string;
 }
 
+/** One video of a post to sign: its clean copy, as `copyVideo` describes it, and its poster. */
+export interface DraftVideo {
+  /** The content id of the clean copy, 33 bytes. */
+  readonly contentId: Uint8Array;
+  readonly size: number;
+  readonly width: number;
+  readonly height: number;
+  readonly durationMillis: number;
+  readonly altText?: string;
+  /** The content id of the poster, 33 bytes: a JPEG of exactly `width` by `height` pixels. */
+  readonly poster: Uint8Array;
+  readonly posterSize: number;
+}
+
+/** One file of sound of a post to sign: its clean copy, as `copySound` describes it, and its title. */
+export interface DraftSound {
+  /** The content id of the clean copy, 33 bytes. */
+  readonly contentId: Uint8Array;
+  readonly size: number;
+  readonly durationMillis: number;
+  readonly title: string;
+}
+
 /** One block of a post to sign. */
 export type DraftBlock =
   | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "image"; readonly image: DraftImage };
+  | { readonly kind: "image"; readonly image: DraftImage }
+  | { readonly kind: "video"; readonly video: DraftVideo }
+  | { readonly kind: "sound"; readonly sound: DraftSound };
 
 /** What a person means to publish. Texts are in NFC and trimmed. */
 export interface PostDraft {
@@ -626,7 +651,7 @@ function byteCount(value: number): number {
   return value;
 }
 
-/** A pixel count the module takes: a whole number below 2^32. */
+/** A count of pixels or milliseconds the module takes: a whole number below 2^32. */
 function pixels(value: number): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
     throw new CryptoError("invalid_input");
@@ -640,21 +665,49 @@ function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
   const made = new module.PostDraft(language, draft.paidPartnership ?? false);
   try {
     for (const block of draft.blocks) {
-      if (block.kind === "text") {
-        made.addText(wellFormed(block.text));
-      } else {
-        const args = imageArgs(module, block.image);
-        call(() =>
-          made.addImage(
-            args.contentId,
-            args.size,
-            args.mediaTypeCode,
-            args.width,
-            args.height,
-            args.ratio,
-            args.altText,
-          ),
-        );
+      switch (block.kind) {
+        case "text":
+          made.addText(wellFormed(block.text));
+          break;
+        case "image": {
+          const args = imageArgs(module, block.image);
+          call(() =>
+            made.addImage(
+              args.contentId,
+              args.size,
+              args.mediaTypeCode,
+              args.width,
+              args.height,
+              args.ratio,
+              args.altText,
+            ),
+          );
+          break;
+        }
+        case "video": {
+          const { video } = block;
+          made.addVideo(
+            plainCopy(video.contentId),
+            byteCount(video.size),
+            pixels(video.width),
+            pixels(video.height),
+            pixels(video.durationMillis),
+            wellFormed(video.altText ?? ""),
+            plainCopy(video.poster),
+            byteCount(video.posterSize),
+          );
+          break;
+        }
+        case "sound": {
+          const { sound } = block;
+          made.addSound(
+            plainCopy(sound.contentId),
+            byteCount(sound.size),
+            pixels(sound.durationMillis),
+            wellFormed(sound.title),
+          );
+          break;
+        }
       }
     }
     return made;
@@ -1107,7 +1160,7 @@ export class Session {
 
   /**
    * Signs the post of `draft`, the one way to sign a post. A draft with
-   * images needs `manifest`, the envelope `signManifest` of this session
+   * originals needs `manifest`, the envelope `signManifest` of this session
    * returned for the same originals; a draft of text alone takes none. The
    * draft's checks run first, then those of the manifest. Text with a lone
    * surrogate fails with `invalid_input`.

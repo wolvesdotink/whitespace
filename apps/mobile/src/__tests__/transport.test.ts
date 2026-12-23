@@ -76,6 +76,8 @@ describe("timedFetch", () => {
     expect(uploadTimeout(0)).toBe(30_000);
     expect(uploadTimeout(8192)).toBe(31_000);
     expect(uploadTimeout(8193)).toBe(31_001);
+    // A gigabyte: no longer than an upload grant lasts.
+    expect(uploadTimeout(2 ** 30)).toBe(4_230_000);
     // A copy of the longest side, about 2 MB, still has over four minutes.
     expect(uploadTimeout(2_000_000)).toBeGreaterThan(4 * 60_000);
     const { fetch, signals } = hanging();

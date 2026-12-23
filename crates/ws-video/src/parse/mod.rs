@@ -284,6 +284,8 @@ impl Parsed {
             gap = gap.saturating_add(sample.size.into());
             largest_gap = largest_gap.max(gap);
         }
+        let start = i64::from(track.edit.start);
+        let hidden = |s: &Sample| s.shown().saturating_add(s.ticks.into()) <= start;
         let (display_width, display_height) = shown_size(&picture);
         Ok(VideoDesc {
             coded_width: picture.format.width,
@@ -299,6 +301,7 @@ impl Parsed {
                 Codec::Sound(sound) => Some(sound.info),
                 Codec::Picture(_) => None,
             }),
+            hidden_start: track.samples.iter().any(hidden),
             sample_count: u32::try_from(track.samples.len()).unwrap_or(u32::MAX),
             sync_sample_count: syncs,
             average_bitrate_bps: self.average_bitrate_bps,

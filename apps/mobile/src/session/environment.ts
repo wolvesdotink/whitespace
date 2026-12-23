@@ -7,6 +7,8 @@ import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
 import { webPush } from "../push/webPush";
+import { RECORDINGS_OFFERED } from "../recordings/offered";
+import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
@@ -17,6 +19,8 @@ import { timedFetch } from "./transport";
 
 /** The name of the channel the tabs of this origin tell each other about record changes on. */
 export const CHANNEL_NAME = "whitespace.session";
+
+const loadCleanCopy = () => import("@whitespace/crypto/clean-copy");
 
 export function defaultEnvironment(): SessionEnvironment {
   if (typeof WebAssembly === "undefined") return { kind: "unavailable", reason: "no_webassembly" };
@@ -45,6 +49,10 @@ export function defaultEnvironment(): SessionEnvironment {
       pickPhotos: webPickPhotos,
       encodePhoto: webPhotoEncoder,
       push: webPush(),
+      ...(RECORDINGS_OFFERED && {
+        recordings: (crypto) => webRecordings(loadCleanCopy, crypto),
+        removeRecordings: () => removeCopies(loadCleanCopy),
+      }),
     }),
     ...(channel !== undefined && { channel }),
   };

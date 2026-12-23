@@ -9,6 +9,7 @@ import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
+import type { RecordingKit } from "../recordings/prepare";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
@@ -173,6 +174,13 @@ export type SessionEnvironment =
        * new JPEG from decoded pixels (`PhotoEncoder`).
        */
       readonly encodePhoto?: PhotoEncoder;
+      /**
+       * Picks a video or a sound for a post and makes what the composer
+       * publishes of it. Without it the composer offers neither.
+       */
+      readonly recordings?: (crypto: Core.WhitespaceCrypto) => RecordingKit;
+      /** Deletes the copies of videos and sound that this device still holds. */
+      readonly removeRecordings?: () => Promise<void>;
       /** The device clock in milliseconds. Defaults to `Date.now`. */
       readonly now?: () => number;
     };

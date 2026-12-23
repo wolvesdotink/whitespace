@@ -651,4 +651,10 @@ impl CleanVideo {
     pub fn has_sound(&self) -> bool {
         self.0.has_sound
     }
+
+    /// Whether it holds pictures from before the start a trim gave it.
+    #[wasm_bindgen(getter, js_name = hiddenStart)]
+    pub fn hidden_start(&self) -> bool {
+        self.0.hidden_start
+    }
 }

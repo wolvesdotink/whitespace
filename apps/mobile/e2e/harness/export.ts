@@ -27,6 +27,8 @@ export interface BuildOptions {
   readonly rootKey: string;
   /** `EXPO_PUBLIC_HUB_URL`: `/` for the page's own origin, or the hub's address. */
   readonly hubUrl: string;
+  /** Whether the composer offers videos and sound (`EXPO_PUBLIC_RECORDINGS`). */
+  readonly recordings?: boolean;
 }
 
 /**
@@ -34,8 +36,16 @@ export interface BuildOptions {
  * same key and address. Builds run one at a time across the suite's
  * processes, since they share Metro's cache.
  */
-export async function buildExport({ rootKey, hubUrl }: BuildOptions): Promise<WebBuild> {
-  const id = createHash("sha256").update(`${rootKey} ${hubUrl}`).digest("hex").slice(0, 16);
+export async function buildExport({
+  rootKey,
+  hubUrl,
+  recordings = false,
+}: BuildOptions): Promise<WebBuild> {
+  const offers = recordings ? "on" : "";
+  const id = createHash("sha256")
+    .update(`${rootKey} ${hubUrl} ${offers}`)
+    .digest("hex")
+    .slice(0, 16);
   const dir = join(buildsDir, id);
   mkdirSync(buildsDir, { recursive: true });
   const release = await lock(join(buildsDir, ".lock"));
@@ -49,6 +59,7 @@ export async function buildExport({ rootKey, hubUrl }: BuildOptions): Promise<We
           ...process.env,
           EXPO_PUBLIC_HUB_URL: hubUrl,
           EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
+          EXPO_PUBLIC_RECORDINGS: offers,
           EXPO_PUBLIC_VERSION: "of this test",
           EXPO_NO_TELEMETRY: "1",
           CI: "1",

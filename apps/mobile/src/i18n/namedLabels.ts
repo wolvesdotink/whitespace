@@ -14,6 +14,8 @@ export const NAMED_LABELS = {
   photoEarlier: { label: "compose.photo.earlier", name: "compose.photo.earlierName" },
   photoLater: { label: "compose.photo.later", name: "compose.photo.laterName" },
   photoRemove: { label: "compose.photo.remove", name: "compose.photo.removeName" },
+  /** The button that takes the video or the sound out of the post, with the file's name in its name. */
+  recordingRemove: { label: "compose.photo.remove", name: "compose.recording.removeName" },
   /**
    * The button that opens a complaint, named with what its entry's heading
    * shows: the day and time of the decision, or of the report.

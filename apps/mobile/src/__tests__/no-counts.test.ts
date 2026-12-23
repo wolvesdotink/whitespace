@@ -193,6 +193,11 @@ const OWNER_SLOTS = new Set([
  */
 const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   {
+    file: "apps/mobile/src/compose/ComposeScreen.tsx",
+    name: "totalBytes",
+    reason: "The size of the upload the person sends from this device, said only to them.",
+  },
+  {
     file: "apps/mobile/src/page/PageHeader.tsx",
     name: "ownerOnly",
     reason: "The header's slot for what only the owner sees. The caller decides who the owner is.",

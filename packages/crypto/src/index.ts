@@ -53,6 +53,8 @@ export {
   type DraftBlock,
   type DraftFault,
   type DraftImage,
+  type DraftSound,
+  type DraftVideo,
   ExportRequest,
   maxUnixSeconds,
   type NewAccountBody,

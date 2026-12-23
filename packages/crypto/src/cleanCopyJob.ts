@@ -48,6 +48,8 @@ export interface VideoFacts extends CopyFacts {
   readonly width: number;
   readonly height: number;
   readonly hasSound: boolean;
+  /** Whether it holds up to a second of pictures from before the start a trim gave it, which a download shows. */
+  readonly hiddenStart: boolean;
 }
 
 /** What the worker is asked for. */
@@ -76,6 +78,17 @@ export async function removeCopy(name: string): Promise<void> {
     const folder = await root.getDirectoryHandle(copiesFolder);
     await folder.removeEntry(name);
   } catch {
-    // The next copy deletes what is left (see `removeLeftovers` in cleanCopy.worker.ts).
+    // The next copy deletes what is left (`removeLeftovers`).
+  }
+}
+
+/** Deletes the copies that no tab holds: those of tabs that closed before they could. */
+export async function removeLeftovers(): Promise<void> {
+  const root = await navigator.storage.getDirectory();
+  const folder = await root.getDirectoryHandle(copiesFolder, { create: true });
+  for await (const name of folder.keys()) {
+    await navigator.locks.request(name, { ifAvailable: true }, async (free) => {
+      if (free !== null) await removeCopy(name);
+    });
   }
 }

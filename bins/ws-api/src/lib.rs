@@ -1173,7 +1173,7 @@ async fn check_nodes(state: AppState) {
 
 /// Scans the videos the app reported, one after the other. Runs until aborted,
 /// which stops a scan at its next read; another task takes it a minute later.
-async fn scan_videos(state: AppState) {
+pub async fn scan_videos(state: AppState) {
     loop {
         match ws_media::scan_next_video(&state).await {
             Ok(true) => continue,

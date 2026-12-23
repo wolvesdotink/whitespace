@@ -3,7 +3,7 @@
 // segment is downloaded and checked first, and then handed over as bytes.
 
 import type { DerivedObject, PlaybackSegment } from "@whitespace/crypto";
-import { downloadFailure, type RecordingFailure, type RecordingRead } from "./read";
+import { downloadFailure, type PostRecording, type RecordingFailure } from "./read";
 
 declare global {
   /** Safari's form of `MediaSource`, the only one an iPhone has. */
@@ -50,6 +50,36 @@ class Failed extends Error {
   }
 }
 
+/** Takes what plays off `element`, which then loads nothing. */
+function empty(element: HTMLVideoElement): void {
+  element.pause();
+  element.removeAttribute("src");
+  element.load();
+}
+
+/** `attach` for a file of this device at `address`, which the browser reads by itself. */
+function attachFile(
+  element: HTMLVideoElement,
+  address: string,
+  from: () => number,
+  begins: (at: number) => void,
+  failed: (failure: RecordingFailure) => void,
+): () => void {
+  const heard = new AbortController();
+  const { signal } = heard;
+  const loaded = () => {
+    begins(0);
+    element.currentTime = from();
+  };
+  element.addEventListener("loadedmetadata", loaded, { signal });
+  element.addEventListener("error", () => failed("platform"), { signal });
+  element.src = address;
+  return () => {
+    heard.abort();
+    empty(element);
+  };
+}
+
 /**
  * Attaches a recording to `element` and keeps its buffer filled while it
  * plays, from `from` seconds after its beginning. `begins` hears where that
@@ -60,11 +90,12 @@ class Failed extends Error {
  */
 export function attach(
   element: HTMLVideoElement,
-  open: (signal: AbortSignal) => Promise<RecordingRead>,
+  open: PostRecording["open"],
   from: () => number,
   begins: (at: number) => void,
   failed: (failure: RecordingFailure) => void,
 ): () => void {
+  if (typeof open === "string") return attachFile(element, open, from, begins, failed);
   const Source = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
   if (Source === undefined) {
     failed("platform");
@@ -160,9 +191,7 @@ export function attach(
 
   return () => {
     stop.abort();
-    element.pause();
-    element.removeAttribute("src");
-    element.load();
+    empty(element);
     URL.revokeObjectURL(address);
   };
 }
