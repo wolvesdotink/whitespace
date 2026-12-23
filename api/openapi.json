@@ -6811,7 +6811,7 @@
             }
           },
           "413": {
-            "description": "The body is larger than any valid report.",
+            "description": "The body is larger than any valid complaint.",
             "content": {
               "application/problem+json": {
                 "schema": {

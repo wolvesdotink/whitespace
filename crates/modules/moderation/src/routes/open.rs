@@ -115,7 +115,7 @@ pub(super) async fn read_open_report(
         (status = 200, description = "The hub took a complaint with this code before: the first complaint, unchanged.", body = ComplaintReceived),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, or the code does not parse.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`decision_not_found`: no report has this code, or its report is not decided. The answer does not say which.", body = Problem, content_type = PROBLEM),
-        (status = 413, description = "The body is larger than any valid report.", body = Problem, content_type = PROBLEM),
+        (status = 413, description = "The body is larger than any valid complaint.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_complaint`, as for `POST /moderation/complaints`.", body = Problem, content_type = PROBLEM),
     ),
 )]

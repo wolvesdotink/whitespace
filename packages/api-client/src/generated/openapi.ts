@@ -12742,7 +12742,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The body is larger than any valid report. */
+            /** @description The body is larger than any valid complaint. */
             413: {
                 headers: {
                     [name: string]: unknown;
