@@ -1,0 +1,37 @@
+[package]
+name = "ws-s3"
+description = "A client for one S3-compatible bucket: objects, multipart uploads and lists, signed with Signature Version 4."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A bucket in memory, for the tests of the crates above. No binary turns it
+# on: crates/ws-app/tests/module_boundaries.rs.
+testing = ["dep:http-body-util", "dep:hyper-util", "hyper/http1", "hyper/server", "tokio/net", "tokio/rt"]
+
+[dependencies]
+# HMAC and SHA-256 of the signature. Already in the tree: ws-fetch runs
+# rustls on it.
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+bytes = "1.12.2"
+http-body-util = { version = "0.1.5", optional = true }
+# The methods and answers of ws-fetch, which makes the connections.
+hyper = { version = "1.13.1", default-features = false }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"], optional = true }
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["time"] }
+ws-fetch.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+# Turns on the feature for this crate's own tests.
+ws-s3 = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true

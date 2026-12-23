@@ -47,7 +47,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Random inputs find no panic in the parsers of photos, videos, posts, manifests, grants and MLS messages | weekly CI workflow `fuzz.yml`: `fuzz/run.sh` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
-| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-video`, `ws-reviewer-http`, `ws-transcode-http`, `ws-transcode`, `ws-hetzner`, `ws-fetch`, `ws-web-push`, `ws-staff`, `ws-stories`, `ws-mls`, `ws-messaging`, `ws-payments`, `ws-ops`, `ws-conformance`, `ws-node`, `ws-phone-push` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
+| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-video`, `ws-reviewer-http`, `ws-transcode-http`, `ws-transcode`, `ws-hetzner`, `ws-fetch`, `ws-web-push`, `ws-staff`, `ws-stories`, `ws-mls`, `ws-messaging`, `ws-payments`, `ws-ops`, `ws-conformance`, `ws-node`, `ws-phone-push`, `ws-s3` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
 | An exception to a lint is an `#[expect]` with a reason, so it fails once nothing needs it | clippy `allow_attributes`, `allow_attributes_without_reason` |
 | No `dbg!`, `todo!`, `unimplemented!`, prints in libraries | clippy `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr` |
 | Every public Rust item is documented | `missing_docs` in `Cargo.toml` |
@@ -66,6 +66,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Only the hub binary holds the franking keys, and only ws-messaging asks for its tagger of encrypted messages | test `only_the_modules_that_sign_records_ask_for_the_signer` in `crates/ws-app/tests/module_boundaries.rs`; `FrankingKeys` lives in `bins/ws-api`, which no module can depend on |
 | Only ws-staff answers who signed a staff request, and only the hub and `ws-ops` binaries install that verifier, so no module can make the caller the staff log takes as its actor | test `only_the_staff_module_verifies_staff_requests_and_only_the_hub_and_ws_ops_install_it` in `crates/ws-app/tests/module_boundaries.rs` |
 | No binary can install the payment double: only tests and examples turn on `ws-core/testing`, and no `src` names it | test `no_binary_can_install_the_payment_double` in `crates/ws-app/tests/module_boundaries.rs` |
+| No binary can ship the double of a storage bucket: only tests turn on `ws-s3/testing` | test `no_binary_can_ship_the_bucket_double` in `crates/ws-app/tests/module_boundaries.rs` |
 | Only ws-mls signs with the empty FIPS 204 context | test `only_ws_mls_signs_with_the_empty_context` in `crates/ws-app/tests/module_boundaries.rs` |
 | Errors are `ws_core::Problem`; routes use `#[utoipa::path]` | review |
 | Plain words, active voice, no filler | review |
