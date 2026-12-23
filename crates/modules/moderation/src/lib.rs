@@ -125,9 +125,9 @@ pub use routes::{
     NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval,
     NewReport, NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport,
     OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
-    StatementOrganisation, StatementProject, SuspensionEnd, TransparencyDraft, TransparencyYear,
-    TransparencyYears,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReporterRecord, Statement,
+    StatementList, StatementOrganisation, StatementProject, SuspensionEnd, TransparencyDraft,
+    TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -347,6 +347,22 @@ closed_set! {
         /// The complaint shows the decision wrong: it is reversed, and a
         /// removal no longer withholds the post.
         Reversed = "reversed",
+        /// The decision stands, and the reporter who complained did not send a
+        /// manifestly unfounded report: what followed for them is lifted.
+        UnfoundedLifted = "unfounded_lifted",
+    }
+}
+
+closed_set! {
+    /// What follows for a reporter whose report is manifestly unfounded.
+    UnfoundedMeasure {
+        /// Nothing yet: it counts towards a warning.
+        Counted = "counted",
+        /// They are warned that the hub can set their reports aside.
+        Warned = "warned",
+        /// The hub takes no report of theirs for a time, but in an urgent
+        /// category.
+        SetAside = "set_aside",
     }
 }
 
@@ -359,8 +375,6 @@ closed_set! {
         MediaChecks = "media_checks",
         /// Reports of trusted flaggers, which the hub does not tell apart.
         TrustedFlaggers = "trusted_flaggers",
-        /// Suspensions of people whose reports or complaints are unfounded.
-        UnfoundedReports = "unfounded_reports",
         /// Disputes before an out-of-court body.
         OutOfCourtDisputes = "out_of_court_disputes",
         /// The people who use the hub each month.
@@ -644,6 +658,11 @@ impl Module for Moderation {
                 30,
                 "the words of a goal",
                 include_str!("../migrations/0030_goal_words.sql"),
+            ),
+            Migration::new(
+                31,
+                "unfounded reports",
+                include_str!("../migrations/0031_unfounded_reports.sql"),
             ),
         ]
     }

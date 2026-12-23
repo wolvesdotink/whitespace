@@ -618,6 +618,22 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(covered).toBeVisible();
   const law = "Section 130 of the Criminal Code";
   const explanation = "The post calls for violence against a group.";
+  // No action offers to call the report unfounded, as a first one of its
+  // reporter without a warning. The removal below leaves that behind.
+  await page.getByRole("button", { name: en["decide.outcome_no_action"] }).click();
+  const unfounded = page.getByRole("button", { name: /^Unfounded \(Report of .+\)$/ });
+  await unfounded.click();
+  await expect(page.getByText(/^In the last 184 days no other report /)).toBeVisible();
+  const reportStops = await checkStep(page, "unfounded report", shoot);
+  expect(
+    reportStops
+      .map((stop) => stop.replace(/ \(Report of .+\)/, ""))
+      .filter((stop) => /nfounded/.test(stop))
+      .sort(),
+  ).toEqual([
+    `button "${en["decide.unfounded_none"]}"`,
+    `button "${en["decide.unfounded_counted"]}"`,
+  ]);
   await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
   await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
   await page.getByRole("textbox", { name: of("post", "decide.law") }).fill(law);
@@ -842,9 +858,14 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const noAction = await admin.report("A second post to report.", notice, [
     { bytes: scene(800, 1000, 1), width: 800, height: 1000, altText: alt },
   ]);
+  const keptCase = await admin.owner.readCase(noAction.caseId);
+  if (!keptCase.ok) throw new Error(keptCase.error.message);
   const keptPost = await admin.owner.decide(noAction.caseId, {
     outcome: "no_action",
     explanation: "The post breaks no law.",
+    unfounded: Object.fromEntries(
+      keptCase.data.reports.map(({ report_id }) => [report_id, "counted"] as const),
+    ),
   });
   if (!keptPost.ok) throw new Error(keptPost.error.message);
   const reporterComplaint = await noAction.reporterComplains("The post is spam.");
@@ -853,6 +874,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(heading(page, en["case.title"])).toBeVisible();
   // The post loads above the complaint's form and moves it: a press before that can miss.
   await expect(page.getByTestId("post-text")).toHaveText("A second post to report.");
+  await expect(page.getByText(en["complaint.unfounded"])).toBeVisible();
+  await expect(ofComplaint(en["complaint.unfounded_lifted"])).toBeVisible();
   await ofComplaint(en["complaint.reversed"]).click();
   await ofComplaint(en["decide.ground_illegal"]).click();
   await page.getByRole("checkbox", { name: of("post", "decide.delist") }).click();
@@ -871,6 +894,9 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expectAnnounced(page, "announcement", en["complaint.done"]);
   await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
   await expect(page.getByText(en["case.reversed_no_action"])).toBeVisible();
+  // It lifts what the decision said of the report, which the page reads again.
+  await expect(page.getByText(/manifestly unfounded\. A complaint lifted that on /)).toBeVisible();
+  await expect(page.getByText(en["complaint.unfounded"])).toHaveCount(0);
   // The screen reads the post again, which the hub now withholds.
   await expect(page.getByText(postState("withheld"))).toBeVisible();
   const noActionCase = await admin.owner.readCase(noAction.caseId);

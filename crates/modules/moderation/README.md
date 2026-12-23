@@ -21,7 +21,7 @@ It depends on no other module crate and reads no other module's tables. It reach
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `POST /moderation/reports` | by an account | Reports a post, a comment, a live story, a profile, an organisation or a project: opens its case or joins the open one | 200, 201, 400, 401, 404, 410, 422 |
+| `POST /moderation/reports` | by an account | Reports a post, a comment, a live story, a profile, an organisation or a project: opens its case or joins the open one | 200, 201, 400, 401, 403, 404, 410, 422 |
 | `POST /moderation/open-reports` | no | The same report without an account; the answer gives the code that stands for the reporter | 200, 201, 400, 404, 413, 422 |
 | `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case | 200, 400, 404, 413 |
 | `POST /moderation/open-reports/complaint` | no | Lodges the complaint of whoever holds a code against the decision on its report | 200, 201, 400, 404, 413, 422 |
@@ -135,7 +135,7 @@ A moderator with `moderate` decides an open case. A report case takes `no_action
 
 The repository holds a guideline for comments, not for posts. Until the owner writes the guideline's text for posts, the rules of a `guideline` removal are the report categories.
 
-One decision per case. It withholds, lists the post's media for a delisting, stores the decision, closes the case, publishes its events and writes `case_decide` to the staff log, `media_delist` after it for a delisting, `account_suspend` for a suspension, `account_close` or `account_close_grave` for a closed account, and `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each field of a profile it withheld, in one transaction: all of it commits or none. An entry names who, the action and the case id, never the ground, the reasons or a content id. Of two moderators deciding at once, the second finds the first decision and gets 409 `case_closed`, changing nothing. The same moderator sending the same decision again gets 200 with the first. A closed case leaves the queue, and `GET /moderation/cases/{case_id}` shows its decision.
+One decision per case. It withholds, lists the post's media for a delisting, stores the decision, closes the case, publishes its events and writes `case_decide` to the staff log, `media_delist` after it for a delisting, `account_suspend` for a suspension, `account_close` or `account_close_grave` for a closed account, and `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each field of a profile it withheld, and `reports_set_aside` once for a decision that sets the reports of somebody aside, in one transaction: all of it commits or none. An entry names who, the action and the case id, never the ground, the reasons or a content id. Of two moderators deciding at once, the second finds the first decision and gets 409 `case_closed`, changing nothing. The same moderator sending the same decision again gets 200 with the first. A closed case leaves the queue, and `GET /moderation/cases/{case_id}` shows its decision.
 
 From the decision's commit on, a withheld post answers as a deleted one on every route that serves posts to everyone and to every module that asks `PublishedPosts`, and a withheld comment does the same in the comments module, its post's author included. Each keeps what it was, its bytes and record and a comment's position, with the case id, so that a reversal can bring it back. Its author or writer still reads it, with the case id, at `GET /posts/withheld/{post_id}` or `GET /comments/withheld/{comment_id}`, and their account export holds it. Staff with `moderate` read it through the case, and nobody else does. `no_action` withholds nothing.
 
@@ -150,6 +150,12 @@ What a withheld post's neighbours do:
 - **Likes.** Kept, not served: the author's list of likes answers `post_not_found`, a liker's own view shows the post as gone, and new likes are refused.
 
 A deletion removes comments and likes through `posts.post_deleted`; a withheld post publishes no such event, so they stay for the case where the decision is lifted.
+
+### Manifestly unfounded reports
+
+A decision of `no_action` can call reports of its case manifestly unfounded, each with what follows for its reporter (article 23(2) of the Digital Services Act). `src/store/unfounded.rs` holds the rules, [section 4.3](../../../docs/protocol/moderation.md) says them: a first one counts, a second one can come with a warning, and one sent after a warning can set the reports of the account aside for 30 days. What a complaint lifted, and what is older than 184 days, counts no more. The moderator reads how many reports of the same person were decided and how many of them were unfounded, never whose they are.
+
+**It never keeps an emergency out.** A report of child sexual abuse, of violence or a threat, or of self-harm is taken from everybody, at any time, and never counts against who sent it. Whoever abuses these categories costs moderators time, and nothing else. Reports without an account stay open too: the hub cannot tell who sends them, and article 16 opens the way to everybody.
 
 ### Delisting the media
 
@@ -437,6 +443,11 @@ The owner may change any of them.
 - **The public sees no count from 1 to 4, for the owner to confirm.** "One complaint, reversed" can say who complained on a small server. A total that small is `null`, and a tally with a kind that small shows its total without any kind. A median goes with its total, and is rounded up to whole hours. Staff read every number. Rejected: every number for everybody; rounding to five, which turns one into none; and leaving out the small kinds with the next larger ones, which the total, the number of kinds or another tally can still give away.
 - **An owner publishes, and who reads the staff log reads the numbers.** The plan gives both reads to the auditor, who changes nothing. Rejected: a permission of its own, which would have the same holders.
 - **`stands` and `reversed` name what became of the decision contested,** for complaints and appeals alike. Rejected: `upheld`, which for a complaint is the decision and for an appeal the writer.
+- **Reports of an account that is set aside are refused, but for the urgent categories.** Rejected: taking them and leaving them undecided, which article 23 also allows. The hub would hold notices of illegal content that nobody reads, and article 16(3) can make a notice the operator's knowledge.
+- **A person takes each step, and the hub says only which one is allowed.** Rejected: a measure after a number of unfounded reports, since article 23(3) asks for a judgement of each case, and people who report much would meet it first.
+- **30 days for everybody.** A second time takes another report and another decision. Rejected: a length for each case, as for a suspension, for which nobody has a measure yet.
+- **A complaint about the decision contests what it said of the report.** Its outcome `unfounded_lifted` leaves the decision standing. Rejected: a complaint of its own, which would give one decision two complaints of one person.
+- **Unfounded complaints have no measure.** Article 23(2) names them too, but each person has one complaint for each decision, so nobody can flood the moderators with them.
 
 ## Not here
 

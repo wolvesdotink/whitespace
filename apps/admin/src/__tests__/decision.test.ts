@@ -24,6 +24,7 @@ import {
   complaintQuestionOf,
   complaintSentOf,
   complaintUnseenOf,
+  liftsUnfounded,
   type NewComplaintDecision,
   outcomesFor,
   type Party,
@@ -82,6 +83,8 @@ const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGE
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
 
 const why = "The post calls for violence.";
+/** One report called manifestly unfounded, with a warning. */
+const unfounded = { ["3f".repeat(16)]: "warned" } as const;
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
 const guideline = { outcome: "removed", ground: "guideline", rule: "spam" } as const;
@@ -281,6 +284,16 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     draft({ outcome: "no_action", reason: "a\n\tb" }),
     { ok: true, body: { outcome: "no_action", explanation: "a\n\tb" } },
   ],
+  [
+    "no action that calls a report unfounded",
+    draft({ outcome: "no_action", reason: why, unfounded }),
+    { ok: true, body: { outcome: "no_action", explanation: why, unfounded } },
+  ],
+  [
+    "a removal, with a report called unfounded before",
+    draft({ ...guideline, unfounded }),
+    { ok: true, body: { ...guideline, explanation: why } },
+  ],
 ])("the form's body for %s", (_, given, expected, content = aPost) => {
   expect(bodyOf(given, content, NOW)).toEqual(expected);
 });
@@ -467,6 +480,15 @@ test.each<[string, NewDecision, string, Kind?]>([
     { ...illegal, delist_media: true, explanation: why },
     "Decide: remove the story as against the law, and take its picture off the platform for good.",
     "story",
+  ],
+  [
+    "no action that calls reports unfounded",
+    {
+      outcome: "no_action",
+      explanation: why,
+      unfounded: { a: "counted", b: "warned", c: "set_aside" },
+    },
+    `${t("decide.question_no_action")} You call 3 reports manifestly unfounded. One person is warned. For 30 days the hub takes no report from one person, except of violence or a threat, of self-harm and of child sexual abuse.`,
   ],
 ])("the question before %s repeats it and says it is final", (_, body, decision, kind = "post") => {
   expect(questionOf(t, body, kind, "9")).toBe(
@@ -1218,6 +1240,34 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
 });
 
 const spam = draft({ ground: "guideline", rule: "spam" });
+
+test("a decided complaint reads the case again when it lifts what was said of its reports", () => {
+  const said = (...lifted: (number | null)[]): CaseView =>
+    Object.assign(caseOf("no_action", [null]), {
+      reports: lifted.map((lifted_at) => ({ unfounded: { measure: "counted", lifted_at } })),
+    });
+  expect([
+    liftsUnfounded(said(null), "reporter", "unfounded_lifted"),
+    liftsUnfounded(said(null), "reporter", "reversed"),
+    liftsUnfounded(said(null), "reporter", "upheld"),
+    liftsUnfounded(said(1), "reporter", "reversed"),
+    liftsUnfounded(said(), "reporter", "reversed"),
+    liftsUnfounded(said(null), "author", "reversed"),
+  ]).toEqual([true, true, false, false, false, false]);
+});
+
+test("a complaint offers to lift that a report was unfounded only where the decision says so", () => {
+  expect(outcomesFor("remove", true)).toEqual(["upheld", "unfounded_lifted", "reversed"]);
+  const body = { outcome: "unfounded_lifted", reasons: why } as const;
+  expect(complaintBodyOf(body.outcome, why, "remove", spam, aPost, true)).toEqual({
+    ok: true,
+    body,
+  });
+  expect(complaintBodyOf(body.outcome, why, "remove", spam, aPost)).toEqual({
+    ok: false,
+    fields: ["outcome"],
+  });
+});
 
 test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complaintBodyOf>]>([
   [

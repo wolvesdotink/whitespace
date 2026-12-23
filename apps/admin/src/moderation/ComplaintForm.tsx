@@ -91,7 +91,7 @@ export function ComplaintForm({
     <View style={{ gap: theme.space.lg }}>
       <Choice
         label={t("decide.outcome")}
-        options={outcomesFor(reversal).map((value) => ({
+        options={outcomesFor(reversal, complaint.unfounded).map((value) => ({
           value,
           label: t(`complaint.${value}`),
         }))}
@@ -166,7 +166,14 @@ export function ComplaintForm({
         values={{ kind }}
         name={name}
         onSubmit={() => {
-          const checked = complaintBodyOf(outcome, reasons, reversal, removal, content);
+          const checked = complaintBodyOf(
+            outcome,
+            reasons,
+            reversal,
+            removal,
+            content,
+            complaint.unfounded,
+          );
           if (!checked.ok) return setErrors(checked.fields);
           setErrors([]);
           sending.ask({ body: checked.body, reversal });

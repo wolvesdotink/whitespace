@@ -22,7 +22,7 @@ use super::bodies::{
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
-    one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
+    one_cursor, parse_decision, parse_hex, parse_removal, parse_unfounded, read_cursor,
 };
 use super::{
     PROBLEM, answer, comments, content_ref, pages, posts, profiles, restrictions, staff_log,
@@ -182,6 +182,8 @@ pub(super) async fn get_case(
                 explanation: report.explanation,
                 contact: report.contact.map(|(name, email)| Contact { name, email }),
                 without_account: report.without_account,
+                unfounded: report.unfounded,
+                reporter_record: report.reporter,
             })
             .collect(),
         decision: case.decision.map(decision_view),
@@ -194,6 +196,7 @@ pub(super) async fn get_case(
                 received_at: complaint.received_at,
                 explanation: complaint.explanation,
                 without_account: complaint.without_account,
+                unfounded: complaint.unfounded,
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
@@ -775,7 +778,9 @@ pub(super) async fn get_case_project(
 /// withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
 /// `account_close` or, as grave, `account_close_grave`, and one
 /// of a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each
-/// field it withheld. The same moderator sending the same decision again
+/// field it withheld. A decision of no action can call reports manifestly
+/// unfounded, with what follows for their reporters, and one that sets their
+/// reports aside writes `reports_set_aside`. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(
     post,
@@ -792,7 +797,7 @@ pub(super) async fn get_case_project(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(
@@ -801,14 +806,16 @@ pub(super) async fn decide_case(
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Response, Failure> {
     let case_id = case_id_of(case_id)?;
-    let decision = parse_decision(staff.json()?)?;
+    let mut body: NewDecision = staff.json()?;
+    let unfounded = parse_unfounded(&mut body)?;
+    let decision = parse_decision(body)?;
     let written = store::decide(
         state.pool(),
         &restrictions(&state)?,
         staff_log(&state)?,
         staff.caller(),
         case_id,
-        &decision,
+        (&decision, &unfounded),
     )
     .await?;
     Ok(answer(written, decision_view))
@@ -939,7 +946,9 @@ pub(super) async fn list_complaints(
 /// none. A reporter's complaint against a removal can only be upheld in
 /// this version, as can one against no action while another case's
 /// removal of the content stands or once the removal an earlier complaint
-/// made was reversed. The contested
+/// made was reversed. Reversing a reporter's complaint also lifts what the
+/// decision said of unfounded reports, and `unfounded_lifted` does that for the
+/// complainant alone, while the decision stands. The contested
 /// case and its decision stay as they are. Each decision writes an entry
 /// `complaint_decide` to the staff log, after the entries of the removal's
 /// decision. The same moderator sending the same decision again gets the
@@ -961,7 +970,7 @@ pub(super) async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this. `own_decision`: the signer made the contested decision and another member can decide the complaint; nothing changes.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]

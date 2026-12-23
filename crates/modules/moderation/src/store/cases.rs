@@ -15,12 +15,13 @@ use ws_protocol::{AccountId, ContentId};
 use super::complaints::{ComplaintDecided, complaint_decided, left_to};
 use super::decisions::{Decided, account_ids, decision_of};
 use super::earlier::{Earlier, earlier};
+use super::unfounded::{records, unfounded};
 use super::{
     Content, Named, PAGE, PageOf, PageSources, begin, case_content, content, content_columns, id16,
     started_by,
 };
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Ground, Party, StartedBy};
+use crate::{CaseState, Category, Ground, Party, ReporterRecord, StartedBy, Unfounded};
 
 /// A case as the queue lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +168,9 @@ pub(crate) struct CaseComplaint {
     pub(crate) explanation: String,
     /// Whether it came with the code of a report without an account.
     pub(crate) without_account: bool,
+    /// Whether the decision calls the complainant's report unfounded, and no
+    /// complaint lifted that.
+    pub(crate) unfounded: bool,
     pub(crate) decided: Option<ComplaintDecided>,
 }
 
@@ -181,6 +185,10 @@ pub(crate) struct CaseReport {
     pub(crate) contact: Option<(String, String)>,
     /// Whether its reporter had no account.
     pub(crate) without_account: bool,
+    /// What the decision said of it, if it is manifestly unfounded.
+    pub(crate) unfounded: Option<Unfounded>,
+    /// See [`records`]; `None` unless the case is open.
+    pub(crate) reporter: Option<ReporterRecord>,
 }
 
 /// The report a row of `moderation.reports` holds.
@@ -196,6 +204,8 @@ pub(super) fn case_report(row: &PgRow) -> Result<CaseReport, Failure> {
         explanation: row.try_get("explanation")?,
         contact: name.zip(row.try_get("email")?),
         without_account: row.try_get("without_account")?,
+        unfounded: unfounded(row)?,
+        reporter: None,
     })
 }
 
@@ -224,7 +234,7 @@ pub(crate) async fn read_case(
     };
     let reports = sqlx::query(
         "SELECT report_id, received_at, category, ground, explanation, name, email,
-                code_digest IS NOT NULL AS without_account
+                unfounded, set_aside_until, unfounded_lifted_at, code_digest IS NOT NULL AS without_account
          FROM moderation.reports WHERE case_id = $1 ORDER BY seq",
     )
     .bind(&case_id[..])
@@ -257,6 +267,10 @@ pub(crate) async fn read_case(
         case.author_organisation = held.await?.map(|held| held.words.name);
     }
     if case.state == CaseState::Open && case.started_by == StartedBy::Report {
+        let mut records = records(&mut tx, case_id).await?;
+        for report in &mut case.reports {
+            report.reporter = records.remove(&report.report_id);
+        }
         let of_person = case.author_organisation.is_none();
         if of_person && case.content.author.is_some() {
             case.earlier = Some(earlier(&mut tx, case_id).await?);
@@ -645,7 +659,11 @@ async fn complaints_of(
     let rows = sqlx::query(
         "SELECT k.complaint_id, k.party, k.received_at, k.explanation, k.outcome, k.reasons,
                 k.staff, k.same_moderator, k.decided_at,
-                k.code_digest IS NOT NULL AS without_account, r.case_id AS removal_case
+                k.code_digest IS NOT NULL AS without_account, r.case_id AS removal_case,
+                k.party = 'reporter' AND EXISTS (
+                    SELECT FROM moderation.reports o
+                    WHERE o.case_id = k.case_id AND o.reporter = k.complainant
+                      AND o.unfounded IS NOT NULL AND o.unfounded_lifted_at IS NULL) AS unfounded
          FROM moderation.complaints k
               LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
          WHERE k.case_id = $1 ORDER BY k.seq",
@@ -662,6 +680,7 @@ async fn complaints_of(
                 received_at: row.try_get("received_at")?,
                 explanation: row.try_get("explanation")?,
                 without_account: row.try_get("without_account")?,
+                unfounded: row.try_get("unfounded")?,
                 decided: complaint_decided(row)?,
             })
         })

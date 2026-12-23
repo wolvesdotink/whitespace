@@ -32,6 +32,10 @@ export type Ground = components["schemas"]["Ground"];
 export type AuthorRecord = components["schemas"]["AuthorRecord"];
 export type Rule = components["schemas"]["ReportCategory"];
 
+/** What follows for a reporter whose report is manifestly unfounded. */
+export type UnfoundedMeasure = components["schemas"]["UnfoundedMeasure"];
+export type ReportView = components["schemas"]["ReportView"];
+
 /** The outcomes a report case offers. */
 export const REPORT_OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
 /** The outcomes an appeal case offers. */
@@ -69,6 +73,9 @@ export const SUSPENSION_MAX_DAYS = 184;
 /** The numbers of days the form offers to press. */
 export const SUSPENSION_DAYS = ["3", "7", "30", "90"] as const;
 
+/** For how many days the hub sets the reports of a person aside. */
+export const SET_ASIDE_DAYS = 30;
+
 const DAY = 86_400;
 /**
  * How far an end stays inside the hub's 1 to 184 days, in seconds: the hub
@@ -95,6 +102,8 @@ export interface Draft {
   readonly explanation: string;
   /** What `explanation` gives way to while `staysInternal`, so words for the team never become the author's. */
   readonly reason: string;
+  /** The reports called manifestly unfounded, by report id. */
+  readonly unfounded: Readonly<Record<string, UnfoundedMeasure>>;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -110,6 +119,7 @@ export const EMPTY_DRAFT: Draft = {
   closing: null,
   explanation: "",
   reason: "",
+  unfounded: {},
 };
 
 /** A part of the form that a sentence can stand at. */
@@ -122,6 +132,7 @@ export type Field =
   | "delist_media"
   | "suspend_until"
   | "close_account"
+  | "unfounded"
   | "explanation";
 
 /** The sentence at each field, for the form's own check and for the hub's pointer alike. */
@@ -134,6 +145,7 @@ export const FIELD_ERRORS = {
   delist_media: "decide.error.delist_media",
   suspend_until: "decide.error.suspend_until",
   close_account: "decide.error.close_account",
+  unfounded: "decide.error.unfounded",
   explanation: "decide.error.explanation",
 } as const satisfies Record<Field, AdminMessageId>;
 
@@ -364,6 +376,8 @@ export function bodyOf(
   }
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
+  if (outcome === "no_action" && Object.keys(draft.unfounded).length > 0)
+    return { ok: true, body: { outcome, explanation, unfounded: draft.unfounded } };
   if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
   const named = offered.length > 0 ? { fields: atFault } : {};
   const suspend = until === null ? {} : { suspend_until: until };
@@ -410,7 +424,8 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
  * What the question before the decision on content of `kind` says: the
  * decision in words, for a profile what it removes and what stays, with the
  * `days` typed and the end of a suspension it makes, or what closing the
- * account means, then that it is final.
+ * account means, for no action what follows for the reporters of unfounded
+ * reports, then that it is final.
  */
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
   const decision =
@@ -433,7 +448,18 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
       ? ""
       : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
   const kept = body.terrorist === true ? ` ${t("decide.question_terrorist")}` : "";
-  return `${decision}${kept}${parts}${suspension}${closing} ${t("decide.question_once")}`;
+  const measures = Object.values(body.unfounded ?? {});
+  const count = (of: UnfoundedMeasure) => measures.filter((measure) => measure === of).length;
+  const unfounded =
+    measures.length === 0
+      ? ""
+      : ` ${t("decide.question_unfounded", {
+          count: measures.length,
+          warned: count("warned"),
+          aside: count("set_aside"),
+          days: SET_ASIDE_DAYS,
+        })}`;
+  return `${decision}${kept}${parts}${suspension}${closing}${unfounded} ${t("decide.question_once")}`;
 }
 
 /** What the hub's answer means for a form that sends once, whose fields are `F`. */
@@ -480,6 +506,7 @@ const POINTERS = new Map<string | null, Field>([
   ["/delist_media", "delist_media"],
   ["/suspend_until", "suspend_until"],
   ["/close_account", "close_account"],
+  ["/unfounded", "unfounded"],
 ]);
 
 /** The field a refusal's pointer names, below `prefix`, or `null` for a pointer the form has no field for. */

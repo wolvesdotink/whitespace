@@ -52,12 +52,14 @@ pub struct TransparencyNumbers {
     pub reports: Tally,
     /// Decisions of cases that reports opened, also those reversed later.
     pub decisions: Tally,
-    /// Suspensions and closures of accounts by removals, also those reversed
-    /// or ended early later.
+    /// Suspensions and closures of accounts by removals, and the reporters
+    /// warned or whose reports were set aside, also those reversed, lifted or
+    /// ended early later.
     pub measures: Tally,
     /// Complaints received against decisions of moderators.
     pub complaints: Tally,
-    /// Complaints decided: the decision contested `stands` or is `reversed`.
+    /// Complaints decided: the decision contested `stands` or is
+    /// `reversed`, or stands with `unfounded_lifted`.
     pub complaint_decisions: Tally,
     /// Appeals received against the reviewer's verdict on a comment.
     pub appeals: Tally,

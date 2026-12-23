@@ -71,7 +71,7 @@ export function ReportPanel({
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { report, profile } = entry;
-  const text = reportText(report);
+  const text = reportText(report, Date.now() / 1000);
   const decision = report.decision ?? null;
   const subject = subjectOf(report);
   const link = linkOf(report);

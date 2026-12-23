@@ -12,7 +12,7 @@ use sqlx::PgPool;
 
 /// Moves what the module holds into 2025, but for the decision of the
 /// author's complaint, which falls into the first second of 2026, and gives
-/// each removal a measure.
+/// each removal a measure, and the reporters of what was kept one each.
 const INTO_2025: &str = "
     UPDATE moderation.cases SET opened_at = 1735689600;
     UPDATE moderation.reports SET received_at = 1735689600;
@@ -21,7 +21,13 @@ const INTO_2025: &str = "
     UPDATE moderation.decisions SET closed = 'grave' WHERE law IS NOT NULL AND NOT delist_media;
     UPDATE moderation.decisions SET suspended_until = 1767225600 WHERE delist_media;
     UPDATE moderation.complaints SET received_at = 1767225500,
-        decided_at = CASE party WHEN 'author' THEN 1767225600 ELSE 1767225599 END;";
+        decided_at = CASE party WHEN 'author' THEN 1767225600 ELSE 1767225599 END;
+    UPDATE moderation.reports r SET unfounded = 'warned' FROM moderation.decisions d
+        WHERE d.case_id = r.case_id AND d.outcome = 'no_action' AND r.unfounded IS NULL;
+    UPDATE moderation.reports SET unfounded = 'set_aside', set_aside_until = 1
+        WHERE seq = (SELECT min(seq) FROM moderation.reports WHERE unfounded = 'warned');
+    UPDATE moderation.complaints SET outcome = 'unfounded_lifted'
+        WHERE seq = (SELECT min(seq) FROM moderation.complaints WHERE party = 'reporter');";
 
 async fn draft(site: &Site, year: i32) -> Value {
     sqlx::raw_sql(INTO_2025)
@@ -90,9 +96,16 @@ async fn a_year_counts_each_thing_once_in_the_year_it_happened(pool: PgPool) {
         "reports": tally(json!({"illegal_hate": 1, "guideline_spam": 3}), None),
         // The mean would be 500 seconds.
         "decisions": tally(json!({"no_action": 2, "removed_illegal": 2}), Some(100)),
-        "measures": tally(json!({"closed_grave": 1, "suspended_illegal": 2}), None),
+        "measures": tally(
+            json!({"closed_grave": 1, "suspended_illegal": 2, "reports_warned": 1,
+                   "reports_set_aside": 1}),
+            None,
+        ),
         "complaints": tally(json!({"author": 1, "reporter": 2}), None),
-        "complaint_decisions": tally(json!({"reporter_reversed": 2}), Some(99)),
+        "complaint_decisions": tally(
+            json!({"reporter_reversed": 1, "reporter_unfounded_lifted": 1}),
+            Some(99),
+        ),
         "appeals": tally(json!({"comment": 1}), None),
         "appeal_decisions": tally(json!({"stands": 1}), Some(100)),
         "reviewer": tally(json!({"published": 40, "held_threat": 1}), None),

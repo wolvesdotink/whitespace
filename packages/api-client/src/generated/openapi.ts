@@ -1891,7 +1891,9 @@ export interface paths {
          *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
          *     `account_close` or, as grave, `account_close_grave`, and one
          *     of a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each
-         *     field it withheld. The same moderator sending the same decision again
+         *     field it withheld. A decision of no action can call reports manifestly
+         *     unfounded, with what follows for their reporters, and one that sets their
+         *     reports aside writes `reports_set_aside`. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
@@ -2162,7 +2164,9 @@ export interface paths {
          *     none. A reporter's complaint against a removal can only be upheld in
          *     this version, as can one against no action while another case's
          *     removal of the content stands or once the removal an earlier complaint
-         *     made was reversed. The contested
+         *     made was reversed. Reversing a reporter's complaint also lifts what the
+         *     decision said of unfounded reports, and `unfounded_lifted` does that for the
+         *     complainant alone, while the decision stands. The contested
          *     case and its decision stay as they are. Each decision writes an entry
          *     `complaint_decide` to the staff log, after the entries of the removal's
          *     decision. The same moderator sending the same decision again gets the
@@ -5417,7 +5421,7 @@ export interface components {
          * @description What a moderator decided of a complaint.
          * @enum {string}
          */
-        ComplaintOutcome: "upheld" | "reversed";
+        ComplaintOutcome: "upheld" | "reversed" | "unfounded_lifted";
         /**
          * @description The complainant's confirmation: the complaint's id and when the hub
          *     received it.
@@ -5468,6 +5472,11 @@ export interface components {
              * @description When the hub received it, in seconds since the Unix epoch.
              */
             received_at: number;
+            /**
+             * @description Whether the decision calls the complainant's report manifestly
+             *     unfounded, which `unfounded_lifted` takes back. Absent when it does not.
+             */
+            unfounded?: boolean;
             /** @description Whether it came with the code of a report without an account. */
             without_account: boolean;
         };
@@ -6837,7 +6846,8 @@ export interface components {
         NewComplaintDecision: {
             /**
              * @description Whether the decision stands or is reversed. A reporter's complaint
-             *     against a removal cannot be reversed in this version.
+             *     against a removal cannot be reversed in this version. `unfounded_lifted`
+             *     is for a reporter's complaint with `unfounded` alone.
              */
             outcome: components["schemas"]["ComplaintOutcome"];
             /**
@@ -6901,6 +6911,14 @@ export interface components {
              *     Absent means false.
              */
             terrorist?: boolean;
+            /**
+             * @description For `no_action` only: the reports that are manifestly unfounded, by
+             *     report id, 32 lowercase hex digits, each with what follows for its
+             *     reporter, of the `measures` its `reporter_record` offers.
+             */
+            unfounded?: {
+                [key: string]: components["schemas"]["UnfoundedMeasure"];
+            };
         };
         /** @description The body of `POST /costs/entries`. */
         NewEntries: {
@@ -7243,7 +7261,7 @@ export interface components {
          * @description Some of what a transparency report asks for and the hub does not count.
          * @enum {string}
          */
-        NotCounted: "authority_orders" | "media_checks" | "trusted_flaggers" | "unfounded_reports" | "out_of_court_disputes" | "monthly_users" | "automation_accuracy";
+        NotCounted: "authority_orders" | "media_checks" | "trusted_flaggers" | "out_of_court_disputes" | "monthly_users" | "automation_accuracy";
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -7643,6 +7661,7 @@ export interface components {
              *     complained.
              */
             reversed_at?: number | null;
+            unfounded?: components["schemas"]["Unfounded"] | null;
         };
         /** @description A page of the caller's reports. */
         OwnReportList: {
@@ -8640,8 +8659,32 @@ export interface components {
             received_at: number;
             /** @description The report id, 32 lowercase hex digits. */
             report_id: string;
+            reporter_record?: components["schemas"]["ReporterRecord"] | null;
+            unfounded?: components["schemas"]["Unfounded"] | null;
             /** @description Whether the reporter sent it without an account. */
             without_account: boolean;
+        };
+        /**
+         * @description What a moderator reads of the reporter of a report beside it: numbers of
+         *     the last 184 days, of cases other than this one, and no name.
+         */
+        ReporterRecord: {
+            /**
+             * @description What the decision can say of this report: `counted` always, `warned`
+             *     after an unfounded one that counts, and `set_aside` once a warning was
+             *     decided before they sent this one.
+             */
+            measures: components["schemas"]["UnfoundedMeasure"][];
+            /**
+             * Format: int64
+             * @description How many of their reports were decided.
+             */
+            reports: number;
+            /**
+             * Format: int64
+             * @description How many of these were manifestly unfounded and still count.
+             */
+            unfounded: number;
         };
         /**
          * @description Where a request stands.
@@ -8863,7 +8906,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -9379,15 +9422,19 @@ export interface components {
             appeal_decisions: components["schemas"]["Tally"];
             /** @description Appeals received against the reviewer's verdict on a comment. */
             appeals: components["schemas"]["Tally"];
-            /** @description Complaints decided: the decision contested `stands` or is `reversed`. */
+            /**
+             * @description Complaints decided: the decision contested `stands` or is
+             *     `reversed`, or stands with `unfounded_lifted`.
+             */
             complaint_decisions: components["schemas"]["Tally"];
             /** @description Complaints received against decisions of moderators. */
             complaints: components["schemas"]["Tally"];
             /** @description Decisions of cases that reports opened, also those reversed later. */
             decisions: components["schemas"]["Tally"];
             /**
-             * @description Suspensions and closures of accounts by removals, also those reversed
-             *     or ended early later.
+             * @description Suspensions and closures of accounts by removals, and the reporters
+             *     warned or whose reports were set aside, also those reversed, lifted or
+             *     ended early later.
              */
             measures: components["schemas"]["Tally"];
             /**
@@ -9430,6 +9477,31 @@ export interface components {
             /** @description Newest first. A year that is missing is not published. */
             years: components["schemas"]["TransparencyYear"][];
         };
+        /**
+         * @description A report that a moderator found manifestly unfounded, and what followed for
+         *     its reporter.
+         */
+        Unfounded: {
+            /**
+             * Format: int64
+             * @description When a complaint lifted it, in seconds since the Unix epoch, or null
+             *     while it stands. Nothing of it holds or counts from then on.
+             */
+            lifted_at?: number | null;
+            /** @description What followed. */
+            measure: components["schemas"]["UnfoundedMeasure"];
+            /**
+             * Format: int64
+             * @description For `set_aside`, until when the hub sets their reports aside, in
+             *     seconds since the Unix epoch; otherwise null.
+             */
+            until?: number | null;
+        };
+        /**
+         * @description What follows for a reporter whose report is manifestly unfounded.
+         * @enum {string}
+         */
+        UnfoundedMeasure: "counted" | "warned" | "set_aside";
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
          *     decimal digits, as strings, so that large totals keep every digit in
@@ -14155,7 +14227,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14775,7 +14847,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15025,6 +15097,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reports_set_aside`: a moderator found reports of this account manifestly unfounded, warned it, and set its reports aside until the time in the member `until`. A report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm` still goes through. */
+            403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

@@ -14,11 +14,15 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 use super::earlier::{Footing, earlier, names};
 use super::preserved::preserve;
 use super::suspension::ended;
+use super::unfounded::{Marks, mark, marks_of};
 use super::{
     Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, started_by,
 };
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, SuspensionEnd, hex};
+use crate::{
+    CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, SuspensionEnd,
+    UnfoundedMeasure, hex,
+};
 
 /// What a removal does to the account of the content's author.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,7 +452,9 @@ impl Restrictions<'_> {
 /// content that is gone, of a story that ended or of fields of a profile that
 /// say other words by now stands as the case's decision and withholds and
 /// lists nothing. A comment, a profile and an organisation have no media, so
-/// `delist_media` on their cases is refused, and only a removal of a profile names fields. If
+/// `delist_media` on their cases is refused, and only a removal of a profile names fields.
+/// The reports in `unfounded` are marked, see [`mark`], and one that sets
+/// reports aside has an entry of its own in the staff log. If
 /// the case is decided already, answers that decision when `caller` sent the
 /// same one, and refuses with `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(
@@ -457,7 +463,7 @@ pub(crate) async fn decide(
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
-    decision: &Decision,
+    (decision, unfounded): (&Decision, &Marks),
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
     // Read before the locks, and the author to tell again after them.
@@ -468,7 +474,8 @@ pub(crate) async fn decide(
     // An appeal's case row comes first, so a repeat or a closed case answers
     // before anything is published; a report's after what the removal locks.
     let of_appeal = decision.ruling.is_appeal();
-    if of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, decision).await? {
+    let made = (decision, unfounded);
+    if of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
     }
     let withheld = match (&decision.ruling, &content.named) {
@@ -504,9 +511,10 @@ pub(crate) async fn decide(
     if delisted && let Some(id) = content.content_id() {
         with.delisting.delist_media(&mut tx, &id).await?;
     }
-    if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, decision).await? {
+    if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
     }
+    mark(&mut tx, case_id, unfounded).await?;
     let decided_at = record_decision(
         &mut tx, with, caller, case_id, &content, decision, &withheld,
     )
@@ -524,6 +532,13 @@ pub(crate) async fn decide(
         fields: withheld.fields.clone(),
     };
     log_decision(&mut tx, log, caller, &made).await?;
+    if unfounded.values().any(|m| *m == UnfoundedMeasure::SetAside) {
+        let entry = StaffLogEntry {
+            action: StaffAction::ReportsSetAside,
+            resource: StaffResource::Case(case_id),
+        };
+        log.append(&mut tx, caller, entry).await?;
+    }
     tx.commit().await?;
     Ok(Written::New(Decided {
         decision: decision.clone(),
@@ -672,21 +687,25 @@ async fn lock_case(
     conn: &mut PgConnection,
     case_id: [u8; 16],
     caller: StaffCaller,
-    decision: &Decision,
+    (decision, unfounded): (&Decision, &Marks),
 ) -> Result<Option<Decided>, Failure> {
     sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
         .bind(&case_id[..])
         .execute(&mut *conn)
         .await?;
-    match decision_of(conn, case_id).await? {
-        Some(earlier) if earlier.staff != caller.staff() || earlier.decision != *decision => {
-            Err(Failure::refuse(
-                Code::CaseClosed,
-                "A moderator decided this case before, and it is closed.",
-            ))
-        }
-        earlier => Ok(earlier),
+    let Some(earlier) = decision_of(conn, case_id).await? else {
+        return Ok(None);
+    };
+    if earlier.staff == caller.staff()
+        && earlier.decision == *decision
+        && marks_of(conn, case_id).await? == *unfounded
+    {
+        return Ok(Some(earlier));
     }
+    Err(Failure::refuse(
+        Code::CaseClosed,
+        "A moderator decided this case before, and it is closed.",
+    ))
 }
 
 /// Publishes the comment of an upheld appeal, or refuses with

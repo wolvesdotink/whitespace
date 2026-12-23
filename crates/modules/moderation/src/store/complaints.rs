@@ -13,6 +13,7 @@ use super::decisions::{
 };
 use super::preserved::release;
 use super::reversal::{Removed, Reversal, remove_on_reversal};
+use super::unfounded::lift;
 use super::{
     Content, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now, id16,
     lock_active, pages_of, random_id,
@@ -264,7 +265,9 @@ const ATTEMPTS: usize = 3;
 /// content as a case's decision does (see
 /// [`remove_on_reversal`]); then stores the decision and appends the
 /// staff log entries, `complaint_decide` last. A reporter's complaint
-/// against a removal is refused a reversal with `reversal_not_built`. If
+/// against a removal is refused a reversal with `reversal_not_built`. A
+/// reversal of a reporter's complaint lifts what the decision said of every
+/// unfounded report, and `unfounded_lifted` that of the complainant's. If
 /// the complaint is decided already, answers that decision when `caller`
 /// sent the same one, and refuses with `complaint_decided` otherwise,
 /// changing nothing, whatever the ruling would do to an open complaint.
@@ -349,7 +352,9 @@ async fn decide_complaint_once(
     // or refuses.
     let removal = match (ruling.outcome, party, contested, &ruling.removal) {
         _ if decided => None,
-        (ComplaintOutcome::Upheld, _, _, None) => None,
+        (ComplaintOutcome::Upheld, _, _, None)
+        | (ComplaintOutcome::UnfoundedLifted, Party::Reporter, _, None) => None,
+        (ComplaintOutcome::UnfoundedLifted, Party::Author, _, _) => return Err(nothing_to_lift()),
         (ComplaintOutcome::Reversed, Party::Reporter, Outcome::Removed, _) => {
             return Err(Failure::refuse(
                 Code::ReversalNotBuilt,
@@ -382,7 +387,7 @@ async fn decide_complaint_once(
             release(&mut tx, with.delisting, case_id).await?;
             None
         }
-        (ComplaintOutcome::Upheld, _, _, Some(_))
+        (ComplaintOutcome::Upheld | ComplaintOutcome::UnfoundedLifted, _, _, Some(_))
         | (ComplaintOutcome::Reversed, Party::Author, _, Some(_)) => {
             return Err(Failure::invalid_decision(
                 "/removal",
@@ -433,6 +438,16 @@ async fn decide_complaint_once(
     if (ruling.outcome, party) == (ComplaintOutcome::Reversed, Party::Author) {
         with.suspension.lift(&mut tx, case_id).await?;
     }
+    let complainant: Option<&[u8]> = locked.try_get("complainant")?;
+    match (ruling.outcome, party, complainant) {
+        (ComplaintOutcome::Reversed, Party::Reporter, _) => {
+            lift(&mut tx, &case_id, None).await?;
+        }
+        (ComplaintOutcome::UnfoundedLifted, _, Some(reporter))
+            if lift(&mut tx, &case_id, Some(reporter)).await? => {}
+        (ComplaintOutcome::UnfoundedLifted, ..) => return Err(nothing_to_lift()),
+        (ComplaintOutcome::Upheld, ..) | (ComplaintOutcome::Reversed, Party::Author, _) => {}
+    }
     let same_moderator = row.try_get::<&[u8], _>("staff")? == caller.staff().as_bytes();
     let decided_at: i64 = sqlx::query_scalar(
         "UPDATE moderation.complaints
@@ -448,7 +463,7 @@ async fn decide_complaint_once(
     .bind(same_moderator)
     .fetch_one(&mut *tx)
     .await?;
-    if let Some(complainant) = locked.try_get::<Option<&[u8]>, _>("complainant")? {
+    if let Some(complainant) = complainant {
         let event = ws_core::ComplaintDecided {
             complaint_id: hex(&complaint_id),
             complainant: hex(complainant),
@@ -480,4 +495,11 @@ async fn decide_complaint_once(
         decided_at,
         removal_case: removal.map(|made| made.case_id),
     })))
+}
+
+fn nothing_to_lift() -> Failure {
+    Failure::invalid_decision(
+        "/outcome",
+        "The decision does not call a report of this complainant unfounded.",
+    )
 }

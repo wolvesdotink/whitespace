@@ -50,6 +50,7 @@ async fn write(
                 "explanation": report.explanation,
                 "name": name,
                 "email": email,
+                "unfounded": report.unfounded,
             });
             let account = content.author.map(|account| crate::hex(account.as_bytes()));
             let ids = match &content.named {

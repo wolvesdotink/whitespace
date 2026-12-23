@@ -138,6 +138,7 @@ const KNOWN_MEMBERS: ReadonlySet<string> = new Set([
   "complaint",
   "reversed_at",
   "replaced_by",
+  "unfounded",
 ]);
 
 /** The members of the removal that replaced a decision (section 7, `replaced_by`). */
@@ -185,7 +186,7 @@ function sayGround(
  * decision someone reversed end with the reversal, so "the decision
  * stands" is not their last word; the redress follows them.
  */
-export function reportText(report: OwnReport): ReportText {
+export function reportText(report: OwnReport, now: number): ReportText {
   const decision = report.decision ?? null;
   const content = subjectOf(report).kind;
   if (decision === null) {
@@ -231,6 +232,20 @@ export function reportText(report: OwnReport): ReportText {
     known.push(false);
   }
   status.push({ id: decision.automated ? "reports.automated" : "reports.byPerson" });
+  const unfounded = decision.unfounded ?? null;
+  if (unfounded !== null) {
+    const { until, lifted_at: lifted } = unfounded;
+    const said: string = unfounded.measure;
+    known.push(["counted", "warned", "set_aside"].includes(said));
+    const measure = until != null && until <= now ? `${said}_over` : said;
+    if (lifted != null) {
+      status.push({ id: "reports.unfoundedLifted", values: { date: dateOf(lifted) } });
+    } else {
+      status.push({ id: "reports.unfounded", values: { measure, until: dateOf(until ?? 0) } });
+      // Only a complaint not made yet contests it (section 8.2).
+      if (decision.complaint.state === "possible") status.push({ id: "reports.unfoundedContest" });
+    }
+  }
   const complaint = complaintText(decision.complaint, reversedAt);
   known.push(complaint !== null);
   return { status, complaint, redress: REDRESS, complete: known.every(Boolean) };

@@ -712,6 +712,7 @@ export const moderationProblemCodes = [
   "report_not_found",
   "year_not_counted",
   "year_not_over",
+  "reports_set_aside",
 ] as const;
 
 /**

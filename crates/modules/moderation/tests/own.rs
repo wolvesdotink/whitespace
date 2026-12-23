@@ -346,7 +346,7 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
                 "report_id": received["report_id"], "received_at": received["received_at"],
                 "post_id": reported.to_text(), "category": "hate", "ground": "illegal",
                 "explanation": "Calls for violence against a group.",
-                "name": "Rowan Reporter", "email": "rowan@example.org"}}),
+                "name": "Rowan Reporter", "email": "rowan@example.org", "unfounded": null}}),
             json!({"kind": "complaint", "data": {
                 "complaint_id": lodged["complaint_id"], "received_at": lodged["received_at"],
                 "party": "reporter", "case_id": null, "report_id": received["report_id"],

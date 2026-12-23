@@ -140,14 +140,16 @@ export function complaintText(
           ? "statements.complaintUpheld"
           : outcome === "reversed"
             ? "statements.complaintReversed"
-            : null;
+            : outcome === "unfounded_lifted"
+              ? "statements.complaintUnfoundedLifted"
+              : null;
       if (id === null) return null;
       return {
         lines: [{ id, values: { date: dateOf(complaint.decided_at) } }],
         reasons: complaint.reasons,
         after: [
           { id: "statements.complaintFinal" },
-          ...(outcome === "upheld" && reversedAt !== null
+          ...(outcome !== "reversed" && reversedAt !== null
             ? [
                 {
                   id: "reports.reversedBesideAnswer",

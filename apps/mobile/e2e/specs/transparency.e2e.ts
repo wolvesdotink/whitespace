@@ -25,7 +25,7 @@ const NUMBERS = {
   appeal_decisions: tally(40, { stands: 30, reversed: 10 }, 176_400),
   reviewer: tally(91_840, { published: 91_200, rephrase_demeaning_language: 640 }),
   reviewer_counted_from: "2027-01-01",
-  not_counted: ["authority_orders", "unfounded_reports"],
+  not_counted: ["authority_orders", "trusted_flaggers"],
 };
 const YEARS = [2028, 2027].map((year) => ({ year, published_at: 1_862_640_000, numbers: NUMBERS }));
 

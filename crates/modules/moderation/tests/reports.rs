@@ -488,8 +488,11 @@ async fn a_reporters_contact_data_goes_once_nobody_can_contest_the_decision(pool
     let case_id = site.first_case().await;
     let read = async || {
         let path = format!("/moderation/cases/{case_id}");
-        let (_, case) = site.staff_get(&path, "staff moderate").await;
-        case["reports"][0].clone()
+        let (_, mut case) = site.staff_get(&path, "staff moderate").await;
+        let mut report = case["reports"][0].take();
+        // It goes with the decision, whatever becomes of the contact data.
+        report.as_object_mut().map(|r| r.remove("reporter_record"));
+        report
     };
     let before = read().await;
     // Moves the decision of `table` to `days` ago.

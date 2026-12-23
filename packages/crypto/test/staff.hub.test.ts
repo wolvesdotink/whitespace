@@ -141,6 +141,7 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
       explanation: "Calls for violence against a group.",
       contact,
       without_account: false,
+      reporter_record: { reports: 0, unfounded: 0, measures: ["counted"] },
     },
   ]);
   const log = await owners.log();

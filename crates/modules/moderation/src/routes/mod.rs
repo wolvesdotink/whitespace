@@ -34,7 +34,8 @@ pub use bodies::{
     NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
     OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
     OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
-    ReportView, Statement, StatementList, StatementOrganisation, StatementProject, SuspensionEnd,
+    ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
+    SuspensionEnd, Unfounded,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};

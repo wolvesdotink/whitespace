@@ -67,6 +67,17 @@ export function reversalOf(view: CaseView, party: Party): Reversal {
   }
 }
 
+/**
+ * Whether `outcome` of a complaint of `party` lifts what the decision of
+ * `view` said of unfounded reports. Neither the answer nor the case says whose
+ * report that is, so the page then reads the case again.
+ */
+export function liftsUnfounded(view: CaseView, party: Party, outcome: string): boolean {
+  if (outcome === "unfounded_lifted") return true;
+  const stands = view.reports.some(({ unfounded: said }) => said != null && said.lifted_at == null);
+  return outcome === "reversed" && party === "reporter" && stands;
+}
+
 /** What a decision did to the account of the content's author, which a reversal ends, unless a moderator ended it before. */
 export type Sanction = "suspension" | "closing" | null;
 
@@ -91,8 +102,12 @@ export function askedBefore(stage: Stage<Asked>, reversal: Reversal): boolean {
   return stage.kind === "asking" && stage.body.reversal !== reversal;
 }
 
-/** The outcomes the form offers for a complaint whose reversal does `reversal`; none, and no form, for `unknown`. */
-export function outcomesFor(reversal: Reversal): readonly ComplaintOutcome[] {
+/**
+ * The outcomes the form offers for a complaint whose reversal does `reversal`;
+ * none, and no form, for `unknown`. `unfounded` says that the decision calls
+ * the complainant's report so, which can be lifted while the decision stands.
+ */
+export function outcomesFor(reversal: Reversal, unfounded = false): readonly ComplaintOutcome[] {
   switch (reversal) {
     case "unknown":
       return [];
@@ -101,7 +116,7 @@ export function outcomesFor(reversal: Reversal): readonly ComplaintOutcome[] {
     case "lift":
     case "remove":
     case "repeat":
-      return ["upheld", "reversed"];
+      return unfounded ? ["upheld", "unfounded_lifted", "reversed"] : ["upheld", "reversed"];
   }
 }
 
@@ -116,11 +131,13 @@ export function complaintBodyOf(
   reversal: Reversal,
   removal: Draft,
   content: Shown,
+  unfounded = false,
 ):
   | { readonly ok: true; readonly body: NewComplaintDecision }
   | { readonly ok: false; readonly fields: ComplaintField[] } {
   const fields: ComplaintField[] = [];
-  if (outcome === null || !outcomesFor(reversal).includes(outcome)) fields.push("outcome");
+  if (outcome === null || !outcomesFor(reversal, unfounded).includes(outcome))
+    fields.push("outcome");
   const removing =
     outcome === "reversed" && reversal === "remove" ? removalOf(removal, content) : null;
   if (removing?.ok === false) fields.push(...removing.fields);
@@ -189,6 +206,7 @@ function happens(
       ? t("complaint.question_upheld_repeat", { kind })
       : t("complaint.question_upheld", { party, kind });
   }
+  if (body.outcome === "unfounded_lifted") return t("complaint.question_unfounded_lifted");
   switch (reversal) {
     case "lift":
       return t("complaint.question_reversed", { kind });

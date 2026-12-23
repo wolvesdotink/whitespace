@@ -6,6 +6,7 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId};
 
+use super::unfounded::refuse_set_aside;
 use super::{
     Content, Named, PageOf, PageSources, Person, Received, Written, begin, db_now, lock_active,
     open_case, random_id, received,
@@ -50,7 +51,8 @@ pub(crate) struct Report {
 /// is refused as one that does not exist, and so are a story that is not
 /// live, a profile that a decision withholds and an organisation without a
 /// public page. A code stands for one
-/// report for good: a repeat finds it whatever became of its content.
+/// report for good: a repeat finds it whatever became of its content. See
+/// [`refuse_set_aside`] for an account whose reports are set aside.
 pub(crate) async fn report(
     pool: &PgPool,
     with: Reporting<'_>,
@@ -190,6 +192,8 @@ pub(crate) async fn report(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = inserted {
+        // Asked of a new report alone: a repeat finds what the hub took before.
+        refuse_set_aside(&mut tx, reporter.account(), report.category).await?;
         tx.commit().await?;
         return Ok(Written::New(received(row)?));
     }
