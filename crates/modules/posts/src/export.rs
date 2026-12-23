@@ -32,7 +32,7 @@ fn export_error(failure: Failure) -> ExportError {
 /// what the account published in the voice of an organisation, each oldest first. The format is in the crate README.
 pub(crate) struct PostsExport;
 
-fn record(row: &ExportRow) -> (&'static str, serde_json::Value) {
+fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Value)> {
     let mut data = json!({
         "post_id": row.post_id.to_text(),
         "seq": row.seq,
@@ -52,7 +52,10 @@ fn record(row: &ExportRow) -> (&'static str, serde_json::Value) {
             data["request"]["body"] = json!(text::base64(body));
         }
     }
-    match &row.published {
+    if let Some(places) = &row.places {
+        data["places"] = serde_json::from_str(places)?;
+    }
+    Ok(match &row.published {
         Some(published) => {
             data["envelope"] = json!(text::base64(&published.envelope));
             data["signer_key_id"] = json!(text::hex(&published.signer_key_id));
@@ -61,7 +64,7 @@ fn record(row: &ExportRow) -> (&'static str, serde_json::Value) {
             ("post", data)
         }
         None => ("deleted_post", data),
-    }
+    })
 }
 
 async fn write(
@@ -76,7 +79,8 @@ async fn write(
                 .await
                 .map_err(export_error)?;
             for row in &page {
-                let (kind, data) = record(row);
+                let (kind, data) = record(row)
+                    .map_err(|_| ExportError::Internal("stored places that do not parse"))?;
                 sink.record(kind, &data).await?;
             }
             match page.last() {

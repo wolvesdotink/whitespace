@@ -47,7 +47,8 @@ pub trait Pages: Any + Send + Sync + 'static {
     /// never waits for a lock, so its time tells nobody that the page exists.
     /// Call it at `READ COMMITTED`, after
     /// [`AccountStanding::lock_standing`](crate::AccountStanding::lock_standing)
-    /// and before any lock of the caller's own schema.
+    /// and before any lock of the caller's own schema that a transaction
+    /// holding the page can wait for.
     fn lock_public<'a>(
         &'a self,
         conn: &'a mut PgConnection,

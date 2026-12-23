@@ -73,6 +73,11 @@
 //!   step 3 takes before the keys, then the shared lock on
 //!   its account's standing through [`AccountStanding::lock_standing`],
 //!   which an account deletion waits for.
+//! - A request that places a post or takes it off a page ([`place`],
+//!   [`detach`]) takes the post id lock, the standing of the caller, then the
+//!   rows of the organisation and of the project, shared. No transaction that
+//!   holds one of those rows waits for a post's row, so the post's own row can
+//!   come before or after them.
 //! - A withholding for a moderation decision ([`withhold`]) takes the
 //!   post id lock and then only the post's row. The moderation module
 //!   calls it through [`ws_core::PublishedPosts::withhold`] in its
@@ -316,7 +321,7 @@ mod explore;
 mod places;
 
 pub(crate) use explore::{draw_explore, explore_page};
-pub(crate) use places::{Audience, Places, leave_project};
+pub(crate) use places::{Audience, Places, detach, leave_project, place, require_open};
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other
@@ -1548,6 +1553,9 @@ pub(crate) const LIST_SQL: &str = page_sql!(
     "q.project = f.id"
 );
 
+/// Every post of an account, for itself.
+const OWN_SQL: &str = page_sql!("q.account = f.id");
+
 /// The place above every post: the largest `bigint`, which the table's
 /// check keeps every sequence number below.
 const TOP: u64 = i64::MAX.unsigned_abs();
@@ -1557,9 +1565,9 @@ const MAX_BATCH: i64 = 1024;
 
 /// One page of at most `limit` posts of `accounts` below the sequence
 /// number `before`, or from the top without it, in the order of the rule,
-/// with only posts the hub may serve and the `audience` reads. `sql` is one of
-/// [`page_sql`]. `follows` is the reader's follow graph for a list built from
-/// it.
+/// with only posts the hub may serve and the `audience` reads; without one,
+/// for the accounts themselves. `sql` is one of [`page_sql`]. `follows` is the
+/// reader's follow graph for a list built from it.
 ///
 /// The page, its end and the post after it depend on servable rows only,
 /// so a withheld row and a deleted row give the same page. The page scans
@@ -1596,7 +1604,7 @@ async fn page(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    audience: &Audience<'_>,
+    audience: Option<&Audience<'_>>,
     sql: &'static str,
     accounts: &[AccountId],
     follows: Option<Vec<AccountId>>,
@@ -1616,11 +1624,13 @@ async fn page(
             .fetch_all(&mut *conn)
             .await?;
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
-        let selected: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
+        let mut selected: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
         if let Some(last) = selected.last() {
             below = last.seq;
         }
-        let selected = audience.keep(conn, selected).await?;
+        if let Some(audience) = audience {
+            selected = audience.keep(conn, selected).await?;
+        }
         rows.extend(servable(conn, directory, hub, records, selected).await?);
         if rows.len() > take || ended {
             break;
@@ -1668,7 +1678,7 @@ async fn page(
 /// deleted the account, a moderator closed it or not everyone reads the page,
 /// in this read's snapshot. Fails with
 /// `sign_in_required` for an account that keeps its posts from the `audience`,
-/// whether it has any or not.
+/// whether it has any or not. Without an audience, every post of `account`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1678,19 +1688,21 @@ pub(crate) async fn account_page(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    audience: &Audience<'_>,
+    audience: Option<&Audience<'_>>,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    let hidden = audience.standing.hidden(&mut tx, &[*account]).await?;
-    if !hidden.is_empty() || !audience.reads_page(&mut tx, account).await? {
-        tx.commit().await?;
-        return Ok(Page::default());
-    }
-    if !audience.reader.may_read(&mut tx, account).await? {
-        return Err(Failure::SignInRequired);
+    if let Some(audience) = audience {
+        let hidden = audience.standing.hidden(&mut tx, &[*account]).await?;
+        if !hidden.is_empty() || !audience.reads_page(&mut tx, account).await? {
+            tx.commit().await?;
+            return Ok(Page::default());
+        }
+        if !audience.reader.may_read(&mut tx, account).await? {
+            return Err(Failure::SignInRequired);
+        }
     }
     let page = page(
         &mut tx,
@@ -1698,7 +1710,7 @@ pub(crate) async fn account_page(
         hub,
         records,
         audience,
-        LIST_SQL,
+        audience.map_or(OWN_SQL, |_| LIST_SQL),
         &[*account],
         None,
         before,
@@ -1761,7 +1773,7 @@ pub(crate) async fn feed_page(
         directory,
         hub,
         records,
-        audience,
+        Some(audience),
         PAGE_SQL,
         &follows,
         Some(follows.clone()),
@@ -2106,6 +2118,9 @@ pub(crate) struct ExportRow {
     pub(crate) published: Option<Published>,
     /// `None` once the member who published it for an organisation is erased.
     pub(crate) request: Option<StoredRequest>,
+    /// Where its author said it shows, as a JSON object. `None` for a deleted
+    /// post, and for one on its author's timeline since its publication.
+    pub(crate) places: Option<String>,
 }
 
 type ExportDbRow = (
@@ -2124,6 +2139,7 @@ type ExportDbRow = (
     Option<String>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<String>,
 );
 
 /// The columns of an [`ExportDbRow`], as a literal for `concat!`.
@@ -2133,7 +2149,10 @@ macro_rules! select_export {
                 CASE WHEN NOT kept THEN envelope END, CASE WHEN NOT kept THEN signer_key_id END,
                 CASE WHEN NOT kept THEN record END, CASE WHEN NOT kept THEN media_key_id END,
                 request_key_id, request_signature, request_method, request_path, request_query,
-                request_body_hash, CASE WHEN NOT kept THEN request_body END
+                request_body_hash, CASE WHEN NOT kept THEN request_body END,
+                CASE WHEN placed_with IS NOT NULL AND NOT kept THEN json_build_object(
+                    'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
+                    'on_timeline', on_timeline, 'request', placed_with::json)::text END
          FROM posts.posts"
     };
 }
@@ -2186,6 +2205,7 @@ fn export_row(db: ExportDbRow) -> Result<ExportRow, Failure> {
         query,
         body_hash,
         body,
+        places,
     ) = db;
     let published = match (envelope, signer, record, media_key) {
         (Some(envelope), Some(signer_key_id), Some(record), Some(media_key_id)) => {
@@ -2218,6 +2238,7 @@ fn export_row(db: ExportDbRow) -> Result<ExportRow, Failure> {
         published_at: text::time_from_db(published_at)?,
         published,
         request,
+        places,
     })
 }
 
@@ -2316,7 +2337,7 @@ mod unit {
                 .collect();
             format!("ORDER BY {}\n", terms.join(", "))
         };
-        for list in [PAGE_SQL, LIST_SQL] {
+        for list in [PAGE_SQL, LIST_SQL, OWN_SQL] {
             assert!(
                 !list.replace(&order("q"), "").contains("ORDER BY q"),
                 "{list}"

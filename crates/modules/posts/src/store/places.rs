@@ -3,15 +3,19 @@
 
 use std::collections::HashMap;
 
+use serde_json::json;
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, PageStanding, Pages, Reader};
-use ws_protocol::AccountId;
+use ws_core::{
+    AccountStanding, ActingRole, AppState, PageKind, PageStanding, Pages, ProjectsOpen, Reader,
+    SignedRequest, Standing,
+};
+use ws_protocol::{AccountId, ContentId};
 
-use super::{Row, in_batches};
-use crate::error::Failure;
+use super::{Row, account_deleted, begin, in_batches, lock_post};
+use crate::error::{Code, Failure};
 use crate::text;
 
-/// Where a post shows.
+/// Where a post shows, or as a request asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Places {
     /// The organisation its author attached it to.
@@ -137,9 +141,187 @@ impl Audience<'_> {
     }
 }
 
-/// Takes every post off `project`, which is deleted. Those of one that
-/// `was_public` stay where else they stand. The others show nowhere: only
-/// their authors make them public.
+/// The pages of `kind`, unless the hub has not opened attaching to them.
+fn open_pages(state: &AppState, kind: PageKind) -> Option<&dyn Pages> {
+    let open = kind != PageKind::Project || state.extension::<ProjectsOpen>().is_some();
+    let mut pages = state.pages().into_iter();
+    pages.find(|pages| open && pages.kind() == kind)
+}
+
+/// Refuses while no kind of page takes posts.
+pub(crate) fn require_open(state: &AppState) -> Result<(), Failure> {
+    let kinds = [PageKind::Organisation, PageKind::Project];
+    let open = kinds.iter().any(|kind| open_pages(state, *kind).is_some());
+    open.then_some(()).ok_or_else(page_not_found)
+}
+
+fn page_not_found() -> Failure {
+    Failure::refuse(
+        Code::PageNotFound,
+        "No organisation or project with this id takes this from the caller.",
+    )
+}
+
+/// Takes the post id's lock, then the standing of the caller of `signed`, who
+/// must not be deleted.
+async fn lock_for(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    signed: &SignedRequest,
+    post_id: &ContentId,
+) -> Result<AccountId, Failure> {
+    let caller = signed.caller().account();
+    lock_post(conn, post_id).await?;
+    let standings = standing.lock_standing(conn, &[caller]).await?;
+    if standings.contains(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    Ok(caller)
+}
+
+/// Shows the post `post_id` of the caller of `signed` at `wanted` and nowhere
+/// else, and keeps the request. Its place in time stays. The caller must be a
+/// member of each page that is new, whatever their role: of an organisation
+/// whose page is public, and of a project that is not archived.
+///
+/// Locks the post id, the caller's standing, the post's row, then the rows of
+/// the organisation and of the project, shared.
+///
+/// # Errors
+///
+/// `post_not_found` unless the caller is the author of a post that is neither
+/// deleted nor removed. `page_not_found` for a page the caller is no member
+/// of, and `page_not_public` for an organisation they are one of.
+pub(crate) async fn place(
+    state: &AppState,
+    standing: &dyn AccountStanding,
+    signed: &SignedRequest,
+    post_id: &ContentId,
+    wanted: Places,
+) -> Result<(), Failure> {
+    let mut tx = begin(state.pool()).await?;
+    let caller = lock_for(&mut tx, standing, signed, post_id).await?;
+    let now: Option<DbPlaces> = sqlx::query_as(
+        "SELECT organisation, project, on_timeline FROM posts.posts
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL
+         FOR UPDATE",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&caller.as_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let now = now.map(Places::from_db).transpose()?.ok_or_else(|| {
+        Failure::refuse(Code::PostNotFound, "No post of this account has this id.")
+    })?;
+    if let Some(organisation) = wanted.organisation
+        && now.organisation != wanted.organisation
+    {
+        let pages = open_pages(state, PageKind::Organisation).ok_or_else(page_not_found)?;
+        let public = pages.lock_public(&mut tx, &organisation).await?;
+        // Read under the lock, if there is one: a member removed since is none.
+        if !pages.has_member(&mut tx, &organisation, &caller).await? {
+            return Err(page_not_found());
+        }
+        if !public {
+            return Err(Failure::refuse(
+                Code::PageNotPublic,
+                "Posts are attached to an organisation while its page is public.",
+            ));
+        }
+    }
+    if let Some(project) = wanted.project
+        && now.project != wanted.project
+    {
+        let projects = open_pages(state, PageKind::Project).and(state.project_places());
+        let projects = projects.ok_or_else(page_not_found)?;
+        let may_post = projects.may_post(&mut tx, &caller, project.as_bytes());
+        if !may_post.await? {
+            return Err(page_not_found());
+        }
+    }
+    let request = signed.signed_parts();
+    let request = json!({
+        "key_id": text::hex(signed.caller().key_id().as_bytes()),
+        "signature": text::base64(request.signature),
+        "method": request.method,
+        "path": request.path,
+        "query": request.query,
+        "body": text::base64(request.body),
+    });
+    sqlx::query(
+        "UPDATE posts.posts
+         SET organisation = $2, project = $3, on_timeline = $4, placed_with = $5
+         WHERE post_id = $1",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(wanted.organisation.map(|page| page.as_bytes().to_vec()))
+    .bind(wanted.project.map(|page| page.as_bytes().to_vec()))
+    .bind(wanted.on_timeline)
+    .bind(request.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Takes the post `post_id` off `page`, which the caller of `signed` owns or
+/// is an admin of, and changes nothing if it is not there. Off a private
+/// project it shows nowhere: only its author makes it public.
+///
+/// Locks as [`place`], but the post's row last.
+///
+/// # Errors
+///
+/// `page_not_found` for everybody else.
+pub(crate) async fn detach(
+    state: &AppState,
+    standing: &dyn AccountStanding,
+    signed: &SignedRequest,
+    post_id: &ContentId,
+    page: &AccountId,
+) -> Result<(), Failure> {
+    let mut tx = begin(state.pool()).await?;
+    let caller = lock_for(&mut tx, standing, signed, post_id).await?;
+    let mut manages = false;
+    if let (Some(_), Some(roles)) = (open_pages(state, PageKind::Organisation), state.acts_for()) {
+        // Without a lock first: a stranger must not wait for the page.
+        let role = ActingRole::Admin;
+        manages = roles.holds_role(&mut tx, &caller, page, role).await?
+            && roles.acts_for(&mut tx, &caller, page, role).await?;
+    }
+    let mut private = false;
+    if let (false, Some(pages), Some(projects)) = (
+        manages,
+        open_pages(state, PageKind::Project),
+        state.project_places(),
+    ) {
+        manages = projects.manages(&mut tx, &caller, page.as_bytes()).await?;
+        // Read under the lock: the project stays private until the commit.
+        let known = standings(&mut tx, &[pages], &[*page]).await?;
+        private = known.get(page) == Some(&PageStanding::Unverified);
+    }
+    if !manages {
+        return Err(page_not_found());
+    }
+    sqlx::query(
+        "UPDATE posts.posts
+         SET organisation = CASE WHEN organisation = $2 OR $3 THEN NULL ELSE organisation END,
+             project = CASE WHEN project = $2 THEN NULL ELSE project END,
+             on_timeline = on_timeline AND NOT $3
+         WHERE post_id = $1 AND (organisation = $2 OR project = $2)",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&page.as_bytes()[..])
+    .bind(private)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Takes every post off `project`, which is deleted. As in [`detach`], those
+/// of one that `was_public` stay where else they stand, and the others show
+/// nowhere.
 pub(crate) async fn leave_project(
     pool: &PgPool,
     project: &AccountId,

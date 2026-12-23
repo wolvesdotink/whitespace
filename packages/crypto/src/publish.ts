@@ -726,6 +726,7 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   wrong_signer: "unknown",
   wrong_account: "unknown",
   page_not_public: "unknown",
+  page_not_found: "unknown",
   manifest_mismatch: "unknown",
   expired: "unknown",
   // Step 6.
