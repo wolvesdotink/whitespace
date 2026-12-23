@@ -1108,6 +1108,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     // In both configurations: with hosted storage off it still removes
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state.clone()));
+    let node_renewal = tokio::spawn(renew_node_leases(state.clone()));
     let checks = tokio::spawn(check_nodes(state.clone()));
     let closing = tokio::spawn(close_cost_months(state));
 
@@ -1125,6 +1126,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     .await;
 
     renewal.abort();
+    node_renewal.abort();
     checks.abort();
     closing.abort();
     scans.iter().for_each(tokio::task::JoinHandle::abort);
@@ -1153,6 +1155,22 @@ async fn renew_leases(state: AppState) {
             Ok(report) if report == ws_media::RenewReport::default() => {}
             Ok(report) => info!(?report, "media leases renewed"),
             Err(error) => warn!(%error, "renewing media leases failed"),
+        }
+    }
+}
+
+/// Renews the leases at storage nodes every
+/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once, apart from those
+/// at the hosted provider, which slow nodes would hold up. Runs until aborted.
+/// A node that got a lease the abort cut off keeps the objects no longer than
+/// the next one says.
+async fn renew_node_leases(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(ws_media::RENEW_INTERVAL_SECS));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(error) = ws_media::renew_node_leases(&state).await {
+            warn!(%error, "renewing the leases at storage nodes failed");
         }
     }
 }

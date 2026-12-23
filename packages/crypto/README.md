@@ -336,6 +336,8 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | upload of a video or a file of sound | the grant expired before the file was there | `refused`, `upload_too_slow`: another try would take as long | fake |
 | `PUT /media/manifests/{manifest_id}` | 200 or 201 | registered | fake; real |
 | `PUT /media/manifests/{manifest_id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
+| `PUT /media/manifests/{manifest_id}` | 422 `unsupported_location`: the account uploads to another provider now | all originals again under new grants, once per run, then a new manifest | fake |
+| `PUT /media/manifests/{manifest_id}` | 409 `scan_pending` | `retry`, `unavailable`, with `Retry-After` | fake |
 | `PUT /media/manifests/{manifest_id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
 | `PUT /media/manifests/{manifest_id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
@@ -344,8 +346,8 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `PUT /posts/{post_id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
 | `PUT /posts/{post_id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
 | `PUT /media/manifests/{manifest_id}`, giving up a manifest a registration may still reach (below) | 200 or 201 | registered, then deleted | fake; real |
-| the same | 409 `manifest_deleted`; 400, 403 and 413 with any code; 410 `account_deleted`; 422 `expired`, `unsupported_location`, `media_type_not_supported` and the scan refusals: the hub refuses every copy of this envelope, now and later | gone, no deletion needed | fake, one test per code |
-| the same | 409 `objects_missing`, `storage_full`; 422 `size_mismatch`, `hash_mismatch`, `not_yet_valid`; a code this client does not know: the hub may take a later copy | a run: `retry`, `in_flight`; `abandonPost`: `in_flight`; both with the seconds until no copy can arrive | fake |
+| the same | 409 `manifest_deleted`; 400, 403 and 413 with any code; 410 `account_deleted`; 422 `expired`, `media_type_not_supported` and the scan refusals: the hub refuses every copy of this envelope, now and later | gone, no deletion needed | fake, one test per code |
+| the same | 409 `objects_missing`, `storage_full`; 422 `size_mismatch`, `hash_mismatch`, `not_yet_valid`, `unsupported_location`; a code this client does not know: the hub may take a later copy | a run: `retry`, `in_flight`; `abandonPost`: `in_flight`; both with the seconds until no copy can arrive | fake |
 | the same | 401 `wrong_signer` | a run: `refused`, `device_not_accepted`; `abandonPost`: `device_not_accepted` | fake |
 | the same | 429, 5xx, another 401, no answer | `retry` | fake |
 | `DELETE /media/manifests/{manifest_id}` | 204 | gone | fake; real |

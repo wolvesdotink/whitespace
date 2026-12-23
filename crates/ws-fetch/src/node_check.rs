@@ -1,17 +1,18 @@
-//! The hub's check of a node at connect time: checks 3 and 4 of "The hub's
-//! checks" in `docs/decisions/0005-connect-a-node.md`.
+//! What the hub asks a node: the check at connect time, which is checks 3
+//! and 4 of "The hub's checks" in `docs/decisions/0005-connect-a-node.md`,
+//! the daily one, an object to scan, and a lease.
 
 use std::time::Duration;
 
 use bytes::Bytes;
 use hyper::Method;
 use tokio::time::Instant;
-use ws_protocol::http::{GRANT_HEADER, LeaseResult, ProviderDescription};
+use ws_protocol::http::{GRANT_HEADER, LeaseBatch, LeaseResult, ProviderDescription};
 use ws_protocol::limits::{MAX_ACKNOWLEDGEMENT_LEN, MAX_EXTENSION_LIST_LEN, MAX_PROTOCOL_VERSIONS};
 use ws_protocol::{ContentId, ObjectState, ProviderId};
 
 use crate::address::CheckedAddress;
-use crate::request::{Answer, FetchError, FetchRequest, Fetcher, after};
+use crate::request::{Answer, FetchError, FetchRequest, Fetcher, after, deadline_for_size};
 use crate::trial::{Trial, lease_result};
 
 #[cfg(test)]
@@ -120,22 +121,10 @@ pub async fn check_node(
     }
 
     let batch = trial.lease(id).map_err(signing)?;
-    let lease = FetchRequest {
-        method: Method::POST,
-        headers: &[content_type("application/vnd.whitespace.lease-batch")],
-        body: batch.to_bytes().map_err(signing)?.into(),
-        ..node.request("/v1/leases", MAX_LEASE_ANSWER)
-    };
-    let answer = node.send(lease, Some(Step::Lease)).await?;
-    if answer.status != 200 {
-        return Err(refused(&answer, Step::Lease));
-    }
-    match lease_result(&answer.body, &batch) {
-        Ok(LeaseResult::Acknowledged(ack)) if ack.states() == [ObjectState::Present] => {}
-        Ok(LeaseResult::Refused(code)) => return Err(by_code(code.as_str(), Step::Lease)),
-        Ok(LeaseResult::Acknowledged(_)) | Err(_) => {
-            return Err(NodeCheckError::Failed(Step::Lease));
-        }
+    match node.lease(&batch).await? {
+        LeaseResult::Acknowledged(ack) if ack.states() == [ObjectState::Present] => {}
+        LeaseResult::Refused(code) => return Err(by_code(code.as_str(), Step::Lease)),
+        LeaseResult::Acknowledged(_) => return Err(NodeCheckError::Failed(Step::Lease)),
     }
 
     let path = format!("/v1/objects/{}", id.to_text());
@@ -166,6 +155,71 @@ pub async fn confirm_provider(
         deadline: after(NODE_CHECK_TIME),
     };
     node.confirm(provider).await
+}
+
+/// What a node answered for an object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeObject {
+    /// Bytes of the size asked for. Nobody checked them against the id.
+    Bytes(Bytes),
+    /// The node holds no such object.
+    Absent,
+    /// The node serves more or fewer bytes.
+    OtherSize,
+}
+
+/// Fetches the object `id` of `size` bytes from the node at `address`, within
+/// the time that the size takes at 1 Mbit/s ([`deadline_for_size`]).
+///
+/// # Errors
+///
+/// The [`NodeCheckError`] of what failed.
+pub async fn fetch_object(
+    fetcher: &Fetcher,
+    address: &CheckedAddress,
+    id: ContentId,
+    size: u64,
+) -> Result<NodeObject, NodeCheckError> {
+    let too_large = |_| NodeCheckError::Hub("object_size");
+    let max_body = usize::try_from(size).map_err(too_large)?;
+    let node = Node {
+        fetcher,
+        address,
+        deadline: after(deadline_for_size(size).unwrap_or(NODE_CHECK_TIME)),
+    };
+    let path = format!("/v1/objects/{}", id.to_text());
+    let answer = match fetcher.fetch(&node.request(&path, max_body)).await {
+        Err(FetchError::TooLarge(200)) => return Ok(NodeObject::OtherSize),
+        answer => answer.map_err(|error| failed(None, error))?,
+    };
+    match answer.status {
+        200 if answer.body.len() == max_body => Ok(NodeObject::Bytes(answer.body)),
+        200 => Ok(NodeObject::OtherSize),
+        404 => Ok(NodeObject::Absent),
+        _ => Err(NodeCheckError::Unreachable(FetchError::Unavailable)),
+    }
+}
+
+/// Delivers the lease `envelope` to the node at `address` within
+/// [`NODE_CHECK_TIME`]. The caller checks an acknowledgement against the
+/// lease.
+///
+/// # Errors
+///
+/// The [`NodeCheckError`] of what failed. The node may have applied the lease
+/// all the same.
+pub async fn deliver_lease(
+    fetcher: &Fetcher,
+    address: &CheckedAddress,
+    envelope: Vec<u8>,
+) -> Result<LeaseResult, NodeCheckError> {
+    let batch = LeaseBatch::new(vec![envelope]).map_err(|_| NodeCheckError::Hub("lease"))?;
+    let node = Node {
+        fetcher,
+        address,
+        deadline: after(NODE_CHECK_TIME),
+    };
+    node.lease(&batch).await
 }
 
 fn content_type(value: &str) -> (String, String) {
@@ -211,44 +265,64 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Delivers the one lease of `batch`.
+    async fn lease(&self, batch: &LeaseBatch) -> Result<LeaseResult, NodeCheckError> {
+        let body = batch.to_bytes().map_err(|_| NodeCheckError::Hub("lease"))?;
+        let request = FetchRequest {
+            method: Method::POST,
+            headers: &[content_type("application/vnd.whitespace.lease-batch")],
+            body: body.into(),
+            ..self.request("/v1/leases", MAX_LEASE_ANSWER)
+        };
+        let answer = self.send(request, Some(Step::Lease)).await?;
+        if answer.status != 200 {
+            return Err(refused(&answer, Step::Lease));
+        }
+        lease_result(&answer.body, batch).map_err(|_| NodeCheckError::Failed(Step::Lease))
+    }
+
     /// Sends `request` for `step`, or for the description.
     async fn send(
         &self,
         request: FetchRequest<'_>,
         step: Option<Step>,
     ) -> Result<Answer, NodeCheckError> {
-        use FetchError as E;
-        self.fetcher.fetch(&request).await.map_err(|error| {
-            match (step, &error) {
-                (_, E::NoSlot) => NodeCheckError::Busy,
-                (
-                    _,
-                    E::InvalidRequest | E::NoRoots | E::TlsSetup | E::HubAddress | E::NoProcess,
-                ) => NodeCheckError::Hub(error.code()),
-                // The name can lead elsewhere from one step to the next.
-                (
-                    _,
-                    E::NameNotResolved
-                    | E::AddressNotGlobal
-                    | E::TooManyAddresses
-                    | E::ConnectTimeout
-                    | E::Tls,
-                )
-                | (None, E::HeadTimeout | E::IdleTimeout | E::Deadline | E::Unavailable) => {
-                    NodeCheckError::Unreachable(error)
-                }
-                (None, E::Encoded(_) | E::TooLarge(_)) => NodeCheckError::WrongProvider,
-                (
-                    Some(step),
-                    E::HeadTimeout
-                    | E::IdleTimeout
-                    | E::Deadline
-                    | E::Unavailable
-                    | E::Encoded(_)
-                    | E::TooLarge(_),
-                ) => NodeCheckError::Failed(step),
-            }
-        })
+        let answer = self.fetcher.fetch(&request).await;
+        answer.map_err(|error| failed(step, error))
+    }
+}
+
+/// Whose fault `error` is, for a request of `step`, or for one of the
+/// description or an object.
+fn failed(step: Option<Step>, error: FetchError) -> NodeCheckError {
+    use FetchError as E;
+    match (step, &error) {
+        (_, E::NoSlot) => NodeCheckError::Busy,
+        (_, E::InvalidRequest | E::NoRoots | E::TlsSetup | E::HubAddress | E::NoProcess) => {
+            NodeCheckError::Hub(error.code())
+        }
+        // The name can lead elsewhere from one step to the next.
+        (
+            _,
+            E::NameNotResolved
+            | E::AddressNotGlobal
+            | E::TooManyAddresses
+            | E::ConnectTimeout
+            | E::Tls,
+        )
+        | (None, E::HeadTimeout | E::IdleTimeout | E::Deadline | E::Unavailable) => {
+            NodeCheckError::Unreachable(error)
+        }
+        (None, E::Encoded(_) | E::TooLarge(_)) => NodeCheckError::WrongProvider,
+        (
+            Some(step),
+            E::HeadTimeout
+            | E::IdleTimeout
+            | E::Deadline
+            | E::Unavailable
+            | E::Encoded(_)
+            | E::TooLarge(_),
+        ) => NodeCheckError::Failed(step),
     }
 }
 

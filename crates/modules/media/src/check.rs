@@ -92,24 +92,38 @@ pub(crate) fn verify_known(
     Ok(manifest)
 }
 
-/// Checks that the hub can keep every object of `manifest` at `hosted`,
-/// its only provider: each entry lists no location, or exactly the hosted
-/// provider. The hub sends leases to every provider an entry lists
-/// (section 10.4), and it can send them only to its own.
-pub(crate) fn locations(manifest: &Manifest, hosted: &ProviderId) -> Result<(), Failure> {
+/// Checks that every entry of `manifest` lists exactly `target`, the provider
+/// its account uploads to now, or no location if `may_omit`. The hub sends
+/// leases to every provider an entry lists (section 10.4), and a manifest has
+/// one. A viewer finds a storage node only by the entry, so there none may
+/// omit it.
+pub(crate) fn locations(
+    manifest: &Manifest,
+    target: &ProviderId,
+    may_omit: bool,
+) -> Result<(), Failure> {
     let elsewhere: Vec<ContentId> = manifest
         .objects()
         .iter()
-        .filter(|entry| entry.locations().iter().any(|location| location != hosted))
+        .filter(|entry| match entry.locations() {
+            [] => !may_omit,
+            named => named.iter().any(|location| location != target),
+        })
         .map(|entry| entry.id())
         .collect();
     if elsewhere.is_empty() {
         Ok(())
     } else {
-        Err(Failure::about(
-            Code::UnsupportedLocation,
-            "These objects list a provider other than the hub's hosted provider.",
-            elsewhere,
-        ))
+        Err(self::elsewhere(elsewhere))
     }
+}
+
+/// The refusal of `objects`, which are not where the account uploads to now.
+pub(crate) fn elsewhere(objects: Vec<ContentId>) -> Failure {
+    Failure::about(
+        Code::UnsupportedLocation,
+        "These objects do not name the provider the account uploads to now. Upload them again \
+         under new grants, and name the provider of the grants.",
+        objects,
+    )
 }

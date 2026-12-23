@@ -18,8 +18,8 @@
 //! The organisations module checks a website with the fetcher.
 //! [`check_node`] runs the hub's check of a node through it at connect
 //! time, and [`confirm_provider`] the daily one after. The media module
-//! calls both. It will also fetch objects from a connected node and deliver
-//! leases with the fetcher. `ws-web-push` sends wake-ups through
+//! calls both, and scans what [`fetch_object`] brings and keeps it with
+//! [`deliver_lease`]. `ws-web-push` sends wake-ups through
 //! [`Fetcher::push`], and `ws-phone-push` through [`Http2Client`] and
 //! [`HubClient`], to the hosts of Apple and Google that its code names.
 
@@ -58,7 +58,10 @@ mod trial;
 pub use address::{AddressError, CheckedAddress, check_address};
 pub use http2::Http2Client;
 pub use hub::HubClient;
-pub use node_check::{NODE_CHECK_TIME, NodeCheckError, Step, check_node, confirm_provider};
+pub use node_check::{
+    NODE_CHECK_TIME, NodeCheckError, NodeObject, Step, check_node, confirm_provider, deliver_lease,
+    fetch_object,
+};
 pub use process::{Egress, serve};
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;

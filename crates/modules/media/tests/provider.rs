@@ -10,7 +10,7 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::StatusCode;
@@ -19,15 +19,17 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
 use ws_core::{ManifestRecords, ManifestUse, Recording};
-use ws_imaging::{ImageType, Preview};
+use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Trial};
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
-    LeaseAnswer, Limits, MediaRecords, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
-    attach_derivation, scan_next_video, store_derived, store_preview,
+    LeaseAnswer, Limits, MediaRecords, NodeAccess, NodeFuture, Nodes, ProviderStorage, ScanSize,
+    StorageFailure, StorageFuture, attach_derivation, scan_next_video, store_derived,
 };
+use ws_protocol::http::{LeaseResult, ProblemCode};
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{
-    ContentId, MediaType, ObjectEntry, ObjectRole, SignedDerivation, SignedManifest, UnixTime,
+    ContentId, LeaseAcknowledgement, MediaType, ObjectEntry, ObjectRole, SignedDerivation,
+    SignedManifest, UnixTime,
 };
 use ws_storage::{
     ByteRange, FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError,
@@ -159,6 +161,120 @@ impl HostedStorage for GatedStorage {
     }
 }
 
+/// The node of the people who connected one: [`node_id`] 1, which keeps its
+/// objects and leases in the site's [`FakeStorage`]. It answers nothing while
+/// that is `unavailable`.
+struct TestNode {
+    store: Arc<FakeStorage>,
+    /// The fetches and leases it was asked for, and the one of them, counted
+    /// from 1, that waits until it may end.
+    asked: AtomicUsize,
+    holds: AtomicUsize,
+    waiting: Notify,
+    may_end: Notify,
+}
+
+impl TestNode {
+    fn new(store: Arc<FakeStorage>) -> Self {
+        Self {
+            store,
+            asked: AtomicUsize::new(0),
+            holds: AtomicUsize::new(0),
+            waiting: Notify::new(),
+            may_end: Notify::new(),
+        }
+    }
+
+    async fn asked(&self) {
+        let request = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.holds.load(Ordering::SeqCst) == request {
+            self.waiting.notify_one();
+            self.may_end.notified().await;
+        }
+    }
+
+    /// Starts to count again, and holds the request `n` from now.
+    fn hold(&self, n: usize) {
+        self.asked.store(0, Ordering::SeqCst);
+        self.holds.store(n, Ordering::SeqCst);
+    }
+
+    /// The outcome of `work`, with `act` once the node holds the request `n`
+    /// of it.
+    async fn during<T>(
+        &self,
+        n: usize,
+        work: impl Future<Output = T>,
+        act: impl Future<Output = ()>,
+    ) -> T {
+        self.hold(n);
+        let mut work = std::pin::pin!(work);
+        tokio::select! {
+            _ = &mut work => panic!("the node got fewer than {n} requests"),
+            () = self.waiting.notified() => {}
+        }
+        act.await;
+        work.await
+    }
+}
+
+/// How long a registration waits for the node: only a test that moves the
+/// clock gets there.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+const SILENT: NodeCheckError = NodeCheckError::Unreachable(FetchError::Deadline);
+
+impl NodeAccess for TestNode {
+    fn check<'a>(&'a self, _: &'a CheckedAddress, _: Trial<'a>) -> NodeFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn confirm<'a>(&'a self, _: &'a CheckedAddress, _: ws_protocol::ProviderId) -> NodeFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        _: &'a CheckedAddress,
+        id: ContentId,
+        size: u64,
+    ) -> NodeFuture<'a, NodeObject> {
+        Box::pin(async move {
+            self.asked().await;
+            let state = self.store.state();
+            if state.unavailable {
+                return Err(SILENT);
+            }
+            Ok(match state.objects.get(&id) {
+                None => NodeObject::Absent,
+                Some(bytes) if u64::try_from(bytes.len()) != Ok(size) => NodeObject::OtherSize,
+                Some(bytes) => NodeObject::Bytes(bytes.clone().into()),
+            })
+        })
+    }
+
+    fn lease<'a>(
+        &'a self,
+        _: &'a CheckedAddress,
+        envelope: Vec<u8>,
+    ) -> NodeFuture<'a, LeaseResult> {
+        Box::pin(async move {
+            self.asked().await;
+            Ok(
+                match self.store.deliver_lease(envelope, Apply::Always).await {
+                    Ok(LeaseAnswer::Acknowledged(bytes)) => {
+                        LeaseResult::Acknowledged(LeaseAcknowledgement::from_bytes(&bytes).unwrap())
+                    }
+                    Ok(LeaseAnswer::Refused(code)) => {
+                        LeaseResult::Refused(ProblemCode::new(code).unwrap())
+                    }
+                    Ok(LeaseAnswer::NotApplied(_)) | Err(_) => return Err(SILENT),
+                },
+            )
+        })
+    }
+}
+
 /// A directory under the system temp directory, removed on drop.
 struct TempDir(PathBuf);
 
@@ -179,6 +295,7 @@ impl Drop for TempDir {
 
 struct World {
     site: Site,
+    node: Arc<TestNode>,
     provider: TestProvider,
     clock: ManualClock,
     pool: PgPool,
@@ -229,7 +346,7 @@ impl World {
             .unwrap_or_else(|err| panic!("{err}"));
         let clock = ManualClock::new(UnixTime::from_secs(START));
         let gate = Arc::new(DeliveryGate::default());
-        let (site, provider) = Self::assemble(
+        let (site, node, provider) = Self::assemble(
             &pool,
             &provider_pool,
             &backend,
@@ -241,6 +358,7 @@ impl World {
         .await;
         Self {
             site,
+            node,
             provider,
             clock,
             pool,
@@ -263,7 +381,7 @@ impl World {
         limits: Limits,
         gate: &Arc<DeliveryGate>,
         scanning: bool,
-    ) -> (Site, TestProvider) {
+    ) -> (Site, Arc<TestNode>, TestProvider) {
         let grant_key = GrantKey::from_seed(&GRANT_SEED);
         let options = ProviderOptions {
             uploads: UploadPolicy::new()
@@ -296,10 +414,13 @@ impl World {
             pool.clone(),
             |media| media,
             Some(hosted),
-            Arc::new(FakeStorage::new()),
+            Arc::new(FakeStorage::of(node_id(1))),
         )
         .await;
-        (site, provider)
+        let node = Arc::new(TestNode::new(Arc::clone(&site.storage)));
+        let nodes = Nodes::with_access(hub_root().verifying_key(), node.clone());
+        let nodes = nodes.with_uploads().with_patience(PATIENCE);
+        (site.with_nodes(nodes), node, provider)
     }
 
     /// Stops the hub and its provider and starts both again on the same
@@ -308,6 +429,7 @@ impl World {
     async fn restart(self) -> Self {
         let Self {
             site,
+            node: _,
             provider,
             clock,
             pool,
@@ -322,7 +444,7 @@ impl World {
         tokio::time::timeout(WAIT_LIMIT, provider.close())
             .await
             .unwrap_or_else(|_| panic!("a clone of the provider still lives"));
-        let (site, provider) = Self::assemble(
+        let (site, node, provider) = Self::assemble(
             &pool,
             &provider_pool,
             &backend,
@@ -334,6 +456,7 @@ impl World {
         .await;
         Self {
             site,
+            node,
             provider,
             clock,
             pool,
@@ -2687,36 +2810,41 @@ async fn a_story_gets_the_segments_that_were_gone(pool: PgPool) {
 }
 
 /// What the scan of the photo `bytes` would give as its preview.
-fn preview(seed: u8) -> Preview {
-    Preview {
-        image_type: ImageType::Webp,
-        width: 128,
-        height: 96,
-        bytes: object(200 + seed, 300),
-    }
-}
-
-fn preview_id(seed: u8) -> ContentId {
-    ContentId::of(&preview(seed).bytes)
+/// The preview the test scanner gives the photo of `seed`.
+fn preview(seed: u8) -> Vec<u8> {
+    test_shown(&object(seed, 2500)).1.bytes
 }
 
 impl World {
-    /// Publishes the photo of `seed` with its preview, as if the lease that
-    /// keeps the photo were at the creator's own node, which the hub does not
-    /// deliver to yet.
-    async fn publish_on_node(&self, creator: &Creator, seed: u8, ends: Option<u64>) -> ContentId {
+    /// Connects the node to the account of `creator`.
+    async fn connect_node(&self, creator: &Creator) {
+        // The codes of one node are newer one after the other.
+        let at = START + u64::from(creator.account.as_bytes()[0]);
+        let code = connect_code(&hub_root(), 1, creator.account, NODE_URL, at);
+        let body = json!({ "code": code }).to_string().into_bytes();
+        self.site
+            .call_with("POST", "/media/nodes", Some(creator.account), body)
+            .await
+            .assert_status(StatusCode::OK);
+    }
+
+    /// Uploads the photo of `seed` to the node, and returns a manifest that
+    /// names it there.
+    fn photo_on_node(&self, creator: &Creator, seed: u8, ends: Option<u64>) -> Vec<u8> {
         let photo = object(seed, 2500);
-        store_preview(&self.site.state, &ContentId::of(&photo), preview(seed))
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-        let manifest = ContentId::of(&self.publish(creator, &photo, 0, ends).await);
-        sqlx::query("UPDATE media.leases SET provider_id = $1 WHERE manifest_id = $2")
-            .bind(&[7_u8; 32][..])
-            .bind(&manifest.to_bytes()[..])
-            .execute(&self.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-        manifest
+        self.site.storage.put(&photo);
+        creator.manifest_with(&[Item::of(&photo).at(vec![node_id(1)])], START, ends)
+    }
+
+    async fn publish_on_node(&self, creator: &Creator, seed: u8, ends: Option<u64>) -> ContentId {
+        let envelope = self.photo_on_node(creator, seed, ends);
+        let registered = self.site.register(creator, &envelope).await;
+        registered.assert_status(StatusCode::CREATED);
+        ContentId::of(&envelope)
+    }
+
+    async fn renew_at_nodes(&self) {
+        ws_media::renew_node_leases(&self.site.state).await.unwrap();
     }
 
     /// What a moderator gets as the preview of the photo of `seed`.
@@ -2730,8 +2858,10 @@ impl World {
 
     /// Whether the provider still has the bytes of the preview of `seed`.
     async fn holds_preview(&self, seed: u8) -> bool {
-        let bytes = self.provider.read_unserved(preview_id(seed), 300).await;
-        bytes.unwrap_or_else(|err| panic!("{err}")).is_some()
+        let preview = preview(seed);
+        let size = u64::try_from(preview.len()).unwrap_or(0);
+        let bytes = self.provider.read_unserved(ContentId::of(&preview), size);
+        bytes.await.unwrap_or_else(|err| panic!("{err}")).is_some()
     }
 }
 
@@ -2742,17 +2872,10 @@ impl World {
 async fn moderators_alone_see_the_preview_of_a_photo_on_a_node(pool: PgPool) {
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
+    world.connect_node(&quill).await;
     let manifest = world.publish_on_node(&quill, 1, None).await;
-    assert!(!world.served(preview_id(1)).await);
-    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
-
-    let large = Preview {
-        bytes: vec![1; ws_imaging::PREVIEW_MAX_BYTES + 1],
-        ..preview(1)
-    };
-    let photo = ContentId::of(&object(1, 2500));
-    let refused = store_preview(&world.site.state, &photo, large).await;
-    assert_eq!(refused, Err(DerivationError::Refused(Code::OverLimit)));
+    assert!(!world.served(ContentId::of(&preview(1))).await);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
 
     for (at, need) in [
         (HOLD_ENDS, ManifestUse::Served),
@@ -2763,7 +2886,7 @@ async fn moderators_alone_see_the_preview_of_a_photo_on_a_node(pool: PgPool) {
         world.site.release(quill.account, &manifest).await;
         world.pass(at).await;
         let seen = world.preview_for_case(manifest, 1).await;
-        assert_eq!(seen, Some(preview(1).bytes), "{need:?}");
+        assert_eq!(seen, Some(preview(1)), "{need:?}");
     }
     world.site.name_manifest(&manifest, false).await;
     world.site.release(quill.account, &manifest).await;
@@ -2782,6 +2905,9 @@ async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
     let wren = world.site.creator(account(2), 2).await;
+    let lark = world.site.creator(account(3), 3).await;
+    world.connect_node(&quill).await;
+    world.connect_node(&wren).await;
     let held = async |at: u64| {
         world.pass(at).await;
         let mut held = Vec::new();
@@ -2798,11 +2924,13 @@ async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
     let removed = world.publish_on_node(&quill, 4, None).await;
     world.publish_on_node(&quill, 5, Some(ENDS)).await;
     for seed in [6, 7] {
-        let photo = ContentId::of(&object(seed, 2500));
-        let stored = store_preview(&world.site.state, &photo, preview(seed)).await;
-        assert_eq!(stored, Ok(()));
+        let envelope = world.photo_on_node(&quill, seed, None);
+        let failing = ContentId::of(&envelope);
+        world.site.storage.state().failing.push(failing);
+        let refused = world.site.register(&quill, &envelope).await;
+        refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_unreachable");
     }
-    world.publish(&quill, &object(7, 2500), 0, None).await;
+    world.publish(&lark, &object(7, 2500), 0, None).await;
     assert_eq!(held(START + 1).await, [1, 2, 3, 4, 5, 6, 7]);
 
     world.site.release(quill.account, &deleted).await;
@@ -2812,11 +2940,326 @@ async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
     world.site.run_outbox().await;
     // The delisting refuses it before the pass.
     assert_eq!(world.preview_for_case(removed, 4).await, None);
-    let photo = ContentId::of(&object(4, 2500));
-    let again = store_preview(&world.site.state, &photo, preview(4)).await;
-    assert_eq!(again, Err(DerivationError::Refused(Code::Delisted)));
+    let again = world.photo_on_node(&quill, 4, Some(ENDS));
+    let again = world.site.register(&quill, &again).await;
+    again.assert_refused(StatusCode::FORBIDDEN, "delisted");
     assert_eq!(held(START + 2).await, [1, 5, 6, 7]);
 
     assert_eq!(held(START + UPLOAD_HOLD_SECS).await, [1, 5]);
     assert_eq!(held(ENDS + 2 * 86_400).await, [1]);
+}
+
+/// A person with a node publishes there: the hub names the node, fetches,
+/// scans and leases, first for an hour and then for the term. The switch does
+/// nothing to an account without a node.
+#[sqlx::test(migrations = false)]
+async fn a_photo_goes_to_the_node_of_its_account(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    world.connect_node(&quill).await;
+    let grant = async |creator: &Creator, media_type| {
+        let id = ContentId::of(&object(1, 2500));
+        world
+            .site
+            .grant(creator.account, id, 2500, media_type, 1)
+            .await
+    };
+    let node = hex(node_id(1).as_bytes());
+    for (creator, provider, url) in [
+        (&quill, node.clone(), NODE_URL),
+        (&wren, hex(PROVIDER.as_bytes()), BASE_URL),
+    ] {
+        let reply = grant(creator, 1).await;
+        assert_eq!(reply.text("provider_id"), Some(provider));
+        assert_eq!(reply.text("base_url").as_deref(), Some(url));
+    }
+
+    let envelope = world.photo_on_node(&quill, 1, None);
+    let manifest = ContentId::of(&envelope);
+    let first = world.site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    let leases = [(START, START + 3600), (START, START + TERM)];
+    assert_eq!(world.site.storage.leases_for(manifest), leases);
+    let read = world.site.read(&manifest_id(&envelope)).await;
+    let place = json!([{ "provider_id": node, "base_url": NODE_URL }]);
+    assert_eq!(read.body["objects"][0]["locations"], place);
+    // The first answer was lost: the same manifest again asks nobody.
+    world.node.hold(0);
+    let again = world.site.register(&quill, &envelope).await;
+    assert_eq!(again.assert_status(StatusCode::OK), &first.body);
+    assert_eq!(world.node.asked.load(Ordering::SeqCst), 0);
+
+    // A node takes photos only, and none without its own name.
+    for media_type in [16, 20] {
+        let refused = grant(&quill, media_type).await;
+        refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_photos_only");
+    }
+    let photo = object(1, 2500);
+    let here = Item::of(&photo).at(vec![node_id(1)]);
+    let video = Item {
+        media_type: MediaType::Mp4,
+        ..Item::of(&object(2, 2500)).at(vec![node_id(1)])
+    };
+    let refused = quill.manifest_with(&[here, video], START, None);
+    let refused = world.site.register(&quill, &refused).await;
+    refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_photos_only");
+    let unnamed = world
+        .site
+        .register(&quill, &quill.manifest(&[&photo]))
+        .await;
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    unnamed.assert_refused_objects(status, "unsupported_location", &[ContentId::of(&photo)]);
+}
+
+/// Each failure of a node has its code, publishes nothing, and passes once the
+/// node does its part.
+#[sqlx::test(migrations = false)]
+async fn a_node_that_fails_publishes_nothing_until_it_is_well(pool: PgPool) {
+    const UNPROCESSABLE: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    world.connect_node(&quill).await;
+    let photo = object(1, 2500);
+    let id = ContentId::of(&photo);
+    let envelope = world.photo_on_node(&quill, 1, None);
+    let mut other = photo.clone();
+    other[0] ^= 1;
+
+    type Fault<'a> = &'a dyn Fn(&mut FakeState);
+    let faults: [(Fault<'_>, StatusCode, &str, &[ContentId]); 7] = [
+        (
+            &|node| node.unavailable = true,
+            UNPROCESSABLE,
+            "node_unreachable",
+            &[],
+        ),
+        (
+            &|node| drop(node.objects.insert(id, photo[1..].to_vec())),
+            UNPROCESSABLE,
+            "size_mismatch",
+            &[id],
+        ),
+        (
+            &|node| drop(node.objects.insert(id, other.clone())),
+            UNPROCESSABLE,
+            "hash_mismatch",
+            &[id],
+        ),
+        (
+            &|node| drop(node.objects.remove(&id)),
+            StatusCode::CONFLICT,
+            "objects_missing",
+            &[id],
+        ),
+        (
+            &|node| node.refusing = Some("storage_full"),
+            StatusCode::CONFLICT,
+            "storage_full",
+            &[],
+        ),
+        (
+            &|node| node.refusing = Some("account_not_served"),
+            UNPROCESSABLE,
+            "node_refused",
+            &[],
+        ),
+        // Scanned before, and dropped since.
+        (
+            &|node| drop(node.objects.remove(&id)),
+            StatusCode::CONFLICT,
+            "objects_missing",
+            &[id],
+        ),
+    ];
+    for (break_it, status, code, objects) in faults {
+        break_it(&mut world.site.storage.state());
+        let refused = world.site.register(&quill, &envelope).await;
+        if objects.is_empty() {
+            refused.assert_refused(status, code);
+        } else {
+            refused.assert_refused_objects(status, code, objects);
+        }
+        let mut node = world.site.storage.state();
+        (node.unavailable, node.refusing) = (false, None);
+        node.objects.insert(id, photo.clone());
+    }
+    let rows = "SELECT count(*) FROM media.manifests";
+    let rows: i64 = sqlx::query_scalar(rows)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    let registered = world.site.register(&quill, &envelope).await;
+    registered.assert_status(StatusCode::CREATED);
+}
+
+/// A node slower than a request: the app is told to wait, the work goes on
+/// without it and holds no scan slot, and the next request finds it done.
+#[sqlx::test(migrations = false)]
+async fn a_slow_node_makes_its_own_account_wait_and_nobody_else(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    world.connect_node(&quill).await;
+    let envelope = world.photo_on_node(&quill, 1, None);
+    let registration = world.site.register(&quill, &envelope);
+    let waits = world.node.during(1, registration, async {
+        // The request is the only one that waits for the clock.
+        tokio::time::pause();
+        tokio::time::advance(PATIENCE).await;
+        tokio::time::resume();
+    });
+    let waits = waits.await;
+    waits.assert_refused(StatusCode::CONFLICT, "scan_pending");
+    assert_eq!(waits.header("retry-after"), Some("10"));
+    // One at a time for an account; the only scan slot is free for others.
+    let second = world.photo_on_node(&quill, 2, None);
+    let second = world.site.register(&quill, &second).await;
+    second.assert_refused(StatusCode::CONFLICT, "scan_pending");
+    world.publish(&wren, &object(3, 2500), 0, None).await;
+
+    world.node.may_end.notify_one();
+    let done = world.site.register(&quill, &envelope).await;
+    done.assert_status(StatusCode::CREATED);
+    // A fetch and the two leases.
+    assert_eq!(world.node.asked.load(Ordering::SeqCst), 3);
+}
+
+/// What changed while the node answered the last lease decides.
+#[sqlx::test(migrations = false)]
+async fn a_node_that_goes_before_the_publication_gets_none(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    world.connect_node(&quill).await;
+    let photo = ContentId::of(&object(1, 2500));
+    let envelope = world.photo_on_node(&quill, 1, None);
+    let suspended = "UPDATE media.nodes SET suspended = true";
+    let well = "UPDATE media.nodes SET suspended = false";
+    // The pass that drops previews took one just before.
+    let dropped = "DELETE FROM media.previews";
+    let gone = "UPDATE media.node_accounts SET provider_id = NULL";
+    let register_while = async |last_lease, sql: &'static str| {
+        let registration = world.site.register(&quill, &envelope);
+        let reply = world.node.during(last_lease, registration, async {
+            sqlx::query(sql).execute(&world.pool).await.unwrap();
+            world.node.may_end.notify_one();
+        });
+        reply.await
+    };
+    let reply = register_while(3, dropped).await;
+    reply.assert_refused(StatusCode::CONFLICT, "scan_pending");
+    // The verdict is kept, but not the preview: the hub fetches again.
+    let reply = register_while(3, suspended).await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_unreachable");
+    let grant = world.site.grant(quill.account, photo, 2500, 1, 1).await;
+    grant.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_unreachable");
+    sqlx::query(well).execute(&world.pool).await.unwrap();
+
+    let reply = register_while(2, gone).await;
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    reply.assert_refused_objects(status, "unsupported_location", &[photo]);
+    // The app uploads again, to hosted storage.
+    world.publish(&quill, &object(1, 2500), 0, None).await;
+}
+
+/// A node that is away for three days keeps its posts: the hub asks it for one
+/// lease a pass, and renews them all once it is back. Until its lease ends a
+/// post names the node, and a suspended node is named nowhere.
+#[sqlx::test(migrations = false)]
+async fn a_node_that_was_away_keeps_its_posts(pool: PgPool) {
+    const DAY: u64 = 86_400;
+    let term = 7 * DAY;
+    let limits = Limits {
+        lease_term_secs: term,
+        ..WORLD_LIMITS
+    };
+    let world = World::with_limits(pool, limits).await;
+    let quill = world.site.creator(account(1), 1).await;
+    world.connect_node(&quill).await;
+    let mut posts = Vec::new();
+    for seed in [1, 2, 3] {
+        posts.push(world.publish_on_node(&quill, seed, None).await);
+    }
+    let pass = async |at: u64| {
+        world.set_clock(at).await;
+        world.node.hold(0);
+        // The hosted pass leaves them alone.
+        assert_eq!(world.site.renew().await.failed, 0);
+        world.renew_at_nodes().await;
+        world.node.asked.load(Ordering::SeqCst)
+    };
+    let named = async |post: &ContentId| {
+        let read = world.site.read(&post.to_text()).await;
+        let places = read.assert_status(StatusCode::OK)["objects"][0]["locations"].clone();
+        places.as_array().map_or(0, Vec::len)
+    };
+    let due = START + term / 2 - 3600;
+    assert_eq!(pass(due - 1).await, 0);
+    world.site.storage.state().unavailable = true;
+    assert_eq!(pass(due).await, 1);
+    assert_eq!(pass(due + 3 * DAY).await, 1);
+    assert_eq!(named(&posts[0]).await, 1);
+
+    world.site.storage.state().unavailable = false;
+    let back = due + 3 * DAY + 3600;
+    sqlx::query("UPDATE media.nodes SET suspended = true")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!((pass(back).await, named(&posts[0]).await), (0, 0));
+    sqlx::query("UPDATE media.nodes SET suspended = false")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+
+    // One of them is deleted while the node answers.
+    let mut deleted = 0;
+    let renewal = world.node.during(3, world.renew_at_nodes(), async {
+        let last = "SELECT manifest_id FROM media.leases ORDER BY next_attempt_at LIMIT 1";
+        let last: Vec<u8> = sqlx::query_scalar(last)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+        let last = ContentId::from_bytes(&last).unwrap();
+        world.site.release(quill.account, &last).await;
+        deleted = posts.iter().position(|post| *post == last).unwrap();
+        posts.remove(deleted);
+        world.node.may_end.notify_one();
+    });
+    renewal.await;
+    world.set_clock(START + term).await;
+    for post in &posts {
+        assert_eq!(
+            world.site.storage.leases_for(*post).last(),
+            Some(&(back, back + term))
+        );
+        assert_eq!(named(post).await, 1);
+    }
+    assert_eq!(pass(START + term).await, 0);
+    // Nothing keeps its preview as if the renewal came after the deletion.
+    world.sweep().await;
+    let mut previews = Vec::new();
+    for seed in 1..=3 {
+        previews.push(world.holds_preview(seed).await);
+    }
+    assert!(!previews.remove(deleted));
+    assert_eq!(previews, [true, true]);
+}
+
+/// The end of a post on hosted storage ends its holds there, also of a photo
+/// that a post on the node names too.
+#[sqlx::test(migrations = false)]
+async fn a_photo_on_the_node_keeps_nothing_on_hosted_storage(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let photo = object(1, 2500);
+    let hosted = world.publish(&quill, &photo, 1, None).await;
+    world.connect_node(&quill).await;
+    world.publish_on_node(&quill, 1, None).await;
+    world
+        .site
+        .release(quill.account, &ContentId::of(&hosted))
+        .await;
+    assert!(!world.served(ContentId::of(&photo)).await);
 }

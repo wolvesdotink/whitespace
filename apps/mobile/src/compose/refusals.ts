@@ -71,6 +71,12 @@ const RECORDING_REFUSALS: Readonly<Record<string, RecordingRefusal>> = {
 /** Codes that are about the account or this device, whatever block they name. */
 const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   storage_full: { kind: "storage_full" },
+  objects_missing: { kind: "photos_not_kept" },
+  size_mismatch: { kind: "photos_not_kept" },
+  hash_mismatch: { kind: "photos_not_kept" },
+  node_unreachable: { kind: "node_unreachable" },
+  node_refused: { kind: "node_refused" },
+  node_photos_only: { kind: "node_photos_only" },
   device_not_accepted: { kind: "device_not_accepted" },
   device_paused: { kind: "device_paused" },
   device_clock: { kind: "clock" },

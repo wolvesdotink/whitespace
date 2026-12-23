@@ -245,13 +245,16 @@ test("an original the provider lost is uploaded again once", async () => {
   expect(later.sent(UPLOAD)).toHaveLength(2);
 });
 
-test("a provider the hub no longer takes is left by the next call", async () => {
+test("a provider the hub no longer takes is left in the same call, once", async () => {
+  const moved = () => problem(422, "unsupported_location");
   const world = new StoryWorld(START);
-  world.once(REGISTER, () => problem(422, "unsupported_location"));
-  const refused = await publish(world);
-  expect(outcome(refused)).toBe("unsupported_location");
-  expect((await publish(world, { resumable: resumable(refused) })).kind).toBe("published");
+  world.once(REGISTER, moved);
+  expect((await publish(world)).kind).toBe("published");
   expect(world.sent(GRANT)).toHaveLength(2);
+  const again = new StoryWorld(START);
+  again.once(REGISTER, moved);
+  again.once(REGISTER, moved);
+  expect(outcome(await publish(again))).toBe("unsupported_location");
 });
 
 test("a value of another image or device key is ignored", async () => {

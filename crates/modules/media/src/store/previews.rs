@@ -14,14 +14,13 @@
 //! transaction: then a pass at the same moment either finds the row changed
 //! and leaves it, or removed it first and the registration finds none.
 
+use std::collections::BTreeSet;
+
 use tokio::sync::mpsc;
-use ws_core::AppState;
-use ws_imaging::{PREVIEW_MAX_BYTES, Preview};
 use ws_protocol::limits::UPLOAD_HOLD_SECS;
 
 use super::derivation::refuse_delisted;
 use super::*;
-use crate::derivation::{DerivationError, hub, refused_upload};
 
 /// The account that holds a preview during its upload. It is nobody's, so
 /// the platform bears the cost, a person whose hosted storage is full can
@@ -33,32 +32,25 @@ const HUB_ACCOUNT: AccountId = AccountId::from_bytes([0; 16]);
 /// storage node, in place of an earlier one. Once this returns the hosted
 /// provider serves it to nobody. It stays while a manifest whose lease is at
 /// a node needs `original`, and without one for [`UPLOAD_HOLD_SECS`], as
-/// long as an upload waits for its manifest.
+/// long as an upload waits for its manifest. A call that was cut off leaves at
+/// most the upload hold, and the next one finishes.
 ///
-/// # Errors
-///
-/// [`DerivationError`]: `delisted` if the hub delisted the original or the
-/// preview, `over_limit` above [`PREVIEW_MAX_BYTES`], and `rate_limited` while
-/// too many previews upload at once. A call that was cut off leaves at most
-/// the upload hold, and the next one finishes.
-pub async fn store_preview(
-    state: &AppState,
+/// The caller holds a scan slot, so no more previews upload at once than the
+/// provider admits for one account.
+pub(super) async fn store(
+    hub: &Hub<'_>,
     original: &ContentId,
     preview: Preview,
-) -> Result<(), DerivationError> {
-    let hub = hub(state)?;
-    if preview.bytes.len() > PREVIEW_MAX_BYTES {
-        return Err(DerivationError::Refused(Code::OverLimit));
-    }
+) -> Result<(), Failure> {
     let id = ContentId::of(&preview.bytes);
     let size = u64::try_from(preview.bytes.len()).unwrap_or(u64::MAX);
     refuse_delisted(hub.pool, &[*original, id]).await?;
     let mut tx = begin(hub.pool).await?;
-    let now = hub.directory.hub_clock(&mut tx).await;
-    let now = now.map_err(Failure::from)?;
-    tx.commit().await.map_err(Failure::from)?;
+    let now = hub.directory.hub_clock(&mut tx).await?;
+    tx.commit().await?;
     let grant = sign_grant(
         hub.hosted,
+        hub.hosted.provider_id(),
         HUB_ACCOUNT,
         hub.hosted.grant_key.key_id(),
         (id, size, MediaType::Webp),
@@ -69,8 +61,11 @@ pub async fn store_preview(
     let _ = sender.try_send(preview.bytes);
     drop(sender);
     let stored = hub.hosted.storage.store_object(grant.envelope, pieces);
-    stored.await.map_err(storage)?.map_err(refused_upload)?;
-    Ok(keep(hub.pool, original, &id, size, now).await?)
+    stored
+        .await
+        .map_err(storage)?
+        .map_err(|code| Failure::Storage(format!("the provider refused a preview: {code}")))?;
+    keep(hub.pool, original, &id, size, now).await
 }
 
 /// Records the preview `id` of `original`, and ends the hold of its upload
@@ -102,6 +97,36 @@ async fn keep(
     Ok(())
 }
 
+/// Whether the hub holds a preview of `original`.
+pub(super) async fn is_kept(pool: &PgPool, original: &ContentId) -> Result<bool, Failure> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM media.previews WHERE original = $1)";
+    let kept = sqlx::query_scalar(sql).bind(original.to_bytes().to_vec());
+    Ok(kept.fetch_one(pool).await?)
+}
+
+/// Makes the previews of `originals` wait for [`UPLOAD_HOLD_SECS`] from `now`,
+/// in the transaction that records their manifest. Returns whether the hub
+/// holds them all.
+pub(super) async fn wait_for(
+    conn: &mut PgConnection,
+    originals: &[ContentId],
+    now: UnixTime,
+) -> Result<bool, Failure> {
+    let ids: BTreeSet<Vec<u8>> = originals.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let ids: Vec<Vec<u8>> = ids.into_iter().collect();
+    let kept = sqlx::query(
+        "UPDATE media.previews SET waits_until = greatest(waits_until, $2) WHERE original IN (
+             SELECT original FROM media.previews WHERE original = ANY($1)
+             ORDER BY original FOR UPDATE)",
+    )
+    .bind(&ids)
+    .bind(db_time(now.saturating_add(UPLOAD_HOLD_SECS))?)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    Ok(usize::try_from(kept) == Ok(ids.len()))
+}
+
 /// Ends the waiting of the previews of the manifest `$1`, which its account
 /// deleted or which goes with its account: they stay from then on only for
 /// what else needs the original.
@@ -114,7 +139,10 @@ pub(super) const END_WAITING: &str = "UPDATE media.previews SET waits_until = 0 
 /// originals, and those that wait for no manifest and whose original no
 /// manifest needs at another provider than `hosted`. A manifest needs it by
 /// the rule by which [`renewed_objects`] keeps the objects of hosted storage.
-/// Leaves a row that another transaction holds to the next pass.
+/// Leaves a row that another transaction holds to the next pass. It reads the
+/// hub clock in a transaction of its own, so that nothing waits for the clock
+/// while the pass looks at each preview: a later clock only makes more of them
+/// unneeded.
 pub(crate) async fn drop_unneeded(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -122,6 +150,8 @@ pub(crate) async fn drop_unneeded(
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
     let now = directory.hub_clock(&mut tx).await?;
+    tx.commit().await?;
+    let mut tx = begin(pool).await?;
     sqlx::query(concat!(
         "DELETE FROM media.previews WHERE original IN (
              SELECT p.original FROM media.previews p

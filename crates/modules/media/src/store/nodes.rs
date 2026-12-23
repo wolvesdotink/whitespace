@@ -355,6 +355,27 @@ pub(crate) async fn connected(
     .transpose()
 }
 
+/// The node `account` uploads to: its provider id and address, and whether it
+/// is suspended. The record of the node stays until the transaction on `conn`
+/// ends, so that a lease recorded in it finds one.
+pub(crate) async fn target(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<(ProviderId, String, bool)>, Failure> {
+    let row: Option<(Vec<u8>, String, bool)> = sqlx::query_as(
+        "SELECT provider_id, n.base_url, n.suspended
+         FROM media.node_accounts a JOIN media.nodes n USING (provider_id)
+         WHERE a.account = $1 FOR SHARE OF n",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(provider, base_url, suspended)| {
+        Ok((text::provider_from_db(&provider)?, base_url, suspended))
+    })
+    .transpose()
+}
+
 /// The address of the node `provider`, unless it is suspended. Locks
 /// nothing.
 pub(crate) async fn address(
@@ -471,6 +492,29 @@ pub(crate) async fn take_due(
                 failures,
             })
         })
+        .collect()
+}
+
+/// The nodes that hold objects of a lease to renew now, those that passed
+/// their last check first, then by when the first lease was due. A suspended
+/// one is left out until a check passes.
+pub(crate) async fn due_leases(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+) -> Result<Vec<(ProviderId, String)>, Failure> {
+    let mut conn = pool.acquire().await?;
+    let now = directory.peek_hub_clock(&mut conn).await?;
+    let rows: Vec<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT n.provider_id, n.base_url
+         FROM media.leases l JOIN media.nodes n ON n.provider_id = l.provider_id
+         WHERE l.renew AND l.next_attempt_at <= $1 AND NOT n.suspended
+         GROUP BY n.provider_id ORDER BY n.failures, min(l.next_attempt_at)",
+    )
+    .bind(db_time(now)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(provider, base_url)| Ok((text::provider_from_db(&provider)?, base_url)))
         .collect()
 }
 

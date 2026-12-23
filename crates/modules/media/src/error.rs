@@ -54,10 +54,10 @@ pub enum Code {
     /// `expired`: a story whose expiry time has passed by the hub clock,
     /// or whose created at lies 300 seconds or more before it (section 8).
     Expired,
-    /// `size_mismatch`: the hosted provider holds the content id with
+    /// `size_mismatch`: the provider holds the content id with
     /// another size than the manifest names. With `objects`.
     SizeMismatch,
-    /// `hash_mismatch`: the bytes the hosted provider serves for the
+    /// `hash_mismatch`: the bytes the provider serves for the
     /// content id do not hash to it. With `objects`.
     HashMismatch,
     /// `rate_limited`: the account has as many uploads running at the
@@ -66,15 +66,15 @@ pub enum Code {
     /// `manifest_id_mismatch`: the manifest id in the path is not the
     /// content id of the envelope in the body.
     ManifestIdMismatch,
-    /// `unsupported_location`: an object entry lists a provider other
-    /// than the hub's hosted provider. With `objects`.
+    /// `unsupported_location`: an object entry does not name the provider the
+    /// account uploads to now. With `objects`.
     UnsupportedLocation,
-    /// `objects_missing`: the hosted provider does not hold these objects,
+    /// `objects_missing`: the provider does not hold these objects,
     /// so the app uploads them again under new grants (section 8). With
     /// `objects`.
     ObjectsMissing,
     /// `storage_full`: the object would take the account above the bytes
-    /// it may store at the hosted provider.
+    /// it may store at the hosted provider, or its own node is full.
     StorageFull,
     /// `manifest_deleted`: the manifest id was deleted and is never
     /// accepted again.
@@ -150,6 +150,9 @@ pub enum Code {
     /// `node_conflict`: another node is connected, or the account's node
     /// changed while the hub checked this one.
     NodeConflict,
+    /// `node_photos_only`: the account uploads to its own node, and a video or
+    /// a file of sound does not go there yet.
+    NodePhotosOnly,
     /// `scan_not_found`: the hub knows of no scan of this object for the
     /// caller, or the caller's account does not hold the object.
     ScanNotFound,
@@ -181,7 +184,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -225,6 +228,7 @@ impl Code {
         Self::NodeRefused,
         Self::NodeCheckFailed,
         Self::NodeConflict,
+        Self::NodePhotosOnly,
         Self::ScanNotFound,
         Self::ScanPending,
         Self::ScanFailed,
@@ -314,6 +318,7 @@ impl Code {
             Self::NodeRefused => "node_refused",
             Self::NodeCheckFailed => "node_check_failed",
             Self::NodeConflict => "node_conflict",
+            Self::NodePhotosOnly => "node_photos_only",
             Self::ScanNotFound => "scan_not_found",
             Self::ScanPending => "scan_pending",
             Self::ScanFailed => "scan_failed",
@@ -375,6 +380,7 @@ impl Code {
             | Self::NodeMismatch
             | Self::NodeRefused
             | Self::NodeCheckFailed
+            | Self::NodePhotosOnly
             | Self::VideoTooLong
             | Self::VideoTooLarge
             | Self::VideoQualityTooHigh

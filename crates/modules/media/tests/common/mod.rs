@@ -47,13 +47,14 @@ use ws_core::{
     ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_imaging::Preview;
 use ws_media::{
     Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords,
     ScanSize, Scanner, StorageFailure, StorageFuture,
 };
 use ws_protocol::{
-    AccountId, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType, ObjectEntry,
-    ObjectRole, ObjectState, ProviderId, SignedLease, UnixTime,
+    AccountId, ConnectionStatement, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType,
+    ObjectEntry, ObjectRole, ObjectState, ProviderId, SignedLease, UnixTime, encode_connect_code,
 };
 use ws_storage::{AccountUsage, ByteRange};
 
@@ -100,6 +101,35 @@ pub fn unb64(text: &str) -> Vec<u8> {
     URL_SAFE_NO_PAD
         .decode(text)
         .unwrap_or_else(|err| panic!("{err}: {text}"))
+}
+
+/// The address of every test node.
+pub const NODE_URL: &str = "https://node.example.org";
+
+/// The identity key of the node of a seed byte.
+pub fn node_identity(seed: u8) -> SigningKey {
+    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[seed; 32])
+}
+
+/// The provider id of the node of a seed byte.
+pub fn node_id(seed: u8) -> ProviderId {
+    ProviderId::of(node_identity(seed).verifying_key())
+}
+
+/// The stand-in for the hub root key.
+pub fn hub_root() -> SigningKey {
+    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[9; 32])
+}
+
+/// The code that the node of `seed` prints for `account` at `at`, for the hub
+/// with this root key.
+pub fn connect_code(root: &SigningKey, seed: u8, account: AccountId, url: &str, at: u64) -> String {
+    let (root, at) = (KeyId::of(root.verifying_key()), UnixTime::from_secs(at));
+    let statement = ConnectionStatement::new(root, account, url.as_bytes(), at)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let key = node_identity(seed);
+    let signed = statement.sign(&key).unwrap_or_else(|err| panic!("{err}"));
+    encode_connect_code(&signed, key.verifying_key()).unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// The stand-in signature header for `account`.
@@ -384,6 +414,7 @@ pub struct FakeState {
 /// delivered with [`Apply::IfAllPresent`] changes nothing unless it holds
 /// every listed object.
 pub struct FakeStorage {
+    provider: ProviderId,
     grant_key: VerifyingKey,
     clock: AtomicU64,
     pub state: Mutex<FakeState>,
@@ -391,7 +422,13 @@ pub struct FakeStorage {
 
 impl FakeStorage {
     pub fn new() -> Self {
+        Self::of(PROVIDER)
+    }
+
+    /// The same, for another provider than the hosted one.
+    pub fn of(provider: ProviderId) -> Self {
         Self {
+            provider,
             grant_key: GrantKey::from_seed(&GRANT_SEED).verifying_key().clone(),
             clock: AtomicU64::new(START),
             state: Mutex::new(FakeState::default()),
@@ -445,7 +482,7 @@ impl HostedStorage for FakeStorage {
     }
 
     fn provider_id(&self) -> ProviderId {
-        PROVIDER
+        self.provider
     }
 
     fn account_usage(&self, _account: AccountId) -> StorageFuture<'_, AccountUsage> {
@@ -534,7 +571,7 @@ impl HostedStorage for FakeStorage {
         Box::pin(async move {
             let now = t(self.clock.load(Ordering::SeqCst));
             let verified = match SignedLease::from_bytes(&envelope)
-                .and_then(|signed| signed.verify(&self.grant_key, &PROVIDER, now))
+                .and_then(|signed| signed.verify(&self.grant_key, &self.provider, now))
             {
                 Ok(verified) => verified,
                 Err(err) => return Ok(LeaseAnswer::Refused(err.code())),
@@ -599,10 +636,10 @@ impl Scanner for PassScanner {
 
     fn scan(
         &self,
-        _: &[u8],
+        bytes: &[u8],
         _: ws_imaging::ImageType,
-    ) -> Result<ws_imaging::DisplayHints, ws_imaging::DeriveError> {
-        Ok(test_hints())
+    ) -> Result<(ws_imaging::DisplayHints, Preview), ws_imaging::DeriveError> {
+        Ok(test_shown(bytes))
     }
 }
 
@@ -624,6 +661,18 @@ impl ws_core::DerivationSigner for TestMediaKey {
     ) -> Result<ws_protocol::SignedDerivation, ws_protocol::Error> {
         record.sign(&self.0)
     }
+}
+
+/// What the test scanners derive from `bytes`: the same hints each time, and a
+/// preview of its own.
+pub fn test_shown(bytes: &[u8]) -> (ws_imaging::DisplayHints, Preview) {
+    let preview = Preview {
+        image_type: ws_imaging::ImageType::Webp,
+        width: 4,
+        height: 3,
+        bytes: ContentId::of(bytes).to_bytes().repeat(10),
+    };
+    (test_hints(), preview)
 }
 
 /// The display hints the test scanners give for every image they accept.
@@ -889,6 +938,18 @@ impl Site {
             storage,
             openapi,
         }
+    }
+
+    /// The same site, whose hub reaches people's nodes through `nodes`.
+    pub fn with_nodes(mut self, nodes: ws_media::Nodes) -> Self {
+        self.state = self.state.with_extension(nodes);
+        let mut registry = ModuleRegistry::new();
+        registry
+            .register(Media::new())
+            .unwrap_or_else(|err| panic!("{err}"));
+        let (router, _) = registry.router().split_for_parts();
+        self.router = router.with_state(self.state.clone());
+        self
     }
 
     // The stand-ins.

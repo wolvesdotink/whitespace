@@ -1067,7 +1067,8 @@ export interface paths {
          *        `manifest_deleted`.
          *     5. For a new manifest id, it verifies the signature, account and time
          *        bounds before continuing.
-         *     6. Every entry lists no location or only the hosted provider:
+         *     6. Every entry lists only the provider the account uploads to now. An
+         *        entry may list none if that is the hosted provider:
          *        `unsupported_location`.
          *     7. The publish gate, gate steps 1 to 3. An entry of a type other than
          *        JPEG, PNG, WebP and, for an original, MP4 and audio MP4 is refused
@@ -1089,6 +1090,9 @@ export interface paths {
          *        `PUT /media/scans/{media_type}/{content_id}`. While there is no
          *        verdict the hub scans it in the background and answers
          *        `scan_pending`; its refusals have a code that starts with `video_`.
+         *        From a storage node the hub takes photos only (`node_photos_only`),
+         *        and a node that needs more than a few seconds is asked in the
+         *        background too, with `scan_pending`.
          *     8. Gate step 4. The hub sends one lease for the intended retention.
          *        The in-process provider applies the lease only when every listed
          *        object is present at the atomic lease decision. An
@@ -5200,7 +5204,7 @@ export interface components {
         /** @description An upload grant and where to use it. */
         GrantView: {
             /**
-             * @description The hosted provider's base URL (section 3 of
+             * @description That provider's base URL (section 3 of
              *     docs/protocol/storage-http.md). The app uploads to it.
              */
             base_url: string;
@@ -5218,8 +5222,9 @@ export interface components {
             /** @description The grant id, 32 lowercase hex digits. */
             grant_id: string;
             /**
-             * @description The provider id of the hosted provider, the only provider that
-             *     accepts the grant, 64 lowercase hex digits.
+             * @description The provider the account uploads to now, its own storage node or the
+             *     hosted one, and the only one that accepts the grant, 64 lowercase hex
+             *     digits.
              */
             provider_id: string;
         };
@@ -6148,7 +6153,8 @@ export interface components {
             /**
              * @description Where to fetch the object. A viewer verifies the bytes against the
              *     content id and size, wherever they come from. Empty for an object
-             *     that is lost, unconfirmed or delisted.
+             *     that is lost, unconfirmed or delisted, and while the hub suspends the
+             *     storage node that holds it.
              */
             locations: components["schemas"]["LocationView"][];
             /**
@@ -9149,7 +9155,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The entry. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
+            /** @description The entry. `Cache-Control: public, max-age=N, s-maxage=300`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer. Without `s-maxage` if N is at most 300, and `no-store` if it is 0. */
             200: {
                 content: {
                     "application/json": components["schemas"]["ProviderView"];
@@ -10083,6 +10089,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `node_unreachable`: the hub names no address for the account's storage node now. `node_photos_only`: a node holds no video and no sound yet. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
@@ -10215,7 +10227,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. `scan_pending`: the hub has not finished the videos in `objects`; wait, upload nothing again and send the manifest again. */
+            /** @description `objects_missing`: the provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. `scan_pending`: the hub has not finished the videos in `objects`, or the photos on the account's storage node; wait, upload nothing again and send the manifest again. */
             409: {
                 headers: {
                     /** @description With `scan_pending`: seconds to wait before asking again. */
@@ -10238,7 +10250,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` do not name the provider the account uploads to now; upload them again and sign a new manifest. `size_mismatch`, `hash_mismatch`: the provider serves other bytes for the objects in `objects`. `node_unreachable`: no usable answer came from the account's storage node. `node_refused`: the node does not serve the account or the hub. `node_photos_only`: a node holds no video and no sound yet. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

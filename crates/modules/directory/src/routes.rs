@@ -141,10 +141,11 @@ fn path_text(path: PathParam) -> Option<String> {
     path.ok().map(|Path(text)| text)
 }
 
-/// For how many seconds a shared cache may keep a root key statement. A
-/// reader who asks again past their own cache, because the root key changed,
-/// gets the answer from before the change for no longer.
-const SHARED_ROOT_KEY_SECS: u64 = 300;
+/// For how many seconds a shared cache may keep a root key statement or a
+/// provider entry. A reader who asks again past their own cache, because the
+/// root key changed or a node moved, gets the answer from before the change
+/// for no longer, and nobody new gets the address of a node suspended since.
+const SHARED_CACHE_SECS: u64 = 300;
 
 /// `Cache-Control` for answers a cache may keep `seconds` more: see
 /// [`crate::fresh::cache_seconds`]. The smallest of the answers of a
@@ -155,6 +156,15 @@ fn cached(seconds: u64) -> HeaderValue {
     } else {
         format!("public, max-age={seconds}")
     };
+    HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static(NO_STORE))
+}
+
+/// [`cached`], for [`SHARED_CACHE_SECS`] at most in a shared cache.
+fn cached_shared(seconds: u64) -> HeaderValue {
+    if seconds <= SHARED_CACHE_SECS {
+        return cached(seconds);
+    }
+    let value = format!("public, max-age={seconds}, s-maxage={SHARED_CACHE_SECS}");
     HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static(NO_STORE))
 }
 
@@ -507,14 +517,7 @@ async fn root_key(
         store::root_key_statement(&directory.context(&state, Class::Route)?, &account)
             .await?
             .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
-    let mut cache = cached(served.cache_seconds);
-    if served.cache_seconds > SHARED_ROOT_KEY_SECS {
-        let value = format!(
-            "public, max-age={}, s-maxage={SHARED_ROOT_KEY_SECS}",
-            served.cache_seconds
-        );
-        cache = HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static(NO_STORE));
-    }
+    let cache = cached_shared(served.cache_seconds);
     let view = RootKeyView {
         statement: text::base64(&served.answers.envelope),
         changes: changes.iter().map(|c| text::base64(c)).collect(),
@@ -538,9 +541,10 @@ async fn root_key(
     responses(
         (
             status = 200,
-            description = "The entry. `Cache-Control: public, max-age=N`: N is the smaller of the \
-                           rest of the directory signing window and 43200 minus the age of the \
-                           answer, or `no-store` if that is 0.",
+            description = "The entry. `Cache-Control: public, max-age=N, s-maxage=300`: N is the \
+                           smaller of the rest of the directory signing window and 43200 minus the \
+                           age of the answer. Without `s-maxage` if N is at most 300, and \
+                           `no-store` if it is 0.",
             body = ProviderView,
         ),
         (
@@ -589,7 +593,7 @@ async fn provider(
                 "The hub answers for no provider with this id.",
             )
         })?;
-    let cache = cached(served.cache_seconds);
+    let cache = cached_shared(served.cache_seconds);
     let view = ProviderView {
         entry: text::base64(&served.answers.envelope),
     };

@@ -53,6 +53,7 @@ impl Hub<'_> {
         let object = (entry.id(), entry.size(), entry.media_type());
         let grant = sign_grant(
             self.hosted,
+            provider,
             account,
             self.hosted.grant_key.key_id(),
             object,
@@ -125,7 +126,8 @@ impl Hub<'_> {
         let until = found.expires_at.unwrap_or_else(|| {
             retain_until.max(now.saturating_add(self.hosted.limits.lease_term_secs))
         });
-        let lease = sign_lease(self.hosted, &found.account, manifest_id, now, until, &ids)?;
+        let terms = (self.hosted.provider_id(), now, until);
+        let lease = sign_lease(self.hosted, &found.account, manifest_id, terms, &ids)?;
         let refused = match deliver(self.hosted, &lease, now, Apply::IfAllPresent).await {
             Ok(absent) if absent.is_empty() => None,
             Ok(absent) => Some(not_stored(absent)),

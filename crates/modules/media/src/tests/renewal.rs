@@ -22,7 +22,7 @@ async fn pass(site: &Site, batch: i64) -> RenewReport {
         .state
         .key_directory()
         .unwrap_or_else(|| panic!("no key directory"));
-    store::renew_due(&site.pool, directory, hosted, batch, &Env::default())
+    store::renew_due(&site.pool, directory, hosted, None, batch, &Env::default())
         .await
         .unwrap_or_else(|err| panic!("{err:?}"))
 }

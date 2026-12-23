@@ -29,7 +29,8 @@
 //! as shown, the blurhash, the dominant colour and the luminance. The
 //! store keeps them with an accepted verdict, under the same four, for the
 //! posts module, which checks the aspect ratio of each image block against
-//! the size and serves the hints with the post.
+//! the size and serves the hints with the post. The preview is kept only for an
+//! image on a storage node, see `store::publish`.
 //!
 //! Where the work runs. A registration scans its objects one after the
 //! other. For an object without a kept verdict it waits, inside the
@@ -41,7 +42,9 @@
 //! request ends, so the place in line belongs to the account: one account
 //! has at most one scan task however many registrations it sends, and the
 //! slots go to the waiting accounts in turn, because each account has at
-//! most one task waiting for a slot. The bounds hold per process.
+//! most one task waiting for a slot. The bounds hold per process. An object on
+//! a storage node is fetched before the hub waits for a slot, so that a slow
+//! node holds none.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -54,7 +57,7 @@ use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::warn;
 use ws_imaging::{
-    DeriveError, DisplayHints, ImageType, Limits as ImageLimits, MediaProcessor, Refusal,
+    DeriveError, DisplayHints, ImageType, Limits as ImageLimits, MediaProcessor, Preview, Refusal,
     RustProcessor,
 };
 use ws_protocol::{AccountId, MediaType};
@@ -90,21 +93,24 @@ pub trait Scanner: Send + Sync + 'static {
     fn max_input_bytes(&self) -> u64;
 
     /// Scans `bytes`, declared as `declared`, and derives the display hints
-    /// of an image it accepts. Synchronous and CPU-bound.
+    /// and the preview of an image it accepts. Synchronous and CPU-bound.
     ///
     /// # Errors
     ///
     /// [`DeriveError::Refused`] with the scanner's [`Refusal`], or another
     /// [`DeriveError`] for a defect of the scanner, of which the hub keeps
     /// no verdict.
-    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<DisplayHints, DeriveError>;
+    fn scan(
+        &self,
+        bytes: &[u8],
+        declared: ImageType,
+    ) -> Result<(DisplayHints, Preview), DeriveError>;
 }
 
 /// The [`Scanner`] of the hub: [`RustProcessor::derive`] with the default
 /// limits of `ws-imaging`, which refuse animation, location and personal
 /// metadata among others (see its README). It refuses what
-/// [`RustProcessor::inspect`] refuses, in the same decode, and keeps the
-/// display hints and drops the preview.
+/// [`RustProcessor::inspect`] refuses, in the same decode.
 pub struct ImageScanner {
     processor: RustProcessor,
     version: String,
@@ -142,10 +148,13 @@ impl Scanner for ImageScanner {
         u64::try_from(self.processor.limits().max_input_bytes).unwrap_or(u64::MAX)
     }
 
-    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<DisplayHints, DeriveError> {
-        self.processor
-            .derive(bytes, declared)
-            .map(|derived| derived.hints)
+    fn scan(
+        &self,
+        bytes: &[u8],
+        declared: ImageType,
+    ) -> Result<(DisplayHints, Preview), DeriveError> {
+        let derived = self.processor.derive(bytes, declared)?;
+        Ok((derived.hints, derived.preview))
     }
 }
 
@@ -198,7 +207,7 @@ impl Verdict {
     /// [`Refusal::Defect`], and a failure of `derive` that is no refusal,
     /// are defects of the scanner. The caller answers an internal error
     /// and keeps nothing, as for a panic.
-    pub(crate) fn of(answer: &Result<DisplayHints, DeriveError>) -> Result<Self, String> {
+    pub(crate) fn of<T>(answer: &Result<T, DeriveError>) -> Result<Self, String> {
         match answer {
             Ok(_) => Ok(Self::Accepted),
             Err(DeriveError::Refused(Refusal::Defect(detail))) => Err((*detail).to_owned()),
@@ -597,7 +606,7 @@ mod tests {
         documented.retain(|code| code != "defect");
         assert_eq!(documented.len() + 1, returned.len());
         assert_eq!(
-            Verdict::of(&Err(DeriveError::Refused(Refusal::Defect("a detail")))),
+            Verdict::of::<()>(&Err(DeriveError::Refused(Refusal::Defect("a detail")))),
             Err("a detail".to_owned())
         );
         let mut mapped: Vec<String> = REFUSAL_CODES
