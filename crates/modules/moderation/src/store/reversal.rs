@@ -194,7 +194,7 @@ pub(super) async fn remove_on_reversal(
                 (named, _) => named.clone(),
             };
             let content = Content { author, named };
-            open_case(tx, case_id, &content, Some(reversal.complaint_id)).await? == case_id
+            open_case(tx, case_id, &content, Some(reversal.complaint_id), None).await? == case_id
         }
     };
     if !locked {

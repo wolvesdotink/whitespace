@@ -93,9 +93,11 @@ curl -s "$HUB/legal/terms/de" | sha256sum
   - Posts, profiles, stories and the public pages of organisations are not reviewed before they show. A moderator looks at them after a report and decides.
   - A removed post, comment, story, profile or public page of an organisation comes with a statement of reasons, in the app. For the page of an organisation every owner reads it.
 - **How a complaint works.** The person affected, and the person who reported, can contest a decision in the app, free of charge. A person decides, not a model. The code sets no last day for it. The law may ask for at least six months, so the terms must not promise less.
-- **What happens to an account that breaks the terms.** The code holds two measures, both only for content that breaks the law, and the terms must name both and when each comes:
-  - A suspension for 1 to 184 days, after an earlier removal of illegal content that stands.
-  - Closing the account for good, after an earlier suspension that stands, or without one where the content is so grave that no warning is due. The terms must say what counts as grave, because the moderator's word is all the code asks for.
+- **What happens to an account that breaks the terms.** The code holds two measures, and the terms must name both, the numbers below and when each comes. For each, what the person sent before a measure is no breach after it: only content sent after the removal or the suspension it rests on can lead to the next one.
+  - A suspension for 1 to 184 days for illegal content, after an earlier removal of illegal content that stands, or after two earlier removals that count as in the next point.
+  - The same suspension for a breach of the community guidelines, after two earlier removals of the person's content that stand, for either reason, each decided within the last 184 days. What was sent before a removal counts with it, not once more.
+  - What a suspension stops and leaves. The person cannot publish, comment, like, follow, upload, start a conversation or change their profile, organisations and projects. They can still read, report, write in the conversations they are in, contest decisions, export their data and delete the account, and what they published stays. A reversal of an earlier removal does not end a later suspension by itself, so the person must contest the suspension too. **A gap for the operator to know:** a suspension is contested once. When that complaint is rejected first and a removal it rested on is reversed later, nothing in the app ends the suspension before its time.
+  - Closing the account for good, after an earlier suspension that stands, for either reason, or without one where illegal content is so grave that no warning is due, whenever it was sent. The terms must say what counts as grave, because the moderator's word is all the code asks for.
   - What closing means: nobody sees the profile, posts, comments and stories any more, and the handle stays taken. The person can still sign in, read the decision, contest it, export their data and delete the account. The closing itself deletes nothing. If it is reversed, the account shows again, except stories whose 24 hours are over and images the decision blocked, and unless another decision keeps it closed.
   - How long the operator keeps the data of a closed account that its owner does not delete. The code sets no time.
 - An account's keys live on the person's device. Whoever loses them loses the account, and the operator cannot restore it.
@@ -105,6 +107,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 ## Community guidelines
 
 - What is welcome, and what a moderator removes.
+- That repeated breaches lead to a suspension and then to a closed account, with a reference to the terms, which hold the numbers. The hub does not check that either text says it.
 - The five reasons of the comment review, in the sense of [the comment guideline](comment-guideline.md), which is what the model reads: personal attack, mockery, demeaning language, threat, sexual remark. A change there needs the same change here.
 - The categories the app offers in a report, and what happens after one.
 - That the person reported does not learn who reported.

@@ -32,20 +32,25 @@ import {
   sanctionOf,
 } from "../moderation/complaint";
 import {
+  type AuthorRecord,
   bodyOf,
+  type Closing,
   caseOutcomesFor,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   type Format,
+  type Ground,
   type NewDecision,
   offeredFields,
+  offeredSanctions,
   offersDelisting,
   outcomeHintOf,
   questionOf,
   type Sent,
   sentOf,
+  suspensionBasisOf,
   suspensionEnd,
   unseenOf,
 } from "../moderation/decision";
@@ -76,6 +81,7 @@ const t: Format = (id, values) => intl.formatMessage({ id }, values);
 const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
+const guideline = { outcome: "removed", ground: "guideline", rule: "spam" } as const;
 const suspends = { sanction: "suspend", days: "9" } as const;
 const closes = { sanction: "close", closing: "grave" } as const;
 
@@ -178,11 +184,18 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   ],
   [
     "a removal against the guideline, with whatever one against the law takes left over",
-    draft({ ...illegal, ...suspends, ground: "guideline", rule: "spam", delist: true }),
-    {
-      ok: true,
-      body: { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
-    },
+    draft({ ...illegal, ground: "guideline", rule: "spam", delist: true }),
+    { ok: true, body: { ...guideline, explanation: why } },
+  ],
+  [
+    "a removal against the guideline that suspends the author",
+    draft({ ...guideline, ...suspends }),
+    { ok: true, body: { ...guideline, suspend_until: NOW + 9 * DAY, explanation: why } },
+  ],
+  [
+    "a removal against the guideline that closes the author's account",
+    draft({ ...guideline, sanction: "close", closing: "after_suspension" }),
+    { ok: true, body: { ...guideline, close_account: "after_suspension", explanation: why } },
   ],
   [
     "appeal upheld, with whatever a removal would take left over",
@@ -253,6 +266,67 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   ],
 ])("the form's body for %s", (_, given, expected, content = aPost) => {
   expect(bodyOf(given, content, NOW)).toEqual(expected);
+});
+
+/** The author sent the bio after each measure named, and the handle before all of them. */
+const record = (...after: ("illegal" | "suspension" | "removals")[]): AuthorRecord => {
+  const sent = (measure: (typeof after)[number]) =>
+    after.includes(measure) ? ["bio" as const] : null;
+  return {
+    removals: [],
+    suspend_on: [],
+    after_illegal: sent("illegal"),
+    after_suspension: sent("suspension"),
+    after_removals: sent("removals"),
+  };
+};
+test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
+  ["illegal, no warning", record(), "illegal", false, ["grave"], "no_suspension_illegal"],
+  [
+    "illegal, all of it",
+    record("illegal", "suspension", "removals"),
+    "illegal",
+    true,
+    ["after_suspension", "grave"],
+    "suspends_after_illegal",
+  ],
+  [
+    "illegal after two breaches",
+    record("removals"),
+    "illegal",
+    true,
+    ["grave"],
+    "suspends_after_repeated",
+  ],
+  [
+    "guideline, too few warnings",
+    record("illegal"),
+    "guideline",
+    false,
+    [],
+    "no_suspension_guideline",
+  ],
+  [
+    "guideline, all of it",
+    record("illegal", "suspension", "removals"),
+    "guideline",
+    true,
+    ["after_suspension"],
+    "suspends_after_repeated",
+  ],
+])("the form offers what the hub would take: %s", (_, given, ground, suspend, closings, basis) => {
+  expect(offeredSanctions(ground, given)).toEqual({ suspend, closings });
+  expect(suspensionBasisOf(ground, given)).toBe(`decide.${basis}`);
+});
+
+test.each<[ProfileField[], Ground, boolean, string]>([
+  [["handle"], "guideline", false, "no_suspension_guideline"],
+  [["handle", "bio"], "guideline", true, "suspends_after_repeated"],
+])("a removal of %j on %s offers a suspension: %s", (fields, ground, suspend, basis) => {
+  const given = record("illegal", "suspension", "removals");
+  const closings = suspend ? ["after_suspension"] : [];
+  expect(offeredSanctions(ground, given, fields)).toEqual({ suspend, closings });
+  expect(suspensionBasisOf(ground, given, fields)).toBe(`decide.${basis}`);
 });
 
 test.each<[string, number | null]>([
@@ -379,6 +453,11 @@ test.each<[string, ApiError, Sent<Field>]>([
     "no_prior_warning, which proves the case is still open",
     problem(409, "no_prior_warning"),
     { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
+  ],
+  [
+    "no_repeated_breaches, which proves the case is still open",
+    problem(409, "no_repeated_breaches"),
+    { kind: "refused", refusal: "decide.no_repeated_breaches", certain: true },
   ],
   [
     "no_prior_suspension, which proves the case is still open",
@@ -868,13 +947,20 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "comment",
   ],
   [
-    "a removal of a profile that says other words, which suspended its owner",
-    decision({ outcome: "removed", withheld: false, fields: ["bio"], suspended_until: NOW }),
+    "a removal of a profile that says other words, which suspended its owner for repeated breaches",
+    decision({
+      outcome: "removed",
+      withheld: false,
+      fields: ["bio"],
+      suspended_until: NOW,
+      counted_removals: 2,
+    }),
     false,
     [
       "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
       "Not hidden, because the profile no longer had the reported words there: Bio.",
       "With this decision the hub suspended the account of the profile's owner until Thursday, January 1, 2026, 12:00 AM.",
+      "The suspension rests on repeated breaches of the guideline: 2 earlier removals of this person's content counted.",
     ],
     "profile",
   ],
