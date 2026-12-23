@@ -191,10 +191,17 @@ const PAYMENT_MESSAGES = {
   cannot_receive: "money.error.cannotReceive",
   support_limit_reached: "money.error.limit",
   support_closed: "money.payment.over",
-  // The app's own, for giving: see `pay` in money/api.ts and the form.
+  goal_open: "money.error.goalOpen",
+  goal_ended: "money.error.goalEnded",
+  goal_words_invalid: "money.error.goalWords",
+  goal_words_removed: "money.error.goalWordsRemoved",
+  // The app's own: see `raise` and `pay` in money/api.ts and the form.
+  no_goal: "money.error.noGoal",
   no_page: "money.give.noPage",
   not_kept: "money.give.notKept",
-} as const satisfies Partial<Record<PaymentProblemCode | "no_page" | "not_kept", MessageId>>;
+} as const satisfies Partial<
+  Record<PaymentProblemCode | "no_goal" | "no_page" | "not_kept", MessageId>
+>;
 
 export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;
 

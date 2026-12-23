@@ -55,6 +55,10 @@ export type Payouts = components["schemas"]["PayoutList"];
 /** What the hub says of a support this account gives each month. */
 export type MonthlySupport = components["schemas"]["MonthlyView"];
 
+/** What an account raises, as its owner reads it, and as everybody does. */
+export type Raising = components["schemas"]["Raising"];
+export type Raised = components["schemas"]["ShownRaising"];
+
 /** What this device does for a payment. */
 type Device = {
   /** The version of a legal text, by which the hub knows what a person agreed to. */
@@ -96,6 +100,11 @@ export interface MoneyApi extends Device {
   readAgreed(id: string): Promise<Outcome<LegalText>>;
   /** Agrees to the version `terms` for the months to come, and answers how the support stands then. */
   agreeMonthly(id: string, terms: string): Promise<Outcome<MonthlySupport>>;
+  readRaising(): Promise<Outcome<Raising>>;
+  /** Sets, changes or ends the own goal, and says what others see. A repeat changes nothing. */
+  raise(wish: components["schemas"]["RaisingInput"]): Promise<Outcome<Raising>>;
+  /** What everybody reads of what `account` raises, or `null` if that is nothing. Unsigned. */
+  readRaised(account: string): Promise<Outcome<Raised | null>>;
   /** The id of the payment made last on this device, until its end is known. */
   underWay(): string | null;
 }
@@ -223,6 +232,23 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
       answered(await hub.get("/payments/monthly/{id}/terms", { path: { id } })),
     agreeMonthly: async (id, terms) =>
       answered(await hub.put("/payments/monthly/{id}/terms", { path: { id }, body: { terms } })),
+    readRaising: async () => answered(await hub.get("/payments/goal")),
+    raise: async (wish) => {
+      const answer = await hub.put("/payments/goal", { body: wish });
+      if (answer.ok) return { ok: true, value: answer.data };
+      const problem = problemOf(answer.error, "payment");
+      // The words for this code are those for a giver.
+      const unable = problem.kind === "payment" && problem.code === "cannot_receive";
+      return failed(unable ? { kind: "payment", code: "no_goal" } : problem);
+    },
+    readRaised: async (account) => {
+      const answer = await hub.get("/payments/goals/{account}", { path: { account } });
+      const none =
+        !answer.ok &&
+        answer.error.kind === "problem" &&
+        (answer.error.is("nothing_shown") || answer.error.is("payments_off"));
+      return none ? { ok: true, value: null } : answered(answer);
+    },
     underWay: kept.read,
   };
 }

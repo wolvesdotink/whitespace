@@ -19,6 +19,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { conversationHref } from "../messages/routes";
+import { RaisedPanel } from "../money/Raised";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { LikeControl, useDropGone, useShownPosts } from "../page/LikeControl";
@@ -230,6 +231,7 @@ function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile
       items={items}
       images={store}
       links={<VisitorLine page={pageHref(profile.handle)} />}
+      raised={<RaisedPanel api={api} account={profile.account} />}
     />
   );
 }
@@ -294,6 +296,10 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       images={images}
       startRef={start}
       links={<StoriesLink api={api} account={profile.account} />}
+      raised={
+        blockState.kind === "ready" &&
+        !blocked && <RaisedPanel api={api} account={profile.account} />
+      }
       notice={
         <>
           {!blocked && <StateNotice store={followStore} account={profile.account} />}
@@ -332,7 +338,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   );
 }
 
-/** The page of `profile` for every reader: its header with `links`, its posts, and what `children` can do, with a `notice` above it. */
+/** The page of `profile` for every reader: its header with `links`, what it raised, its posts, and what `children` can do, with a `notice` above it. */
 function PostsPage({
   profile,
   list,
@@ -340,6 +346,7 @@ function PostsPage({
   images,
   startRef,
   links,
+  raised,
   notice,
   children,
 }: Pick<TimelineProps, "items" | "startRef"> & {
@@ -347,6 +354,7 @@ function PostsPage({
   list: PagedList<Post>;
   images: ImageStore;
   links?: ReactNode;
+  raised: ReactNode;
   notice?: ReactNode;
   children?: ReactNode;
 }) {
@@ -363,25 +371,32 @@ function PostsPage({
         images={{ store: images, active: focused }}
         {...(startRef !== undefined && { startRef })}
         header={
-          <PageHeader
-            testID="account-header"
-            name={name}
-            identifier={intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle })}
-            {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
-            actions={
-              <>
-                {links}
-                <ShareButton handle={profile.handle} />
-                <View style={{ marginStart: "auto" }}>
-                  <IconButton
-                    icon="refresh"
-                    label={intl.formatMessage({ id: "accountPage.refresh" })}
-                    onPress={() => void list.refresh()}
-                  />
-                </View>
-              </>
-            }
-          />
+          <>
+            <PageHeader
+              testID="account-header"
+              name={name}
+              identifier={intl.formatMessage(
+                { id: "ownProfile.handle" },
+                { handle: profile.handle },
+              )}
+              {...(profile.bio !== null &&
+                profile.bio !== undefined && { description: profile.bio })}
+              actions={
+                <>
+                  {links}
+                  <ShareButton handle={profile.handle} />
+                  <View style={{ marginStart: "auto" }}>
+                    <IconButton
+                      icon="refresh"
+                      label={intl.formatMessage({ id: "accountPage.refresh" })}
+                      onPress={() => void list.refresh()}
+                    />
+                  </View>
+                </>
+              }
+            />
+            {raised}
+          </>
         }
         items={items}
         rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}

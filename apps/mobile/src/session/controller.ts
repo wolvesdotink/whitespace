@@ -925,7 +925,7 @@ export type VisitorApi = Pick<
   | "readPost"
   | "readComments"
   | "readImage"
-> & { readonly account: null };
+> & { readonly account: null; readonly money: Pick<MoneyApi, "readRaised"> };
 
 /** Whoever reads a public page. */
 export type ReaderApi = AccountApi | VisitorApi;
@@ -1228,6 +1228,7 @@ export class SessionController {
       this.#visitor = {
         ...api,
         account: null,
+        money: { readRaised: api.money.readRaised },
         readProfileByHandle: forVisitor(api.readProfileByHandle),
         readProfileOf: forVisitor(api.readProfileOf),
         readPostsOf: forVisitor(api.readPostsOf),
