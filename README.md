@@ -189,15 +189,15 @@ We use [FormatJS](https://formatjs.github.io/) through `react-intl`:
 
 - It implements the ICU message format in full, so translators write plural rules, numbers and dates per language.
 - It runs on React Native and the web on top of the standard `Intl` API. It needs no Node polyfills. On iOS and Android the app adds a plural rules polyfill only when Hermes lacks a complete `Intl.PluralRules`.
-- Message ids are typed. `packages/i18n` registers the keys of `messages/en.json` with react-intl, so a typo in an id fails `pnpm typecheck`.
+- Message ids are typed. `packages/i18n` registers the keys of the English files with react-intl, so a typo in an id fails `pnpm typecheck`.
 - It is actively maintained. It adds about 15 KB gzipped to the bundle, and the native plural rules polyfill about 10 KB more.
 
-Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
+Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The few that the phone itself shows, such as the text of a push while the app is closed, live in `packages/i18n/messages/phone/<locale>.json`: the native projects are built from them, so a change there starts the Android and iOS builds, and a change of any other message does not. `@whitespace/i18n` puts both together, and a key stands in one of them. Rejected: one file per locale for all, which started both builds for every new sentence. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
 
 ### Add a string
 
 1. Add the key and English text to `packages/i18n/messages/en.json`. Use dotted keys grouped by screen, such as `home.title`.
-2. Add the same key with its translation to every other file in `packages/i18n/messages/`.
+2. Add the same key with its translation to every other `packages/i18n/messages/<locale>.json`.
 3. Read it in a component with `useIntl().formatMessage({ id: "home.title" })`. Pass values for placeholders as the second argument.
 
 Use ICU syntax for anything that changes with a number: `{count, plural, one {# post} other {# posts}}`. Never build sentences by joining strings in code.
@@ -208,7 +208,7 @@ The tests fail when the message files do not have the same keys, when a message 
 
 ### Add a language
 
-1. Add `packages/i18n/messages/<code>.json` with every key translated. Ship a language only when it is fully translated.
+1. Add `packages/i18n/messages/<code>.json` and `packages/i18n/messages/phone/<code>.json` with every key translated. Ship a language only when it is fully translated.
 2. Add the code to `SUPPORTED_LOCALES` and `MESSAGES` in `packages/i18n/src/index.ts`.
 3. Import its plural rules in `apps/mobile/src/i18n/intl-polyfills.native.ts`.
 4. Add the code to `supportedLocales` for iOS and Android in the `expo-localization` plugin in `apps/mobile/app.json`.
