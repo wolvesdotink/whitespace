@@ -242,7 +242,7 @@ pub use records::{
     ObjectHints, OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
     PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
     RecordedDevice, RecordedRevocation, RecordedRootKey, Recording, SignedAnswers, Standing,
-    StoryStanding, without_blocked,
+    StoryStanding, plays_as_signed, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{

@@ -726,7 +726,7 @@ export class VerifiedStory {
      */
     readonly imageSize: number | undefined;
     /**
-     * `"text"` or `"image"`.
+     * `"text"`, `"image"` or `"video"`.
      */
     readonly kind: string;
     /**
@@ -754,9 +754,13 @@ export class VerifiedStory {
      */
     readonly storyIdText: string;
     /**
-     * The text of a text story, empty for an image story.
+     * The text of a text story, empty for another.
      */
     readonly text: string;
+    /**
+     * The video of a video story, as a block of a post.
+     */
+    readonly video: PostBlock | undefined;
 }
 
 /**
@@ -846,6 +850,11 @@ export class ViewerState {
      * that it acts for the account.
      */
     verifyStanding(account: Uint8Array | number[], device_key_id: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): number | undefined;
+    /**
+     * Verifies the derivation of the video of a story, for a moderator's
+     * case also after the story's end.
+     */
+    verifyStoryDerivation(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_story: Uint8Array | number[], requested_account: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number, for_case: boolean): DerivedObject[];
     /**
      * Verifies the story a moderation case names, also after its end.
      */
@@ -1096,6 +1105,7 @@ export interface InitOutput {
     readonly verifiedstory_receivedAt: (a: number) => number;
     readonly verifiedstory_storyIdText: (a: number) => [number, number];
     readonly verifiedstory_text: (a: number) => [number, number];
+    readonly verifiedstory_video: (a: number) => number;
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
     readonly viewerstate_clockFloor: (a: number) => [number, number, number];
     readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
@@ -1116,6 +1126,7 @@ export interface InitOutput {
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+    readonly viewerstate_verifyStoryDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number, number];
     readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;

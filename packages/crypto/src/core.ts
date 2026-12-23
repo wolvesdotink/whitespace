@@ -598,6 +598,8 @@ function signedStory(made: wasm.SignedStory): SignedStory {
 function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory {
   try {
     let content: VerifiedStoryContent;
+    // No app plays one yet, so each says that it cannot show this story.
+    if (made.kind === "video") throw new CryptoError("unsupported_block");
     if (made.kind === "image") {
       const manifestIdText = made.manifestIdText;
       const imageOriginal = made.imageOriginal;

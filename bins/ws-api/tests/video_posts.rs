@@ -4,72 +4,19 @@
 
 mod common;
 
-use std::cell::RefCell;
-use std::num::{NonZeroU16, NonZeroU32};
-
 use axum::http::StatusCode;
 use common::devices::{hex, now, request};
+use common::recordings::{sound, video};
 use common::reports::{Site, id, removed, text};
 use common::staff::staff_reply;
 use common::storage::{grant_of, publish_blocks, register_files, upload};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_ffi::{CleanFile, CopyHost, clean_sound, clean_video};
-use ws_protocol::post::{AudioBlock, Block, VideoBlock};
+use ws_protocol::post::Block;
 use ws_protocol::{ContentId, MediaType};
 
 /// The length at which [`common::images::png`] gives a photo of 4:3.
 const FOUR_BY_THREE: usize = 83 + 48 * 193 + 5;
-
-/// The files of a phone: the recording, and its clean copy.
-struct Files(&'static [u8], RefCell<Vec<u8>>);
-
-impl CopyHost for Files {
-    fn source_len(&self) -> u64 {
-        u64::try_from(self.0.len()).unwrap_or(0)
-    }
-
-    fn read_source(&self, offset: u64, length: u32) -> Option<Vec<u8>> {
-        let start = usize::try_from(offset).ok()?;
-        let end = start.checked_add(usize::try_from(length).ok()?)?;
-        self.0.get(start..end).map(<[u8]>::to_vec)
-    }
-
-    fn write_copy(&self, piece: &[u8]) -> bool {
-        self.1.borrow_mut().extend_from_slice(piece);
-        true
-    }
-}
-
-fn millis(file: &CleanFile) -> NonZeroU32 {
-    let millis = u32::try_from(file.duration_millis).unwrap_or(0);
-    NonZeroU32::new(millis).unwrap_or(NonZeroU32::MIN)
-}
-
-/// The clean copy of a video and its block, with `poster`.
-fn video(recording: &'static [u8], poster: &[u8]) -> (Vec<u8>, Block) {
-    let files = Files(recording, RefCell::default());
-    let made = clean_video(&files, 600).unwrap_or_else(|err| panic!("{err:?}"));
-    let size = [made.width, made.height].map(|side| {
-        let side = u16::try_from(side).unwrap_or(0);
-        NonZeroU16::new(side).unwrap_or(NonZeroU16::MIN)
-    });
-    let copy = files.1.into_inner();
-    let (original, poster) = (ContentId::of(&copy), ContentId::of(poster));
-    let block = VideoBlock::new(original, size, millis(&made.file), Some(poster), "Rain.");
-    let block = block.unwrap_or_else(|err| panic!("{err}"));
-    (copy, Block::Video(block))
-}
-
-/// The clean copy of a file of sound and its block.
-fn sound(recording: &'static [u8]) -> (Vec<u8>, Block) {
-    let files = Files(recording, RefCell::default());
-    let made = clean_sound(&files).unwrap_or_else(|err| panic!("{err:?}"));
-    let copy = files.1.into_inner();
-    let block = AudioBlock::new(ContentId::of(&copy), millis(&made), "Rain");
-    let block = block.unwrap_or_else(|err| panic!("{err}"));
-    (copy, Block::Audio(block))
-}
 
 const ROTATED: &[u8] = include_bytes!("../../../crates/ws-video/tests/fixtures/rotated.mp4");
 const GOOD: &[u8] = include_bytes!("../../../crates/ws-video/tests/fixtures/good.mp4");
@@ -90,6 +37,7 @@ async fn publish(site: &Site, recording: &'static [u8], seed: u8) -> Published {
     let (setup, author) = (&site.setup, &site.owner);
     let poster = common::images::png(FOUR_BY_THREE, seed);
     let ((film, shows), (song, plays)) = (video(recording, &poster), sound(SOUND));
+    let shows = Block::Video(shows);
     let files: [(&[u8], MediaType); 3] = [
         (&film, MediaType::Mp4),
         (&song, MediaType::AudioMp4),

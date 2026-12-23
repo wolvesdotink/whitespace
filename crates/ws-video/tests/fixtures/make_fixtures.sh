@@ -70,6 +70,12 @@ ffmpeg -y -f lavfi -i testsrc=duration=1:size=240x320:rate=30 \
   -map_metadata -1 -fflags +bitexact \
   -movflags +faststart "$TMP/rotated.mp4"
 
+# A video for a story, 9:16.
+ffmpeg -y -f lavfi -i testsrc=duration=1:size=180x320:rate=30 \
+  -f lavfi -i sine=duration=1:frequency=440:sample_rate=44100 \
+  -c:v libx264 -profile:v high -level 3.1 -pix_fmt yuv420p \
+  -c:a aac -b:a 64k -shortest portrait.mp4
+
 # rendition.mp4 stands for what the service that converts videos returns for a
 # video of ten seconds with a segment that starts after six: Main profile,
 # B-frames, and no key picture but at 0 and 6 seconds.
@@ -291,7 +297,7 @@ PYEOF
 
 echo ""
 echo "Verifying valid fixtures decode:"
-for f in good.mp4 no_audio.mp4 quicktime.mov rotated.mp4 co64.mp4 over_dimension.mp4 sound.m4a rendition.mp4; do
+for f in good.mp4 no_audio.mp4 quicktime.mov rotated.mp4 co64.mp4 over_dimension.mp4 sound.m4a portrait.mp4 rendition.mp4; do
   printf "  %s: " "$f"
   if ffmpeg -v error -i "$f" -f null - 2>&1; then
     echo "ok"

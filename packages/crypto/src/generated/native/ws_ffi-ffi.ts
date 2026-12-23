@@ -727,6 +727,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_viewerstate_verify_story_derivation": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64, FfiType.Int8],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_viewerstate_verify_story_for_case": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -1127,6 +1132,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case": {
       args: [],
       ret: FfiType.UInt16,
@@ -1299,6 +1309,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_viewerstate_verify_provider_entry(uniffiSelf: bigint, provider: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_standing(uniffiSelf: bigint, account: Uint8Array, deviceKeyId: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_story(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_viewerstate_verify_story_derivation(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedStory: Uint8Array, requestedAccount: Uint8Array, derivation: Uint8Array, systemTime: bigint, forCase: number, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_story_for_case(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedStory: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ffi_ws_ffi_uniffi_contract_version(): number;
     uniffi_ws_ffi_checksum_func_check_post_draft(): number;
@@ -1379,6 +1390,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_standing(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_story(): number;
+    uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case(): number;
     // Codegen call sites use these via `nativeModule().rustbuffer_alloc(...)`
     // and `nativeModule().rustbuffer_free(...)`. The runtime's registered

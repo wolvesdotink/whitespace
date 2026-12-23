@@ -17352,7 +17352,7 @@
           "stories"
         ],
         "summary": "Publish a story.",
-        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. For a text story, the hub checks the\npublish rule of the text. For an image story, the manifest must\nalready be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and its original must\nmatch 9:16 with no other original in the manifest. Then the hub signs\nthe publication record with P and stores it with the story. The story\nis served until P plus 86400 seconds, an image story no longer than\nuntil its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
+        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. For a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
         "operationId": "put_story",
         "parameters": [
           {
@@ -17418,7 +17418,7 @@
             }
           },
           "403": {
-            "description": "`wrong_signer`: the hub has no record of the story's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for an image story, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, or the manifest names another account than the story.",
+            "description": "`wrong_signer`: the hub has no record of the story's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for a story with media, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, or the manifest names another account than the story.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17428,7 +17428,7 @@
             }
           },
           "409": {
-            "description": "`manifest_mismatch`: an image story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `media_not_scanned`: the hub holds no pixel size for the image.",
+            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17448,7 +17448,7 @@
             }
           },
           "422": {
-            "description": "`unsupported_block`: the story's block is one this version cannot show. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, the manifest is too old, or the story of a retry has ended. `unknown_source`: the image block names no original of the manifest. `media_mismatch`: the original has a known type that is not an image. `lasting_manifest`: the manifest has no expiry time. `aspect_mismatch`: the original's pixel size does not match 9:16. `unused_media`: the manifest lists an original the story does not show. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text or alt text breaks the publish rule. `too_long`: the text or alt text exceeds its limit.",
+            "description": "`unsupported_block`: the story's block is one this version cannot show, or a video while the hub takes no video stories. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, the manifest is too old, or the story of a retry has ended. `unknown_source`: the block names no original of the manifest. `media_mismatch`: an original has a known type that is not what the block shows it as. `poster_missing`: the video has none. `media_refused`: the scan refused the video, or the hub delisted it. `duration_mismatch`: the video does not play for as long as the block states. `lasting_manifest`: the manifest has no expiry time. `aspect_mismatch`: the image does not match 9:16, the video is not shown at the size its block states, or the poster has another shape. `unused_media`: the manifest lists an original the story does not show. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text or alt text breaks the publish rule. `too_long`: the text or alt text exceeds its limit.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18620,6 +18620,13 @@
             },
             "description": "The content ids of the manifest's objects the hub delisted."
           },
+          "derivations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DerivationView"
+            },
+            "description": "What the hub derived from the story's video, as in `CasePost`.\nAbsent if there is none."
+          },
           "directory": {
             "$ref": "#/components/schemas/CaseDirectory",
             "description": "The directory answers to verify the story, empty when gone."
@@ -18629,7 +18636,7 @@
               "string",
               "null"
             ],
-            "description": "The manifest envelope of an image story in base64url without\npadding, null for a text story and when gone."
+            "description": "The manifest envelope of a story with media in base64url without\npadding, null for a text story and when gone."
           },
           "record": {
             "type": [
@@ -25033,7 +25040,7 @@
       },
       "StoryView": {
         "type": "object",
-        "description": "One live story as a viewer verifies it, exactly as the hub stores it.\nFor an image story the answer includes the manifest envelope, the\ndisplay hints of the original and the delisted objects, as the reads\nof posts do for a post with images.",
+        "description": "One live story as a viewer verifies it, exactly as the hub stores it.\nFor an image or a video story the answer includes the manifest envelope,\nthe display hints of the image or the poster and the delisted objects, as\nthe reads of posts do for a post with images.",
         "required": [
           "story_id",
           "story",
@@ -25049,12 +25056,19 @@
             },
             "description": "The content ids, 66 lowercase hex digits each, of the manifest's\nobjects the hub delisted. Empty for a text story."
           },
+          "derivations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DerivationView"
+            },
+            "description": "What the hub derived from the video, which a viewer plays it from, as\n`GET /posts/{post_id}` answers it. Absent for another story."
+          },
           "display_hints": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DisplayHints"
             },
-            "description": "The display hints of the original, as for posts (section 10.4 of\ndocs/protocol/posts.md). Empty for a text story."
+            "description": "The display hints of the image or the poster, as for posts (section 10.4 of\ndocs/protocol/posts.md). Empty for a text story."
           },
           "manifest": {
             "type": [
@@ -25740,7 +25754,7 @@
     },
     {
       "name": "stories",
-      "description": "Text and image stories: publishing, an account's live stories, followed accounts with a live story and deleting. See docs/protocol/stories.md. A story is served until 86400 seconds after the publication time in its record, and never after. How this is sorted: newest first by the hub's publication time, and among stories of the same second by story id, highest first. Nothing else counts. The answer names this rule in `rule` as `newest_first`."
+      "description": "Text, image and video stories: publishing, an account's live stories, followed accounts with a live story and deleting. See docs/protocol/stories.md. A story is served until 86400 seconds after the publication time in its record, and never after. How this is sorted: newest first by the hub's publication time, and among stories of the same second by story id, highest first. Nothing else counts. The answer names this rule in `rule` as `newest_first`."
     },
     {
       "name": "costs",

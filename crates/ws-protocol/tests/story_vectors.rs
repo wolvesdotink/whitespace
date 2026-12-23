@@ -34,9 +34,10 @@ const RECEIVED: u64 = NOW - 120;
 const PUBLISHED: u64 = NOW - 60;
 const EXPIRES: u64 = PUBLISHED + DAY;
 
-/// The manifests a story may name: "story" expires a day after now, and
-/// "photo", a post's manifest, never does. Both list the photo.
-const MANIFESTS: [&str; 2] = ["story", "photo"];
+/// The manifests a story may name: "story" and "video-story" expire a day
+/// after now, and "photo", a post's manifest, never does. All list the photo,
+/// and "video-story" the video too.
+const MANIFESTS: [&str; 3] = ["story", "video-story", "photo"];
 
 fn manifest_bytes(name: &str) -> Vec<u8> {
     signed_manifest(name).as_bytes().to_vec()
@@ -207,12 +208,21 @@ fn cases() -> Vec<Case> {
     ahead.created_at = NOW + 301;
     let mut stranger = S::text();
     stranger.account = *other_account().as_bytes();
-    let mut video = S::image("story", 4);
-    // A complete video block: the original, 9 by 16 pixels, 1 ms, no poster,
-    // no alt text and no extensions.
-    let facts = [0, 9, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0];
-    let body = [&ContentId::of(&photo()).to_bytes()[..], &facts].concat();
-    video.block = block(3, &body);
+    // A complete video block: the original, the size in pixels, 1 ms, no
+    // poster, no alt text and no extensions.
+    let film = |original: &[u8], width| {
+        let facts = [0, width, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0];
+        let mut story = S::image("video-story", 4);
+        story.block = block(3, &[&cid(original)[..], &facts].concat());
+        story.sign()
+    };
+    let mut song = S::image("story", 4);
+    // A complete audio block: the original, 1 ms, the title "x", no cover and
+    // no extensions.
+    song.block = block(
+        4,
+        &[&cid(&photo())[..], &[0, 0, 0, 1, 0, 1, b'x', 0, 0]].concat(),
+    );
     vec![
         case(
             "image",
@@ -353,8 +363,32 @@ fn cases() -> Vec<Case> {
         ),
         case(
             "video",
-            "A video block, which no story of version 1 holds.",
-            &video.sign(),
+            "A video of 9:16.",
+            &film(&support::posts::video(), 9),
+            Some("video-story"),
+            NOW,
+            Ok(()),
+        ),
+        case(
+            "video-frame",
+            "A video wider than 9:16.",
+            &film(&support::posts::video(), 12),
+            Some("video-story"),
+            NOW,
+            Err(Error::Malformed),
+        ),
+        case(
+            "video-of-a-photo",
+            "A video block that names the photo of the manifest.",
+            &film(&photo(), 9),
+            Some("video-story"),
+            NOW,
+            Err(Error::MediaMismatch),
+        ),
+        case(
+            "sound",
+            "An audio block, which no story of version 1 holds.",
+            &song.sign(),
             Some("story"),
             NOW,
             Err(Error::UnsupportedBlock),
@@ -423,6 +457,15 @@ fn outcome(
             "original": image.original().to_text(),
             "aspect_ratio": image.aspect_ratio().code(),
             "alt_text": image.alt_text(),
+        }),
+        StoryContent::Video { manifest, video } => json!({
+            "kind": "video",
+            "manifest": manifest.to_text(),
+            "original": video.original().to_text(),
+            "size": video.size(),
+            "duration_ms": video.duration_ms(),
+            "poster": video.poster().map(|id| id.to_text()),
+            "alt_text": video.alt_text(),
         }),
     };
     Ok(json!({

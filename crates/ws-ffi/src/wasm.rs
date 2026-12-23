@@ -1196,4 +1196,38 @@ impl ViewerState {
             time(system_time)?,
         ))?)
     }
+
+    /// Verifies the derivation of the video of a story, for a moderator's
+    /// case also after the story's end.
+    #[wasm_bindgen(js_name = verifyStoryDerivation)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9 and of storage section 9.2"
+    )]
+    pub fn verify_story_derivation(
+        &self,
+        record: &[u8],
+        story: &[u8],
+        manifest: &[u8],
+        standings: Vec<Uint8Array>,
+        requested_story: &[u8],
+        requested_account: &[u8],
+        derivation: &[u8],
+        system_time: f64,
+        for_case: bool,
+    ) -> JsResult<Vec<DerivedObject>> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        let objects = wrap(self.0.verify_story_derivation(
+            record,
+            story,
+            manifest,
+            standings,
+            requested_story,
+            requested_account,
+            derivation,
+            time(system_time)?,
+            for_case,
+        ))?;
+        Ok(objects.into_iter().map(DerivedObject).collect())
+    }
 }

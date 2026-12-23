@@ -1,37 +1,43 @@
-//! Image stories with the real identity, directory and media modules on
-//! hub clocks the tests set: published and served with their manifest, and
-//! refused for each media check of docs/protocol/stories.md, section 10, at
+//! Image and video stories with the real identity, directory and media
+//! modules on hub clocks the tests set: published and served with their
+//! manifest, and refused for each media check of docs/protocol/stories.md, section 10, at
 //! its exact edge.
 
 mod common;
 
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::devices::{Device, Setup, manual_registry, now};
-use common::hub::settings_with_grant;
+use common::hub::{list, root, settings_with_grant, unb64};
 use common::images::png;
+use common::recordings::video;
+use common::reports::text;
 use common::staff::{enrolled_owner, staff_call, staff_reply};
 use common::storage::{self, TempDir};
 use common::stories::{DAY, follow, id, ids, live, put, signed, verified};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::ManualClock;
-use ws_protocol::post::{AspectRatio, ImageBlock};
+use ws_protocol::post::{AspectRatio, ImageBlock, VideoBlock};
 use ws_protocol::story::StoryContent;
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{ContentId, MediaType, UnixTime};
+use ws_stories::VideoStories;
 
 /// The length at which [`png`] gives a photo of 9:16.
 const PORTRAIT: usize = 22_090;
+/// A phone's recording of 9:16.
+const FILM: &[u8] = include_bytes!("../../../crates/ws-video/tests/fixtures/portrait.mp4");
 
 /// A hub with hosted storage, both on the clock of the test.
 struct Hub {
     setup: Setup,
     clock: Arc<ManualClock>,
     provider_clock: ws_storage::ManualClock,
-    _hosted: ws_api::hosted::Hosted,
+    hosted: ws_api::hosted::Hosted,
     _dir: TempDir,
 }
 
@@ -55,9 +61,39 @@ impl Hub {
             setup,
             clock,
             provider_clock,
-            _hosted: hosted,
+            hosted,
             _dir: dir,
         }
+    }
+
+    /// Whether the hub takes video stories from now on.
+    fn take_videos(&mut self, videos: VideoStories) {
+        let state = self.setup.state.clone().with_extension(videos);
+        let limits = ws_api::config::Limits {
+            rate: ws_api::config::RateLimits::off(),
+            ..Default::default()
+        };
+        let app = ws_api::app(&manual_registry(&self.clock), state, limits);
+        let app = app.unwrap_or_else(|err| panic!("{err}"));
+        self.setup.app = ws_api::mount_storage(app, self.hosted.router.clone());
+    }
+
+    /// Uploads `files` and registers a manifest that expires with a story
+    /// made now, once the hub has scanned the videos among them.
+    async fn films(&self, device: &Device, files: &[(&[u8], MediaType)]) -> ContentId {
+        for file in files {
+            let (grant, _) = storage::grant_of(&self.setup, device, *file).await;
+            storage::upload(&self.setup, &grant, file.0).await;
+            if file.1 == MediaType::Mp4 {
+                let path = format!("/media/scans/16/{}", ContentId::of(file.0).to_text());
+                let asked = self.setup.call(device, "PUT", &path).await;
+                assert!(asked.status.is_success(), "{:?}", asked.body);
+            }
+        }
+        while matches!(ws_media::scan_next_video(&self.setup.state).await, Ok(true)) {}
+        let at = self.setup.now();
+        let expiry = Some(at.saturating_add(DAY));
+        storage::register_files(&self.setup, device, files, at, expiry).await
     }
 
     fn set(&self, at: u64) {
@@ -91,7 +127,11 @@ impl Hub {
 
     /// Whether the provider serves `photo` to anyone.
     async fn public(&self, photo: &[u8]) -> bool {
-        let id = ContentId::of(photo).to_text();
+        self.serves(&ContentId::of(photo).to_text()).await
+    }
+
+    /// Whether the provider serves the object `id` to anyone.
+    async fn serves(&self, id: &str) -> bool {
         let object = common::get(&format!("/hosted-storage/v1/objects/{id}"));
         self.setup.send(object).await.status == StatusCode::OK
     }
@@ -140,7 +180,7 @@ fn image_of(manifest: ContentId, original: ContentId, alt: &str) -> StoryContent
 
 fn manifest_of(content: &StoryContent) -> ContentId {
     match content {
-        StoryContent::Image { manifest, .. } => *manifest,
+        StoryContent::Image { manifest, .. } | StoryContent::Video { manifest, .. } => *manifest,
         StoryContent::Text(_) => panic!("a text story names no manifest"),
     }
 }
@@ -431,4 +471,229 @@ async fn a_deleted_storys_picture_leaves_with_the_last_story_that_shows_it(pool:
         hub.run_outbox().await;
         assert_eq!(hub.public(&photo).await, then);
     }
+}
+
+/// [`FILM`] with other sound for each `take`, so that its clean copies are
+/// different files.
+fn film(take: u8) -> Vec<u8> {
+    let mut film = FILM.to_vec();
+    let end = film.windows(4).position(|name| name == b"moov");
+    film[end.unwrap_or_default() - 5] ^= take;
+    film
+}
+
+fn video_story(by: &Device, at: u64, manifest: ContentId, video: VideoBlock) -> Vec<u8> {
+    signed(by, at, StoryContent::Video { manifest, video })
+}
+
+/// What a client that knows only the hub's root key plays of the video of
+/// `story`, as a list or a case holds it with `directory`: the ids of the
+/// playlists and pieces, or the code of the refusal.
+async fn plays(
+    hub: &Hub,
+    by: &Device,
+    story: &Value,
+    directory: &Value,
+    case: bool,
+) -> Vec<String> {
+    let (setup, at) = (&hub.setup, hub.setup.now().as_secs());
+    let viewer = ws_ffi::ViewerState::new(root().verifying_key().as_bytes());
+    let viewer = viewer.unwrap_or_else(|err| panic!("{err}"));
+    let keys = setup.send(common::get("/directory/hub-keys")).await.json();
+    for certificate in list(&keys["certificates"]) {
+        let learned = viewer.add_hub_key_certificate(&certificate, at);
+        learned.unwrap_or_else(|err| panic!("{err}"));
+    }
+    let account = by.account.as_bytes();
+    let path = format!(
+        "/directory/accounts/{}/root-key",
+        common::devices::hex(account)
+    );
+    let statement = unb64(&setup.send(common::get(&path)).await.json()["statement"]);
+    let pinned = viewer.pin_root_key(account, &statement, Vec::new(), at);
+    pinned.unwrap_or_else(|err| panic!("{err}"));
+    let [record, envelope, manifest, derivation] = [
+        story.get("publication").unwrap_or(&story["record"]),
+        &story["story"],
+        &story["manifest"],
+        &story["derivations"][0]["derivation"],
+    ]
+    .map(unb64);
+    let played = viewer.verify_story_derivation(
+        &record,
+        &envelope,
+        &manifest,
+        list(&directory["key_standings"]),
+        &ContentId::of(&envelope).to_bytes(),
+        account,
+        &derivation,
+        at,
+        case,
+    );
+    match played {
+        Ok(objects) => objects
+            .into_iter()
+            .map(|object| object.content_id)
+            .collect(),
+        Err(err) => vec![err.code().as_str().to_owned()],
+    }
+}
+
+/// A removal, a deletion and the end of a video story take its file, its
+/// poster and all that plays it from everybody but the moderators of a case,
+/// whose client plays it also after the end.
+#[sqlx::test(migrations = false)]
+async fn what_plays_a_video_story_goes_with_it_to_moderators_alone(pool: PgPool) {
+    // check-allow(test-clock): staff sign at the real time, and the hub starts
+    // from it.
+    let at = now().as_secs();
+    let mut hub = Hub::start(pool.clone(), at).await;
+    hub.take_videos(VideoStories::On);
+    let setup = &hub.setup;
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let owner_id = enrolled_owner(setup, &owner).await;
+    let by_owner = (&owner, owner_id.as_str());
+    let (author, reporter) = (setup.device().await, setup.device().await);
+    let (mut stories, mut cases, mut objects) = (Vec::new(), Vec::new(), Vec::new());
+    for take in 1..=3 {
+        let poster = png(PORTRAIT, take);
+        let (file, block) = video(&film(take), &poster);
+        let files: [(&[u8], MediaType); 2] = [(&file, MediaType::Mp4), (&poster, MediaType::Png)];
+        let manifest = hub.films(&author, &files).await;
+        let story = video_story(&author, at, manifest, block);
+        let published = put(setup, &author, &story).await;
+        assert_eq!(
+            published.status,
+            StatusCode::CREATED,
+            "{:?}",
+            published.body
+        );
+        cases.push(hub.case_of(by_owner, &reporter, &story).await);
+        stories.push(id(&story));
+        objects.push(
+            files
+                .map(|(bytes, _)| ContentId::of(bytes).to_text())
+                .to_vec(),
+        );
+    }
+    let page = live(setup, &author).await;
+    for story in page["stories"].as_array().into_iter().flatten() {
+        let played = plays(&hub, &author, story, &page["directory"], false).await;
+        // Two playlists, the start of the video and a segment at least.
+        assert!(played.len() >= 4, "{played:?}");
+        let place = stories
+            .iter()
+            .position(|id| *id == text(&story["story_id"]));
+        objects[place.unwrap_or_default()].extend(played);
+    }
+    let served = async || {
+        let mut all = Vec::new();
+        for objects in &objects {
+            let mut served = Vec::new();
+            for object in objects {
+                served.push(hub.serves(object).await);
+            }
+            served.dedup();
+            all.push(served);
+        }
+        all
+    };
+    assert_eq!(served().await, [[true], [true], [true]]);
+
+    let decision = json!({"outcome": "removed", "ground": "guideline", "rule": "spam",
+                          "explanation": "It is an advert."});
+    let decide = format!("{}/decision", cases[0]);
+    let (status, _) = staff_call(setup, by_owner, "POST", &decide, Some(decision)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let path = format!("/stories/{}", stories[1]);
+    let deleted = setup.call(&author, "DELETE", &path).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    hub.run_outbox().await;
+    assert_eq!(ids(&live(setup, &author).await), [stories[2].clone()]);
+    assert_eq!(served().await, [[false], [false], [true]]);
+
+    hub.set(at + DAY);
+    let ended = ws_stories::remove_ended_now(&setup.state).await;
+    assert_eq!(ended, Ok(0));
+    hub.run_outbox().await;
+    assert_eq!(served().await, [[false], [false], [false]]);
+    // Long after the times the hub signed for the video.
+    hub.set(at + 2 * DAY);
+    for ((case, objects), state) in cases
+        .iter()
+        .zip(&objects)
+        .zip(["ended", "deleted", "ended"])
+    {
+        let (_, story) = staff_call(setup, by_owner, "GET", &format!("{case}/story"), None).await;
+        assert_eq!(story["state"], state);
+        let played = plays(&hub, &author, &story, &story["directory"], true).await;
+        assert_eq!(played, objects[2..]);
+        let reader = plays(&hub, &author, &story, &story["directory"], false).await;
+        assert_eq!(reader, ["expired"]);
+        for object in objects {
+            let path = format!("{case}/images/{object}");
+            let reply = staff_reply(setup, by_owner, "GET", &path, None).await;
+            assert_eq!(reply.status, StatusCode::OK, "{state}: {object}");
+        }
+    }
+}
+
+/// Section 10, step 4: a video is what its block says and has a poster of its
+/// shape, and the hub takes one only while its operator wants it to. One that
+/// is published stays.
+#[sqlx::test(migrations = false)]
+async fn a_video_story_is_refused_for_each_check_of_its_files(pool: PgPool) {
+    let at = 1_700_100_000;
+    let mut hub = Hub::start(pool, at).await;
+    hub.take_videos(VideoStories::On);
+    let quill = hub.setup.device().await;
+    let (poster, wide) = (png(PORTRAIT, 1), png(12_440, 2));
+    let (file, good) = video(FILM, &poster);
+    let of = |file, [width, height]: [u16; 2], more, poster: Option<&[u8]>| {
+        let size = [width, height].map(|side| NonZeroU16::new(side).unwrap_or(NonZeroU16::MIN));
+        let millis = NonZeroU32::new(good.duration_ms().get() + more).unwrap_or(NonZeroU32::MIN);
+        let poster = poster.map(ContentId::of);
+        VideoBlock::new(file, size, millis, poster, "").unwrap_or_else(|err| panic!("{err}"))
+    };
+    let (this, shown) = (good.original(), [180, 320]);
+    let (mp4, image) = (MediaType::Mp4, MediaType::Png);
+    let [both, three, bare, other]: [&[(&[u8], MediaType)]; 4] = [
+        &[(&file, mp4), (&poster, image)],
+        &[(&file, mp4), (&poster, image), (&wide, image)],
+        &[(&file, mp4)],
+        &[(&file, mp4), (&wide, image)],
+    ];
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
+    for (files, block, code) in [
+        (
+            both,
+            of(this, [90, 160], 0, Some(&poster)),
+            "aspect_mismatch",
+        ),
+        (both, of(this, shown, 2, Some(&poster)), "duration_mismatch"),
+        (three, good.clone(), "unused_media"),
+        (bare, of(this, shown, 0, None), "poster_missing"),
+        (other, of(this, shown, 0, Some(&wide)), "aspect_mismatch"),
+    ] {
+        let manifest = hub.films(&quill, files).await;
+        let story = video_story(&quill, at, manifest, block);
+        let reply = put(&hub.setup, &quill, &story).await;
+        assert_eq!(reply.assert_problem(unprocessable)["code"], code);
+    }
+
+    let manifest = hub.films(&quill, both).await;
+    let made = |at| video_story(&quill, at, manifest, good.clone());
+    let story = made(at);
+    assert_eq!(
+        put(&hub.setup, &quill, &story).await.status,
+        StatusCode::CREATED
+    );
+    hub.take_videos(VideoStories::Off);
+    assert_eq!(put(&hub.setup, &quill, &story).await.status, StatusCode::OK);
+    let refused = put(&hub.setup, &quill, &made(at + 1)).await;
+    assert_eq!(
+        refused.assert_problem(unprocessable)["code"],
+        "unsupported_block"
+    );
+    assert_eq!(ids(&live(&hub.setup, &quill).await), [id(&story)]);
 }

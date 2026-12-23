@@ -10,7 +10,7 @@
 //!
 //! A publication takes, in this order: the advisory lock of its story id,
 //! the directory module's configuration row shared
-//! ([`HubDirectory::check_configuration`]), for an image story the
+//! ([`HubDirectory::check_configuration`]), for one with media the
 //! manifest's lock shared ([`ManifestRecords::lock_manifest`]), the
 //! shared locks on the story's signing key and the manifest's in
 //! ascending key id order ([`KeyDirectory::lock_device_key`]), then
@@ -37,7 +37,7 @@
 //! # Time
 //!
 //! A story ends at E, its publication time P plus 86400 seconds. Every
-//! read compares E, and the expiry time of an image story's manifest, with
+//! read compares E, and the expiry time of its manifest, with
 //! a reading of the hub clock and serves only stories before both, so
 //! serving never depends on [`remove_ended`] having run.
 
@@ -65,7 +65,7 @@ use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 
-pub(crate) use publish::{Outcome, publish};
+pub(crate) use publish::{Hub, Outcome, publish};
 pub use read::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 pub(crate) use read::{Served, following, live, may_serve};
 

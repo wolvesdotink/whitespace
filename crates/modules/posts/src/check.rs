@@ -16,7 +16,7 @@
 
 use core::num::NonZeroU32;
 
-use ws_core::{DeviceKeyRecord, ImageHints, ManifestReceipt, Recording};
+use ws_core::{DeviceKeyRecord, ImageHints, ManifestReceipt, Recording, plays_as_signed};
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::post::{Block, DirectoryAnswers, KeyStatus, Receipts, SignedPost, VerifiedPost};
@@ -71,10 +71,7 @@ impl Scans {
         let found = self.recordings.iter().find(|(file, _)| *file == id);
         match found.map(|(_, recording)| *recording) {
             Some(Recording::Playable { duration_ms, size }) => {
-                // The whole milliseconds on either side of the file's time, so
-                // it does not matter how the client rounds.
-                let signed = u64::from(signed.get());
-                if signed == duration_ms || signed.checked_add(1) == Some(duration_ms) {
+                if plays_as_signed(duration_ms, signed) {
                     return Ok(size);
                 }
                 Err((

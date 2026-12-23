@@ -15,7 +15,7 @@ use ws_protocol::post::{Block, KeyStatus};
 use ws_protocol::story::{PublishedStory, StoryContent};
 use ws_protocol::{
     ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, SignedDerivation,
-    TimeFloor, UnixTime,
+    TimeFloor, UnixTime, VerifiedManifest,
 };
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
@@ -70,6 +70,41 @@ impl Inner {
     /// One reading of the floor for one call.
     fn now(&mut self, system_time: u64) -> UnixTime {
         self.floor.now(UnixTime::from_secs(system_time))
+    }
+
+    /// What a player may load for `original` by the derivation `envelope` of
+    /// `manifest`: its playlists and its segments of the media type
+    /// `segments`. The key that signed it must be usable at `now`; the times
+    /// of the derivation and the manifest are checked at `at`.
+    fn playable(
+        &self,
+        envelope: &[u8],
+        manifest: &VerifiedManifest,
+        (original, segments): (ContentId, MediaType),
+        now: UnixTime,
+        at: UnixTime,
+    ) -> Result<Vec<DerivedObject>> {
+        let signed = SignedDerivation::from_bytes(envelope)?;
+        let keyring = self.state.keyring();
+        let signer = keyring.usable(HubKeyRole::Media, &signed.signer_key_id(), now)?;
+        let verified = signed.verify(signer.key(), manifest, at)?;
+        if verified.contents().source() != original {
+            return Err(ErrorCode::UnknownSource.into());
+        }
+        let playlist = (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist);
+        let segment = (ObjectRole::HlsSegment, segments);
+        let objects = verified.contents().objects().iter();
+        Ok(objects
+            .filter_map(|entry| {
+                let kind = (entry.role(), entry.media_type());
+                (kind == playlist || kind == segment).then(|| DerivedObject {
+                    content_id: entry.id().to_text(),
+                    size: entry.size(),
+                    playlist: kind == playlist,
+                    locations: image_fields(entry).locations,
+                })
+            })
+            .collect())
     }
 }
 
@@ -579,27 +614,67 @@ impl ViewerState {
         let (Some(segments), Some(manifest)) = (segments, published.manifest()) else {
             return Err(ErrorCode::UnknownSource.into());
         };
-        let signed = SignedDerivation::from_bytes(derivation)?;
-        let keyring = inner.state.keyring();
-        let signer = keyring.usable(HubKeyRole::Media, &signed.signer_key_id(), now)?;
-        let verified = signed.verify(signer.key(), manifest, now)?;
-        if verified.contents().source() != original {
+        inner.playable(derivation, manifest, (original, segments), now, now)
+    }
+
+    /// Verifies the derivation the hub signed for the video of the story
+    /// `requested_story`, as [`verify_derivation`](Self::verify_derivation)
+    /// does for a post.
+    ///
+    /// It verifies the story again: as [`verify_story`](Self::verify_story)
+    /// does, or, `for_case`, as
+    /// [`verify_story_for_case`](Self::verify_story_for_case) does for a
+    /// moderator, for whom the clock stands still at the manifest's end.
+    ///
+    /// # Errors
+    ///
+    /// Those of these two, then those of
+    /// [`verify_derivation`](Self::verify_derivation) after its post, with
+    /// [`UnknownSource`](ErrorCode::UnknownSource) for a story that is no
+    /// video.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9 and of storage section 9.2"
+    )]
+    pub fn verify_story_derivation(
+        &self,
+        record: &[u8],
+        story: &[u8],
+        manifest: &[u8],
+        standings: Vec<Vec<u8>>,
+        requested_story: &[u8],
+        requested_account: &[u8],
+        derivation: &[u8],
+        system_time: u64,
+        for_case: bool,
+    ) -> Result<Vec<DerivedObject>> {
+        let requested_story =
+            ContentId::from_bytes(requested_story).map_err(|_| ErrorCode::InvalidInput)?;
+        let requested_account = encoding::account(requested_account)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let answers = standings.iter().map(Vec::as_slice);
+        let (id, account) = (Some(&requested_story), Some(&requested_account));
+        let (state, manifest) = (&mut inner.state, Some(manifest));
+        let published = if for_case {
+            state.verify_story_for_case(record, story, manifest, answers, id, account, now)
+        } else {
+            state.verify_published_story(record, story, manifest, answers, id, account, now)
+        }?;
+        let (StoryContent::Video { video, .. }, Some(manifest)) =
+            (published.story().content(), published.manifest())
+        else {
             return Err(ErrorCode::UnknownSource.into());
-        }
-        let playlist = (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist);
-        let segment = (ObjectRole::HlsSegment, segments);
-        let objects = verified.contents().objects().iter();
-        Ok(objects
-            .filter_map(|entry| {
-                let kind = (entry.role(), entry.media_type());
-                (kind == playlist || kind == segment).then(|| DerivedObject {
-                    content_id: entry.id().to_text(),
-                    size: entry.size(),
-                    playlist: kind == playlist,
-                    locations: image_fields(entry).locations,
-                })
-            })
-            .collect())
+        };
+        let end = manifest.contents().expires_at().filter(|_| for_case);
+        let at = end.map_or(now, |end| end.min(now));
+        inner.playable(
+            derivation,
+            manifest,
+            (video.original(), MediaType::Mp4),
+            now,
+            at,
+        )
     }
 
     /// Verifies one published comment from the bytes the hub served, the
@@ -700,8 +775,8 @@ impl ViewerState {
     /// another account, [`PublicationMismatch`](ErrorCode::PublicationMismatch)
     /// for a record of other bytes, [`WrongSigner`](ErrorCode::WrongSigner)
     /// for a signer without standing that counts at the receipt time,
-    /// [`LastingManifest`](ErrorCode::LastingManifest) for an image story
-    /// whose manifest has no expiry time,
+    /// [`LastingManifest`](ErrorCode::LastingManifest) for a story with
+    /// media whose manifest has no expiry time,
     /// [`UnsupportedBlock`](ErrorCode::UnsupportedBlock) for a story with
     /// a block this version cannot show, and the envelope and signature
     /// errors of the record, the story and the manifest.
@@ -832,6 +907,13 @@ fn story_view(published: &PublishedStory) -> Result<VerifiedStory> {
                 image_media_type: fields.media_type_code,
                 image_locations: fields.locations,
             })
+        }
+        StoryContent::Video { video, .. } => {
+            let block = block_view(&Block::Video(video.clone()), manifest);
+            if block.kind != BlockKind::Video {
+                return Err(ErrorCode::UnsupportedBlock.into());
+            }
+            VerifiedStoryContent::Video(block)
         }
     };
     Ok(VerifiedStory {

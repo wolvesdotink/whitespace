@@ -357,11 +357,15 @@ pub struct CaseStory {
     pub story: Option<String>,
     /// The publication record in base64url without padding, null when gone.
     pub record: Option<String>,
-    /// The manifest envelope of an image story in base64url without
+    /// The manifest envelope of a story with media in base64url without
     /// padding, null for a text story and when gone.
     pub manifest: Option<String>,
     /// The content ids of the manifest's objects the hub delisted.
     pub delisted: Vec<String>,
+    /// What the hub derived from the story's video, as in `CasePost`.
+    /// Absent if there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derivations: Vec<DerivationView>,
     /// The directory answers to verify the story, empty when gone.
     pub directory: CaseDirectory,
 }

@@ -15,6 +15,7 @@
 //! | `WS_FETCH_SOCKET` | unset: the hub fetches itself | The Unix socket of the fetch process. See [`Config::egress`] |
 //! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
 //! | `WS_API_SIGN_UP` | `invited` | Who can create an account: `everybody`, `invited` or `nobody`. See [`Config::sign_up`] |
+//! | `WS_API_VIDEO_STORIES` | `off` | Whether the hub takes a video as a story: `on` or `off`. See [`Config::video_stories`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -67,6 +68,7 @@ use ws_identity::SignUp;
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
+use ws_stories::VideoStories;
 use zeroize::Zeroizing;
 
 /// Limits applied to every request.
@@ -536,6 +538,9 @@ pub struct Config {
     /// invitation, unless the operator says otherwise: a hub that forgot
     /// the setting takes no crowd, and can still let people in.
     pub sign_up: SignUp,
+    /// `WS_API_VIDEO_STORIES`: whether the hub takes a video as a story. Not
+    /// unless the operator says so: the apps that show one must be out first.
+    pub video_stories: VideoStories,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES`, `WS_API_REQUEST_TIMEOUT_SECS` and the
@@ -678,6 +683,7 @@ impl Config {
                 .map_or(Egress::Own, |path| Egress::Process(path.into())),
             legal_texts: legal_texts(vars)?,
             sign_up: sign_up(vars)?,
+            video_stories: video_stories(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -1049,6 +1055,16 @@ fn sign_up(vars: &Vars<'_>) -> Result<SignUp, ConfigError> {
     })
 }
 
+const VIDEO_STORIES: &str = "WS_API_VIDEO_STORIES";
+
+fn video_stories(vars: &Vars<'_>) -> Result<VideoStories, ConfigError> {
+    vars.parse(VIDEO_STORIES, VideoStories::Off, |value| match value {
+        "on" => Ok(VideoStories::On),
+        "off" => Ok(VideoStories::Off),
+        _ => Err("is not on or off".to_owned()),
+    })
+}
+
 fn required(vars: &Vars<'_>, var: &'static str, what: &str) -> Result<String, ConfigError> {
     vars.get(var).ok_or_else(|| ConfigError {
         var,
@@ -1333,6 +1349,9 @@ mod tests {
         assert_eq!(read("everybody")?.sign_up, SignUp::Everybody);
         assert_eq!(read("nobody")?.sign_up, SignUp::Nobody);
         assert!(read("closed").is_err());
+        assert_eq!(config.video_stories, VideoStories::Off);
+        let on = parse(&[("DATABASE_URL", URL), (VIDEO_STORIES, "on")])?;
+        assert_eq!(on.video_stories, VideoStories::On);
         Ok(())
     }
 
@@ -2410,9 +2429,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 11 shared and
+        // Every variable whose README default is a value: 12 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 18);
+        assert_eq!(checked, 19);
     }
 
     #[test]

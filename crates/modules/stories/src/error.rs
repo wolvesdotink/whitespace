@@ -36,6 +36,9 @@ pub(crate) enum Code {
     AspectMismatch,
     UnusedMedia,
     MediaNotScanned,
+    MediaRefused,
+    PosterMissing,
+    DurationMismatch,
     StoryIdMismatch,
     StoryDeleted,
     StoryNotFound,
@@ -70,6 +73,9 @@ impl Code {
             Self::AspectMismatch => "aspect_mismatch",
             Self::UnusedMedia => "unused_media",
             Self::MediaNotScanned => "media_not_scanned",
+            Self::MediaRefused => "media_refused",
+            Self::PosterMissing => "poster_missing",
+            Self::DurationMismatch => "duration_mismatch",
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
             Self::StoryNotFound => "story_not_found",
@@ -104,7 +110,10 @@ impl Code {
             | Self::ClusterTooLong
             | Self::TooLong
             | Self::AspectMismatch
-            | Self::UnusedMedia => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::UnusedMedia
+            | Self::MediaRefused
+            | Self::PosterMissing
+            | Self::DurationMismatch => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ManifestMismatch | Self::MediaNotScanned | Self::StoryDeleted => {
                 StatusCode::CONFLICT
             }

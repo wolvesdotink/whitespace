@@ -2131,10 +2131,11 @@ const FfiConverterTypeVerifiedPost = (() => {
 // Enum: VerifiedStoryContent
 export enum VerifiedStoryContent_Tags {
     Text = "Text",
-    Image = "Image"
+    Image = "Image",
+    Video = "Video"
 }
 /**
- * What a verified story shows: a text card, or one image.
+ * What a verified story shows: a text card, one image or one video.
  */
 export const VerifiedStoryContent = (() => {
 
@@ -2208,6 +2209,43 @@ Readonly<
 
     }
 
+    type Video__interface = {
+        tag: VerifiedStoryContent_Tags.Video;
+        inner: 
+Readonly<
+[PostBlock
+]>
+    };
+    /**
+     * One video in the 9:16 frame, with the fields of a video block of a
+     * post. [`ViewerState::verify_story_derivation`] says what to play.
+     */
+    class Video_ extends UniffiEnum implements Video__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "VerifiedStoryContent";
+        readonly tag = VerifiedStoryContent_Tags.Video;
+        readonly inner: 
+Readonly<
+[PostBlock
+]>;
+        constructor(v0: PostBlock) {
+            super("VerifiedStoryContent", "Video");
+
+            this.inner = Object.freeze([v0]);
+        }
+        static new(v0: PostBlock): Video_ {
+            return new Video_(v0);
+        }
+
+        static instanceOf(obj: any): obj is Video_ {
+            return obj.tag === VerifiedStoryContent_Tags.Video;
+        }
+
+    }
+
     function instanceOf(obj: any): obj is VerifiedStoryContent {
         return obj[uniffiTypeNameSymbol] === "VerifiedStoryContent";
     }
@@ -2215,15 +2253,16 @@ Readonly<
     return Object.freeze({
         instanceOf,
   Text: Text_, 
-  Image: Image_
+  Image: Image_, 
+  Video: Video_
     });
 
 })();
 /**
- * What a verified story shows: a text card, or one image.
+ * What a verified story shows: a text card, one image or one video.
  */
 export type VerifiedStoryContent = InstanceType<
-    typeof VerifiedStoryContent['Text' | 'Image']
+    typeof VerifiedStoryContent['Text' | 'Image' | 'Video']
 >;
 
 // FfiConverter for enum VerifiedStoryContent
@@ -2234,6 +2273,7 @@ const FfiConverterTypeVerifiedStoryContent = (() => {
             switch (c.readI32()) {
                 case 1: return new VerifiedStoryContent.Text({text: FfiConverterString.readFromCursor(c) });
                 case 2: return new VerifiedStoryContent.Image(FfiConverterTypeStoryImage.readFromCursor(c));
+                case 3: return new VerifiedStoryContent.Video(FfiConverterTypePostBlock.readFromCursor(c));
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -2249,6 +2289,12 @@ const FfiConverterTypeVerifiedStoryContent = (() => {
                     c.writeI32(2);
                     const inner = value.inner;
                     FfiConverterTypeStoryImage.writeIntoCursor(inner[0], c);
+                    return;
+                }
+                case VerifiedStoryContent_Tags.Video: {
+                    c.writeI32(3);
+                    const inner = value.inner;
+                    FfiConverterTypePostBlock.writeIntoCursor(inner[0], c);
                     return;
                 }
                 default:
@@ -2268,6 +2314,12 @@ const FfiConverterTypeVerifiedStoryContent = (() => {
                     const inner = value.inner;
                     let size = 4;
                     size += FfiConverterTypeStoryImage.allocationSize(inner[0]);
+                    return size;
+                }
+                case VerifiedStoryContent_Tags.Video: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterTypePostBlock.allocationSize(inner[0]);
                     return size;
                 }
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
@@ -2309,7 +2361,7 @@ export type VerifiedStory = {
     publishedAt: bigint,
     /**
      * When the story ends: `published_at` plus 86400 seconds. Sooner for
-     * an image whose manifest stops verifying while the story would still
+     * one with media whose manifest stops verifying while the story would still
      * show: then 300 seconds after that moment, so that a viewer who
      * stops 300 seconds before the end stops with the manifest.
      */
@@ -5218,8 +5270,8 @@ export class ViewerState extends UniffiAbstractObject {
  * another account, [`PublicationMismatch`](ErrorCode::PublicationMismatch)
  * for a record of other bytes, [`WrongSigner`](ErrorCode::WrongSigner)
  * for a signer without standing that counts at the receipt time,
- * [`LastingManifest`](ErrorCode::LastingManifest) for an image story
- * whose manifest has no expiry time,
+ * [`LastingManifest`](ErrorCode::LastingManifest) for a story with
+ * media whose manifest has no expiry time,
  * [`UnsupportedBlock`](ErrorCode::UnsupportedBlock) for a story with
  * a block this version cannot show, and the envelope and signature
  * errors of the record, the story and the manifest.
@@ -5242,6 +5294,49 @@ export class ViewerState extends UniffiAbstractObject {
     );
     try {
         return FfiConverterTypeVerifiedStory.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Verifies the derivation the hub signed for the video of the story
+ * `requested_story`, as [`verify_derivation`](Self::verify_derivation)
+ * does for a post.
+ *
+ * It verifies the story again: as [`verify_story`](Self::verify_story)
+ * does, or, `for_case`, as
+ * [`verify_story_for_case`](Self::verify_story_for_case) does for a
+ * moderator, for whom the clock stands still at the manifest's end.
+ *
+ * # Errors
+ *
+ * Those of these two, then those of
+ * [`verify_derivation`](Self::verify_derivation) after its post, with
+ * [`UnknownSource`](ErrorCode::UnknownSource) for a story that is no
+ * video.
+ */
+    verifyStoryDerivation(record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Array<Uint8Array>, requestedStory: Uint8Array, requestedAccount: Uint8Array, derivation: Uint8Array, systemTime: bigint, forCase: boolean): Array<DerivedObject> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_story_derivation(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(record, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(story, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedStory, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedAccount, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(derivation, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(forCase, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeDerivedObject.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -5659,8 +5754,11 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 44743) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_standing");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story() !== 8984) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story() !== 24676) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation() !== 63714) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case() !== 2286) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case");

@@ -478,7 +478,7 @@ impl VerifiedStory {
 
     fn image(&self) -> Option<&StoryImage> {
         match &self.story.content {
-            VerifiedStoryContent::Text { .. } => None,
+            VerifiedStoryContent::Text { .. } | VerifiedStoryContent::Video(_) => None,
             VerifiedStoryContent::Image(image) => Some(image),
         }
     }
@@ -534,21 +534,31 @@ impl VerifiedStory {
         self.story.paid_partnership
     }
 
-    /// `"text"` or `"image"`.
+    /// `"text"`, `"image"` or `"video"`.
     #[wasm_bindgen(getter)]
     pub fn kind(&self) -> String {
         match self.story.content {
             VerifiedStoryContent::Text { .. } => "text".to_owned(),
             VerifiedStoryContent::Image(_) => "image".to_owned(),
+            VerifiedStoryContent::Video(_) => "video".to_owned(),
         }
     }
 
-    /// The text of a text story, empty for an image story.
+    /// The video of a video story, as a block of a post.
+    #[wasm_bindgen(getter)]
+    pub fn video(&self) -> Option<PostBlock> {
+        match &self.story.content {
+            VerifiedStoryContent::Text { .. } | VerifiedStoryContent::Image(_) => None,
+            VerifiedStoryContent::Video(block) => Some(PostBlock(block.clone())),
+        }
+    }
+
+    /// The text of a text story, empty for another.
     #[wasm_bindgen(getter)]
     pub fn text(&self) -> String {
         match &self.story.content {
             VerifiedStoryContent::Text { text } => text.clone(),
-            VerifiedStoryContent::Image(_) => String::new(),
+            VerifiedStoryContent::Image(_) | VerifiedStoryContent::Video(_) => String::new(),
         }
     }
 

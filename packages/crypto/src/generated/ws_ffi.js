@@ -2363,7 +2363,7 @@ export class VerifiedStory {
         return ret[0] === 0 ? undefined : ret[1];
     }
     /**
-     * `"text"` or `"image"`.
+     * `"text"`, `"image"` or `"video"`.
      * @returns {string}
      */
     get kind() {
@@ -2445,7 +2445,7 @@ export class VerifiedStory {
         }
     }
     /**
-     * The text of a text story, empty for an image story.
+     * The text of a text story, empty for another.
      * @returns {string}
      */
     get text() {
@@ -2459,6 +2459,14 @@ export class VerifiedStory {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * The video of a video story, as a block of a post.
+     * @returns {PostBlock | undefined}
+     */
+    get video() {
+        const ret = wasm.verifiedstory_video(this.__wbg_ptr);
+        return ret === 0 ? undefined : PostBlock.__wrap(ret);
     }
 }
 if (Symbol.dispose) VerifiedStory.prototype[Symbol.dispose] = VerifiedStory.prototype.free;
@@ -2977,6 +2985,57 @@ export class ViewerState {
             throw takeFromExternrefTable0(ret[2]);
         }
         return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * Verifies the derivation of the video of a story, for a moderator's
+     * case also after the story's end.
+     * @param {Uint8Array | number[]} record
+     * @param {Uint8Array | number[]} story
+     * @param {Uint8Array | number[]} manifest
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_story
+     * @param {Uint8Array | number[]} requested_account
+     * @param {Uint8Array | number[]} derivation
+     * @param {number} system_time
+     * @param {boolean} for_case
+     * @returns {DerivedObject[]}
+     */
+    verifyStoryDerivation(record, story, manifest, standings, requested_story, requested_account, derivation, system_time, for_case) {
+        const val8 = +system_time;
+        const val9 = +for_case;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6;
+        try {
+            ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(story, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(requested_story, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = passArray8ToWasm0(requested_account, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
+            ptr6 = passArray8ToWasm0(derivation, wasm.__wbindgen_malloc);
+            len6 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr6) { wasm.__wbindgen_free(ptr6, len6 * 1, 1); }
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyStoryDerivation(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, val8, val9);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v10 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v10;
     }
     /**
      * Verifies the story a moderation case names, also after its end.

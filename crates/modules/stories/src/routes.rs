@@ -156,13 +156,14 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// The body carries the story envelope the creator's device key signed.
 /// The request must be signed by a device key of the story's account, and
 /// binds the story id in its path. For a text story, the hub checks the
-/// publish rule of the text. For an image story, the manifest must
-/// already be published (`PUT /media/manifests/{id}`), must have an
-/// expiry time, must be as fresh as the story, and its original must
-/// match 9:16 with no other original in the manifest. Then the hub signs
-/// the publication record with P and stores it with the story. The story
-/// is served until P plus 86400 seconds, an image story no longer than
-/// until its manifest expires.
+/// publish rule of the text. For an image or a video story, the manifest
+/// must already be published (`PUT /media/manifests/{id}`), must have an
+/// expiry time, must be as fresh as the story, and must list no original the
+/// story does not show; the image or the video must match 9:16. A video needs
+/// a poster and an accepted scan. A hub takes video stories only when its
+/// operator turned them on. Then the hub signs the publication record with P
+/// and stores it with the story. The story is served until P plus 86400
+/// seconds, one with media no longer than until its manifest expires.
 ///
 /// A retry of a live story gets the record of its first publication, a
 /// retry of an ended one `expired`. A deleted story id is never published
@@ -199,7 +200,7 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
             description = "`wrong_signer`: the hub has no record of the story's signing key, the \
                            key is not a device key of the request's account, its revocation is \
                            recorded at or before the receipt time, or a hub key certificate names \
-                           it; for an image story, the same for the manifest's signing key. \
+                           it; for a story with media, the same for the manifest's signing key. \
                            `bad_signature`: the signature does not verify. `wrong_account`: \
                            the story names another account than the request, or the manifest \
                            names another account than the story.",
@@ -208,10 +209,11 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
         ),
         (
             status = 409,
-            description = "`manifest_mismatch`: an image story names a manifest the hub does not \
+            description = "`manifest_mismatch`: a story names a manifest the hub does not \
                            hold, or whose account deleted it. `story_deleted`: the story id was \
                            deleted and is never published again. `media_not_scanned`: the hub \
-                           holds no pixel size for the image.",
+                           holds no pixel size for the image or the poster, or has not finished \
+                           with the video.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -224,13 +226,19 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
         (
             status = 422,
             description = "`unsupported_block`: the story's block is one this version cannot \
-                           show. `not_yet_valid`: created at is more than 300 seconds after the \
-                           hub clock. `expired`: created at is 300 seconds or more before the hub \
+                           show, or a video while the hub takes no video stories. \
+                           `not_yet_valid`: created at is more than 300 seconds after the hub \
+                           clock. `expired`: created at is 300 seconds or more before the hub \
                            clock, the manifest is too old, or the story of a retry has ended. \
-                           `unknown_source`: the image block names no original of the manifest. \
-                           `media_mismatch`: the original has a known type that is not an image. \
+                           `unknown_source`: the block names no original of the manifest. \
+                           `media_mismatch`: an original has a known type that is not what the \
+                           block shows it as. `poster_missing`: the video has none. \
+                           `media_refused`: the scan refused the video, or the hub delisted it. \
+                           `duration_mismatch`: the video does not play for as long as the block \
+                           states. \
                            `lasting_manifest`: the manifest has no expiry time. \
-                           `aspect_mismatch`: the original's pixel size does not match 9:16. \
+                           `aspect_mismatch`: the image does not match 9:16, the video is not \
+                           shown at the size its block states, or the poster has another shape. \
                            `unused_media`: the manifest lists an original the story does not \
                            show. `invalid_characters`, `not_normalized`, `invalid_format`, \
                            `cluster_too_long`: the text or alt text breaks the publish rule. \
@@ -270,10 +278,13 @@ async fn put_story(
     let story = SignedStory::from_bytes(&envelope).map_err(Failure::protocol)?;
     let outcome = store::publish(
         state.pool(),
-        directory(&state)?,
-        hub(&state)?,
-        media_key(&state)?,
-        manifest_records(&state)?,
+        store::Hub {
+            keys: directory(&state)?,
+            directory: hub(&state)?,
+            media_key: media_key(&state)?,
+            manifests: manifest_records(&state)?,
+            videos: state.extension().copied().unwrap_or_default(),
+        },
         signed.caller().account(),
         &story,
     )
@@ -474,8 +485,14 @@ async fn account_stories(
         )
         .await?;
         if let Some(directory) = directory_answers(&state, &stories).await? {
+            let mut views: Vec<_> = stories.iter().map(story_view).collect();
+            for (view, served) in views.iter_mut().zip(&stories) {
+                if let Some(manifest) = served.video_manifest() {
+                    view.derivations = records.derivations(&state, manifest).await?;
+                }
+            }
             return Ok(Json(StoryPage {
-                stories: stories.iter().map(story_view).collect(),
+                stories: views,
                 directory,
                 rule: StoryOrder::NewestFirst,
             }));
@@ -507,6 +524,7 @@ fn story_view(served: &Served) -> StoryView {
             )
             .collect(),
         delisted: served.delisted.iter().map(|id| id.to_text()).collect(),
+        derivations: Vec::new(),
     }
 }
 

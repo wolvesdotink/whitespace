@@ -501,6 +501,7 @@ pub(super) async fn get_case_story(
             record: None,
             manifest: None,
             delisted: Vec::new(),
+            derivations: Vec::new(),
             directory: CaseDirectory::default(),
         }));
     };
@@ -510,6 +511,14 @@ pub(super) async fn get_case_story(
         StoryStanding::Ended => CaseStoryState::Ended,
         StoryStanding::Deleted => CaseStoryState::Deleted,
     };
+    let derivations = match &held.manifest {
+        Some(manifest) => {
+            wired(state.manifest_records(), "the app has no manifest records")?
+                .derivations(&state, manifest.id)
+                .await?
+        }
+        None => Vec::new(),
+    };
     let (manifest, delisted, directory) = beside(&state, &held).await?;
     Ok(Json(CaseStory {
         author,
@@ -518,6 +527,7 @@ pub(super) async fn get_case_story(
         record: Some(base64(&held.record)),
         manifest,
         delisted,
+        derivations,
         directory,
     }))
 }
