@@ -24,6 +24,8 @@
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
 //! | `PUT /identity/receiving-key` | a device key | The device names the key to which others encrypt for it. |
 //! | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation | Whom they can share the voice key with is nobody else's business. |
+//! | `PUT /identity/key-shares/{device}` | a device key of an owner or admin of the organisation | A role lets somebody pass on the voice key, and only an owner the root key. |
+//! | `GET /identity/key-shares` | a device key of whoever may publish in the organisation's voice | It gets the shares sealed to itself, which no other device can open. |
 //! | `GET /identity/voice-key` | a device key of an owner of the organisation | The next approval names it. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
@@ -65,7 +67,8 @@
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 //! `export_busy`, `export_unavailable`, `terms_not_current`,
 //! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
-//! `voice_key_replaced`, `last_voice_key` and `organisation_not_found`. The status
+//! `voice_key_replaced`, `last_voice_key`, `organisation_not_found` and
+//! `not_a_recipient`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -78,7 +81,7 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient` | | 409 |
 //! | `unknown_account`, `not_deleted`, `organisation_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -205,7 +208,10 @@ pub use routes::{
     NewSignOut, Reservation, ReservationRequest, RevocationKindView, RevocationReceipt,
     RootKeyChangeReceipt, SignUpView, WaitingRevocation,
 };
-pub use sharing::{CurrentVoiceKey, NewReceivingKey, ReceivingDevice, ReceivingDevices};
+pub use sharing::{
+    CurrentVoiceKey, KeyShares, NewKeyShare, NewReceivingKey, ReceivingDevice, ReceivingDevices,
+    SharedKeyKind,
+};
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use terms::{CurrentTerms, TermsAcceptance};
 pub use text::parse_key_id;
@@ -385,6 +391,11 @@ impl Module for Identity {
                 20,
                 "receiving keys of devices",
                 include_str!("../migrations/0020_receiving_keys.sql"),
+            ),
+            Migration::new(
+                21,
+                "organisation keys shared with devices",
+                include_str!("../migrations/0021_key_shares.sql"),
             ),
         ]
     }

@@ -78,14 +78,15 @@
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
 //! | [`accept_request`], [`record_revocation`] of a sign-out, each key of [`write_due_revocations`] | | | one `FOR NO KEY UPDATE` | last | |
 //! | [`sharing::put_receiving_key`] | | | one `FOR NO KEY UPDATE` | | |
+//! | [`sharing::put_share`] | | `FOR SHARE`, in id order, then the organisation's row in its module | the recipient's `FOR SHARE` | no; then the share | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`lock_key_standing`], [`lock_recorded_devices`], for another module | | | one, or several in key id order, `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
-//! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
+//! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last; a closing takes it with [`lock_hub_clock`], then the shares | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
-//! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment | every one `FOR NO KEY UPDATE`, in key id order, before the owner's rows; then the one that approved `FOR SHARE` | then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
+//! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment | every one `FOR NO KEY UPDATE`, in key id order, before the owner's rows; then the one that approved `FOR SHARE` | yes, an end with [`lock_hub_clock`]; then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
@@ -98,7 +99,14 @@
 //! end of one takes [`lock_to_suspend`] first. Rows of `voice_approvals` come
 //! after the clock: an organisation's transaction locks its own, and a deletion
 //! those of the account and those its owner gave, in the order of their
-//! organisations. The task that deletes expired ones skips a locked row, so it
+//! organisations. Rows of `key_shares` come last, after the clock wherever a
+//! transaction takes both, in the order [`sharing::delete_shares`] states.
+//! [`hub_clock`] takes no lock when the stored value is current, so a
+//! transaction that may read the clock again after it took such rows takes the
+//! clock with [`lock_hub_clock`] before them. One that closes several
+//! organisations deletes the shares of one after those of another. Where that
+//! crosses the order of a device's end, Postgres ends one of the two.
+//! The task that deletes expired approvals skips a locked row, so it
 //! waits for none. A reversal, which lifts without
 //! it, waits for neither an account, a key nor the clock afterwards. After its account row, an
 //! export waits only for the directory's configuration row, and only
@@ -156,8 +164,8 @@ use std::sync::Arc;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    ExportHeaderSigner, LookupError, Problem, RecordedDevice, RecordedRevocation, RecordedRootKey,
-    Suspended,
+    ActingRole, ExportHeaderSigner, LookupError, Problem, RecordedDevice, RecordedRevocation,
+    RecordedRootKey, Suspended,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::identity::{DeviceState, RootKeyChange, VerifiedRequest, VerifiedRootKeyChange};
@@ -172,6 +180,8 @@ use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
 use crate::invitations;
 use crate::terms::Accepted;
+
+use sharing::BOTH;
 
 pub(crate) mod organisations;
 pub(crate) mod sharing;
@@ -339,6 +349,20 @@ pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres
 /// taken.
 pub(crate) async fn hub_clock(conn: &mut PgConnection, env: &Env) -> Result<UnixTime, Failure> {
     hub_clock_at_least(conn, env, UnixTime::from_secs(0)).await
+}
+
+/// [`hub_clock`], with the clock row locked whatever its value. For a
+/// transaction that takes rows which others take after the clock, and may read
+/// the clock again: that reading could move the clock, and then wait for
+/// somebody who holds it and waits for these rows.
+pub(crate) async fn lock_hub_clock(
+    conn: &mut PgConnection,
+    env: &Env,
+) -> Result<UnixTime, Failure> {
+    sqlx::query("SELECT 1 FROM identity.clock FOR NO KEY UPDATE")
+        .execute(&mut *conn)
+        .await?;
+    hub_clock(conn, env).await
 }
 
 /// Reads the hub clock as [`hub_clock`] does, with `floor` as the earliest
@@ -1530,13 +1554,15 @@ fn due_at(signer: &AgeRow, target: &AgeRow, clock: UnixTime) -> Result<Option<u6
 }
 
 /// Writes down the revocations of `keys`, device keys of `account` whose locks
-/// the caller holds, that are due at `clock`, with that reading as R.
+/// the caller holds, that are due at `clock`, with that reading as R. Locks the
+/// shares of all `keys` first, because the caller may end others of them next.
 async fn write_due(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
     keys: &[Vec<u8>],
     clock: UnixTime,
 ) -> Result<(), Failure> {
+    sharing::lock_shares(tx, keys).await?;
     let due: Vec<Vec<u8>> = sqlx::query_scalar(
         "INSERT INTO identity.revocations (key_id, kind, envelope, recorded_at)
          SELECT key_id, $3, envelope, $2 FROM identity.waiting_revocations
@@ -1553,9 +1579,9 @@ async fn write_due(
 
 /// What follows when the hub records the revocation of `keys` of `account`:
 /// they never act again, so their replay records have no use, no revocation of
-/// them waits any more, nobody encrypts for them, and the other modules hear of
-/// it. The caller holds the keys' locks, as section 11 requires for the replay
-/// records.
+/// them waits any more, nobody encrypts for them, what was sealed to them goes,
+/// and the other modules hear of it. The caller holds the keys' locks, as
+/// section 11 requires for the replay records.
 async fn end_keys(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
@@ -1565,6 +1591,7 @@ async fn end_keys(
     if keys.is_empty() {
         return Ok(());
     }
+    sharing::delete_shares(tx, None, Some(keys), BOTH).await?;
     for statement in [
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.waiting_revocations WHERE key_id = ANY($1)",
@@ -2011,12 +2038,14 @@ pub(crate) async fn lock_to_suspend(
 }
 
 /// Suspends `account` for the case `case_id` until `ends_at`, or closes it
-/// with `None`, under [`lock_to_suspend`]. Returns false where that does.
+/// with `None`, under [`lock_to_suspend`]. Closing it takes the clock row and
+/// deletes the shares of its devices. Returns false where that does.
 pub(crate) async fn suspend(
     conn: &mut PgConnection,
     account: &AccountId,
     case_id: [u8; 16],
     ends_at: Option<UnixTime>,
+    env: &Env,
 ) -> Result<bool, Failure> {
     if !lock_to_suspend(conn, account).await? {
         return Ok(false);
@@ -2027,6 +2056,10 @@ pub(crate) async fn suspend(
         .bind(ends_at.map(|at| to_db(at.as_secs())).transpose()?)
         .execute(&mut *conn)
         .await?;
+    if ends_at.is_none() {
+        lock_hub_clock(conn, env).await?;
+        sharing::end_shares(conn, None, account, ActingRole::Member).await?;
+    }
     Ok(true)
 }
 
@@ -2416,6 +2449,8 @@ async fn erase(
     .bind(keys)
     .execute(&mut **tx)
     .await?;
+    sharing::delete_shares(tx, None, Some(keys), BOTH).await?;
+    sharing::delete_shares(tx, Some(account), None, BOTH).await?;
     for statement in [
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.revocations WHERE key_id = ANY($1)",

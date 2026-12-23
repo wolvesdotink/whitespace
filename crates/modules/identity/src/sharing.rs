@@ -2,13 +2,14 @@
 //! can pass on its keys, and which voice key is current: section 20 of
 //! `docs/protocol/identity.md`.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use utoipa::{IntoResponses, ToSchema};
 use ws_core::{ActingRole, AppState, Problem, SignedRequest, VoicesOpen, acting_account};
+use ws_protocol::identity::KeyShare;
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure, Place};
@@ -44,6 +45,42 @@ pub struct NewReceivingKey {
     pub receiving_key: String,
 }
 
+/// A key of an organisation, sealed to one device.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewKeyShare {
+    /// The key share (section 20.4 of the identity protocol), in base64url
+    /// without padding.
+    pub share: String,
+}
+
+/// The keys of an organisation that were sealed to the caller's device.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KeyShares {
+    /// The key shares in base64url without padding, the one of the current
+    /// voice key first. Empty until somebody shares a key.
+    pub shares: Vec<String>,
+}
+
+/// Which key of an organisation a share carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedKeyKind {
+    /// The current voice key.
+    Voice,
+    /// The root key.
+    Root,
+}
+
+impl SharedKeyKind {
+    /// The kind with this number in a share.
+    pub(crate) const fn numbered(number: i16) -> Self {
+        match number {
+            1 => Self::Voice,
+            _ => Self::Root,
+        }
+    }
+}
+
 /// A device to which a key of the organisation can be sealed.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ReceivingDevice {
@@ -56,6 +93,9 @@ pub struct ReceivingDevice {
     /// Its receiving key envelope in base64url without padding. Verify it, and
     /// the device's certificate, against the root key of the member.
     pub receiving_key: String,
+    /// The keys the hub keeps a share of for this device. Only an owner reads
+    /// here whether it has one of the root key.
+    pub shares: Vec<SharedKeyKind>,
 }
 
 /// One page of the devices to which a key of the organisation can be sealed.
@@ -108,7 +148,8 @@ fn key_id(text: &str) -> Result<KeyId, Failure> {
 
 /// Name the key to which others encrypt for this device.
 ///
-/// It takes the place of the one before.
+/// It takes the place of the one before. If it is another key, the hub deletes
+/// what was sealed to the old one, and somebody shares the keys again.
 #[utoipa::path(
     put, path = "/receiving-key", tag = "identity",
     request_body = NewReceivingKey,
@@ -174,7 +215,11 @@ pub(crate) async fn receiving_keys(
     let acts_for = state.acts_for().ok_or(Failure::Internal(NO_ROLES))?;
     let members = acts_for.holders(&mut tx, &organisation, ActingRole::Editor);
     let members = members.await.map_err(lookup_failure)?;
-    let page = sharing::recipients(&mut tx, &members, after.as_ref(), &shared.env).await?;
+    let me = signed.caller().account();
+    let owner = acts_for.holds_role(&mut tx, &me, &organisation, ActingRole::Owner);
+    let owner = owner.await.map_err(lookup_failure)?;
+    let (after, env) = (after.as_ref(), &shared.env);
+    let page = sharing::recipients(&mut tx, &organisation, &members, after, None, env).await?;
     let full = i64::try_from(page.len()).is_ok_and(|len| len == sharing::RECIPIENT_PAGE);
     let devices: Vec<ReceivingDevice> = page
         .iter()
@@ -183,6 +228,10 @@ pub(crate) async fn receiving_keys(
             key_id: text::hex(&device.key_id),
             recorded_at: device.recorded_at,
             receiving_key: text::base64(&device.envelope),
+            shares: (device.shares.iter())
+                .map(|kind| SharedKeyKind::numbered(*kind))
+                .filter(|kind| owner || *kind == SharedKeyKind::Voice)
+                .collect(),
         })
         .collect();
     let last = devices.last().filter(|_| full);
@@ -190,6 +239,72 @@ pub(crate) async fn receiving_keys(
         next_cursor: last.map(|last| last.key_id.clone()),
         devices,
     }))
+}
+
+/// Give a device a key of an organisation.
+///
+/// The share names the organisation and the key. An owner or admin shares the
+/// current voice key with a device of an owner, admin or editor, and an owner
+/// the root key with a device of an owner. It takes the place of an earlier
+/// one. The hub keeps it until the device, its receiving key, the role or the
+/// account ends, and a share of the voice key also until that key is replaced.
+#[utoipa::path(
+    put, path = "/key-shares/{device}", tag = "identity",
+    params(("device" = String, Path, description = "The key id of the device, 64 hex digits.")),
+    request_body = NewKeyShare,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub stored the share."),
+        Refused,
+        (status = 400, description = "`malformed`, `unknown_version`, `unsupported_algorithm`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`account_suspended`. `wrong_account`: the share names a \
+            root key that is not the organisation's.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`voice_key_replaced`: the share does not name the current \
+            voice key. `not_a_recipient`: the device may not receive this key now, or has another \
+            receiving key. Read the devices again.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn put_key_share(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(device): Path<String>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Problem> {
+    open(&state)?;
+    let device = key_id(&device)?;
+    let new: NewKeyShare = signed.json()?;
+    let share = KeyShare::from_bytes(&envelope(&new.share, "share")?)
+        .map_err(|err| Failure::protocol(err, Place::Content, "share"))?;
+    sharing::put_share(&state, &signed.caller(), &device, &share, &shared.env).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Read the keys of an organisation that were shared with this device.
+///
+/// Only the device that signs the request gets its shares. It opens each with
+/// its receiving key, and checks the key inside against the organisation's
+/// root key.
+#[utoipa::path(
+    get, path = "/key-shares", tag = "identity",
+    params(("organisation" = String, Query, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The shares for this device.", body = KeyShares),
+        Refused,
+    ),
+)]
+pub(crate) async fn key_shares(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<KeyShares>, Problem> {
+    let mut tx = store::begin(state.pool()).await?;
+    let organisation = organisation(&state, &mut tx, &signed, ActingRole::Editor).await?;
+    let shares = sharing::shares(&mut tx, &signed.caller().key_id(), &organisation).await?;
+    let shares = shares.iter().map(|share| text::base64(share)).collect();
+    Ok(Json(KeyShares { shares }))
 }
 
 /// Read which voice key is the current one of an organisation.
@@ -210,7 +325,7 @@ pub(crate) async fn voice_key(
 ) -> Result<Json<CurrentVoiceKey>, Problem> {
     let mut tx = store::begin(state.pool()).await?;
     let organisation = organisation(&state, &mut tx, &signed, ActingRole::Owner).await?;
-    let current = sharing::voice_key(&mut tx, &organisation).await?;
+    let (current, _) = sharing::current_keys(&mut tx, &organisation).await?;
     Ok(Json(CurrentVoiceKey {
         key_id: text::hex(current.as_bytes()),
     }))

@@ -232,7 +232,7 @@ impl ws_core::AccountSuspension for IdentityDirectory {
         ends_at: Option<UnixTime>,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            let suspended = store::suspend(conn, account, case_id, ends_at).await;
+            let suspended = store::suspend(conn, account, case_id, ends_at, self.env()).await;
             suspended.map_err(lookup_error)
         })
     }

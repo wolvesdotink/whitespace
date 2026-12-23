@@ -260,6 +260,22 @@ export const operationTable = {
       }
     }
   },
+  "/identity/key-shares": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/identity/key-shares/{device}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/identity/readers": {
     "get": {
       "signed": true,

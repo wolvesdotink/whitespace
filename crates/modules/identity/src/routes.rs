@@ -94,6 +94,14 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             routes!(sharing::receiving_keys),
         ))
         .routes(limited(
+            LimitClass::OwnKeys,
+            routes!(sharing::put_key_share),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(sharing::key_shares),
+        ))
+        .routes(limited(
             LimitClass::AccountRead,
             routes!(sharing::voice_key),
         ))

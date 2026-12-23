@@ -122,8 +122,8 @@ Rejected:
 
 | Event | What happens |
 |---|---|
-| A holder leaves, or drops below editor | The hub refuses them at once. An owner's app then certifies a new voice key, shares it, and revokes the old one |
-| A holder's device is revoked | The same. The organisations module hears of it by the event the identity module already publishes **[code]**, drops the device's shares and marks the key for rotation |
+| A holder leaves, or drops below editor | The hub refuses them at once, and deletes the shares for their devices in the same transaction. An owner's app then certifies a new voice key, shares it, and revokes the old one |
+| A holder's device is revoked | The same. The identity module deletes what was shared with the device, in the transaction that ends it **[code]**. Rejected: the organisations module drops the shares by the event of the revocation, which arrives later, so that a share outlives its device |
 | A post was signed with the old key and arrives after the rotation | `wrong_signer`. The app signs it again with the new key |
 | One device loses the voice key | Another holder shares it again |
 | Every holder loses the voice key | An owner certifies a new one |
@@ -358,7 +358,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 1 | Protocol text. Types and test vectors for the receiving key and the share. **Built**: identity section 20 | | 600 |
 | 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which step 3 calls | 1 | 550 |
 | 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody until step 18 | 2 | 550 |
-| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it. **Built**: receiving keys and the read | 1, 3 | 750 |
+| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it. **Built**: see "The keys of an organisation" in the README of the identity module, which keeps the shares. The hub does not tell an owner that a key is due for rotation. Step 15 needs that, and the hub no longer knows who held a share that it deleted | 1, 3 | 850 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation. **Built**: see "Media" in section 2 | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts, and blocks for the organisation. **Built** | 3 | 350 |
@@ -371,7 +371,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody until step 16. `ProjectPlaces::may_post` in `ws-core` is for step 14 | 10 | 600 |
 | 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned | 3, 13 | 500 |
 | 14 | Posts and stories in a project, for a private one to its members only, with their comments and likes, and naming the pages when publishing. Blocks also hold in the row of stories. **Projects must not open before it**: until then the members of a private project do not read its posts, and going public shows the posts of former members too. When a private project goes public, the posts of its present members go with it: the announcement tells each of them, and in the 7 days each can take theirs out. The posts of former members do not: they show nowhere until their author says so, as after the end of a private project. Rejected: publishing them after telling the former member, who may not look within 7 days (question 10) | 9, 11b, 12, 13 | 500 |
-| 15 | App: key setup, sharing, the prompts for a new member and for a rotation | 4 | 600 |
+| 15 | App: key setup, sharing, the prompts for a new member and for a rotation, and a way for a recipient to say that a share did not open | 4 | 600 |
 | 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once the app shows members that a moderator removed the page (`removed_by_cases`), and it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
 | 18 | App: posting as the organisation. **Opens the voice to users**, once the account export of a person names the removals whose decisions keep them as an owner, with a line in `docs/data-export-and-deletion.md` | 9, 12, 13b, 15, 16, 17 | 600 |
@@ -400,7 +400,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
 
 ### Publishing a project
 

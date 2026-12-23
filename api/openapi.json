@@ -3288,6 +3288,197 @@
         "x-whitespace-limit-class": "device_keys"
       }
     },
+    "/identity/key-shares": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read the keys of an organisation that were shared with this device.",
+        "description": "Only the device that signs the request gets its shares. It opens each with\nits receiving key, and checks the key inside against the organisation's\nroot key.",
+        "operationId": "key_shares",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shares for this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyShares"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller does not have the role, the organisation has no\naccount of its own or does not exist, or organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/identity/key-shares/{device}": {
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Give a device a key of an organisation.",
+        "description": "The share names the organisation and the key. An owner or admin shares the\ncurrent voice key with a device of an owner, admin or editor, and an owner\nthe root key with a device of an owner. It takes the place of an earlier\none. The hub keeps it until the device, its receiving key, the role or the\naccount ends, and a share of the voice key also until that key is replaced.",
+        "operationId": "put_key_share",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "description": "The key id of the device, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKeyShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub stored the share."
+          },
+          "400": {
+            "description": "`malformed`, `unknown_version`, `unsupported_algorithm`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`. `wrong_account`: the share names a root key that is not the organisation's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller does not have the role, the organisation has no\naccount of its own or does not exist, or organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`voice_key_replaced`: the share does not name the current voice key. `not_a_recipient`: the device may not receive this key now, or has another receiving key. Read the devices again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/identity/readers": {
       "get": {
         "tags": [
@@ -3475,7 +3666,7 @@
           "identity"
         ],
         "summary": "Name the key to which others encrypt for this device.",
-        "description": "It takes the place of the one before.",
+        "description": "It takes the place of the one before. If it is another key, the hub deletes\nwhat was sealed to the old one, and somebody shares the keys again.",
         "operationId": "put_receiving_key",
         "requestBody": {
           "content": {
@@ -23336,6 +23527,22 @@
           }
         }
       },
+      "KeyShares": {
+        "type": "object",
+        "description": "The keys of an organisation that were sealed to the caller's device.",
+        "required": [
+          "shares"
+        ],
+        "properties": {
+          "shares": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The key shares in base64url without padding, the one of the current\nvoice key first. Empty until somebody shares a key."
+          }
+        }
+      },
       "KeyStandingView": {
         "type": "object",
         "description": "The key standing answer of one device key.",
@@ -24499,6 +24706,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "NewKeyShare": {
+        "type": "object",
+        "description": "A key of an organisation, sealed to one device.",
+        "required": [
+          "share"
+        ],
+        "properties": {
+          "share": {
+            "type": "string",
+            "description": "The key share (section 20.4 of the identity protocol), in base64url\nwithout padding."
+          }
+        }
       },
       "NewManifest": {
         "type": "object",
@@ -27292,7 +27512,8 @@
           "account",
           "key_id",
           "recorded_at",
-          "receiving_key"
+          "receiving_key",
+          "shares"
         ],
         "properties": {
           "account": {
@@ -27312,6 +27533,13 @@
             "format": "int64",
             "description": "When the hub recorded the device key, in seconds since the Unix epoch.",
             "minimum": 0
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedKeyKind"
+            },
+            "description": "The keys the hub keeps a share of for this device. Only an owner reads\nhere whether it has one of the root key."
           }
         }
       },
@@ -27830,6 +28058,14 @@
             "format": "int64"
           }
         }
+      },
+      "SharedKeyKind": {
+        "type": "string",
+        "description": "Which key of an organisation a share carries.",
+        "enum": [
+          "voice",
+          "root"
+        ]
       },
       "SignUp": {
         "type": "string",

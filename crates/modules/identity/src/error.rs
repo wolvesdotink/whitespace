@@ -10,8 +10,8 @@ use ws_core::Problem;
 /// `unknown_account`, `account_exists`, `terms_not_current`,
 /// `sign_up_closed`, `invitation_unknown`, `invitation_over`,
 /// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
-/// `export_busy`, `not_approved`, `voice_key_replaced`, `last_voice_key` and
-/// `organisation_not_found`.
+/// `export_busy`, `not_approved`, `voice_key_replaced`, `last_voice_key`,
+/// `organisation_not_found` and `not_a_recipient`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -104,11 +104,14 @@ pub enum Code {
     /// `organisation_not_found`: organisations have no voice on this hub.
     /// `ws_core::acting_account` answers it to whoever does not act for one.
     OrganisationNotFound,
+    /// `not_a_recipient`: the device may not receive this key of the
+    /// organisation now, or has another receiving key.
+    NotARecipient,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -145,6 +148,7 @@ impl Code {
         Self::VoiceKeyReplaced,
         Self::LastVoiceKey,
         Self::OrganisationNotFound,
+        Self::NotARecipient,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -186,6 +190,7 @@ impl Code {
             Self::VoiceKeyReplaced => "voice_key_replaced",
             Self::LastVoiceKey => "last_voice_key",
             Self::OrganisationNotFound => "organisation_not_found",
+            Self::NotARecipient => "not_a_recipient",
         }
     }
 
@@ -275,7 +280,8 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::AccountBusy
             | Code::ExportInProgress
             | Code::VoiceKeyReplaced
-            | Code::LastVoiceKey,
+            | Code::LastVoiceKey
+            | Code::NotARecipient,
             _,
         ) => StatusCode::CONFLICT,
         (Code::UnknownAccount | Code::NotDeleted | Code::OrganisationNotFound, _) => {

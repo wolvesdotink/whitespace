@@ -27,6 +27,16 @@ const fn least(role: ActingRole) -> i16 {
     }
 }
 
+/// The role that a stored one stands for.
+pub(crate) const fn acting_role(role: i16) -> ActingRole {
+    match role {
+        ROLE_OWNER => ActingRole::Owner,
+        ROLE_ADMIN => ActingRole::Admin,
+        ROLE_EDITOR => ActingRole::Editor,
+        _ => ActingRole::Member,
+    }
+}
+
 impl ActsFor for Roles {
     fn holds_role<'a>(
         &'a self,

@@ -1151,3 +1151,15 @@ Opening needs the key the recipient expects: the organisation's root key it has 
 Step 4 is why a share needs no signature: a false one never gives the expected key, whoever made it.
 
 Before a device seals a share it MUST verify the receiving key and its device's certificate against the root key of the recipient's account, and a person MUST have confirmed the recipient by name. The hub passes on who the members are, so without the confirmation a dishonest hub could name an invented one and be sent the key. The hub stores a share for its recipient and can open none.
+
+The hub takes a share of the current voice key from an owner or admin, for a device of an owner, admin or editor, and a share of the root key from an owner, for a device of an owner. The device must be neither revoked nor paused, and the share must name its current receiving key. The hub hands the share to that device alone. It deletes the share in the same step in which one of these ends or changes: the role that allows it, the device key, its receiving key, the voice key, for a share of it, the account, or the organisation.
+
+What a dishonest hub can still do:
+
+- Withhold a share, or deny that there is one. The recipient cannot publish in the voice until it gets the key another way.
+- Hand out a false share. The recipient finds out by step 2 or 4 and gets no key from it.
+- Hand out an old share of a replaced voice key, which opens. While the hub hides the new certificate and the revocation, the recipient cannot tell, and signs with a key that a former member may still have.
+- Keep shares it should have deleted. It cannot open them. But whoever later gets the decapsulation key of a recipient can open every share the hub kept for it, because a receiving key is used more than once. So the voice key must be replaced when a holder's device is lost, and not only the share deleted.
+- See which devices hold which key of an organisation, and since when.
+
+Deleting a share takes no key back from a device that has opened it. Only the replacement of the voice key does.
