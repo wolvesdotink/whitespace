@@ -20,11 +20,16 @@ export function likersHref(postId: string): Href {
 /**
  * The published comments under a post. `author`, when the app knows it,
  * lets the screen offer the post's author what only the author can do.
+ * `comment` names one of them, for a report.
  */
-export function commentsHref(postId: string, author?: string): Href {
+export function commentsHref(postId: string, author?: string, comment?: string): Href {
   return {
     pathname: "/post-comments/[post]",
-    params: { post: postId, ...(author !== undefined && { author }) },
+    params: {
+      post: postId,
+      ...(author !== undefined && { author }),
+      ...(comment !== undefined && { comment }),
+    },
   };
 }
 
@@ -44,6 +49,11 @@ export function reportHref(postId: string, commentId?: string): Href {
 /** The form that reports another account's story. */
 export function reportStoryHref(storyId: string): Href {
   return { pathname: "/report/story/[story]", params: { story: storyId } };
+}
+
+/** The form that reports another account's profile, by the account's id. */
+export function reportProfileHref(account: string): Href {
+  return { pathname: "/report/profile/[account]", params: { account } };
 }
 
 /** The live stories of an account, by id. */

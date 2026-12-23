@@ -8,6 +8,7 @@ import {
   loadCrypto,
   MemorySecretStore,
   maxUnixSeconds,
+  type RootKey,
   readPost,
   signInWithPhrase,
   toBase64Url,
@@ -188,12 +189,18 @@ test("stored state refuses damage and another hub", () => {
   expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, fixed))).toBe("wrong_hub");
 });
 
+function rootKeyOf(phrase: string): RootKey {
+  const read = crypto.readPhrase(phrase);
+  if (!read.ok) throw new Error(read.fault.kind);
+  return read.rootKey;
+}
+
 /** The change from the account's root key to its successor, as the hub serves it. */
 function changeToSuccessor(): string {
-  const change = crypto.restoreRootKey(f.storedRootKey).change({
+  const change = rootKeyOf(f.accountPhrase).change({
     account: f.account,
     hubRootKey: f.hubRootKey,
-    newRootKey: crypto.restoreRootKey(f.successorRootKey),
+    newRootKey: rootKeyOf(f.successorPhrase),
     previous: null,
     keep: [f.active.deviceKeyId],
     end: [f.revoked.deviceKeyId],
@@ -218,7 +225,7 @@ test("a replaced phrase signs nobody in", async () => {
     hubRootKey: f.hubRootKey,
     store: new MemorySecretStore(),
     clock: fixed,
-    phrase: crypto.restoreRootKey(f.storedRootKey).phrase(),
+    phrase: f.accountPhrase,
   });
   expect(result).toEqual({ ok: false, step: "unverified", code: "root_key_changed" });
 });
@@ -238,7 +245,7 @@ test("a reader follows the root key changes the hub serves with the statement", 
       fetch: async (url) => Response.json(url.endsWith("/root-key") ? rootKey : post),
     });
     const viewer = crypto.createViewerState(f.hubRootKey, fixed);
-    return readPost({ client, viewer, postId: hexOf(f.active.postId), author: null });
+    return readPost({ client, viewer, postId: hexOf(f.active.postId) });
   };
   const statement = toBase64Url(f.successorStatement);
   // The replaced root key certified the device that signed the post.

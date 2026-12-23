@@ -6,6 +6,7 @@ import { graphemes, palettes, storyRing } from "@whitespace/ui";
 import { Stack, useRouter } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Pressable, Text } from "react-native";
+import { ProblemNotice } from "../components/ProblemNotice";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { AccountApi, Story } from "../session/controller";
 import { ROW_STEP } from "../state/storyRow";
@@ -189,6 +190,25 @@ it("says why the feed did not load and tries again", async () => {
   expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
 });
 
+it("leads a closed and a suspended account to the decision, where trying again changes nothing", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readFeed", refused({ kind: "account_closed" }));
+  const retry = { label: en["common.tryAgain"], onPress: () => {} };
+  const index = () => (
+    <>
+      <FeedScreen api={memory.api} />
+      <ProblemNotice problem={{ kind: "account_suspended" }} action={retry} />
+    </>
+  );
+  await renderScreens(memory.api, { index, decisions: () => <Text>decisions screen</Text> });
+  expect(await screen.findByText(en["problem.accountClosed"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  const way = { name: en["statements.link"] };
+  expect(screen.getAllByRole("button", way)).toHaveLength(2);
+  await fireEvent.press(within(screen.getByTestId("home-feed")).getByRole("button", way));
+  expect(await screen.findByText("decisions screen")).toBeOnTheScreen();
+});
+
 it("sends a device the hub no longer accepts to sign out", async () => {
   const memory = memoryApi(world());
   memory.queue("readFeed", refused({ kind: "device_not_accepted" }));
@@ -213,18 +233,21 @@ it("reads the first page and the story row again on the button and on pull to re
   expect(memory.count("GET /posts/feed")).toBe(3);
   // Authors the feed already showed are read again on a first page: a name
   // may have changed. Likes are read once per post while the feed shows it,
-  // so a refresh reads only those of the new post. The story row is read
-  // with each first page.
+  // so a refresh reads only those of the new post. The story row and the
+  // blocked accounts are read with each first page.
   expect(
     memory.requests.filter(
       (r) => !r.startsWith("GET /posts/feed") && !r.startsWith("GET /profiles/by-account/"),
     ),
   ).toEqual([
     "GET /stories/following",
+    "GET /social/blocks",
     "GET /social/post-likes?post_ids=b1,c1,d1",
     "GET /stories/following",
+    "GET /social/blocks",
     "GET /social/post-likes?post_ids=b2",
     "GET /stories/following",
+    "GET /social/blocks",
   ]);
 });
 

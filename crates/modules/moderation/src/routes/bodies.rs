@@ -2,16 +2,18 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_core::{OrganisationWords, ProfileField};
 
 use crate::{
-    CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
-    StartedBy,
+    CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
+    Reach, StartedBy,
 };
 
-/// A report of a post, of a comment under a post, of a story, or of a
-/// profile. It names a post by `post_id`, a comment by `post_id` and
-/// `comment_id`, a story by `story_id` alone, and a profile by `account`
-/// alone.
+/// A report of a post, of a comment under a post, of a story, of a profile,
+/// or of an organisation. It names a post by `post_id`, a comment by
+/// `post_id` and `comment_id`, and with one member alone a story by
+/// `story_id`, a profile by `account` and an organisation by
+/// `organisation_id`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewReport {
@@ -33,6 +35,10 @@ pub struct NewReport {
     /// takes it.
     #[serde(default)]
     pub account: Option<String>,
+    /// For a report of an organisation: its id, 32 lowercase hex digits. The
+    /// report is about the words its public page shows when the hub takes it.
+    #[serde(default)]
+    pub organisation_id: Option<String>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -93,11 +99,14 @@ pub struct ContentRef {
     pub kind: ContentKind,
     /// The account id of the author of the post or the story, of the
     /// comment's writer, or of the profile, 32 lowercase hex digits, or null
-    /// once the hub deleted that account.
+    /// once the hub deleted that account. Always null for an organisation,
+    /// which has owners and no author.
     pub author: Option<String>,
     /// The post id, 66 lowercase hex digits: the post, or the post the
-    /// comment stands under. Read the post through `GET /posts/{post_id}`
-    /// and the comment through `GET /moderation/cases/{case_id}/comment`.
+    /// comment stands under. Read a reported post through
+    /// `GET /moderation/cases/{case_id}/post`, a comment through
+    /// `GET /moderation/cases/{case_id}/comment` and the post above it
+    /// through `GET /posts/{post_id}`.
     /// Absent for a story and a profile, whose words a moderator reads
     /// through `GET /moderation/cases/{case_id}/profile`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +118,10 @@ pub struct ContentRef {
     /// story through `GET /moderation/cases/{case_id}/story`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<String>,
+    /// For an organisation only: its id, 32 lowercase hex digits. Read its
+    /// words through `GET /moderation/cases/{case_id}/organisation`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation_id: Option<String>,
 }
 
 /// An open case as the queue lists it.
@@ -125,6 +138,9 @@ pub struct CaseSummary {
     /// How many reports the case holds. Only the queue, which requires
     /// `moderate`, shows it. Zero for an appeal case.
     pub report_count: i64,
+    /// The categories the reports name, each once, the urgent ones first:
+    /// what the reporters chose, not a finding. Empty for an appeal case.
+    pub categories: Vec<Category>,
     /// Whether a report of the case says `illegal`.
     pub illegal: bool,
 }
@@ -132,9 +148,17 @@ pub struct CaseSummary {
 /// A page of the queue.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CaseList {
-    /// Open cases, those with an `illegal` report first, then oldest
-    /// first. At most 50.
+    /// Open cases, those with a report in an urgent category first; within
+    /// these and within the others, those with an `illegal` report first,
+    /// then oldest first. At most 50.
     pub cases: Vec<CaseSummary>,
+    /// How many cases are open, on every page of the queue together.
+    pub open_count: i64,
+    /// How many of them have a report in an urgent category.
+    pub urgent_count: i64,
+    /// The cursor of the first page after the urgent cases, or null while
+    /// there are none. Treat it as opaque.
+    pub after_urgent: Option<String>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -164,7 +188,8 @@ pub struct ReportView {
     /// The reporter's explanation.
     pub explanation: String,
     /// For an `illegal` report outside `child_sexual_abuse`, the name and
-    /// email address the reporter gave; otherwise null.
+    /// email address the reporter gave, until the hub clears them some time
+    /// after the last decision; otherwise null.
     pub contact: Option<Contact>,
     /// Whether the reporter sent it without an account.
     pub without_account: bool,
@@ -191,8 +216,9 @@ pub enum CaseCommentState {
     Gone,
 }
 
-/// The key directory's answers a moderator needs to verify the comment or
-/// the story a case names, as the public reads serve them (section 9 of
+/// The key directory's answers a moderator needs to verify the post, the
+/// comment or the story a case names, as the public reads serve them
+/// (section 11 of docs/protocol/posts.md, section 9 of
 /// docs/protocol/comments.md and of docs/protocol/stories.md).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct CaseDirectory {
@@ -228,6 +254,47 @@ pub struct CaseComment {
     /// published.
     pub published_at: Option<u64>,
     /// The directory answers to verify the comment, empty when gone.
+    pub directory: CaseDirectory,
+}
+
+/// What moderation decisions left of the post a case names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CasePostState {
+    /// No removal withholds the post itself: the hub serves it wherever it
+    /// serves the posts of its author's account.
+    Published,
+    /// A moderator's removal withholds it: its author alone reads it, and
+    /// staff through its case.
+    Withheld,
+    /// A removal withholds it, and its author deleted it since. The hub
+    /// keeps it for a complaint, and a reversal of the removal deletes it.
+    WithheldDeleted,
+    /// The author or the account deletion removed it. The hub holds nothing
+    /// of it, and neither does the answer.
+    Gone,
+}
+
+/// The post a case is about, as the hub holds it now. The hub does not vouch
+/// for it: a client verifies the signatures as for `GET /posts/{post_id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CasePost {
+    /// The post's author, the `author` of the case, 32 lowercase hex
+    /// digits, or null once the hub deleted that account.
+    pub author: Option<String>,
+    /// What moderation decisions left of the post.
+    pub state: CasePostState,
+    /// The post envelope in base64url without padding, null when gone.
+    pub post: Option<String>,
+    /// The publication record in base64url without padding, null when gone.
+    pub record: Option<String>,
+    /// The manifest envelope of a post with images in base64url without
+    /// padding, null for one without and when gone.
+    pub manifest: Option<String>,
+    /// The content ids of the manifest's objects the hub delisted, whose
+    /// bytes its provider no longer serves.
+    pub delisted: Vec<String>,
+    /// The directory answers to verify the post, empty when gone.
     pub directory: CaseDirectory,
 }
 
@@ -291,8 +358,7 @@ pub struct CaseProfileWords {
 pub enum CaseProfileState {
     /// To everyone, with the words in `now`.
     Shown,
-    /// To its owner alone: a moderator's removal withholds the words in
-    /// `now`.
+    /// To its owner alone: a moderator's removal withholds the handle.
     Withheld,
     /// To nobody: the owner deleted it, or the hub deleted the account.
     Gone,
@@ -308,11 +374,42 @@ pub struct CaseProfile {
     /// Whether the hub shows the profile now.
     pub state: CaseProfileState,
     /// The words the profile had when the case opened. The case is about
-    /// these, and a removal withholds the profile only while `now` holds the
-    /// same. Null once the hub deleted the account.
+    /// these, and a removal withholds a field only while `now` says the same
+    /// in it. Null once the hub deleted the account.
     pub reported: Option<CaseProfileWords>,
-    /// What the profile says now, null when gone.
+    /// What the profile says now, withheld fields included, null when gone.
     pub now: Option<CaseProfileWords>,
+    /// The fields of `now` that a removal withholds, so that only the owner
+    /// reads them.
+    pub withheld_fields: Vec<ProfileField>,
+}
+
+/// Who reads the page of the organisation a case names now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseOrganisationState {
+    /// Everyone with an account, with the words in `now`.
+    Shown,
+    /// Its members alone: it is not verified any more.
+    Unverified,
+    /// Its members alone: a removal withholds it.
+    Withheld,
+    /// Nobody: the organisation closed.
+    Gone,
+}
+
+/// The organisation a case names: the words the case is about, beside what
+/// its page says now. A page is not signed, so the hub vouches for both.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseOrganisation {
+    /// The organisation's id, 32 lowercase hex digits.
+    pub organisation_id: String,
+    /// Who reads its page now.
+    pub state: CaseOrganisationState,
+    /// The words its public page had when the case opened.
+    pub reported: OrganisationWords,
+    /// What its page says now, null when gone.
+    pub now: Option<OrganisationWords>,
 }
 
 /// A case with its reports.
@@ -334,6 +431,19 @@ pub struct CaseView {
     pub decision: Option<DecisionView>,
     /// The complaints against the decision, oldest first.
     pub complaints: Vec<ComplaintView>,
+    /// The other member of staff who read the case last, if in the last 30
+    /// minutes and, for a closed case, since its decision, otherwise null.
+    /// Nothing is locked: both can decide it.
+    pub read_by_other: Option<OtherRead>,
+}
+
+/// A read of a case by another member of staff, from the staff log.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OtherRead {
+    /// Their staff id, 32 lowercase hex digits.
+    pub staff: String,
+    /// When they read the case, in seconds since the Unix epoch.
+    pub read_at: i64,
 }
 
 /// A complaint against a case's decision, as a moderator reads it. It
@@ -421,6 +531,10 @@ pub struct NewRemoval {
     /// media, as a case's removal does. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
+    /// For a profile only, and then required: the fields at fault, as a
+    /// case's removal names them.
+    #[serde(default)]
+    pub fields: Vec<ProfileField>,
 }
 
 /// A complaint's decision as the hub holds it.
@@ -511,6 +625,21 @@ pub struct NewDecision {
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
+    /// For the ground `illegal` only, and not beside `suspend_until`: also
+    /// close the account of the content's author, which does not end by
+    /// itself. `after_suspension` takes an earlier suspension of the author
+    /// that stands and was decided at or before the opening of this case.
+    /// `grave` is the moderator's word that the content is so grave that no
+    /// warning is due, which the author reads. Absent or null means the
+    /// account stays open.
+    #[serde(default)]
+    pub close_account: Option<Closing>,
+    /// For the removal of a profile only, and then required: the fields at
+    /// fault. The hub withholds each that still says what the case is about,
+    /// and with the handle the whole profile. A profile without a bio has
+    /// none to name.
+    #[serde(default)]
+    pub fields: Vec<ProfileField>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -530,10 +659,18 @@ pub struct DecisionView {
     /// Whether the decision withheld the content: true for a removal of
     /// content the hub still held, false for no action, for a removal of
     /// content its author or the account deletion had removed before, for
-    /// one of a story that had ended, and for one of a profile that said
-    /// other words by then. A removal that withheld nothing delisted
-    /// nothing either.
+    /// one of a story that had ended, and for one of a profile whose named
+    /// fields all said other words by then. A removal that withheld nothing
+    /// delisted nothing either.
     pub withheld: bool,
+    /// For the removal of a profile only: the fields it names, in the order
+    /// `handle`, `display_name`, `bio`. Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ProfileField>,
+    /// Those of `fields` it withheld: the ones the profile still had the
+    /// words of. Absent when it withheld none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld_fields: Vec<ProfileField>,
     /// The moderator's explanation.
     pub explanation: String,
     /// What started the case.
@@ -550,6 +687,11 @@ pub struct DecisionView {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// What closing the account of the content's author rests on. Absent for a
+    /// decision that closes none. The account is closed until a complaint
+    /// reverses the decision, not until `ends_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_closed: Option<Closing>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix
@@ -565,12 +707,21 @@ pub struct Statement {
     /// The case id, 32 lowercase hex digits: the decision's name, which a
     /// complaint will give.
     pub case_id: String,
-    /// The content the decision restricts.
+    /// The content the decision is about.
     pub content: ContentRef,
-    /// For a profile only: the words the decision removed, which the
-    /// profile may no longer have.
+    /// For a profile only: the words the case is about, which the profile
+    /// may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<CaseProfileWords>,
+    /// For an organisation only: the words its page had when the case opened,
+    /// which it may no longer have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation: Option<StatementOrganisation>,
+    /// For a profile only: the fields whose words the decision removed.
+    /// Absent when it removed none, because the profile said other words in
+    /// each of them by then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld_fields: Vec<ProfileField>,
     /// What was decided.
     pub outcome: Outcome,
     /// How far the decision reaches.
@@ -583,6 +734,11 @@ pub struct Statement {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// What closing the account of the content's author rests on. Absent for a
+    /// decision that closes none. The account is closed until a complaint
+    /// reverses the decision, not until `ends_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_closed: Option<Closing>,
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
@@ -636,9 +792,26 @@ pub struct StatementList {
     /// `content` of kind `profile` and the removed words in `profile`, apart
     /// for the same reason and under the same bound.
     pub profile_statements: Vec<Statement>,
+    /// The statements about organisations the caller owns now, newest first,
+    /// each with a `content` of kind `organisation` and the reported words in
+    /// `organisation`, apart for the same reason and under the same bound.
+    pub organisation_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+}
+
+/// The words of an organisation's page that a decision is about. The legal
+/// notice the page had is left out: it can hold the private address of an
+/// earlier owner.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementOrganisation {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there was none.
+    pub description: String,
+    /// The website, an https origin.
+    pub website: Option<String>,
 }
 
 /// The decision of a report's case, as its reporter reads it: what was
@@ -733,6 +906,21 @@ pub struct OwnProfileReport {
     pub decision: Option<OwnReportDecision>,
 }
 
+/// A report of an organisation the caller sent, with the decision of its
+/// case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnOrganisationReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The organisation the report named, 32 lowercase hex digits.
+    pub organisation_id: String,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
@@ -747,6 +935,8 @@ pub struct OwnReportList {
     pub story_reports: Vec<OwnStoryReport>,
     /// The reports of profiles, newest first, apart for the same reason.
     pub profile_reports: Vec<OwnProfileReport>,
+    /// The reports of organisations, newest first, apart for the same reason.
+    pub organisation_reports: Vec<OwnOrganisationReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,

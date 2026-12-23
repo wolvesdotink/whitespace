@@ -1,7 +1,9 @@
-// Whether this browser is told of a new sign-in by push. The person's
-// choice is this device's, the target is the hub's, and the subscription is
-// the browser's: `PushStore` brings the last two in line with the first.
+// Whether this device is told of a new sign-in by push. The person's choice
+// is this device's, the target is the hub's, and the subscription is the
+// browser's or the phone's: `PushStore` brings the last two in line with the
+// first.
 
+import type { components } from "@whitespace/api-client";
 import type { AccountApi } from "../session/controller";
 import { type DeviceValue, storedValue } from "../session/deviceValue";
 import type { Problem } from "../session/problems";
@@ -10,28 +12,35 @@ import type { KeyValue } from "../stories/opened";
 /** The two sentences of the notification, in the person's language. */
 export type PushWords = { readonly title: string; readonly body: string };
 
-/** What the push worker tells the app's pages. */
+/** What the push worker, or the phone's module, tells the app. */
 export type PushMessage = "open_devices" | "subscription_changed";
 
-/** The platform's side of a push: `webPush.ts` in the web build. */
+type Target = components["schemas"]["NewPushTarget"];
+
+/** The platform's side of a push: `webPush.ts` in the web build, `nativePush.ts` on a phone. */
 export type PushPlatform = {
-  readonly permission: () => NotificationPermission | "unsupported";
+  /** The service that delivers it, as the hub names it. */
+  readonly kind: Target["kind"];
+  /** `home_screen`: only the app on the home screen can ask, as in a browser on an iPhone. */
+  readonly permission: () => Promise<NotificationPermission | "unsupported" | "home_screen">;
   /** Asks the person, and resolves whether they allow it. Only in a press. */
   readonly ask: () => Promise<boolean>;
   /**
-   * Makes sure that this browser has a subscription for the hub's `key`
-   * whose notification says `words`, and resolves its address.
+   * Makes sure that this device has a subscription, and resolves its
+   * address. A browser's is for the hub's `key`, and its notification says
+   * `words`; a phone has them in its own files (app.config.js).
    */
   readonly subscribe: (key: string, words: PushWords) => Promise<string>;
-  /** Ends the subscription, if there is one, and closes what this browser still shows. */
+  /** Ends the subscription, if there is one, and closes what this device still shows. */
   readonly end: () => Promise<void>;
   /** Calls `onMessage` for each message of the worker. Returns a function that stops it. */
   readonly listen: (onMessage: (message: PushMessage) => void) => () => void;
 };
 
-/** A platform that takes no push: some browsers, and the phones for now. */
+/** A platform that takes no push, as some browsers. */
 export const NO_PUSH: PushPlatform = {
-  permission: () => "unsupported",
+  kind: "web",
+  permission: async () => "unsupported",
   ask: async () => false,
   subscribe: () => Promise.reject(new Error("no push on this platform")),
   end: async () => {},
@@ -50,13 +59,22 @@ export function storedPushChoice(storage: KeyValue | undefined): DeviceValue<str
 
 export type PushState =
   /**
-   * `on`: the hub wakes this browser, and the browser shows it. `unsupported`:
-   * the browser takes no push. `no_key`: the hub sends none. `denied`: the
-   * browser's settings forbid it. `refused`: the browser or the hub did not
-   * take the subscription.
+   * `on`: the hub wakes this device, and the device shows it. `unsupported`:
+   * the browser, the phone or this build takes no push. `home_screen`: the
+   * browser takes one only for the app on the home screen. `no_key`: the hub
+   * sends none of this kind. `denied`: the device's settings forbid it.
+   * `refused`: the device or the hub did not take the subscription.
    */
   | {
-      readonly kind: "reading" | "on" | "off" | "unsupported" | "no_key" | "denied" | "refused";
+      readonly kind:
+        | "reading"
+        | "on"
+        | "off"
+        | "unsupported"
+        | "home_screen"
+        | "no_key"
+        | "denied"
+        | "refused";
     }
   /** A request failed, so nobody knows. */
   | { readonly kind: "failed"; readonly problem: Problem };
@@ -68,6 +86,17 @@ export type PushSnapshot = {
   /** The app offers to turn it on, until the person answers. */
   readonly offered: boolean;
 };
+
+function targetOf(kind: Target["kind"], address: string): Target {
+  switch (kind) {
+    case "web":
+      return { kind, endpoint: address };
+    case "apple":
+      return { kind, token: address };
+    case "google":
+      return { kind, installation_id: address };
+  }
+}
 
 export class PushStore {
   readonly #api: AccountApi;
@@ -96,7 +125,8 @@ export class PushStore {
         (): PushState => ({ kind: "failed", problem: { kind: "unexpected" } }),
       );
       // The offer also shows why turning it on did not work.
-      const open = state.kind === "off" || (state.kind !== "on" && this.#snapshot.offered);
+      const possible = state.kind === "off" || state.kind === "home_screen";
+      const open = possible || (state.kind !== "on" && this.#snapshot.offered);
       this.#set({ state, offered: open && this.#chosen() !== "off" });
     });
     return this.#last;
@@ -115,7 +145,7 @@ export class PushStore {
 
   async #converge(words: PushWords): Promise<PushState> {
     const { push } = this.#api;
-    const permission = push.permission();
+    const permission = await push.permission();
     if (permission === "unsupported") return { kind: "unsupported" };
     const answer = await this.#api.readPush();
     if (!answer.ok) {
@@ -123,7 +153,9 @@ export class PushStore {
       if (answer.problem.kind === "device_not_accepted") await push.end().catch(() => {});
       return { kind: "failed", problem: answer.problem };
     }
-    const key = answer.value.application_server_key ?? null;
+    // Only a browser needs the hub's key. `null`: no push of this kind comes.
+    const phone = answer.value.kinds.includes(push.kind) ? "" : null;
+    const key = push.kind === "web" ? (answer.value.application_server_key ?? null) : phone;
     const registered = (answer.value.registered ?? null) !== null;
     const choice = this.#chosen();
     // A device with a target and no choice lost its storage, not its wish.
@@ -134,12 +166,14 @@ export class PushStore {
       await push.end().catch(() => {});
       const removed = registered ? await this.#api.removePush() : null;
       if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
-      return { kind: key === null ? "no_key" : permission === "denied" ? "denied" : "off" };
+      if (key === null) return { kind: "no_key" };
+      const barred = permission === "denied" || permission === "home_screen";
+      return { kind: barred ? permission : "off" };
     }
     const endpoint = await push.subscribe(key, words).catch(() => null);
     if (endpoint === null) return { kind: "refused" };
     if (!registered || choice !== endpoint) {
-      const taken = await this.#api.registerPush(endpoint);
+      const taken = await this.#api.registerPush(targetOf(push.kind, endpoint));
       if (!taken.ok) return { kind: "failed", problem: taken.problem };
       if (!taken.value) return { kind: "refused" };
       // Unless another tab turned it off meanwhile: the next check ends it.

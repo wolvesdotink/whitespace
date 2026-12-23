@@ -16,7 +16,7 @@ You need:
 - an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
 - the operator's **legal texts**, checked by a lawyer: [What the operator must write](legal-texts.md);
 - a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
-- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue: the host's name and one sentence, never a person's data.
+- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue and that a case waits for a moderator: the host's name and one sentence, never a person's data. Choose one that wakes somebody at night: an authority's order to remove terrorist content leaves one hour.
 
 Commands start with the machine they run on in a comment.
 
@@ -39,7 +39,7 @@ chmod -R u+x ~/whitespace-tools
 cp ~/whitespace-keys/root/root.public ~/whitespace-keys/secrets/*.ssh.pub /media/stick/
 ```
 
-`~/whitespace-keys` now holds the root key, the seeds of the working keys, the franking key and the passwords of the database and of the backups. Copy the folder to a second encrypted disk and keep that one in another place. Without the two backup passwords in it, nobody can read a backup.
+`~/whitespace-keys` now holds the root key, the seeds of the working keys, the franking key, the key of web push and the passwords of the database and of the backups. Copy the folder to a second encrypted disk and keep that one in another place. Without the two backup passwords in it, nobody can read a backup.
 
 ## 2. Make the servers
 
@@ -103,7 +103,31 @@ cp -r /media/stick/{site.env,backup.known_hosts,legal-texts} ~/whitespace-keys/
 cp -r ~/whitespace-keys/{hub,database} /media/stick/
 ```
 
+`pack` prints a line for each part that stays off: "Pushes and the comment reviewer" below says what a person then misses.
+
 `hub` and `database` on the stick hold secrets. Every step that carries them to a server deletes them from the stick, but a deleted file can be read back: use the stick for nothing else and lock it away.
+
+### Pushes and the comment reviewer
+
+The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one. The franking keys of an earlier time, which the README's "Changing the franking key" keeps in `WS_HUB_RETIRED_FRANKING_KEYS`, go into `franking.retired`.
+
+| Part | File in `secrets` | In the site file | Without it |
+| --- | --- | --- | --- |
+| Web push | `web-push.key`, which `keys.sh new` makes | `WS_WEB_PUSH_CONTACT` | The hub wakes no browser. Whoever has the app closed learns of a stranger's sign-in only when they open it |
+| Pushes to iPhones | `apple.p8`, the key file as Apple gives it out | `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC` | The same on an iPhone |
+| Pushes to Android phones | `google.json`, the key file as Google gives it out | Nothing | The same on an Android phone |
+| Comment reviewer | `reviewer.token`, if the model server asks for one | `WS_REVIEWER_URL`, `WS_REVIEWER_MODEL` | **Every comment waits, and nobody but its writer sees it** |
+
+[`ws-phone-push`](../crates/ws-phone-push/README.md) says step by step where Apple and Google give out the files and the ids. Which model reviews comments, and on which server, is not decided yet, so on a new hub comments wait. The worker sends their text to `WS_REVIEWER_URL` unencrypted: the model server belongs on the private network.
+
+A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one with one command, once `~/whitespace-tools` is copied anew as in step 1:
+
+```sh
+# offline machine
+~/whitespace-tools/deploy/keys.sh web-push ~/whitespace-keys
+```
+
+After each change here, copy `~/whitespace-keys` to the second disk again, or a later `pack` from that copy switches the part off. Then run `pack` and the commands after it as for a renewal, without `certify`.
 
 ## 6. Set up both servers
 
@@ -119,7 +143,7 @@ ssh root@<hub> 'tar xzf whitespace-*.tar.gz && whitespace-*/deploy/setup.sh hub 
 curl -s https://hub.example.org/openapi.json | head -c 100
 ```
 
-`setup.sh` formats a volume only if every byte of it is zero, and reads all of it to know, which takes a few minutes the first time. `setup.sh database` ends with a first backup. `setup.sh hub worker` ends once the hub answers and its files are backed up. Both can run again at any time and change only what differs.
+`setup.sh` formats a volume only if every byte of it is zero, and reads all of it to know, which takes a few minutes the first time. `setup.sh database` ends with a first backup. `setup.sh hub worker` ends once the hub answers and its files are backed up, and prints what each of the two processes says at its start: which devices it can wake, and `no reviewer` while comments wait. Both can run again at any time and change only what differs.
 
 ## 7. Enrol the first owner
 
@@ -147,7 +171,27 @@ Type the `staff` of that line into the admin app. You are signed in as the owner
 ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 ```
 
-This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make two accounts, one of them in a private window, report a post of the first with the second and wait five minutes. Decide the case in the admin app afterwards, and delete the second account. This needs `invited`, see below. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+
+## Open the hub step by step
+
+`WS_API_SIGN_UP` in the site file says who can create an account. Whoever has one signs in on a new device in every case. The example starts closed:
+
+1. **`nobody`**, while you set the servers up. The welcome screen says so and still offers the sign-in, the legal texts and the report without an account.
+2. **`invited`**, for your own accounts and the drill above, then for the people you know. Change the line, run `pack` and the commands after it as for a renewal, without `certify`, and make links on the hub:
+
+   ```sh
+   # build machine
+   # one link for a group of friends: 20 accounts within 14 days
+   ssh root@<hub> /opt/whitespace/current/deploy/invite.sh 20 14
+   # 200 links for a list of 200 people, one account each, within 30 days
+   ssh root@<hub> /opt/whitespace/current/deploy/invite.sh 1 30 200 > ~/invitations.txt
+   ```
+
+   Make the next links when the moderators keep up. No restart is needed. Nobody can print a link again: the hub keeps only a hash of its code. A link cannot be called back either: if one gets around, it lets in at most the accounts you made it for, so keep the number and the days small.
+3. **`everybody`**, once the moderators can take a crowd. Links that are still out lead to the same welcome screen, which then asks for no code.
+
+You can go back a step at any time, for example to `nobody` while spam comes in. Who began to create an account before the restart has ten minutes to finish.
 
 ## What runs by itself
 
@@ -155,9 +199,10 @@ This asks what will be overdue in 25 days: the three key certificates and the ba
 | --- | --- |
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
+| Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a service that failed or keeps restarting, a failed background step, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | `check.sh` posts what is overdue: a service that failed or keeps restarting, a failed background step, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -180,6 +225,18 @@ ssh root@<hub> /opt/whitespace/current/deploy/setup.sh hub worker
 ```
 
 The hub is away for a few seconds, and Caddy holds requests that long.
+
+## When a disk is 80 percent full
+
+`check.sh` names the disk. `/` holds the releases, the caches and the journals: delete old folders in `/opt/whitespace/releases`, except the current one and the one before. `/srv/whitespace` is the volume. Raise its size in `~/whitespace.tfvars`, `storage_volume_size_gb` for the hub's and `database = { volume_size_gb = ... }` for the database's, and let the file system grow into it while everything runs:
+
+```sh
+# build machine
+tofu -chdir=infra apply -var-file="$HOME/whitespace.tfvars"
+ssh root@<server> 'resize2fs "$(findmnt -nro SOURCE /srv/whitespace)"'
+```
+
+A volume never shrinks again. How many accounts fill one depends on `WS_STORAGE_MAX_ACCOUNT_BYTES`: the site file has the arithmetic.
 
 ## Change a legal text
 
@@ -205,6 +262,53 @@ ls /opt/whitespace/releases
 ```
 
 This works as long as the new release brought no migration. An older hub refuses a database that a newer one migrated, and says so. Then the way is forward: revert the change in a commit that keeps the migration, and release that. Do not go back to an older state of the database: accounts deleted since would return.
+
+## When somebody who cannot sign in asks
+
+Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent, an heir or an authority. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
+
+**Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number, no legal name and no email address of an account.
+
+- *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for the words before it deletes.
+- *What speaks for them:* the name and email address in a report of illegal content that the account sent, or that the payment provider confirms the person behind an account that takes payments. Both can be missing, and the first is only what somebody typed.
+- *For somebody else's account* you need both: that the account belongs to the child or the dead person, and that the one who asks may act for them. For an authority, a written order, checked by calling the number you look up yourself, not the one in the letter. Give it only what the order names; the file holds everything.
+- *The right account:* a handle can change hands after 30 days. Ask when they had it, and compare with "Made on" and "held since" that the commands show. If the handle is held since a later day, it is another person's account: stop.
+
+**If you are not sure, refuse, and say so in writing.** A stranger with a good story gets somebody's messages to moderators, their follows and their payments, or ends their account. Never:
+
+- send an export to an address nobody checked. Hand it over in person, or encrypted to a key you got from the person face to face;
+- tell the one who asks what the account holds, or what would have convinced you;
+- act on a phone call, or because it is urgent.
+
+**Both commands** first show whose account it is, then ask you to type its handle. Compare the dates before you do: up to there nothing has happened, and no log entry is written. `--confirm <handle>` goes on without asking, for a script.
+
+**Export.** `<owner>` is your staff id, as the admin app shows it. The hub needs an enrolled owner (step 7), and writes to the staff log what you state: nothing proves that it is you. The reason names your own file on the request, never the person.
+
+```sh
+# hub server, as root, over `ssh -t`
+( set -a; . /etc/whitespace/api.env
+  /opt/whitespace/current/bin/ws-api --export-account <handle or id> --by <owner> --reason "asked by the person, file 14" --to /root/export-14.jsonl )
+```
+
+The file is in the clear and only root can read it. `/root` is in no backup. Copy it with `scp` to an encrypted disk, run `rm /root/export-14.jsonl` on the server at once, and delete your copy once it is handed over. If the server fails during the export, a part of the file stays: delete that too.
+
+**Deletion.**
+
+```sh
+# hub server, as root, over `ssh -t`
+( set -a; . /etc/whitespace/api.env
+  /opt/whitespace/current/bin/ws-api --delete-account <handle or id> --by <owner> --reason "asked by the person, file 14" )
+```
+
+It is the deletion the app makes, and nobody can undo it. If the person still has their keys, every device is signed out at its next request and the 24 words open nothing any more; the hub warns them of neither.
+
+**The record** is an entry in the staff log, which the admin app shows and nobody can change. It is there also when an export failed. The reasons are beside it, and one that names a person after all must be corrected:
+
+```sh
+# database server
+runuser -u postgres -- psql whitespace -c "SELECT seq, to_timestamp(at), action, encode(actor, 'hex') AS owner, encode(resource, 'hex') AS account, reason FROM staff.log JOIN identity.operator_reasons ON entry = seq ORDER BY seq"
+runuser -u postgres -- psql whitespace -c "UPDATE identity.operator_reasons SET reason = 'asked by the person, file 14' WHERE entry = <seq>"
+```
 
 ## Restore
 
@@ -244,13 +348,14 @@ So what a person deletes is gone from the backups after at most 22 days: 14 unti
 - certificates from Let's Encrypt over port 443, and their renewal;
 - the provider's firewall, network and volumes, and mounting them after a reboot;
 - a Storage Box's SFTP server and its snapshots;
+- a push that arrives, which needs the services of Apple, Google and the browsers' makers;
 - how much two cores and four GB carry.
 
 So reboot both servers once after step 6, and read `systemctl --failed` and the app afterwards.
 
 ## Decisions
 
-- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env` and `site.env` to it.
+- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys and the reviewer's token. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env` and `site.env` to it.
 - **systemd units, not containers.** Four programs on two servers need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.
@@ -259,6 +364,11 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **The servers can read their own backups.** Both tools encrypt with a password the server holds. Rejected: encrypting to a public key, which stores every photo anew each time, and a server that is taken over already gives up what the backups hold.
 - **Secrets are files only root reads.** systemd passes each service its own. Rejected: a secret store, one more service to run and to unlock.
 - **`ws-ops` is in the archive but not set up.** Its token can delete every server, so it does not belong on the server the public reaches. Until it has one of its own, use the provider's console; the admin app says that infrastructure is not connected.
+- **Exporting or deleting an account without its keys is a command on the server.** Whoever has root there can read the database anyway. Rejected: a staff route, with which a stolen staff key could take every account.
+- **The keys of Apple and Google and the reviewer's token are files beside the other secrets.** `pack` reads them each time, so a renewal of the certificates keeps them, and it says what is missing. Rejected: lines in the site file, which goes to both servers and which people send around.
+- **The database server says that a case waits.** It has the tables, the alert address and `curl`, and it speaks also while the hub or the worker is down. Rejected: the worker, which would need the address, a client for `https` and a table for what it has said. The cost: a script reads the moderation module's tables, and `deploy/prove/run.sh` is what notices when they change.
+- **One alert for all that waits, and the day counts from the last one.** Rejected: a clock for each case, which sends several lines a day about the same queue.
 - **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
+- **Invitations come from a command on the hub's server.** Whoever runs the hub has that access already. Rejected: a page in the admin app, which needs a role, log entries and a route that makes accounts possible, for something one person does a few times. It is the next step once somebody without access to the server invites people.
 
-Not here: a pipeline that applies `infra/`, a standby, monitoring beyond the alerts above, how long the servers keep their journals, and the reviewer's model server. Comments wait until there is one.
+Not here: a pipeline that applies `infra/`, a standby, monitoring beyond the alerts above, how long the servers keep their journals, and the reviewer's model server. Comments wait until `WS_REVIEWER_URL` names one.

@@ -62,10 +62,14 @@
 //!
 //! On `wasm32-unknown-unknown` the module `wasm` adds a `wasm-bindgen`
 //! adapter, which `packages/crypto` builds and wraps in TypeScript. The
-//! native bindings for iOS and Android are meant to wrap the same items:
-//! the handles take `&self` and lock inside where they hold mutable state,
-//! the records own their fields, and the error carries one flat enum,
-//! which is what UniFFI asks for.
+//! feature `uniffi`, which `ws-native` turns on for iOS and Android, puts
+//! UniFFI's attributes on the same items. UniFFI exports every method of an
+//! `impl` block it is on, so the stored forms and private methods are in
+//! blocks without it. Its macros expand to unsafe code, to which rustc does
+//! not apply the workspace's lint.
+
+#[cfg(feature = "uniffi")]
+uniffi::setup_scaffolding!();
 
 mod clean;
 mod encoding;
@@ -102,6 +106,7 @@ use ws_protocol::ContentId;
 /// A signed statement for an unsigned route: the envelope, and the JSON
 /// body that carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SignedStatement {
     /// The envelope bytes.
     pub envelope: Vec<u8>,
@@ -112,6 +117,7 @@ pub struct SignedStatement {
 /// A signed post: the envelope, its post id and the JSON body of
 /// `PUT /posts/{post_id}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SignedPost {
     /// The envelope bytes.
     pub envelope: Vec<u8>,
@@ -126,6 +132,7 @@ pub struct SignedPost {
 /// A signed media manifest: the envelope, its manifest id and the JSON body
 /// of `PUT /media/manifests/{manifest_id}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SignedManifest {
     /// The envelope bytes.
     pub envelope: Vec<u8>,
@@ -142,6 +149,7 @@ pub struct SignedManifest {
 /// `PUT /comments/{comment_id}` without `replaces`, which the hub keeps
 /// outside the signed bytes (comments section 5.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SignedComment {
     /// The envelope bytes.
     pub envelope: Vec<u8>,
@@ -156,6 +164,7 @@ pub struct SignedComment {
 /// A signed story: the envelope, its story id and the JSON body of
 /// `PUT /stories/{story_id}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SignedStory {
     /// The envelope bytes.
     pub envelope: Vec<u8>,
@@ -175,6 +184,7 @@ pub struct SignedStory {
 /// that time (stories section 8), or verifies it again before it shows
 /// it later.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VerifiedStory {
     /// The story id, 66 lowercase hex digits.
     pub story_id_text: String,
@@ -201,6 +211,7 @@ pub struct VerifiedStory {
 
 /// What a verified story shows: a text card, or one image.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum VerifiedStoryContent {
     /// A text card.
     Text {
@@ -213,6 +224,7 @@ pub enum VerifiedStoryContent {
 
 /// The image of a verified story.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct StoryImage {
     /// The manifest id, 66 lowercase hex digits.
     pub manifest_id_text: String,
@@ -235,6 +247,7 @@ pub struct StoryImage {
 /// ([`ViewerState::verify_comment`]), or the signature of this device for
 /// one of its own ([`Session::open_own_comment`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VerifiedComment {
     /// The comment id, 66 lowercase hex digits.
     pub comment_id_text: String,
@@ -258,6 +271,7 @@ pub struct VerifiedComment {
 
 /// What a block of a verified post is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum BlockKind {
     /// Plain text.
     Text,
@@ -270,6 +284,7 @@ pub enum BlockKind {
 
 /// One block of a verified post. Which fields are set depends on `kind`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct PostBlock {
     /// What the block is.
     pub kind: BlockKind,
@@ -298,6 +313,7 @@ pub struct PostBlock {
 /// A post that passed every check of posts section 11, with what a viewer
 /// shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VerifiedPost {
     /// The post id, 33 bytes.
     pub post_id: Vec<u8>,
@@ -327,17 +343,20 @@ pub struct VerifiedPost {
 
 /// The content id of `data` (storage section 6.4): a hash algorithm byte
 /// and the BLAKE3 hash, 33 bytes.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn content_id(data: &[u8]) -> Vec<u8> {
     ContentId::of(data).to_bytes().to_vec()
 }
 
 /// The content id of `data` as text: 66 lowercase hex digits.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn content_id_text(data: &[u8]) -> String {
     ContentId::of(data).to_text()
 }
 
 /// The SHA-256 of `data` as text: 64 lowercase hex digits, as the hub names
 /// a text of its terms.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn sha256_text(data: &[u8]) -> String {
     encoding::hex(&Sha256::digest(data))
 }
@@ -351,6 +370,7 @@ pub fn sha256_text(data: &[u8]) -> String {
 /// The envelope layout errors, and
 /// [`WrongStructureType`](ErrorCode::WrongStructureType) for an envelope
 /// that does not hold a post.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn post_id_text(envelope: &[u8]) -> Result<String> {
     Ok(session::post_id_of(envelope)?.to_text())
 }
@@ -363,6 +383,7 @@ pub fn post_id_text(envelope: &[u8]) -> Result<String> {
 /// [`InvalidInput`](ErrorCode::InvalidInput) or
 /// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a key that
 /// is not an ML-DSA-87 verifying key.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn hub_audience(hub_root_key: &[u8]) -> Result<Vec<u8>> {
     Ok(encoding::hub_audience(hub_root_key)?.as_bytes().to_vec())
 }

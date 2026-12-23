@@ -1,17 +1,18 @@
-//! The blocks. A block ends the follows between its two accounts, in the
-//! transaction and under the locks of a follow, see the module above.
+//! The blocks. A block ends the follows between its two accounts and
+//! removes their likes of each other's posts, in one transaction, under the
+//! locks of a follow and then of a like, see the module above.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::AccountStanding;
+use ws_core::{AccountBlocked, AccountStanding};
 use ws_protocol::AccountId;
 
 use super::{
-    ERASE_BATCH, begin, begin_read, delete_edge, deleted, deleted_among, id, lock_accounts,
+    ERASE_BATCH, Lock, begin, begin_read, delete_edge, deleted, deleted_among, id, lock_accounts,
     lock_ends, lock_standing, record, refuse_deleted_caller,
 };
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::events::{Blocked, FollowerRemoved, Unblocked, Unfollowed};
+use crate::events::{FollowerRemoved, Unblocked, Unfollowed};
 use crate::hooks::hook;
 use crate::text;
 
@@ -62,10 +63,70 @@ pub(crate) async fn blocked_among(
     rows.iter().map(|row| text::account_from_db(row)).collect()
 }
 
+/// Whether `a` blocks `b`, and whether `b` blocks `a`, which stays so until
+/// the caller's transaction ends: a block or a lift takes the two rows that
+/// [`Lock::Shared`] holds.
+pub(crate) async fn lock_blocked_between(
+    conn: &mut PgConnection,
+    a: &AccountId,
+    b: &AccountId,
+) -> Result<[bool; 2], Failure> {
+    if a == b {
+        return Ok([false; 2]);
+    }
+    lock_accounts(conn, a, b, Lock::Shared, &Env::default()).await?;
+    Ok([
+        block_exists(conn, a, b).await?,
+        block_exists(conn, b, a).await?,
+    ])
+}
+
+/// Removes the likes `a` and `b` gave each other's posts. The caller holds
+/// the rows of both in `accounts`, so no like between them is in flight.
+async fn delete_likes_between(
+    conn: &mut PgConnection,
+    a: &AccountId,
+    b: &AccountId,
+) -> Result<(), Failure> {
+    let posts: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM social.liked_posts WHERE post_id IN (
+             SELECT post_id FROM social.post_likes JOIN social.liked_posts USING (post_id)
+             WHERE liker = $1 AND author = $2
+             UNION ALL
+             SELECT post_id FROM social.post_likes JOIN social.liked_posts USING (post_id)
+             WHERE liker = $2 AND author = $1)
+         ORDER BY post_id FOR UPDATE",
+    )
+    .bind(id(a))
+    .bind(id(b))
+    .fetch_all(&mut *conn)
+    .await?;
+    if posts.is_empty() {
+        return Ok(());
+    }
+    // Each of these posts loses one like: its author's own one stays.
+    sqlx::query(
+        "WITH gone AS (
+             DELETE FROM social.post_likes l USING social.liked_posts p
+             WHERE p.post_id = l.post_id AND l.post_id = ANY($3)
+               AND l.liker IN ($1, $2) AND l.liker <> p.author
+             RETURNING l.post_id)
+         UPDATE social.liked_posts SET like_total = like_total - 1
+         WHERE post_id IN (SELECT post_id FROM gone)",
+    )
+    .bind(id(a))
+    .bind(id(b))
+    .bind(&posts)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// `blocker` blocks `blocked`. The two differ: the route refuses a block
 /// of oneself before it calls this. In the same transaction, removes both
 /// follows (blocker of blocked and blocked of blocker) if they exist, with
-/// their counts and events. Publishes `social.blocked`.
+/// their counts and events, and the likes of each other's posts. Publishes
+/// `social.blocked`.
 ///
 /// Refuses with `account_deleted` if either account is deleted.
 pub(crate) async fn block(
@@ -79,7 +140,7 @@ pub(crate) async fn block(
     if lock_standing(&mut tx, standing, blocker, blocked, env).await? {
         return Err(deleted());
     }
-    let counts = lock_accounts(&mut tx, blocker, blocked, true, env)
+    let counts = lock_accounts(&mut tx, blocker, blocked, Lock::Insert, env)
         .await?
         .ok_or(Failure::Internal(
             "an account row vanished after its insert",
@@ -118,6 +179,7 @@ pub(crate) async fn block(
         )
         .await?;
     }
+    delete_likes_between(&mut tx, blocker, blocked).await?;
     // Insert the block and update the count.
     let position: i64 = sqlx::query_scalar(
         "UPDATE social.accounts
@@ -136,7 +198,7 @@ pub(crate) async fn block(
         .await?;
     record(
         &mut tx,
-        &Blocked {
+        &AccountBlocked {
             blocker: text::hex(blocker.as_bytes()),
             blocked: text::hex(blocked.as_bytes()),
         },
@@ -164,7 +226,7 @@ pub(crate) async fn unblock(
         tx.rollback().await?;
         return Ok(false);
     }
-    if lock_accounts(&mut tx, blocker, blocked, false, env)
+    if lock_accounts(&mut tx, blocker, blocked, Lock::Existing, env)
         .await?
         .is_none()
         || !block_exists(&mut tx, blocker, blocked).await?

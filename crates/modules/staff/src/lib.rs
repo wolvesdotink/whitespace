@@ -64,7 +64,7 @@ use ws_core::{AppState, Migration, Module, Permission};
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
 
 pub use error::Code;
-pub use log::{Chain, Log};
+pub use log::{Chain, Log, log_on_server};
 pub use routes::{
     Enrolled, KeyAdded, ListedKey, LogEntry, LogPage, Me, Member, MemberList, NewKey, NewMember,
     Roles,

@@ -17,8 +17,8 @@ async function renderAt(languageTags: string[], initialUrl = "/") {
 // The tests run without the native core, as a phone build does today, so
 // every tab that needs an account says that this build has none.
 const NO_ACCOUNTS = {
-  en: "Accounts are not in this build yet",
-  de: "Konten gibt es in dieser Version noch nicht",
+  en: "This build is not connected to Whitespace",
+  de: "Diese Version ist nicht mit Whitespace verbunden",
 } as const;
 
 /**
@@ -30,31 +30,25 @@ const TABS = [
   {
     url: "/",
     tab: { en: "Home", de: "Start" },
-    spoken: { en: "Home, tab, 1 of 5", de: "Start, Tab, 1 von 5" },
+    spoken: { en: "Home, tab, 1 of 4", de: "Start, Tab, 1 von 4" },
     title: NO_ACCOUNTS,
   },
   {
     url: "/explore",
     tab: { en: "Explore", de: "Entdecken" },
-    spoken: { en: "Explore, tab, 2 of 5", de: "Entdecken, Tab, 2 von 5" },
+    spoken: { en: "Explore, tab, 2 of 4", de: "Entdecken, Tab, 2 von 4" },
     title: NO_ACCOUNTS,
   },
   {
     url: "/create",
     tab: { en: "Create", de: "Erstellen" },
-    spoken: { en: "Create, tab, 3 of 5", de: "Erstellen, Tab, 3 von 5" },
+    spoken: { en: "Create, tab, 3 of 4", de: "Erstellen, Tab, 3 von 4" },
     title: NO_ACCOUNTS,
-  },
-  {
-    url: "/messages",
-    tab: { en: "Messages", de: "Nachrichten" },
-    spoken: { en: "Messages, tab, 4 of 5", de: "Nachrichten, Tab, 4 von 5" },
-    title: { en: "Messages are not built yet", de: "Nachrichten gibt es noch nicht" },
   },
   {
     url: "/profile",
     tab: { en: "Profile", de: "Profil" },
-    spoken: { en: "Profile, tab, 5 of 5", de: "Profil, Tab, 5 von 5" },
+    spoken: { en: "Profile, tab, 4 of 4", de: "Profil, Tab, 4 von 4" },
     title: NO_ACCOUNTS,
   },
 ] as const;
@@ -87,7 +81,7 @@ describe.each(LANGUAGES)("in %s", (language, tag) => {
   );
 
   it("names the tabs on iOS with their position and selects the current one", async () => {
-    await renderAt([tag], "/messages");
+    await renderAt([tag], "/profile");
     const names = screen
       .getAllByRole("button", { name: /\d$/ })
       .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
@@ -100,7 +94,7 @@ describe.each(LANGUAGES)("in %s", (language, tag) => {
   it("names the tabs on Android by their labels, as tabs", async () => {
     const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
-      await renderAt([tag], "/messages");
+      await renderAt([tag], "/profile");
       const names = screen
         .getAllByRole("tab")
         .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
@@ -127,16 +121,6 @@ describe("home", () => {
   it("starts without a logo", async () => {
     await renderAt(["en-US"]);
     expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
-  });
-});
-
-describe("messages", () => {
-  it.each([
-    ["en-US", /end-to-end encrypted/],
-    ["de-DE", /Ende-zu-Ende-verschlüsselt/],
-  ])("says in %s that messages will be end-to-end encrypted", async (tag, text) => {
-    await renderAt([tag], "/messages");
-    expect(screen.getByText(text)).toBeOnTheScreen();
   });
 });
 

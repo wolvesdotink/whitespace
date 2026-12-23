@@ -32,6 +32,7 @@ export const ICON_LIST = {
   refresh: { source: "reload" },
   search: { source: "search" },
   settings: { source: "settings" },
+  share: { source: "share-alt" },
   signOut: { source: "log-out" },
   user: { source: "user" },
   users: { source: "users" },

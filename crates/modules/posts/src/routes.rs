@@ -29,6 +29,7 @@ use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, ImageHints,
     KeyDirectory, LimitClass, ManifestRecords, Problem, Reader, SignedRequest, limited,
+    open_to_closed,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -75,7 +76,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
         .routes(limited(LimitClass::PostRead, routes!(get_explore)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
-        .routes(limited(LimitClass::AccountRead, routes!(get_withheld_post)))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(get_withheld_post),
+        )))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))

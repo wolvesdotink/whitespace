@@ -7,6 +7,9 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axum::http::StatusCode;
 use common::*;
 use ws_comments::Round;
@@ -20,8 +23,7 @@ const LEASE: u64 = 60;
 
 /// The wait after a comment's first failed review, in seconds.
 const FIRST_RETRY: u64 = 30;
-use ws_core::ReviewInput;
-use ws_core::{ReviewReason, Verdict};
+use ws_core::{CommentReviewer, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 
 fn round(decided: usize, failed: usize, unchanged: usize) -> Round {
     Round {
@@ -424,6 +426,50 @@ async fn after_a_full_round_of_failures_the_loop_starts_the_next_at_once(pool: s
     review.stop().await;
     assert_eq!(asked, 1000);
     assert_eq!(published(&site.pool).await, 0);
+}
+
+/// Passes every comment, takes one review at a time, and records the most
+/// that were open at once.
+#[derive(Clone, Default)]
+struct OneAtATime {
+    open: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
+}
+
+impl CommentReviewer for OneAtATime {
+    fn review<'a>(&'a self, _: &'a ReviewInput) -> ReviewFuture<'a> {
+        Box::pin(async move {
+            let open = self.open.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(open, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            self.open.fetch_sub(1, Ordering::SeqCst);
+            Ok(Verdict::Pass)
+        })
+    }
+
+    fn at_once(&self) -> u8 {
+        1
+    }
+}
+
+/// A reviewer that takes one review at a time is never asked for two, and
+/// a round of one is full: 20 due comments are published before tokio's
+/// paused clock moves.
+#[sqlx::test(migrations = false)]
+async fn a_reviewer_that_takes_one_at_a_time_gets_one_at_a_time(pool: sqlx::PgPool) {
+    let mut site = Site::start(quiet_pool(&pool).await).await;
+    let reviewer = OneAtATime::default();
+    site.state = site.state.clone().with_comment_reviewer(reviewer.clone());
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely light.");
+    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 20).await;
+    let review = Loop::start(&site);
+    let decided = until_all_or_asleep(&site, Progress::Published).await;
+    review.stop().await;
+    assert_eq!(decided, 20);
+    assert_eq!(reviewer.most.load(Ordering::SeqCst), 1);
 }
 
 /// After a round that was not full the loop waits 2 seconds: on an idle
@@ -904,4 +950,36 @@ async fn comments_appear_in_publication_order_and_paging_misses_none(pool: sqlx:
     assert_eq!(rest, expected[2..]);
     assert_eq!(site.all_published(post, 1).await, expected);
     assert_eq!(site.all_published(post, 50).await, expected);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_comment_that_waits_at_a_block_waits_until_it_is_lifted(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "slow good comment");
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+
+    // The block comes while the reviewer reads the comment.
+    let mut gate = site.reviewer.slow_gate();
+    let state = site.state.clone();
+    let review = tokio::spawn(async move { ws_comments::review_round(&state).await });
+    gate.arrival().await;
+    TestBlockCheck::block(&site.pool, account(9), ada.account).await;
+    gate.open();
+    assert_eq!(review.await.unwrap().unwrap(), round(0, 0, 1));
+
+    // While the block stands, no reviewer gets the comment again.
+    site.set_time(START + 2 * 3600).await;
+    site.review().await;
+    assert_eq!(site.reviewer.calls_about("slow good comment"), 1);
+    assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
+
+    TestBlockCheck::unblock(&site.pool).await;
+    site.set_time(START + 4 * 3600).await;
+    site.review().await;
+    assert_eq!(site.all_published(post, 50).await, [comment_id(&envelope)]);
 }

@@ -7,7 +7,7 @@ import { Platform, Share } from "react-native";
 const web = Platform.OS === "web";
 
 /** Hands `text` to the clipboard in a browser, and to the system's share sheet, which can copy it, on iOS and Android. */
-async function handOver(text: string): Promise<MessageId | null> {
+export async function handOver(text: string): Promise<MessageId | null> {
   try {
     if (!web) {
       await Share.share({ message: text });

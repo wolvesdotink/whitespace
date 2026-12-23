@@ -1,6 +1,6 @@
 // What the session layer needs from the platform. The web build passes the
-// WebAssembly client core; a native binding will pass its own module with
-// the same interface, and nothing above this layer changes.
+// WebAssembly client core and the phone builds the native one, behind the
+// same interface.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
@@ -65,8 +65,6 @@ export type CryptoCore = Pick<
 
 /** Why this build cannot hold an account. */
 export type Unavailable =
-  /** iOS and Android: the native binding of the client core does not exist yet. */
-  | "native_binding"
   /** The engine has no WebAssembly at all. */
   | "no_webassembly"
   /**
@@ -116,7 +114,7 @@ export type SessionEnvironment =
       readonly dismissed: DeviceValue<readonly string[]>;
       /** What the person chose about pushes on this device (`push/push.ts`). */
       readonly pushChoice: DeviceValue<string>;
-      /** How this device takes a push. Without it, as on the phones for now, it takes none. */
+      /** How this device takes a push. Without it, it takes none. */
       readonly push?: PushPlatform;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
@@ -138,25 +136,26 @@ export type SessionEnvironment =
       readonly reload?: () => void;
       /**
        * Hands a file to the person to keep, such as the account export.
-       * The web build downloads it from memory. It must not keep a copy
-       * where the app or the site could read it later, and it resolves once
-       * it holds what it needs of `file.bytes`, which the caller then wipes.
-       * Where it is missing, as in the native builds for now, the export
-       * sends nothing and ends on the `unexpected` problem.
+       * The web build downloads it from memory; the phones show the system's
+       * file dialog and resolve `false` if the person closes it without a
+       * place. It must not keep a copy where the app or the site could read
+       * it later, and it resolves once it holds what it needs of
+       * `file.bytes`, which the caller then wipes. Where it is missing, the
+       * export sends nothing and ends on the `unexpected` problem.
        */
-      readonly saveFile?: (file: ExportFile) => Promise<void>;
+      readonly saveFile?: (file: ExportFile) => Promise<unknown>;
       /**
        * Decodes verified image bytes for the screen. The web build's makes
-       * an object address of a Blob; without one, as in the native builds
-       * for now, a post's images say that this build cannot show them.
+       * an object address of a Blob; without one, a
+       * post's images say that this build cannot show them.
        */
       readonly decodeImage?: ImageDecoder;
       /**
        * Lets the person pick photos for a post, or with `multiple` false one
        * for a story, and resolves the files in the order chosen, or none.
-       * The web build's is the browser's file input. Without it and `encodePhoto`, as in the native builds for
-       * now, the composer offers no photos. A native one should use the
-       * system's photo picker, which needs no permission to the library.
+       * The web build's is the browser's file input, the phones' the system's
+       * photo picker, which needs no permission to the library. Without it
+       * and `encodePhoto` the composer offers no photos.
        */
       readonly pickPhotos?: (multiple?: boolean) => Promise<readonly PickedPhoto[]>;
       /**

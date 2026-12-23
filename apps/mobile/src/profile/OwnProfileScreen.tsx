@@ -1,6 +1,6 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
@@ -13,10 +13,11 @@ import { Timeline } from "../page/Timeline";
 import { likersHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
+import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { StoriesLink } from "../stories/StoriesLink";
 import { PostMenu } from "./PostMenu";
-import { useOwnProfile } from "./useOwnProfile";
+import { type Loaded, useOwnProfile } from "./useOwnProfile";
 
 /**
  * The profile tab of the signed-in account: the page header with what only
@@ -64,6 +65,7 @@ export function OwnProfileScreen({
           menu: (
             <>
               <CommentsLink postId={post.id} author={api.account} />
+              {post.kind === "text" && <ShareButton post={post.id} />}
               <PostMenu
                 onDelete={async () => {
                   const answer = await api.deletePost(post.id);
@@ -88,7 +90,7 @@ export function OwnProfileScreen({
   // The row shows in every state of the header, so the account screen, and
   // with it signing out, can always be reached: also when the hub no longer
   // accepts this device and every read fails.
-  const toolbar = (withEdit: boolean) => (
+  const toolbar = (handle?: string) => (
     <View
       // It may shrink to the header's width, so its buttons wrap inside it.
       style={{
@@ -101,7 +103,7 @@ export function OwnProfileScreen({
       }}
       testID="profile-actions"
     >
-      {withEdit && (
+      {handle !== undefined && (
         <>
           <PillButton
             label={intl.formatMessage({ id: "ownProfile.edit" })}
@@ -114,6 +116,7 @@ export function OwnProfileScreen({
             onPress={() => router.push("/new-story")}
           />
           <StoriesLink api={api} account={api.account} />
+          <ShareButton handle={handle} />
         </>
       )}
       <View style={{ flexDirection: "row", marginStart: "auto" }}>
@@ -138,7 +141,7 @@ export function OwnProfileScreen({
         <Text tone="muted" aria-live="polite">
           {intl.formatMessage({ id: "ownProfile.loading" })}
         </Text>
-        {toolbar(false)}
+        {toolbar()}
       </Panel>
     );
   } else if (own.profile.kind === "error") {
@@ -161,7 +164,7 @@ export function OwnProfileScreen({
                 }
           }
         />
-        {toolbar(false)}
+        {toolbar()}
       </Panel>
     );
   } else if (own.profile.value === null) {
@@ -176,7 +179,7 @@ export function OwnProfileScreen({
             onPress: () => router.push("/edit-profile"),
           }}
         />
-        {toolbar(false)}
+        {toolbar()}
       </Panel>
     );
   } else {
@@ -190,8 +193,16 @@ export function OwnProfileScreen({
         {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
         ownerOnly={
           <View style={{ gap: theme.space.xs }} testID="profile-own-numbers">
-            {(profile.removed_by_case ?? null) !== null && (
-              <Text>{intl.formatMessage({ id: "ownProfile.removed" })}</Text>
+            {profile.removed_fields.map(({ field }) => (
+              <Text key={field}>{intl.formatMessage({ id: "ownProfile.removed" }, { field })}</Text>
+            ))}
+            {profile.removed_fields.length > 0 && (
+              <View style={{ alignItems: "flex-start" }}>
+                <PillButton
+                  {...linkTo("/edit-profile")}
+                  label={intl.formatMessage({ id: "ownProfile.removedAction" })}
+                />
+              </View>
             )}
             {numbers.kind === "ready" ? (
               <Text variant="label">
@@ -225,11 +236,21 @@ export function OwnProfileScreen({
             </View>
           </View>
         }
-        actions={toolbar(true)}
+        actions={toolbar(profile.handle)}
       />
     );
   }
 
+  // The public read of the posts leaves out a closed account's, also for the
+  // person. Only the signed read of the numbers says that it is closed.
+  const { numbers } = own;
+  const closed = saysClosed(numbers);
+  const unsure = numbers.kind === "loading" && posts.items.length === 0;
+  // What was read while it was closed holds no posts, so the next look at
+  // this tab reads them again, in case a complaint opened the account.
+  useEffect(() => {
+    if (saysClosed(numbers)) ownPosts.markStale();
+  }, [numbers, ownPosts]);
   return (
     <Timeline
       testID="own-timeline"
@@ -250,17 +271,36 @@ export function OwnProfileScreen({
       label={intl.formatMessage({ id: "timeline.label" })}
       readMore={intl.formatMessage({ id: "feed.readMore" })}
       showLess={intl.formatMessage({ id: "feed.showLess" })}
-      empty={{
-        title: intl.formatMessage({ id: "timeline.emptyTitle" }),
-        body: intl.formatMessage({ id: "timeline.emptyBody" }),
-        action: {
-          label: intl.formatMessage({ id: "timeline.emptyAction" }),
-          onPress: () => router.navigate("/create"),
-        },
-      }}
-      status={listStatus(posts, ownPosts, intl)}
+      empty={
+        closed
+          ? {
+              icon: "user",
+              title: intl.formatMessage({ id: "ownProfile.closedPosts" }),
+              action: {
+                label: intl.formatMessage({ id: "account.export" }),
+                onPress: () => router.push("/export-data"),
+              },
+            }
+          : {
+              title: intl.formatMessage({ id: "timeline.emptyTitle" }),
+              body: intl.formatMessage({ id: "timeline.emptyBody" }),
+              action: {
+                label: intl.formatMessage({ id: "timeline.emptyAction" }),
+                onPress: () => router.navigate("/create"),
+              },
+            }
+      }
+      status={
+        unsure
+          ? { kind: "loading", label: intl.formatMessage({ id: "timeline.loading" }) }
+          : listStatus(posts, ownPosts, intl)
+      }
       more={listMore(posts, ownPosts, intl)}
       refresh={{ refreshing: posts.refreshing, onRefresh: refresh }}
     />
   );
+}
+
+function saysClosed(numbers: Loaded<unknown>): boolean {
+  return numbers.kind === "error" && numbers.problem.kind === "account_closed";
 }

@@ -3,16 +3,26 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, AccountSuspended, AccountSuspension, CommentRemoved, MediaDelisting,
-    PostRemoved, ProfileRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource, Standing, StoryRemoved,
+    AccountStanding, AccountSuspended, AccountSuspension, BlockCheck, CommentRemoved,
+    MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField, ProfileRemoved,
+    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Ground, Outcome, Reach, StartedBy, hex};
+use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, hex};
+
+/// What a removal does to the account of the content's author.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sanction {
+    /// Suspends it until this time.
+    Suspend(i64),
+    /// Closes it.
+    Close(Closing),
+}
 
 /// What a removal rests on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +34,8 @@ pub(crate) enum Basis {
         law: String,
         /// Whether every object of the post's manifest is delisted.
         delist_media: bool,
-        /// Until when the content's author is suspended too, if they are.
-        suspend_until: Option<i64>,
+        /// What it does to the author's account too, if anything.
+        sanction: Option<Sanction>,
     },
     /// The ground `guideline`, with the rule the content breaks.
     Guideline(Category),
@@ -72,14 +82,24 @@ impl Ruling {
         )
     }
 
-    /// Until when the decision suspends the author, if it does.
-    pub(crate) fn suspends_until(&self) -> Option<i64> {
+    /// What the decision does to the author's account, if anything.
+    fn sanction(&self) -> Option<Sanction> {
         match self {
-            Self::Removed(Basis::Illegal { suspend_until, .. }) => *suspend_until,
+            Self::Removed(Basis::Illegal { sanction, .. }) => *sanction,
             Self::Removed(Basis::Guideline(_))
             | Self::NoAction
             | Self::AppealUpheld
             | Self::AppealRejected => None,
+        }
+    }
+
+    /// Until when the decision suspends the author, and what closing their
+    /// account rests on, as stored and answered.
+    pub(crate) fn sanction_columns(&self) -> (Option<i64>, Option<Closing>) {
+        match self.sanction() {
+            None => (None, None),
+            Some(Sanction::Suspend(until)) => (Some(until), None),
+            Some(Sanction::Close(closing)) => (None, Some(closing)),
         }
     }
 
@@ -94,15 +114,38 @@ impl Ruling {
 pub(crate) struct Decision {
     pub(crate) ruling: Ruling,
     pub(crate) explanation: String,
+    /// The fields a removal of a profile names, in order; empty for every
+    /// other decision.
+    pub(crate) fields: Vec<ProfileField>,
+}
+
+/// What a decision withheld.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Withheld {
+    /// Whether it withheld the content, or a field of the profile: false for
+    /// no action, and for a removal of content that was gone before it.
+    pub(crate) any: bool,
+    /// The fields of the profile it withheld, in order.
+    pub(crate) fields: Vec<ProfileField>,
+    /// The owners of the organisation whose page it withheld, to tell; empty
+    /// for a decision read later.
+    owners: Vec<AccountId>,
+}
+
+impl From<bool> for Withheld {
+    fn from(any: bool) -> Self {
+        Self {
+            any,
+            ..Self::default()
+        }
+    }
 }
 
 /// A decision the hub holds, with what the hub adds to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Decided {
     pub(crate) decision: Decision,
-    /// Whether the decision withheld the post: false for no action, and
-    /// for a removal of a post that was gone before it.
-    pub(crate) withheld: bool,
+    pub(crate) withheld: Withheld,
     pub(crate) started_by: StartedBy,
     pub(crate) automated: bool,
     pub(crate) reach: Reach,
@@ -118,7 +161,8 @@ pub(super) async fn decision_of(
 ) -> Result<Option<Decided>, Failure> {
     let row = sqlx::query(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
-                staff, decided_at, delist_media, withheld, suspended_until
+                staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
+                withheld_fields
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -140,13 +184,21 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         .transpose()?;
     let law: Option<String> = row.try_get("law")?;
     let delist_media = row.try_get("delist_media")?;
+    let closed = row
+        .try_get::<Option<&str>, _>("closed")?
+        .map(|closed| Closing::parse(closed).ok_or_else(inconsistent))
+        .transpose()?;
+    let suspended: Option<i64> = row.try_get("suspended_until")?;
+    let sanction = closed
+        .map(Sanction::Close)
+        .or(suspended.map(Sanction::Suspend));
     let ruling = match (Outcome::parse(row.try_get("outcome")?), ground, law, rule) {
         (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
         (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
             Ruling::Removed(Basis::Illegal {
                 law,
                 delist_media,
-                suspend_until: row.try_get("suspended_until")?,
+                sanction,
             })
         }
         _ if delist_media => return Err(inconsistent()),
@@ -161,8 +213,13 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         decision: Decision {
             ruling,
             explanation: row.try_get("explanation")?,
+            fields: profile_fields(row, "fields")?,
         },
-        withheld: row.try_get("withheld")?,
+        withheld: Withheld {
+            any: row.try_get("withheld")?,
+            fields: profile_fields(row, "withheld_fields")?,
+            owners: Vec::new(),
+        },
         started_by: started_by(row)?,
         automated: row.try_get("automated")?,
         reach: Reach::parse(row.try_get("reach")?).ok_or_else(inconsistent)?,
@@ -172,44 +229,80 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
     })
 }
 
+/// The fields of a profile that the text array `column` of `row` names.
+pub(super) fn profile_fields(
+    row: &PgRow,
+    column: &'static str,
+) -> Result<Vec<ProfileField>, Failure> {
+    row.try_get::<Vec<String>, _>(column)?
+        .iter()
+        .map(|name| ProfileField::parse(name))
+        .collect::<Option<_>>()
+        .ok_or(Failure::Internal("a stored field of a profile is unknown"))
+}
+
+/// The names of `fields` as a text array holds them.
+pub(super) fn field_names(fields: &[ProfileField]) -> Vec<&'static str> {
+    fields.iter().map(|field| field.as_str()).collect()
+}
+
 /// The modules through which a decision withholds content, delists
-/// media, suspends an author and publishes a comment on an upheld appeal,
-/// in the decision's transaction.
+/// media, suspends an author or closes their account and publishes a comment
+/// on an upheld appeal, in the decision's transaction.
 pub(crate) struct Restrictions<'a> {
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) comments: &'a dyn PublishedComments,
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
+    pub(crate) organisations: &'a dyn PublishedOrganisations,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) blocks: &'a dyn BlockCheck,
     pub(crate) suspension: &'a dyn AccountSuspension,
     pub(crate) directory: &'a dyn ws_core::KeyDirectory,
 }
 
 impl Restrictions<'_> {
-    /// Withholds `content` for the case `case_id`. Returns whether it is
-    /// withheld: false for content that is gone, for a story that ended, and
-    /// for a profile that says other words by now.
+    /// Withholds `content`, or `fields` of a profile, for the case
+    /// `case_id`. Returns what is withheld: nothing of content that is gone,
+    /// of a story that ended, and of a field that says other words by now.
     pub(super) async fn withhold(
         &self,
         conn: &mut PgConnection,
         content: &Content,
+        fields: &[ProfileField],
         case_id: [u8; 16],
-    ) -> Result<bool, Failure> {
+    ) -> Result<Withheld, Failure> {
         Ok(match &content.named {
-            Named::Post(id) => self.posts.withhold(conn, id, case_id).await?,
-            Named::Comment { comment_id, .. } => {
-                self.comments.withhold(conn, comment_id, case_id).await?
-            }
-            Named::Story(id) => self.stories.withhold(conn, id, case_id).await?,
+            Named::Post(id) => self.posts.withhold(conn, id, case_id).await?.into(),
+            Named::Comment { comment_id, .. } => self
+                .comments
+                .withhold(conn, comment_id, case_id)
+                .await?
+                .into(),
+            Named::Story(id) => self.stories.withhold(conn, id, case_id).await?.into(),
             Named::Profile(words) => match (&content.author, words) {
                 (Some(account), Some(words)) => {
-                    self.profiles
-                        .withhold(conn, account, words, case_id)
-                        .await?
+                    let fields = self
+                        .profiles
+                        .withhold(conn, account, words, fields, case_id)
+                        .await?;
+                    Withheld {
+                        any: !fields.is_empty(),
+                        fields,
+                        owners: Vec::new(),
+                    }
                 }
-                (None, _) | (_, None) => false,
+                (None, _) | (_, None) => Withheld::default(),
             },
+            Named::Organisation { id, .. } => {
+                let owners = self.organisations.withhold(conn, id, case_id).await?;
+                Withheld {
+                    any: owners.is_some(),
+                    fields: Vec::new(),
+                    owners: owners.unwrap_or_default(),
+                }
+            }
         })
     }
 
@@ -231,6 +324,7 @@ impl Restrictions<'_> {
                     self.profiles.lift(tx, account, case_id).await?;
                 }
             }
+            Named::Organisation { id, .. } => self.organisations.lift(tx, id, case_id).await?,
         }
         Ok(())
     }
@@ -240,18 +334,18 @@ impl Restrictions<'_> {
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
-/// or [`ProfileRemoved`] for a removal that withheld the content, and
+/// [`ProfileRemoved`] or [`OrganisationRemoved`] for a removal that withheld the content, and
 /// [`ReportDecided`] for each report that still names its reporter, and
-/// appends the entry `case_decide` to the staff log, and `media_delist` after
-/// it for such a removal that delists media, on one transaction. A removal
-/// that suspends does so on the same transaction, see [`suspend_author`], with
-/// the entry `account_suspend`, whether or not it withheld anything. A removal of
-/// content that is gone, of a story that ended or of a profile that says other
-/// words by now stands as the case's decision and withholds and lists nothing.
-/// A comment and a profile have no media, so `delist_media` on their cases is
-/// refused. If the case is decided already, answers that decision when
-/// `caller` sent the same one, and refuses with `case_closed` otherwise,
-/// changing nothing.
+/// appends its entries to the staff log, see [`log_decision`], on one
+/// transaction. A removal that suspends the author or closes their account
+/// does so on the same transaction, see [`sanction_author`], whether or not
+/// it withheld anything. A removal of
+/// content that is gone, of a story that ended or of fields of a profile that
+/// say other words by now stands as the case's decision and withholds and
+/// lists nothing. A comment, a profile and an organisation have no media, so
+/// `delist_media` on their cases is refused, and only a removal of a profile names fields. If
+/// the case is decided already, answers that decision when `caller` sent the
+/// same one, and refuses with `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(
     pool: &PgPool,
     with: &Restrictions<'_>,
@@ -265,6 +359,7 @@ pub(crate) async fn decide(
     let (content, started_by) = case_content(&mut tx, case_id).await?;
     refuse_outcome_family(started_by, &decision.ruling)?;
     refuse_delisting(&content, decision, "/delist_media")?;
+    refuse_fields(&content, decision, "/fields")?;
     // An appeal's case row comes first, so a repeat or a closed case answers
     // before anything is published; a report's after what the removal locks.
     let of_appeal = decision.ruling.is_appeal();
@@ -272,8 +367,11 @@ pub(crate) async fn decide(
         return Ok(Written::Existing(earlier));
     }
     let withheld = match (&decision.ruling, &content.named) {
-        (Ruling::Removed(_), _) => with.withhold(&mut tx, &content, case_id).await?,
-        (Ruling::NoAction, _) => false,
+        (Ruling::Removed(_), _) => {
+            with.withhold(&mut tx, &content, &decision.fields, case_id)
+                .await?
+        }
+        (Ruling::NoAction, _) => Withheld::default(),
         (
             Ruling::AppealUpheld,
             Named::Comment {
@@ -282,22 +380,22 @@ pub(crate) async fn decide(
             },
         ) => {
             publish_appealed(&mut tx, with, content.author, post_id, comment_id).await?;
-            false
+            Withheld::default()
         }
         (Ruling::AppealRejected, Named::Comment { comment_id, .. }) => {
             with.comments
                 .set_appeal(&mut tx, comment_id, "rejected")
                 .await?;
-            false
+            Withheld::default()
         }
         (
             Ruling::AppealUpheld | Ruling::AppealRejected,
-            Named::Post(_) | Named::Story(_) | Named::Profile(_),
+            Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Organisation { .. },
         ) => return Err(Failure::Internal("an appeal case names no comment")),
     };
     // Listed with the decision, so the list holds the media if and only if
     // the decision commits.
-    let delisted = withheld && decision.ruling.delists_media();
+    let delisted = withheld.any && decision.ruling.delists_media();
     if delisted && let Some(id) = content.content_id() {
         with.delisting.delist_media(&mut tx, &id).await?;
     }
@@ -305,12 +403,18 @@ pub(crate) async fn decide(
         return Ok(Written::Existing(earlier));
     }
     let decided_at =
-        record_decision(&mut tx, caller, case_id, &content, decision, withheld).await?;
-    let until = decision.ruling.suspends_until();
-    if let Some(until) = until {
-        suspend_author(&mut tx, with, case_id, until).await?;
+        record_decision(&mut tx, caller, case_id, &content, decision, &withheld).await?;
+    let sanction = decision.ruling.sanction();
+    if let Some(sanction) = sanction {
+        sanction_author(&mut tx, with, case_id, sanction).await?;
     }
-    log_decision(&mut tx, log, caller, case_id, delisted, until.is_some()).await?;
+    let made = Made {
+        case_id,
+        delisted,
+        sanction,
+        fields: withheld.fields.clone(),
+    };
+    log_decision(&mut tx, log, caller, &made).await?;
     tx.commit().await?;
     Ok(Written::New(decided_now(
         decision, withheld, started_by, caller, decided_at,
@@ -323,54 +427,94 @@ pub(crate) async fn decide(
 /// closed account by another name, which is a decision of its own.
 const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 
-/// Suspends the author of the case `case_id` until `until` and publishes
-/// [`AccountSuspended`], after everything else the decision locks but the
-/// staff log. Refuses an end outside [`SUSPENSION_SECS`] from the hub clock
+/// Suspends the author of the case `case_id` or closes their account, as
+/// `sanction` says, and publishes [`AccountSuspended`], after everything else
+/// the decision locks but the staff log. Refuses an end outside [`SUSPENSION_SECS`] from the hub clock
 /// and an author whose account is gone, and with `no_prior_warning` an
 /// author without an earlier removal of illegal content that stands and was
 /// decided at or before the opening of this case. That removal's statement of reasons was
-/// the warning: reports that lay in the queue with it are none.
-async fn suspend_author(
+/// the warning: reports that lay in the queue with it are none. Closing
+/// [`Closing::AfterSuspension`] asks for an earlier suspension in the same
+/// way, or refuses with `no_prior_suspension`, and [`Closing::Grave`] for
+/// nothing. The author's open complaints stay locked from before that look, so
+/// a reversal of the earlier decision commits first and counts, or waits.
+async fn sanction_author(
     tx: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
     case_id: [u8; 16],
-    until: i64,
+    sanction: Sanction,
 ) -> Result<(), Failure> {
-    let refused = |detail| Failure::invalid_decision("/suspend_until", detail);
     let now = with.directory.peek_hub_clock(tx).await?;
-    let ends_at = UnixTime::from_secs(u64::try_from(until).unwrap_or(0));
-    if !SUSPENSION_SECS.contains(&ends_at.as_secs().saturating_sub(now.as_secs())) {
-        return Err(refused("A suspension ends 1 to 184 days from now."));
-    }
+    let (pointer, ends_at) = match sanction {
+        Sanction::Suspend(until) => {
+            let ends_at = UnixTime::from_secs(u64::try_from(until).unwrap_or(0));
+            if !SUSPENSION_SECS.contains(&ends_at.as_secs().saturating_sub(now.as_secs())) {
+                return Err(Failure::invalid_decision(
+                    "/suspend_until",
+                    "A suspension ends 1 to 184 days from now.",
+                ));
+            }
+            ("/suspend_until", Some(ends_at))
+        }
+        Sanction::Close(_) => ("/close_account", None),
+    };
+    sqlx::query(
+        "SELECT 1 FROM moderation.complaints k JOIN moderation.cases w USING (case_id)
+         WHERE w.author = (SELECT author FROM moderation.cases WHERE case_id = $1)
+           AND k.party = 'author' AND k.state = 'open'
+         ORDER BY k.complaint_id FOR SHARE OF k",
+    )
+    .bind(&case_id[..])
+    .execute(&mut **tx)
+    .await?;
     // The author as the row names them, which the decision locked.
     let (stored, warned): (Option<Vec<u8>>, bool) = sqlx::query_as(
         "SELECT c.author, EXISTS (
              SELECT FROM moderation.cases w JOIN moderation.decisions d USING (case_id)
              WHERE w.author = c.author AND w.case_id <> c.case_id
-               AND d.withheld AND d.ground = 'illegal' AND d.decided_at <= c.opened_at
+               AND CASE WHEN $2 THEN d.suspended_until IS NOT NULL
+                        ELSE d.withheld AND d.ground = 'illegal' END
+               AND d.decided_at <= c.opened_at
                AND NOT EXISTS (SELECT FROM moderation.complaints k
                                WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))
          FROM moderation.cases c WHERE c.case_id = $1",
     )
     .bind(&case_id[..])
+    .bind(ends_at.is_none())
     .fetch_one(&mut **tx)
     .await?;
-    let gone = "The author's account is gone: there is nothing to suspend.";
-    let account = author(stored)?.ok_or(refused(gone))?;
-    if !warned {
-        return Err(Failure::refuse(
-            Code::NoPriorWarning,
-            "No earlier removal of illegal content that stands warned this author before the \
-             case opened. Remove the content without a suspension: that is the warning.",
-        ));
+    let gone = || {
+        let detail = "The case names no account to suspend or close: the author's is gone, or the \
+                      case is about an organisation.";
+        Failure::invalid_decision(pointer, detail)
+    };
+    let account = author(stored)?.ok_or_else(gone)?;
+    match sanction {
+        Sanction::Suspend(_) if !warned => {
+            return Err(Failure::refuse(
+                Code::NoPriorWarning,
+                "No earlier removal of illegal content that stands warned this author before the \
+                 case opened. Remove the content without a suspension: that is the warning.",
+            ));
+        }
+        Sanction::Close(Closing::AfterSuspension) if !warned => {
+            return Err(Failure::refuse(
+                Code::NoPriorSuspension,
+                "No earlier suspension that stands began before the case opened. Suspend the \
+                 author, or close the account as grave if the content is so grave that no \
+                 warning is due.",
+            ));
+        }
+        Sanction::Suspend(_) | Sanction::Close(Closing::AfterSuspension | Closing::Grave) => {}
     }
     let suspension = with.suspension;
     if !suspension.suspend(tx, &account, case_id, ends_at).await? {
-        return Err(refused(gone));
+        return Err(gone());
     }
     let event = AccountSuspended {
         case_id: hex(&case_id),
         account: hex(account.as_bytes()),
+        closed: ends_at.is_none(),
     };
     ws_core::publish(tx, &event)
         .await
@@ -404,8 +548,9 @@ async fn lock_case(
 }
 
 /// Publishes the comment of an upheld appeal, or refuses with
-/// `cannot_publish` when the comment, its post or an account is gone, or
-/// comments are closed for the post.
+/// `cannot_publish` when the comment, its post or an account is gone, a
+/// block stands between its writer and the post's author, or comments are
+/// closed for the post. The answer does not name a block.
 async fn publish_appealed(
     conn: &mut PgConnection,
     with: &Restrictions<'_>,
@@ -415,18 +560,25 @@ async fn publish_appealed(
 ) -> Result<(), Failure> {
     let post_author = with.posts.lock_post(conn, post_id).await?;
     let held = match (writer, post_author) {
-        (Some(writer), Some(post_author)) => !with
-            .standing
-            .lock_standing(conn, &[writer, post_author])
-            .await?
-            .contains(&Standing::Deleted),
+        (Some(writer), Some(post_author)) => {
+            !with
+                .standing
+                .lock_standing(conn, &[writer, post_author])
+                .await?
+                .contains(&Standing::Deleted)
+                && !with
+                    .blocks
+                    .lock_blocked_between(conn, &writer, &post_author)
+                    .await?
+                    .contains(&true)
+        }
         (None, _) | (_, None) => false,
     };
     if !held {
         return Err(Failure::refuse(
             Code::CannotPublish,
-            "The post or an account is gone: the comment can no longer \
-             be published. Reject the appeal instead.",
+            "The post or an account is gone, or the writer can no longer comment \
+             there: the comment cannot be published. Reject the appeal instead.",
         ));
     }
     let published = with
@@ -465,25 +617,55 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     Ok(())
 }
 
-/// Refuses a removal of a comment or a profile that delists media, at
-/// `pointer`: neither has any.
+/// Refuses a removal of a comment, a profile or an organisation that delists
+/// media, at `pointer`: none of them has any.
 pub(super) fn refuse_delisting(
     content: &Content,
     decision: &Decision,
     pointer: &'static str,
 ) -> Result<(), Failure> {
     match content.named {
-        Named::Comment { .. } | Named::Profile(_) if decision.ruling.delists_media() => Err(
-            Failure::invalid_decision(pointer, "A comment or a profile has no media to delist."),
-        ),
-        Named::Comment { .. } | Named::Post(_) | Named::Story(_) | Named::Profile(_) => Ok(()),
+        Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. }
+            if decision.ruling.delists_media() =>
+        {
+            Err(Failure::invalid_decision(
+                pointer,
+                "Only a post or a story has media to delist.",
+            ))
+        }
+        Named::Comment { .. }
+        | Named::Post(_)
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Organisation { .. } => Ok(()),
     }
+}
+
+/// Refuses, at `pointer`, a removal of a profile that names no field or the
+/// bio of a profile without one, and any other decision that names a field.
+pub(super) fn refuse_fields(
+    content: &Content,
+    decision: &Decision,
+    pointer: &'static str,
+) -> Result<(), Failure> {
+    let of_profile =
+        matches!(content.named, Named::Profile(_)) && matches!(decision.ruling, Ruling::Removed(_));
+    let no_bio = content.words().is_some_and(|words| words.bio.is_none());
+    let detail = match (of_profile, decision.fields.is_empty()) {
+        (true, true) => "A removal of a profile names the handle, the display name or the bio.",
+        (true, false) if no_bio && decision.fields.contains(&ProfileField::Bio) => {
+            "The profile this case is about has no bio."
+        }
+        (false, false) => "Only a removal of a profile names fields.",
+        (true, false) | (false, true) => return Ok(()),
+    };
+    Err(Failure::invalid_decision(pointer, detail))
 }
 
 /// What the hub holds of a decision `caller` recorded now.
 fn decided_now(
     decision: &Decision,
-    withheld: bool,
+    withheld: Withheld,
     started_by: StartedBy,
     caller: StaffCaller,
     decided_at: i64,
@@ -504,7 +686,8 @@ fn decided_now(
 /// closes the case, publishes [`PostRemoved`] for a removal that
 /// withheld a post, [`StoryRemoved`] for one that withheld a story,
 /// [`CommentRemoved`] or [`ProfileRemoved`] for one that withheld a comment
-/// or a profile whose author the case still names,
+/// or a profile whose author the case still names, [`OrganisationRemoved`] for
+/// each owner of an organisation whose page it withheld,
 /// and [`ReportDecided`] for each report that still names its reporter.
 /// Returns when the hub recorded it. A decision of a case and a removal
 /// on a complaint's reversal share it.
@@ -514,9 +697,10 @@ pub(super) async fn record_decision(
     case_id: [u8; 16],
     content: &Content,
     decision: &Decision,
-    withheld: bool,
+    withheld: &Withheld,
 ) -> Result<i64, Failure> {
     let (outcome, ground, law, rule) = decision.ruling.columns();
+    let (suspended_until, closed) = decision.ruling.sanction_columns();
     let started_by = if decision.ruling.is_appeal() {
         StartedBy::Appeal
     } else {
@@ -525,9 +709,11 @@ pub(super) async fn record_decision(
     let decided_at: i64 = sqlx::query_scalar(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
-              staff, decided_at, delist_media, withheld, suspended_until)
+              staff, decided_at, delist_media, withheld, suspended_until, fields,
+              withheld_fields, closed)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
-                 floor(extract(epoch FROM now()))::bigint, $10, $11, $12)
+                 floor(extract(epoch FROM now()))::bigint, $10, $11, $12, $13, $14,
+                 $15)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -540,8 +726,11 @@ pub(super) async fn record_decision(
     .bind(Reach::Platform.as_str())
     .bind(&caller.staff().as_bytes()[..])
     .bind(decision.ruling.delists_media())
-    .bind(withheld)
-    .bind(decision.ruling.suspends_until())
+    .bind(withheld.any)
+    .bind(suspended_until)
+    .bind(field_names(&decision.fields))
+    .bind(field_names(&withheld.fields))
+    .bind(closed.map(Closing::as_str))
     .fetch_one(&mut **tx)
     .await?;
     // The author as the locked row names them: an account deletion may have
@@ -554,8 +743,17 @@ pub(super) async fn record_decision(
     .fetch_one(&mut **tx)
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
-    let published = match (withheld, &content.named, account) {
+    let published = match (withheld.any, &content.named, account) {
         (false, _, _) | (true, Named::Comment { .. } | Named::Profile(_), None) => Ok(()),
+        (true, Named::Organisation { .. }, _) => {
+            let told = withheld.owners.iter().map(|owner| OrganisationRemoved {
+                case_id: hex(&case_id),
+                account: hex(owner.as_bytes()),
+            });
+            ws_core::publish_all(tx, &told.collect::<Vec<_>>())
+                .await
+                .map(drop)
+        }
         (true, Named::Story(_), account) => {
             let event = StoryRemoved {
                 case_id: hex(&case_id),
@@ -622,27 +820,55 @@ async fn tell_reporters(
     Ok(())
 }
 
-/// Appends the entry `case_decide` of the case `case_id` to the staff
-/// log, and after it `media_delist` when `delisted` and `account_suspend`
-/// when `suspended`: entries of their own, so an auditor can count the
-/// delistings, which cannot be undone, and the suspensions.
+/// A decision made now, as the staff log tells of it.
+pub(super) struct Made {
+    pub(super) case_id: [u8; 16],
+    /// Whether it delists the media of content it withheld.
+    pub(super) delisted: bool,
+    /// What it did to the author's account.
+    pub(super) sanction: Option<Sanction>,
+    /// The fields of a profile it withheld.
+    pub(super) fields: Vec<ProfileField>,
+}
+
+/// Appends the entry `case_decide` of the decision `made` to the staff log,
+/// and after it one for each delisting, suspension, closing and withheld field
+/// of a profile: entries of their own, so an auditor can count the delistings,
+/// which cannot be undone, the suspensions and the closings, and sees which
+/// field is gone.
 pub(super) async fn log_decision(
     tx: &mut Transaction<'static, Postgres>,
     log: &dyn StaffLog,
     caller: StaffCaller,
-    case_id: [u8; 16],
-    delisted: bool,
-    suspended: bool,
+    made: &Made,
 ) -> Result<(), Failure> {
+    let withheld = |field| made.fields.contains(&field);
     let actions = [
         (true, StaffAction::CaseDecide),
-        (delisted, StaffAction::MediaDelist),
-        (suspended, StaffAction::AccountSuspend),
+        (made.delisted, StaffAction::MediaDelist),
+        (
+            matches!(made.sanction, Some(Sanction::Suspend(_))),
+            StaffAction::AccountSuspend,
+        ),
+        (
+            made.sanction == Some(Sanction::Close(Closing::AfterSuspension)),
+            StaffAction::AccountClose,
+        ),
+        (
+            made.sanction == Some(Sanction::Close(Closing::Grave)),
+            StaffAction::AccountCloseGrave,
+        ),
+        (withheld(ProfileField::Handle), StaffAction::HandleRemove),
+        (
+            withheld(ProfileField::DisplayName),
+            StaffAction::DisplayNameRemove,
+        ),
+        (withheld(ProfileField::Bio), StaffAction::BioRemove),
     ];
     for (_, action) in actions.into_iter().filter(|(taken, _)| *taken) {
         let entry = StaffLogEntry {
             action,
-            resource: StaffResource::Case(case_id),
+            resource: StaffResource::Case(made.case_id),
         };
         log.append(tx, caller, entry).await?;
     }

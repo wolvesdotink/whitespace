@@ -22,9 +22,9 @@ use tower::ServiceExt;
 use ws_core::{
     AccountDeleted, AccountKeysChanged, AccountStanding, AppState, Caller, CommentRemoved,
     ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig, Event,
-    ExportSink, KeyDirectory, LookupFuture, Module, ModuleRegistry, PostRemoved, Problem,
-    ProfileRemoved, PushError, PushKind, PushProvider, ReportDecided, RequestVerifier, Standing,
-    StoryRemoved, UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
+    ExportSink, KeyDirectory, LookupFuture, Module, ModuleRegistry, OrganisationRemoved,
+    PostRemoved, Problem, ProfileRemoved, PushError, PushKind, PushProvider, ReportDecided,
+    RequestVerifier, Standing, StoryRemoved, UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
 };
 use ws_notifications::{Notifications, wake_due};
 use ws_protocol::{AccountId, KeyId, UnixTime};
@@ -242,6 +242,15 @@ fn story_removal(seed: u8, n: u32) -> StoryRemoved {
 /// `removal` builds for `n`.
 fn profile_removal(seed: u8, n: u32) -> ProfileRemoved {
     ProfileRemoved {
+        case_id: removal(seed, n).case_id,
+        account: hex(account(seed).as_bytes()),
+    }
+}
+
+/// The removal of an organisation that the account `seed` owns in the case
+/// that `removal` builds for `n`.
+fn organisation_removal(seed: u8, n: u32) -> OrganisationRemoved {
+    OrganisationRemoved {
         case_id: removal(seed, n).case_id,
         account: hex(account(seed).as_bytes()),
     }
@@ -471,12 +480,14 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
     let site = Site::start(pool).await;
     // The removal of a post of account 1, and the decision of its case with
     // the reports of accounts 4 and 5; the removal of a comment of account 6;
-    // the removals of a story of account 7 and of the profile of account 8;
+    // the removals of a story of account 7, of the profile of account 8 and
+    // of an organisation of account 9;
     // decided complaints of accounts 1 (author), 4 (reporter) and 6 (writer).
     site.publish([removal(1, 7)]).await;
     site.publish([comment_removal(6, 10)]).await;
     site.publish([story_removal(7, 11)]).await;
     site.publish([profile_removal(8, 12)]).await;
+    site.publish([organisation_removal(9, 13)]).await;
     site.deliver([decided(4, 8), decided(5, 9)]).await;
     site.deliver([complaint(1, 20), complaint(4, 21), complaint(6, 22)])
         .await;
@@ -505,7 +516,7 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(ran, [1; 9], "the events were delivered again");
+    assert_eq!(ran, [1; 10], "the events were delivered again");
     let (_, page) = site.read(1, "").await;
     let after = page["notifications"].as_array().expect("after redelivery");
     assert_eq!(after.len(), 2, "redelivery adds no duplicate");
@@ -546,6 +557,11 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
             "owner 8: profile_removed",
             8,
             json!([{"kind": "profile_removed", "case_id": removal(8, 12).case_id}]),
+        ),
+        (
+            "owner 9: organisation_removed",
+            9,
+            json!([{"kind": "organisation_removed", "case_id": removal(9, 13).case_id}]),
         ),
     ] {
         let (_, page) = site.read(seed, "").await;
@@ -828,11 +844,13 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
     );
     let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
     let iphone = json!({"kind": "apple", "token": "00fc"});
+    let android = json!({"kind": "google", "installation_id": "dQw4"});
     for (target, status, code) in [
         (json!({"kind": "web"}), 400, "malformed"),
         (elsewhere, 422, "push_address_refused"),
         (web(&"a".repeat(2048)), 422, "push_address_refused"),
         (iphone, 422, "push_kind_unavailable"),
+        (android, 422, "push_kind_unavailable"),
     ] {
         let (got, body) = site.register((1, 1), target).await;
         assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
@@ -847,14 +865,17 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_phone_is_woken_through_the_service_of_its_kind(pool: PgPool) {
-    let site = Site::start_with(pool, &[PushKind::Web, PushKind::Apple]).await;
+    let site = Site::start_with(pool, &PushKind::ALL).await;
     site.devices(&[(1, 1)]).await;
     let iphone = json!({"kind": "apple", "token": "00fc"});
-    let (status, _) = site.register((1, 2), iphone).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, settings) = site.call("GET", "push", (1, 2), Body::empty()).await;
-    assert_eq!(settings["kinds"], json!(["web", "apple"]));
-    assert_eq!(settings["registered"], "apple");
-    site.deliver([sign_in(3)]).await;
-    assert_eq!(site.round().await, ["00fc", "1"]);
+    let android = json!({"kind": "google", "installation_id": "dQw4"});
+    for (device, kind, target) in [(2, "apple", iphone), (3, "google", android)] {
+        let (status, _) = site.register((1, device), target).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, settings) = site.call("GET", "push", (1, device), Body::empty()).await;
+        assert_eq!(settings["kinds"], json!(["web", "apple", "google"]));
+        assert_eq!(settings["registered"], kind);
+    }
+    site.deliver([sign_in(4)]).await;
+    assert_eq!(site.round().await, ["00fc", "1", "dQw4"]);
 }

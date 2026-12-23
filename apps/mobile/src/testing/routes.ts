@@ -6,7 +6,6 @@ import TabsLayout from "../app/(tabs)/_layout";
 import CreateScreen from "../app/(tabs)/create";
 import ExploreScreen from "../app/(tabs)/explore";
 import HomeScreen from "../app/(tabs)/index";
-import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
@@ -20,6 +19,7 @@ import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
+import InvitationScreen from "../app/invitation";
 import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
@@ -31,12 +31,14 @@ import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
+import ReportProfileScreen from "../app/report/profile/[account]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
+import WhoCanSeeScreen from "../app/who-can-see";
 import OrganisationsScreen from "../app/your-organisations";
 import ProjectsScreen from "../app/your-projects";
 
@@ -46,7 +48,6 @@ export const ROUTES = {
   "(tabs)/index": HomeScreen,
   "(tabs)/explore": ExploreScreen,
   "(tabs)/create": CreateScreen,
-  "(tabs)/messages": MessagesScreen,
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
   followers: FollowersScreen,
@@ -57,6 +58,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
+  "report/profile/[account]": ReportProfileScreen,
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,
   "account-stories/[account]": StoriesScreen,
@@ -70,8 +72,10 @@ export const ROUTES = {
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,
+  invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
+  "who-can-see": WhoCanSeeScreen,
   decisions: DecisionsScreen,
   reports: ReportsScreen,
   inbox: NotificationsScreen,

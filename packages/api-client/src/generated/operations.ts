@@ -275,6 +275,14 @@ export const operationTable = {
       }
     }
   },
+  "/identity/sign-up": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/legal/{document}/{language}": {
     "get": {
       "signed": false,
@@ -469,6 +477,22 @@ export const operationTable = {
       "success": {
         "200": "json",
         "201": "json"
+      }
+    }
+  },
+  "/moderation/cases/{case_id}/organisation": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/cases/{case_id}/post": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },

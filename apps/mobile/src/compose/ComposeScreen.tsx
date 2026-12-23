@@ -25,7 +25,7 @@ import {
 import { AdvertisingChoice } from "./AdvertisingChoice";
 import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
-import type { ComposeProblem } from "./refusals";
+import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 
 const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
@@ -37,6 +37,13 @@ const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["re
     unexpected: "compose.wait.unexpected",
     in_flight: "compose.wait.inFlight",
   };
+
+const FAULTS: Record<PhotoFault, MessageId> = {
+  metadata: "compose.photo.fault.metadata",
+  unreadable: "compose.photo.fault.unreadable",
+  too_large: "compose.photo.fault.tooLarge",
+  shape: "compose.photo.fault.shape",
+};
 
 /** Why a post or a story waits, and when the app tries again, if by itself. */
 export function WaitingStatus({
@@ -309,6 +316,23 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     publishing.kind === "open" || publishing.kind === "kept" ? publishing.problem : null;
   const textProblem = problem?.at === "text" ? problem.problem : null;
   const screenProblem = problem?.at === "screen" ? problem.problem : null;
+  // Said above "Post" and not at the photo, which can be out of sight there.
+  const fault =
+    problem?.at === "photo"
+      ? intl.formatMessage(
+          { id: "compose.photo.label" },
+          {
+            position: intl.formatMessage(
+              { id: "compose.photo.position" },
+              {
+                place: photos.findIndex((photo) => photo.key === problem.photo) + 1,
+                photos: photos.length,
+              },
+            ),
+            alt: intl.formatMessage({ id: FAULTS[problem.fault] }),
+          },
+        )
+      : null;
   const fieldError =
     textProblem !== null
       ? intl.formatMessage(messageOf(textProblem))
@@ -457,6 +481,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     publishing.kind === "waiting" ||
     held !== null ||
     screenProblem !== null ||
+    fault !== null ||
     (editable && blocked !== null);
   const status = statusShown && (
     <View
@@ -488,6 +513,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       {publishing.kind === "waiting" && <WaitingStatus {...publishing} />}
       {held !== null && <Notice text={intl.formatMessage({ id: held })} />}
       {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
+      {fault !== null && <Notice text={fault} />}
       {editable && blocked !== null && (
         <Text testID="compose-blocked" variant="caption" tone="muted">
           {intl.formatMessage({ id: blocked })}
@@ -541,11 +567,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         />
         {photos.map((photo, index) => {
           const photoProblem =
-            problem !== null &&
-            (problem.at === "alt" || problem.at === "photo") &&
-            problem.photo === photo.key
-              ? problem
-              : null;
+            problem?.at === "alt" && problem.photo === photo.key ? problem : null;
           return (
             <PhotoDraft
               key={photo.key}

@@ -36,12 +36,15 @@
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
 //!   notifications module that the other devices of an account should look.
+//!   [`AccountBlocked`] tells the comments module that an account blocked
+//!   another.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
-//!   media module that a moderator withheld a post, [`CommentRemoved`]
-//!   and [`ProfileRemoved`] tell the notifications module that a moderator
-//!   withheld a comment or a profile, [`AccountSuspended`] that one
-//!   suspended an account,
+//!   media module that a moderator withheld a post, [`CommentRemoved`],
+//!   [`ProfileRemoved`] and [`OrganisationRemoved`] tell the notifications
+//!   module that a moderator withheld a comment, a profile or an
+//!   organisation's page, [`AccountSuspended`] that one
+//!   suspended or closed an account,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
@@ -191,14 +194,14 @@ pub use export::{
 pub use failure::{Failure, RefusalCode};
 pub use hex::{hex, parse_hex};
 pub use limit::{
-    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToSuspended, RATE_LIMITED, RateLimited,
-    UnknownLimitClass, classify, limited, operation_class, operations,
+    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToClosed, OpenToSuspended, RATE_LIMITED,
+    RateLimited, UnknownLimitClass, classify, limited, open_to_closed, operation_class, operations,
 };
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    AccountSuspended, CommentRemoved, ComplaintDecided, PostRemoved, ProfileRemoved, ReportDecided,
-    StoryRemoved,
+    AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PostRemoved,
+    ProfileRemoved, ReportDecided, StoryRemoved,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -212,16 +215,21 @@ pub use reading::{
 };
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
-    AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
-    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding, without_blocked,
+    AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
+    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HeldComment, HeldContent, HeldManifest, HeldOrganisation, HeldPost, HeldProfile, HeldStory,
+    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints,
+    OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
+    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases,
+    StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
-pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+pub use review::{
+    CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewError, ReviewFuture, ReviewInput, ReviewReason,
+    Verdict,
+};
 pub use revocation::{AccountKeysChanged, DeviceRevoked};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,

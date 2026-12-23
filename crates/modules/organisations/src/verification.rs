@@ -16,7 +16,7 @@ use axum::body::Bytes;
 use axum::http::Method;
 use sqlx::{PgConnection, PgPool};
 use tokio::time::Instant;
-use ws_core::{AccountStanding, RateLimited, begin_write_as, hex};
+use ws_core::{AccountStanding, LegalNotice, RateLimited, begin_write_as, hex};
 use ws_fetch::{
     Answer, CheckedAddress, FetchError, FetchRequest, Fetcher, Slots, check_address,
     deadline_for_size,
@@ -24,7 +24,6 @@ use ws_fetch::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::routes::LegalNotice;
 use crate::store::{Organisation, ROLE_OWNER, lock_for_member, not_a_member, random_id, read};
 
 /// Where a website holds the code. The path never holds the code, so a site
@@ -270,7 +269,7 @@ pub(crate) async fn set_website(
 /// How a check ended that nothing refused.
 pub(crate) enum Checked {
     /// The organisation is verified, now or since before.
-    Verified(Organisation),
+    Verified(Box<Organisation>),
     /// The last check of the organisation was too short a time ago.
     TooSoon(RateLimited),
 }
@@ -292,7 +291,7 @@ async fn start_check(
     lock_for_owner(&mut tx, org, caller).await?;
     let current = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     if current.verified_at.is_some() {
-        return Ok(Start::Done(Checked::Verified(current)));
+        return Ok(Start::Done(Checked::Verified(Box::new(current))));
     }
     if current.legal_notice.is_none() {
         return Err(Failure::refuse(
@@ -369,5 +368,5 @@ pub(crate) async fn check(
     }
     let verified = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     tx.commit().await?;
-    Ok(Checked::Verified(verified))
+    Ok(Checked::Verified(Box::new(verified)))
 }

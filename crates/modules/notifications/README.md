@@ -1,10 +1,10 @@
 # ws-notifications
 
-The notifications module: for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. It builds the first steps of the module `notifications` in [docs/PLAN.md](../../../docs/PLAN.md): seven kinds, one of your posts was removed, one of your comments was removed, one of your stories was removed, your profile was removed, your account was suspended, one of your reports was decided, and one of your complaints was decided. Article 17 of the Digital Services Act asks that the author of removed content gets the statement of reasons at the latest when the removal takes effect, article 16(5) that a person who reported content is told of the decision on the report without undue delay, and article 20(5) that a complainant is informed of the reasoned decision; the hub held each for the person to read and told no one. Now the person's device can learn of them from the hub.
+The notifications module: for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. It builds the first steps of the module `notifications` in [docs/PLAN.md](../../../docs/PLAN.md): one of your posts was removed, one of your comments was removed, one of your stories was removed, your profile was removed, the page of an organisation you own was removed, your account was suspended, your account was closed, one of your reports was decided, and one of your complaints was decided. Article 17 of the Digital Services Act asks that the author of removed content gets the statement of reasons at the latest when the removal takes effect, article 16(5) that a person who reported content is told of the decision on the report without undue delay, and article 20(5) that a complainant is informed of the reasoned decision; the hub held each for the person to read and told no one. Now the person's device can learn of them from the hub.
 
 It also wakes the devices of an account. When somebody signs in on a new device, every other device gets a push that carries nothing about the account; its app then asks the hub what changed, so an owner can stop a device that is not theirs in time. A device that the root key revokes gets one last push. See "Waking a device".
 
-The module depends on no other module crate and reads no other module's tables. It asks `ws_core::AccountStanding` whether an account exists before it writes, and handles `moderation.post_removed` (`ws_core::PostRemoved`), `moderation.comment_removed` (`ws_core::CommentRemoved`), `moderation.story_removed` (`ws_core::StoryRemoved`), `moderation.profile_removed` (`ws_core::ProfileRemoved`), `moderation.account_suspended` (`ws_core::AccountSuspended`), `moderation.report_decided` (`ws_core::ReportDecided`), `moderation.complaint_decided` (`ws_core::ComplaintDecided`), `identity.account_keys_changed` (`ws_core::AccountKeysChanged`), `identity.device_revoked` (`ws_core::DeviceRevoked`) and `identity.account_deleted`. It publishes no events.
+The module depends on no other module crate and reads no other module's tables. It asks `ws_core::AccountStanding` whether an account exists before it writes, and handles `moderation.post_removed` (`ws_core::PostRemoved`), `moderation.comment_removed` (`ws_core::CommentRemoved`), `moderation.story_removed` (`ws_core::StoryRemoved`), `moderation.profile_removed` (`ws_core::ProfileRemoved`), `moderation.organisation_removed` (`ws_core::OrganisationRemoved`), `moderation.account_suspended` (`ws_core::AccountSuspended`), `moderation.report_decided` (`ws_core::ReportDecided`), `moderation.complaint_decided` (`ws_core::ComplaintDecided`), `identity.account_keys_changed` (`ws_core::AccountKeysChanged`), `identity.device_revoked` (`ws_core::DeviceRevoked`) and `identity.account_deleted`. It publishes no events.
 
 ## Routes
 
@@ -52,13 +52,19 @@ The handler `notifications.notify_comment_removed` writes it, as `notify_post_re
 
 The handler `notifications.notify_story_removed` writes it, as `notify_post_removed` writes `post_removed`. A removal of a story that had ended withholds nothing and makes none.
 
-- `profile_removed`, with `case_id`: a moderator's decision removed the account's profile. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `profile_statements`, which gives the removed words. The notification names neither the words, the reasons nor who reported.
+- `profile_removed`, with `case_id`: a moderator's decision removed the account's profile or a part of it. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `profile_statements`, which gives the removed words. The notification names neither the words, the reasons nor who reported.
 
-The handler `notifications.notify_profile_removed` writes it, as `notify_comment_removed` writes `comment_removed`. A removal of a profile whose owner had changed it before the decision withholds nothing and makes none.
+The handler `notifications.notify_profile_removed` writes it, as `notify_comment_removed` writes `comment_removed`. A removal that names only what the owner had changed before the decision withholds nothing and makes none.
+
+- `organisation_removed`, with `case_id`: a moderator's decision removed the page of an organisation the account owned then. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `organisation_statements`, which names the organisation. Who no longer owns it finds none there. The notification names neither the organisation, the reasons nor who reported.
+
+The handler `notifications.notify_organisation_removed` writes it, once for each owner.
 
 - `account_suspended`, with `case_id`: a moderator's decision suspended the account for a time. The client leads the person to the statement with this case id at `GET /moderation/statements`, which says until when, why and how to contest it. The notification names none of these.
 
-The handler `notifications.notify_account_suspended` writes it, beside the notification of the removal when the decision also withheld something.
+- `account_closed`, with `case_id`: a moderator's decision closed the account for good. The client leads to the statement in the same way.
+
+The handler `notifications.notify_account_suspended` writes both, beside the notification of the removal when the decision also withheld something.
 
 - `report_decided`, with `report_id`: a moderator decided the case of one of the account's reports. The client leads the person to their reports at `GET /moderation/reports` (section 7 of [moderation requests](../../../docs/protocol/moderation.md)), where they read the decision, its ground, the redress and a later reversal. It does not name the outcome, the content, its author or another reporter.
 
@@ -74,15 +80,16 @@ The table holds one row per thing that happened: a unique key on the account, th
 
 ```
 GET /notifications/push   (signed)
-200 {"kinds": ["web", "apple"], "application_server_key": "BPx...", "registered": null}
+200 {"kinds": ["web", "apple", "google"], "application_server_key": "BPx...", "registered": null}
 
 PUT /notifications/push   (signed)
 {"kind": "web", "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/..."}
 {"kind": "apple", "token": "00fc13ad..."}
+{"kind": "google", "installation_id": "dR3kX9v_T0y..."}
 204
 ```
 
-A device registers one target, for itself alone: the key that signed names it. `kind` is `web`, with the `endpoint` of the browser's subscription, or `apple`, with the device token of the app on an iPhone in lowercase hex. The hub takes a kind that it has a `ws_core::PushProvider` for, and `kinds` lists them, so an app asks before it registers. A second registration replaces the first, and an address that another device had moves to the one that registers it. A target ends when its device removes it or signs out, when the account is deleted, and when the push service says that it reaches nobody. So an app asks `GET /notifications/push` when it opens, and registers again when `registered` is null although the person wants pushes, when the key it subscribed with is no longer the `application_server_key`, and when the browser changes its subscription. A new registration after failed pushes starts fresh.
+A device registers one target, for itself alone: the key that signed names it. `kind` is `web`, with the `endpoint` of the browser's subscription, `apple`, with the device token of the app on an iPhone in lowercase hex, or `google`, with the Firebase installation id of the app on an Android phone. The hub takes a kind that it has a `ws_core::PushProvider` for, and `kinds` lists them, so an app asks before it registers. A second registration replaces the first, and an address that another device had moves to the one that registers it. A target ends when its device removes it or signs out, when the account is deleted, and when the push service says that it reaches nobody. So an app asks `GET /notifications/push` when it opens, and registers again when `registered` is null although the person wants pushes, when the key it subscribed with is no longer the `application_server_key`, and when the browser changes its subscription. A new registration after failed pushes starts fresh.
 
 A device that the root key revokes gets one last push, at once and also when none was waiting, and then its target goes. Whoever has the 24 words can sign in and revoke the owner's devices in the same minute, and without this push nobody would tell the owner. The address of a revoked device therefore stays until that push is taken, refused as gone or given up, at most six days while the worker runs. No later sign-in keeps it, and the device cannot register again. A hub that has no key for its kind any more removes it at once. The deletion of the account removes every target at once and so wins over a push that still waits.
 
@@ -90,7 +97,7 @@ The handler `notifications.wake_devices` of `identity.account_keys_changed` mark
 
 ## Who learns what
 
-The push service of the browser's maker, such as Google, Mozilla, Apple or Microsoft, carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened. It can guess that installations woken in the same second belong to one account. A push to an iPhone carries the names of two texts of the app, always the same, because a closed app shows nothing by itself: see [`ws-phone-push`](../../ws-phone-push/README.md). For it Apple knows the hub by its team, its key and the app's id. What else a service knows of the installation, such as its network address or the person's account there, it knows without the hub.
+The push service of the browser's maker, such as Google, Mozilla, Apple or Microsoft, carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened. It can guess that installations woken in the same second belong to one account. A push to a phone carries the names of two texts of the app, always the same, because a closed app shows nothing by itself: see [`ws-phone-push`](../../ws-phone-push/README.md). Apple knows the hub by its team, its key and the app's id, Google by its Firebase project and service account. What else a service knows of the installation, such as its network address or the person's account there, it knows without the hub.
 
 The hub keeps the address of each target with the device and account it belongs to, answers no request with it and writes it to no log. Whoever knows an address can register it for a device of their own and so end the push to its owner, which is one more reason to show it to nobody.
 
@@ -131,4 +138,4 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 
 ## Not here
 
-Each is a later change: the sender for Google, so that the hub cannot wake an Android phone yet; the half of the phone app that registers and holds the texts; a push for anything but a new or a revoked device; quiet hours; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.
+Each is a later change: the half of the phone app that registers and holds the texts; a push for anything but a new or a revoked device; quiet hours; a mark for something new outside the app's account page; email; a daily digest; settings per kind; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.

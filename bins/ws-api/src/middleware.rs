@@ -122,6 +122,16 @@ pub async fn default_cache_control(request: Request, next: Next) -> Response {
     response
 }
 
+/// Reserves text and data mining on every response, in the form of the TDM
+/// Reservation Protocol.
+pub async fn reserve_mining(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert("tdm-reservation", HeaderValue::from_static("1"));
+    response
+}
+
 /// Ends a request that runs longer than the limit with 503.
 ///
 /// The handler's future is dropped at the limit, which cancels it at its

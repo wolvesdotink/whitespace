@@ -10,12 +10,14 @@ import { View } from "react-native";
 import { useText } from "../i18n";
 import {
   bodyOf,
+  CLOSINGS,
   caseOutcomesFor,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   GROUNDS,
+  offeredFields,
   offersDelisting,
   outcomeHintOf,
   questionOf,
@@ -27,7 +29,7 @@ import {
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import type { Decision, Kind, Shown } from "./words";
+import { type Decision, FIELD_LABELS, type Kind, plain, type Shown, saysOther } from "./words";
 
 export function DecisionForm({
   client,
@@ -44,7 +46,7 @@ export function DecisionForm({
   content: Shown;
   /** What started the case: `report` or `appeal`. */
   startedBy: string;
-  /** Whether the author's account still exists: without it there is nobody to suspend. */
+  /** Whether the author's account still exists: without it there is nobody to suspend and nothing to close. */
   hasAuthor: boolean;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
@@ -81,13 +83,14 @@ export function DecisionForm({
   const { outcome } = draft;
   const suspends = outcome === "removed" && draft.ground === "illegal" && hasAuthor;
   const wayOut = (refusal: AdminMessageId) => {
-    if (refusal !== "decide.no_prior_warning") return null;
-    const without = { ...draft, suspend: false };
+    const label = WITHOUT_SANCTION.get(refusal);
+    if (label === undefined) return null;
+    const without = { ...draft, sanction: null, closing: null };
     const onPress = () => {
       setDraft(without);
       ask(without);
     };
-    return { label: t("decide.without_suspension"), onPress };
+    return { label: t(label), onPress };
   };
   return (
     <>
@@ -117,12 +120,21 @@ export function DecisionForm({
               locked={locked}
             />
           )}
-          {suspends && (
+          {suspends && draft.sanction !== "close" && (
             <Suspension
               kind={kind}
               draft={draft}
               change={(next) => change(next, "suspend_until")}
               error={errorOf("suspend_until")}
+              locked={locked}
+            />
+          )}
+          {suspends && draft.sanction !== "suspend" && (
+            <AccountClosing
+              kind={kind}
+              draft={draft}
+              change={(next) => change(next, "close_account")}
+              error={errorOf("close_account")}
               locked={locked}
             />
           )}
@@ -141,7 +153,8 @@ export function DecisionForm({
             question={(body) => questionOf(t, body, kind, draft.days)}
             words={{
               submit: "decide.submit",
-              confirm: "decide.confirm",
+              confirm:
+                suspends && draft.sanction === "close" ? "decide.confirm_close" : "decide.confirm",
               sending: "decide.sending",
               lost: "decide.lost",
             }}
@@ -154,6 +167,12 @@ export function DecisionForm({
     </>
   );
 }
+
+/** The way on from each refusal of what a removal does to the account: the same removal alone. */
+const WITHOUT_SANCTION: ReadonlyMap<AdminMessageId, AdminMessageId> = new Map([
+  ["decide.no_prior_warning", "decide.without_suspension"],
+  ["decide.no_prior_suspension", "decide.without_closing"],
+]);
 
 /**
  * Whether the author is suspended with the removal, off at the start, and
@@ -183,13 +202,13 @@ function Suspension({
       <View style={{ gap: theme.space.xs }}>
         <Checkbox
           label={t("decide.suspend", { kind })}
-          checked={draft.suspend}
-          onChange={(suspend) => change({ suspend })}
+          checked={draft.sanction === "suspend"}
+          onChange={(on) => change({ sanction: on ? "suspend" : null })}
           disabled={locked}
         />
         <Text variant="caption">{t("decide.suspend_facts")}</Text>
       </View>
-      {draft.suspend && (
+      {draft.sanction === "suspend" && (
         <>
           <Choice
             label={t("decide.suspend_for")}
@@ -223,9 +242,111 @@ function Suspension({
 }
 
 /**
- * What a removal of `content` takes beyond its explanation: the ground,
- * then the law and, where there is media to delist, whether it goes, or
- * the rule. The case's form and a complaint's reversal with a removal ask for
+ * Whether the author's account is closed with the removal, off at the
+ * start, and what that rests on, which nothing chooses for the moderator,
+ * also not after the closing was turned off and on again.
+ */
+function AccountClosing({
+  kind,
+  draft,
+  change,
+  error,
+  locked,
+}: {
+  kind: Kind;
+  draft: Draft;
+  change: (next: Partial<Draft>) => void;
+  error: string | undefined;
+  locked: boolean;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const closes = draft.sanction === "close";
+  return (
+    <View style={{ gap: theme.space.md }}>
+      <View style={{ gap: theme.space.xs }}>
+        <Checkbox
+          label={t("decide.close", { kind })}
+          checked={closes}
+          onChange={(on) => change({ sanction: on ? "close" : null, closing: null })}
+          disabled={locked}
+        />
+        <Text variant="caption">{t("decide.close_facts")}</Text>
+      </View>
+      {closes && (
+        <Choice
+          label={t("decide.closing")}
+          options={CLOSINGS.map((value) => ({
+            value,
+            label: t(`decide.closing_${value}`),
+            hint: t(`decide.closing_${value}_hint`),
+          }))}
+          chosen={draft.closing}
+          onChoose={(closing) => change({ closing })}
+          error={error}
+          disabled={locked}
+        />
+      )}
+    </View>
+  );
+}
+
+/**
+ * The parts of the reported profile, each with its reported words, of which
+ * the moderator chooses what is at fault. A part the profile says otherwise
+ * by now can still be chosen, and says that this hides nothing.
+ */
+function ProfileParts({
+  content,
+  chosen,
+  onChoose,
+  error,
+  locked,
+  name,
+}: {
+  content: Shown;
+  chosen: Draft["fields"];
+  onChoose: (fields: Draft["fields"]) => void;
+  error: string | undefined;
+  locked: boolean;
+  name: (text: string) => string;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const words =
+    content.kind === "profile" && content.shown?.kind === "profile" ? content.shown : null;
+  return (
+    <View role="group" aria-label={name(t("decide.fields"))} style={{ gap: theme.space.sm }}>
+      <Text variant="label">{t("decide.fields")}</Text>
+      {offeredFields(content).map((field) => (
+        <View key={field} style={{ gap: theme.space.xs }}>
+          <Checkbox
+            label={t(FIELD_LABELS[field])}
+            checked={chosen.includes(field)}
+            onChange={(on) => onChoose(on ? [...chosen, field] : chosen.filter((f) => f !== field))}
+            disabled={locked}
+          />
+          {words !== null && <Text variant="caption">{plain(words.reported[field] ?? "")}</Text>}
+          {words !== null && saysOther(words, field) && (
+            <Text variant="caption" tone="muted">
+              {t("decide.field_changed")}
+            </Text>
+          )}
+        </View>
+      ))}
+      {error !== undefined && (
+        <Text variant="caption" role="alert">
+          {error}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/**
+ * What a removal of `content` takes beyond its explanation: for a profile
+ * the parts at fault, the ground, then the law and, where there is media to
+ * delist, whether it goes, or the rule. The case's form and a complaint's reversal with a removal ask for
  * it alike; each holds `draft` and its errors. `name` gives each choice
  * the name screen readers hear.
  */
@@ -252,6 +373,16 @@ export function RemovalFields({
   const lawError = errorOf("law");
   return (
     <>
+      {kind === "profile" && (
+        <ProfileParts
+          content={content}
+          chosen={draft.fields}
+          onChoose={(fields) => change({ fields }, "fields")}
+          error={errorOf("fields")}
+          locked={locked}
+          name={name}
+        />
+      )}
       <Choice
         label={t("decide.ground")}
         options={GROUNDS.map((value) => ({ value, label: t(`decide.ground_${value}`) }))}

@@ -3,13 +3,19 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use ws_core::{
-    AccountStanding, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, PublishedOrganisations, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource,
 };
 use ws_protocol::AccountId;
 
-use super::decisions::{Decision, Restrictions, decision_of, log_decision, refuse_delisting};
+use super::decisions::{
+    Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
+};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
-use super::{Content, PAGE, Written, begin, content, db_now, id16, lock_active, random_id};
+use super::{
+    Content, PAGE, Written, begin, content, content_columns, db_now, id16, lock_active, owned,
+    random_id,
+};
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
 
@@ -69,34 +75,39 @@ pub(crate) enum Contested {
 pub(crate) async fn complain(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    organisations: &dyn PublishedOrganisations,
     complainant: &AccountId,
     contested: Contested,
     explanation: &str,
 ) -> Result<Written<Lodged>, Failure> {
     let mut tx = begin(pool).await?;
     lock_active(&mut tx, standing, Some(complainant), &[]).await?;
-    let (party, id, sql) = match contested {
+    let (party, query) = match &contested {
         Contested::Case(case_id) => (
             Party::Author,
-            case_id,
-            "SELECT d.case_id
-             FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-             WHERE d.case_id = $1 AND c.author = $2
-               AND (d.withheld OR d.suspended_until IS NOT NULL)",
+            sqlx::query_scalar(
+                "SELECT d.case_id
+                 FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+                 WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3))
+                   AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
+                        OR d.fields <> '{}')",
+            )
+            .bind(&case_id[..])
+            .bind(&complainant.as_bytes()[..])
+            .bind(owned(&mut tx, organisations, complainant).await?),
         ),
         Contested::Report(report_id) => (
             Party::Reporter,
-            report_id,
-            "SELECT d.case_id
-             FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
-             WHERE r.report_id = $1 AND r.reporter = $2",
+            sqlx::query_scalar(
+                "SELECT d.case_id
+                 FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
+                 WHERE r.report_id = $1 AND r.reporter = $2",
+            )
+            .bind(&report_id[..])
+            .bind(&complainant.as_bytes()[..]),
         ),
     };
-    let found: Option<Vec<u8>> = sqlx::query_scalar(sql)
-        .bind(&id[..])
-        .bind(&complainant.as_bytes()[..])
-        .fetch_optional(&mut *tx)
-        .await?;
+    let found: Option<Vec<u8>> = query.fetch_optional(&mut *tx).await?;
     let Some(case_id) = found else {
         return Err(Failure::refuse(
             Code::DecisionNotFound,
@@ -158,12 +169,13 @@ pub(crate) async fn open_complaints(
     pool: &PgPool,
     after: Option<i64>,
 ) -> Result<Vec<OpenComplaint>, Failure> {
-    let rows = sqlx::query(
-        "SELECT k.complaint_id, k.case_id, k.party, k.received_at, k.seq,
-                c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", k.complaint_id, k.case_id, k.party, k.received_at, k.seq
          FROM moderation.complaints k JOIN moderation.cases c USING (case_id)
          WHERE k.state = 'open' AND k.seq > $1 ORDER BY k.seq LIMIT $2",
-    )
+    ))
     .bind(after.unwrap_or(0))
     .bind(PAGE)
     .fetch_all(pool)
@@ -201,7 +213,8 @@ const ATTEMPTS: usize = 3;
 
 /// Decides the complaint `complaint_id` for `caller`, on one transaction:
 /// for a reversal of the author's complaint lifts the case's withholding
-/// of the content and its suspension of the author through `with`; for a
+/// of the content and its suspension or closure of the author's account through
+/// `with`; for a
 /// reversal of a
 /// reporter's complaint against no action removes the
 /// content as a case's decision does (see
@@ -245,13 +258,14 @@ async fn decide_complaint_once(
     // Case id, party, the case's content, the moderator and outcome of its
     // decision, and whether the complaint is decided, which never changes
     // back.
-    let row = sqlx::query(
-        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, c.post_id, c.handle,
-                c.display_name, c.bio, d.staff, d.outcome, k.state = 'decided' AS decided
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", k.case_id, k.party, d.staff, d.outcome, k.state = 'decided' AS decided
          FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
               JOIN moderation.cases c USING (case_id)
          WHERE k.complaint_id = $1",
-    )
+    ))
     .bind(&complaint_id[..])
     .fetch_optional(&mut *tx)
     .await?;
@@ -286,6 +300,7 @@ async fn decide_complaint_once(
         (ComplaintOutcome::Reversed, Party::Reporter, Outcome::NoAction, removal) => {
             if let Some(removal) = removal {
                 refuse_delisting(&content, removal, "/removal/delist_media")?;
+                refuse_fields(&content, removal, "/removal/fields")?;
             }
             let reversal = Reversal {
                 complaint_id,
@@ -300,7 +315,7 @@ async fn decide_complaint_once(
             }
         }
         // An author's complaint is against a removal that withheld the
-        // content, suspended them, or both: each lift undoes what there is.
+        // content, suspended them or closed their account, or both: each lift undoes what there is.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
             with.suspension.lift(&mut tx, case_id).await?;
@@ -379,7 +394,7 @@ async fn decide_complaint_once(
             .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
     if let Some(made) = &removal {
-        log_decision(&mut tx, log, caller, made.case_id, made.delisted, false).await?;
+        log_decision(&mut tx, log, caller, made).await?;
     }
     let entry = StaffLogEntry {
         action: StaffAction::ComplaintDecide,

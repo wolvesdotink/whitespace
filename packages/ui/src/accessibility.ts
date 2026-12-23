@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 
 /** The system settings that change how the design system draws or moves. */
 export type AccessibilitySetting = "reduceTransparency" | "reduceMotion" | "screenReader";
@@ -61,4 +61,15 @@ export function useAccessibilitySetting(
     };
   }, [setting, enabled]);
   return value;
+}
+
+/**
+ * Reads `text` out when it appears or changes, on iOS and Android. A browser
+ * does that for every element with the role `alert`; there the role alone
+ * says nothing.
+ */
+export function useSpokenAlert(text: string | null): void {
+  useEffect(() => {
+    if (Platform.OS !== "web" && text !== null) AccessibilityInfo.announceForAccessibility(text);
+  }, [text]);
 }
