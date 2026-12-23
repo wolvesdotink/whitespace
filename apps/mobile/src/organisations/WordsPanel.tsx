@@ -6,6 +6,7 @@ import { WordsFields } from "../members/WordsFields";
 import { useConfirmation } from "../onboarding/Confirm";
 import { pageRefusal } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { isPublic } from "./api";
 import { FormButtons, type PartProps, Warning } from "./PublicPart";
 
 /** Where an owner changes the name and the description that stand above it. */
@@ -45,7 +46,7 @@ export function WordsPanel({ api, page, change, edit }: PartProps) {
     <Panel gap="lg" testID="organisation-words">
       <Warning
         testID="words-warning"
-        id={page.verifiedAt === null ? "organisation.wordsShowMembers" : "organisation.wordsShow"}
+        id={isPublic(page) ? "organisation.wordsShow" : "organisation.wordsShowMembers"}
       />
       <WordsFields kind="organisation" words={words} setWords={setWords} change={change} />
       <FormButtons

@@ -22,11 +22,11 @@ export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
 
 /** What a case names, of the kinds this version can show. */
-export type Kind = "post" | "comment" | "story" | "profile";
+export type Kind = "post" | "comment" | "story" | "profile" | "organisation";
 
 /**
  * What a case names, or `null` for a kind this version does not know, and
- * for a comment or a story without its id. The kind is read as a string, see
+ * for a comment, a story or an organisation without its id. The kind is read as a string, see
  * `wordFor`: a later hub may add kinds.
  */
 export function kindOf(content: ContentRef): Kind | null {
@@ -39,6 +39,8 @@ export function kindOf(content: ContentRef): Kind | null {
       return content.comment_id == null ? null : kind;
     case "story":
       return content.story_id == null ? null : kind;
+    case "organisation":
+      return content.organisation_id == null ? null : kind;
     default:
       return null;
   }
@@ -334,6 +336,61 @@ export function profileSentence(
   }
 }
 
+/** The words of an organisation's page, as the hub's staff read gives them. */
+export type OrganisationWords = components["schemas"]["OrganisationWords"];
+
+/**
+ * What the page shows of the reported organisation, from the hub's staff
+ * read of it: the words the case is about, which the hub keeps with the case
+ * also when the organisation closes, or why it shows none.
+ */
+export type OrganisationShown =
+  | {
+      readonly kind: "organisation";
+      readonly reported: OrganisationWords;
+      /** What the page says now when that differs from `reported`, else `null`. */
+      readonly changed: OrganisationWords | null;
+      /** Read as a string, as a comment's. */
+      readonly state: string;
+    }
+  | { readonly kind: "failed"; readonly refusal: Refusal };
+
+export function organisationShown(
+  read: Awaited<ReturnType<StaffClient["caseOrganisation"]>>,
+): OrganisationShown {
+  if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
+  const { state, reported } = read.data;
+  // The hub always sends the words. An answer without them is no read.
+  if (reported == null) return { kind: "failed", refusal: "refusal.other" };
+  const now = read.data.now ?? null;
+  const said = (words: OrganisationWords) => JSON.stringify(organisationRows(words));
+  const changed = now !== null && said(now) !== said(reported) ? now : null;
+  return { kind: "organisation", reported, changed, state };
+}
+
+/** Each part of an organisation's page under its label, or the sentence that it has none, with `null`. */
+export function organisationRows(
+  words: OrganisationWords,
+): readonly (readonly [AdminMessageId, string | null])[] {
+  const { name, description, website, legal_notice: notice } = words;
+  return [
+    ["case.organisation_name", name],
+    description === ""
+      ? ["case.organisation_no_description", null]
+      : ["case.organisation_description", description],
+    website == null
+      ? ["case.organisation_no_website", null]
+      : ["case.organisation_website", website],
+    ...(notice == null
+      ? ([["case.organisation_no_notice", null]] as const)
+      : ([
+          ["case.organisation_entity", notice.entity],
+          ["case.organisation_address", notice.address],
+          ["case.organisation_contact", notice.contact],
+        ] as const)),
+  ];
+}
+
 /**
  * What a case names and what this page shows of it, as the forms need it.
  * `read` and `shown` are `null` while the read runs, and `seen` counts the
@@ -343,7 +400,8 @@ export type Shown =
   | { readonly kind: "post"; readonly read: PostRead | null; readonly seen: number }
   | { readonly kind: "comment"; readonly shown: CommentShown | null }
   | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
-  | { readonly kind: "profile"; readonly shown: ProfileShown | null };
+  | { readonly kind: "profile"; readonly shown: ProfileShown | null }
+  | { readonly kind: "organisation"; readonly shown: OrganisationShown | null };
 
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
