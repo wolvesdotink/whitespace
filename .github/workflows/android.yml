@@ -15,6 +15,7 @@ on:
       - "!packages/*/test/**"
       - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
+      - packages/ui/licenses/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -45,6 +46,7 @@ on:
       - "!packages/*/test/**"
       - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
+      - packages/ui/licenses/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
