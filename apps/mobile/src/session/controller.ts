@@ -43,6 +43,12 @@ import type {
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
+import {
+  type LoadObject,
+  type RecordingFailure,
+  type RecordingRead,
+  recordingRead,
+} from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
@@ -62,13 +68,7 @@ import {
   type PreparedPhoto,
   preparePhoto,
 } from "../photos/prepare";
-import {
-  downloadFailure,
-  type LoadObject,
-  type PostRecording,
-  type RecordingFailure,
-  type RecordingRead,
-} from "../player/read";
+import type { PostRecording } from "../player/read";
 import { type ProjectsApi, projectsApi } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
@@ -2209,15 +2209,10 @@ export class SessionController {
           addresses,
           signal: stop,
         });
-      const read = await env.core.readPlayback(objects, (object) => load(object, signal));
-      switch (read.kind) {
-        case "ready":
-          return { kind: "ready", playback: read.playback, load };
-        case "failed":
-          return failed(downloadFailure(read.result));
-        case "rejected":
-          return failed("altered");
-      }
+      return recordingRead(
+        await env.core.readPlayback(objects, (object) => load(object, signal)),
+        load,
+      );
     };
     const mediaOf = (viewer: ViewerState): PostMedia => ({
       addresses: lookupOf(viewer),

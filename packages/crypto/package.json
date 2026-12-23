@@ -13,6 +13,7 @@
     ".": "./src/index.ts",
     "./clean-copy": "./src/cleanCopy.ts",
     "./device-store": "./src/deviceStore.ts",
+    "./feed": "./src/feed.ts",
     "./image-header": "./src/imageHeader.ts",
     "./image-ratio": "./src/imageRatio.ts",
     "./web-decoder": "./src/webDecoder.ts",
