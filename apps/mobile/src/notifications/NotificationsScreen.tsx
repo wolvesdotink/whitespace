@@ -43,7 +43,7 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
     .map((part) => (part.kind === "text" ? part.text : ""))
     .join(" ")
     .trim();
-  const { sentence, links } = notificationSentence(notification, account);
+  const { sentence, since, links } = notificationSentence(notification, account);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -52,7 +52,12 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
           { date: dateOf(notification.made_at) },
         )}
       </Text>
-      <Text>{intl.formatMessage({ id: complaint ?? sentence })}</Text>
+      <Text>
+        {intl.formatMessage(
+          { id: complaint ?? sentence },
+          since === undefined ? undefined : { date: dateOf(since) },
+        )}
+      </Text>
       {post !== undefined && (
         <Text tone="muted">
           {words

@@ -29,16 +29,16 @@
 //! reads in its statements or its reports; the handler of
 //! `moderation.complaint_decided` ([`ws_core::ComplaintDecided`]) writes it.
 //!
-//! Five kinds say what another account did: [`About::PostCommented`], once
+//! Six kinds say what another account did: [`About::PostCommented`], once
 //! per post however many comments it gets, [`About::Followed`],
-//! [`About::OrganisationInvited`], [`About::ProjectInvited`] and
-//! [`About::ProjectOwned`], from [`ws_core::CommentPublished`],
-//! [`ws_core::Followed`], [`ws_core::AccountInvited`]
-//! and [`ws_core::ProjectPlaceOffered`].
+//! [`About::OrganisationInvited`], [`About::ProjectInvited`],
+//! [`About::ProjectOwned`] and [`About::ProjectAnnounced`], from [`ws_core::CommentPublished`],
+//! [`ws_core::Followed`], [`ws_core::AccountInvited`],
+//! [`ws_core::ProjectPlaceOffered`] and [`ws_core::ProjectAnnounced`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
-//! leaves out one whose comment, follow, invitation or ownership no longer
-//! stands.
+//! leaves out one whose comment, follow, invitation, ownership or
+//! announcement no longer stands.
 //!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
@@ -91,8 +91,8 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
     CommentRemoved, ComplaintDecided, Followed, Migration, Module, OrganisationRemoved,
-    PostRemoved, ProfileRemoved, ProjectPlaceOffered, ReportDecided, StoryRemoved, Subscription,
-    SuspensionEnded, Task,
+    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ReportDecided,
+    StoryRemoved, Subscription, SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -187,6 +187,11 @@ impl Module for Notifications {
                 "projects",
                 include_str!("../migrations/0014_projects.sql"),
             ),
+            Migration::new(
+                15,
+                "project_announced",
+                include_str!("../migrations/0015_project_announced.sql"),
+            ),
         ]
     }
 
@@ -210,6 +215,7 @@ impl Module for Notifications {
             events::notify::<Followed>("notify_followed"),
             events::notify::<AccountInvited>("notify_organisation_invited"),
             events::notify::<ProjectPlaceOffered>("notify_project_place"),
+            events::notify::<ProjectAnnounced>("notify_project_announced"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

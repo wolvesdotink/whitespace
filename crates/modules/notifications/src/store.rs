@@ -13,18 +13,18 @@ use ws_protocol::AccountId;
 
 use crate::error::Failure;
 
-/// How many notifications of decisions about an account the hub keeps, the
-/// newest by `seq`: more pages than anybody reads.
+/// How many notifications of decisions about an account and of projects that
+/// go public the hub keeps, the newest by `seq`: more pages than anybody reads.
 pub const KEPT: i64 = 500;
 
-/// How many notifications of each kind of [`ACTIVITY`] the hub keeps for an
+/// How many notifications of each kind of [`FREQUENT`] the hub keeps for an
 /// account, the newest by `seq`. The six kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
 pub const ACTIVITY_KEPT: i64 = 12;
 
 /// The kinds that people cause as often as they like: other accounts, and
 /// with the comments it sends the account itself.
-const ACTIVITY: [&str; 6] = [
+const FREQUENT: [&str; 6] = [
     "post_commented",
     "followed",
     "organisation_invited",
@@ -33,9 +33,13 @@ const ACTIVITY: [&str; 6] = [
     "project_owned",
 ];
 
+/// The kind of a project that goes public. None may go unread, since a member
+/// has a week to leave, and one project makes one, of a member who joined it.
+const ANNOUNCED: &str = "project_announced";
+
 /// How many notifications one page of the route holds: more than
 /// [`ACTIVITY_KEPT`] of each of the six kinds.
-pub const PAGE: i64 = 75;
+pub const PAGE: i64 = 90;
 
 /// How many rows one read of the export takes.
 pub(crate) const BATCH: i64 = 100;
@@ -80,6 +84,9 @@ pub(crate) enum Subject {
     ProjectInvited([u8; 16]),
     /// The account became the owner of the project with this id.
     ProjectOwned([u8; 16]),
+    /// The project with this id, of which the account is a member, goes
+    /// public.
+    ProjectAnnounced([u8; 16]),
 }
 
 impl Subject {
@@ -101,6 +108,7 @@ impl Subject {
             Self::OrganisationInvited(_) => "organisation_invited",
             Self::ProjectInvited(_) => "project_invited",
             Self::ProjectOwned(_) => "project_owned",
+            Self::ProjectAnnounced(_) => ANNOUNCED,
         }
     }
 
@@ -119,7 +127,8 @@ impl Subject {
             | Self::Followed(id)
             | Self::OrganisationInvited(id)
             | Self::ProjectInvited(id)
-            | Self::ProjectOwned(id) => id,
+            | Self::ProjectOwned(id)
+            | Self::ProjectAnnounced(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -148,6 +157,7 @@ impl Subject {
             "organisation_invited" => Self::OrganisationInvited,
             "project_invited" => Self::ProjectInvited,
             "project_owned" => Self::ProjectOwned,
+            ANNOUNCED => Self::ProjectAnnounced,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
@@ -188,8 +198,9 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 }
 
 /// Adds the notification of `subject` for `account`, made at `made_at`, or
-/// moves the one of a post up for a later comment, and the one of a comment
-/// for the decision of its appeal. Then removes what is
+/// moves the one of a post up for a later comment, the one of a comment for
+/// the decision of its appeal, and the one of a project that is announced
+/// again after its owner called it off. Then removes what is
 /// beyond the bounds, [`ACTIVITY_KEPT`] and [`KEPT`]. A redelivery changes
 /// nothing. Neither does an event for an account that is not active, or of
 /// a follower that is not.
@@ -218,7 +229,8 @@ pub(crate) async fn add(
         "INSERT INTO notifications.notifications AS n (account, seq, kind, subject, made_at)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
-         WHERE n.kind IN ('post_commented', 'comment_decided') AND n.made_at < $5",
+         WHERE n.kind IN ('post_commented', 'comment_decided', 'project_announced')
+             AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())
     .bind(seq)
@@ -227,7 +239,7 @@ pub(crate) async fn add(
     .bind(made_at)
     .execute(&mut *tx)
     .await?;
-    let is_activity = ACTIVITY.contains(&subject.kind());
+    let is_frequent = FREQUENT.contains(&subject.kind());
     sqlx::query(
         "DELETE FROM notifications.notifications WHERE account = $1 AND seq IN (
              SELECT seq FROM notifications.notifications
@@ -236,18 +248,18 @@ pub(crate) async fn add(
     )
     .bind(account.as_bytes().as_slice())
     .bind(subject.kind())
-    .bind(ACTIVITY)
-    .bind(is_activity)
-    .bind(if is_activity { ACTIVITY_KEPT } else { KEPT })
+    .bind(FREQUENT)
+    .bind(is_frequent)
+    .bind(if is_frequent { ACTIVITY_KEPT } else { KEPT })
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// The notifications of the kinds of [`ACTIVITY`], with a `seq` above
-/// `newer_than` and below `older_than`: at most [`ACTIVITY_KEPT`] of each
-/// kind.
+/// The notifications that a list leaves out once what they say has ended, of
+/// the kinds of [`FREQUENT`] and [`ANNOUNCED`], with a `seq` above `newer_than`
+/// and below `older_than`.
 pub(crate) async fn activity(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -256,12 +268,13 @@ pub(crate) async fn activity(
 ) -> Result<Vec<Stored>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT seq, kind, subject, made_at FROM notifications.notifications
-         WHERE account = $1 AND seq > $2 AND kind = ANY($3) AND seq < $4",
+         WHERE account = $1 AND seq > $2 AND (kind = ANY($3) OR kind = $5) AND seq < $4",
     )
     .bind(account.as_bytes().as_slice())
     .bind(newer_than)
-    .bind(ACTIVITY)
+    .bind(FREQUENT)
     .bind(older_than.unwrap_or(i64::MAX))
+    .bind(ANNOUNCED)
     .fetch_all(conn)
     .await?;
     stored(rows)

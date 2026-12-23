@@ -70,8 +70,9 @@ pub trait OrganisationAccounts: Any + Send + Sync + 'static {
     /// new (section 9.7 of the identity protocol). Takes no lock. Asked before
     /// every act of an owner on the account, before the role of owner in an
     /// organisation is given or taken away, and before a project is handed
-    /// over: otherwise a thief on a new device makes themself the owner, whose
-    /// own device is not new.
+    /// over, archived or announced as public: otherwise a thief on a new device
+    /// makes themself the owner, whose own device is not new, or decides what
+    /// nobody can take back.
     fn refuse_new_device<'a>(
         &'a self,
         conn: &'a mut PgConnection,

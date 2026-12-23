@@ -14,7 +14,7 @@ use common::devices::{Device, Setup, hex, manual_registry};
 use common::{Reply, hub, lock_waiters, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_core::{OrganisationAccounts, VoicesOpen, begin_write, parse_hex};
+use ws_core::{OrganisationAccounts, ProjectsOpen, VoicesOpen, begin_write, parse_hex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_protocol::identity::DeviceRevocation;
@@ -95,7 +95,11 @@ async fn verify(setup: &Setup, org: &Device) {
 /// What following `org`, reading whether `by` does, and reading how many do
 /// answer `by`.
 async fn follow(setup: &Setup, by: &Device, org: &Device) -> (StatusCode, Value, Value) {
-    let id = hex(org.account.as_bytes());
+    follow_page(setup, by, &hex(org.account.as_bytes())).await
+}
+
+/// [`follow`] for the page with this id.
+async fn follow_page(setup: &Setup, by: &Device, id: &str) -> (StatusCode, Value, Value) {
     let path = format!("/social/following/{id}");
     let followed = setup.call(by, "PUT", &path).await.status;
     let following = setup.call(by, "GET", &path).await.json()["following"].clone();
@@ -114,13 +118,15 @@ async fn ended(setup: &Setup, org: &Device) -> bool {
     status == StatusCode::OK
 }
 
-/// A hub on its own clock whose organisations have a voice.
+/// A hub on its own clock whose organisations have a voice and whose projects
+/// can go public.
 async fn with_voices(pool: PgPool) -> Setup {
     let clock = Arc::new(ManualClock::new(1_800_000_000));
     let settings = hub::settings(hub::certificates(1_800_000_000));
     let setup = Setup::start_manual(pool, clock.clone(), settings).await;
     let mut setup = setup.unwrap_or_else(|err| panic!("{err}"));
     let state = setup.state.clone().with_extension(VoicesOpen);
+    let state = state.with_extension(ProjectsOpen);
     let limits = ws_api::config::Limits::default();
     setup.app = ws_api::app(&manual_registry(&clock), state, limits).unwrap();
     setup
@@ -176,6 +182,44 @@ async fn an_organisation_is_followed_while_its_page_is_public(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_project_is_followed_once_it_is_public_and_until_it_goes(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let (owner, stranger) = (setup.device().await, setup.device().await);
+    let body = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let project = tell(&setup, &owner, "POST", "/projects", &body).await;
+    let id = project.json()["id"].as_str().unwrap().to_owned();
+    let project = format!("/projects/{id}");
+    // No hub publishes one before step 16 of decision 0007.
+    let publication = format!("{project}/publication");
+    let closed = setup.call(&owner, "PUT", &publication).await;
+    let closed = closed.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(closed["code"], "projects_closed");
+
+    let ask = async |by: &Device| follow_page(&setup, by, &id).await;
+    let (no, none) = (json!(false), Value::Null);
+    let hidden = (StatusCode::NOT_FOUND, no.clone(), none.clone());
+    assert_eq!(ask(&stranger).await, hidden);
+    sqlx::query("UPDATE projects.projects SET public_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let began = (StatusCode::CREATED, json!(true), none);
+    assert_eq!(ask(&stranger).await, began);
+    let count = format!("/social/pages/{id}");
+    let counted = setup.call(&owner, "GET", &count).await;
+    assert_eq!(counted.json()["follower_count"], 1);
+
+    for route in ["archive", "leave"] {
+        assert_eq!(ask(&stranger).await.1, true, "{route}");
+        let path = format!("{project}/{route}");
+        let done = setup.call(&owner, "POST", &path).await;
+        assert_eq!(done.status, StatusCode::NO_CONTENT, "{route}");
+    }
+    run_outbox(&pool).await;
+    assert_eq!(ask(&stranger).await, hidden);
+}
+
+#[sqlx::test(migrations = false)]
 async fn an_owner_gives_an_organisation_a_voice_key_and_replaces_it(pool: PgPool) {
     let setup = with_voices(pool).await;
     let owner = setup.device().await;
@@ -221,6 +265,8 @@ async fn a_new_device_takes_no_organisation_and_no_project_from_its_owner(pool: 
     let contributor = join(&setup, &new, &thief, &project, "contributor").await;
     let invited = json!({"account": "ab".repeat(16), "role": "owner"});
     let invitations = format!("{}/invitations", path(&org));
+    let publication = format!("{project}/publication");
+    let archive = format!("{project}/archive");
     let (to_owner, to_admin) = (json!({"role": "owner"}), json!({"role": "admin"}));
     for reply in [
         reserve(&setup, &new, &org).await,
@@ -234,10 +280,22 @@ async fn a_new_device_takes_no_organisation_and_no_project_from_its_owner(pool: 
             .await,
         setup.call(&new, "DELETE", &path(&org)).await,
         tell(&setup, &new, "PUT", &contributor, &to_owner).await,
+        setup.call(&new, "PUT", &publication).await,
+        setup.call(&new, "POST", &archive).await,
     ] {
         let problem = reply.assert_problem(StatusCode::FORBIDDEN);
         assert_eq!(problem["code"], "device_too_new");
     }
+    // It stops what the lost phone announced.
+    for (device, method) in [(&owner, "PUT"), (&new, "DELETE")] {
+        let reply = setup.call(device, method, &publication).await;
+        assert_eq!(reply.status, StatusCode::OK, "{method}: {:?}", reply.body);
+    }
+    let archived = setup.call(&owner, "POST", &archive).await;
+    assert_eq!(archived.status, StatusCode::NO_CONTENT);
+    let left = setup.call(&new, "POST", &format!("{project}/leave")).await;
+    let problem = left.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "device_too_new");
     setup.clock.as_ref().unwrap().advance(NEW_DEVICE_SECS);
     let closed = setup.call(&new, "DELETE", &path(&org)).await;
     assert_eq!(closed.status, StatusCode::NO_CONTENT);

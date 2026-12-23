@@ -17,7 +17,7 @@ A module that needs another module's records takes a trait from this crate, impl
 | `KeyDirectory`, `KeyRecords`, `AccountStanding`, `AccountCount`, `ReadingAccess`, `OrganisationAccounts` | The identity module |
 | `FollowGraph`, `BlockCheck` | The social module |
 | `ActsFor` | The organisations module |
-| `Pages` | The organisations module for its own pages. The projects module once a project can be public |
+| `Pages` | The organisations and the projects module, each for its own pages |
 | `ManifestRecords`, `MediaDelisting`, `ConnectedNodes` | The media module |
 | `ManifestUsers`, `PublishedPosts` | The posts module |
 | `PublishedComments` | The comments module |

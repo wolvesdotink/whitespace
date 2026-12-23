@@ -10,7 +10,7 @@ use common::notifications::{a_minute_later, told};
 use common::run_outbox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_core::{AccountDeleted, AccountSuspension, Event, ProfileRemoved};
+use ws_core::{AccountDeleted, AccountSuspension, Event, ProfileRemoved, ProjectAnnounced};
 use ws_identity::IdentityDirectory;
 
 /// How many followers the list keeps: `ACTIVITY_KEPT` of the module.
@@ -200,6 +200,49 @@ async fn a_new_owner_is_told_while_the_project_is_theirs(pool: PgPool) {
     let told_wren = told(&setup, &wren, 0).await;
     assert_eq!(told_wren.len(), 1);
     assert_eq!(told_wren[0].1, about);
+}
+
+/// `setup` publishes no project yet, so the test writes what the projects
+/// module does when an owner announces one.
+#[sqlx::test(migrations = false)]
+async fn a_member_is_told_that_the_project_goes_public_while_it_does(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    let body = json!({"name": "Press", "description": "", "creation_key": "ab".repeat(16)});
+    let project = made(&setup, &moss, "/projects", body).await;
+    let path = format!("/projects/{project}");
+    let account = hex(quill.account.as_bytes());
+    let body = json!({"account": account, "role": "contributor"});
+    let invitation = made(&setup, &moss, &format!("{path}/invitations"), body).await;
+    let accept = format!("{path}/invitations/{invitation}/accept");
+    ok(&setup, &quill, "POST", &accept).await;
+
+    let set = "UPDATE projects.projects SET public_at = to_timestamp(4000000000)";
+    let about = json!({"kind": "project_announced", "project": project.clone(),
+                       "public_at": 4_000_000_000_i64});
+    let announced = ProjectAnnounced { project, account };
+    let mut seen = 0;
+    // A second announcement is new, although the first was read.
+    for _ in 0..2 {
+        sqlx::query(set)
+            .execute(setup.state.pool())
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        deliver(&setup, &announced).await;
+        // None pushes another out, also not those that were called off.
+        for n in 0..=KEPT {
+            let project = format!("{n:032x}");
+            let account = announced.account.clone();
+            deliver(&setup, &ProjectAnnounced { project, account }).await;
+        }
+        let shown = told(&setup, &quill, seen).await;
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].1, about);
+        seen = shown[0].0;
+        ok(&setup, &moss, "DELETE", &format!("{path}/publication")).await;
+        assert_eq!(told(&setup, &quill, 0).await, []);
+        a_minute_later(&setup).await;
+    }
 }
 
 #[sqlx::test(migrations = false)]

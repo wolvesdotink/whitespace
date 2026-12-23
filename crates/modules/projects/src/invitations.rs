@@ -11,9 +11,10 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
+use crate::pages::has_member;
 use crate::store::{
-    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, below_admin, id, lock_to_change, membership,
-    not_a_member, random_id, require_member, tell,
+    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, announce, below_admin, id, lock_to_change,
+    membership, not_a_member, random_id, require_member, tell,
 };
 
 /// How many open invitations one project may hold at most.
@@ -35,6 +36,8 @@ pub(crate) struct Invitation {
     /// `None` when the hub deleted the inviter's account.
     pub(crate) invited_by: Option<[u8; 16]>,
     pub(crate) created_at: OffsetDateTime,
+    /// Since when the project is public, or when it goes public.
+    pub(crate) public_at: Option<OffsetDateTime>,
 }
 
 /// The columns of an [`Invitation`], in its order.
@@ -46,10 +49,11 @@ type Row = (
     i16,
     Option<[u8; 16]>,
     OffsetDateTime,
+    Option<OffsetDateTime>,
 );
 
 fn from_row(row: Row) -> Invitation {
-    let (id, project, project_name, account, role, invited_by, created_at) = row;
+    let (id, project, project_name, account, role, invited_by, created_at, public_at) = row;
     Invitation {
         id,
         project,
@@ -58,6 +62,7 @@ fn from_row(row: Row) -> Invitation {
         role,
         invited_by,
         created_at,
+        public_at,
     }
 }
 
@@ -134,7 +139,7 @@ pub(crate) async fn invite(
     }
 
     let open: Option<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
+        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.project = $1 AND i.account = $2",
@@ -168,10 +173,10 @@ pub(crate) async fn invite(
     }
 
     let inv_id = random_id()?;
-    let created_at = sqlx::query_scalar(
+    let (created_at, public_at) = sqlx::query_as(
         "INSERT INTO projects.invitations (id, project, account, role, invited_by)
          VALUES ($1, $2, $3, $4, $5)
-         RETURNING created_at",
+         RETURNING created_at, (SELECT public_at FROM projects.projects WHERE id = $2)",
     )
     .bind(&inv_id[..])
     .bind(&project[..])
@@ -190,6 +195,7 @@ pub(crate) async fn invite(
         role,
         invited_by: Some(*caller.as_bytes()),
         created_at,
+        public_at,
     };
     Ok((invitation, true))
 }
@@ -207,6 +213,8 @@ pub(crate) struct Accepted {
 /// When the invitation is gone and the caller is a member, the answer is
 /// the membership, so a repeat converges. A block between the caller and
 /// the inviter, in either direction, answers as if there were no invitation.
+/// Whoever joins a project that is or goes public is told, since they may have
+/// read the invitation before that was announced.
 pub(crate) async fn accept(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -219,8 +227,8 @@ pub(crate) async fn accept(
 
     // Only a member or an invited person takes the lock, or waits for it,
     // as in `lock_for_member`. An archived project has no invitations.
-    let project_name: String = sqlx::query_scalar(
-        "SELECT p.name FROM projects.projects p
+    let (project_name, announced): (String, bool) = sqlx::query_as(
+        "SELECT p.name, p.public_at IS NOT NULL FROM projects.projects p
          WHERE p.id = $1 AND (
              EXISTS (SELECT 1 FROM projects.invitations i
                      WHERE i.id = $3 AND i.project = p.id AND i.account = $2)
@@ -265,6 +273,9 @@ pub(crate) async fn accept(
         .bind(role)
         .execute(&mut *tx)
         .await?;
+        if announced {
+            announce(&mut tx, project, &[*caller.as_bytes()]).await?;
+        }
     }
 
     // The membership this accept made, or an earlier one.
@@ -340,7 +351,7 @@ pub(crate) async fn mine(
     let mut ended = false;
     while shown.len() <= limit && !ended {
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
+            "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
              FROM projects.invitations i
              JOIN projects.projects p ON p.id = i.project
              WHERE i.account = $1
@@ -368,8 +379,8 @@ pub(crate) async fn mine(
     }))
 }
 
-/// The module's [`ProjectPlaces`]. Put it into the app state with
-/// [`AppState::with_project_places`](ws_core::AppState::with_project_places).
+/// The module's [`ProjectPlaces`] and [`Pages`](ws_core::Pages), for the app
+/// state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlaceRecords;
 
@@ -379,25 +390,61 @@ impl ProjectPlaces for PlaceRecords {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         ids: &'a [[u8; 16]],
-    ) -> LookupFuture<'a, Vec<ProjectPlace>> {
+    ) -> LookupFuture<'a, Vec<([u8; 16], ProjectPlace)>> {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(|id| &id[..]).collect();
-            let rows: Vec<([u8; 16], bool, Option<[u8; 16]>)> = sqlx::query_as(
-                "SELECT project, FALSE, invited_by FROM projects.invitations
-                 WHERE account = $1 AND project = ANY($2)
-                 UNION ALL
-                 SELECT project, TRUE, NULL FROM projects.members
-                 WHERE member = $1 AND project = ANY($2) AND member_kind = 0 AND role = $3",
+            let invited: Vec<([u8; 16], Option<[u8; 16]>)> = sqlx::query_as(
+                "SELECT project, invited_by FROM projects.invitations
+                 WHERE account = $1 AND project = ANY($2)",
+            )
+            .bind(id(account))
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            let member: Vec<([u8; 16], bool, Option<OffsetDateTime>)> = sqlx::query_as(
+                "SELECT m.project, m.role = $3, p.public_at
+                 FROM projects.members m JOIN projects.projects p ON p.id = m.project
+                 WHERE m.member = $1 AND m.project = ANY($2) AND m.member_kind = 0",
             )
             .bind(id(account))
             .bind(&ids)
             .bind(ROLE_OWNER)
             .fetch_all(conn)
             .await?;
-            Ok(rows
-                .into_iter()
-                .map(|(id, owner, by)| (id, owner, by.map(AccountId::from_bytes)))
-                .collect())
+            let mut places = Vec::new();
+            for (project, by) in invited {
+                let by = by.map(AccountId::from_bytes);
+                places.push((project, ProjectPlace::Invited(by)));
+            }
+            for (project, owns, public_at) in member {
+                places.extend(owns.then_some((project, ProjectPlace::Owner)));
+                let public_at = public_at.map(OffsetDateTime::unix_timestamp);
+                places.extend(public_at.map(|at| (project, ProjectPlace::Announced(at))));
+            }
+            Ok(places)
+        })
+    }
+
+    fn may_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        author: &'a AccountId,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let locked = sqlx::query(
+                "SELECT 1 FROM projects.projects p
+                 WHERE p.id = $1 AND p.archived_at IS NULL AND EXISTS (
+                     SELECT 1 FROM projects.members m
+                     WHERE m.project = p.id AND m.member_kind = 0 AND m.member = $2)
+                 FOR SHARE OF p",
+            )
+            .bind(&project[..])
+            .bind(id(author))
+            .fetch_optional(&mut *conn)
+            .await?;
+            // Read again: they may have been removed while the lock waited.
+            Ok(locked.is_some() && has_member(conn, project, author).await?)
         })
     }
 }
@@ -417,7 +464,7 @@ pub(crate) async fn of_project(
         return Err(below_admin());
     }
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
+        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.project = $1
@@ -492,7 +539,7 @@ pub(crate) async fn export_page(
     after: Option<[u8; 16]>,
 ) -> Result<(Vec<Invitation>, Option<[u8; 16]>), Failure> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at
+        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.account = $1 AND i.id > $2

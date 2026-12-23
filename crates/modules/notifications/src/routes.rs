@@ -8,11 +8,10 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, DecidedComment, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited,
-    open_to_closed,
+    AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited, open_to_closed,
 };
 
-use crate::activity;
+use crate::activity::{self, Known};
 use crate::error::{Code, Failure};
 use crate::push;
 use crate::store::{self, Stored, Subject};
@@ -157,6 +156,16 @@ pub enum About {
         /// The project's id, 32 lowercase hex digits.
         project: String,
     },
+    /// A project of which the caller is a member is public, or goes public
+    /// unless its owner calls it off, with the names and roles of all members.
+    ProjectAnnounced {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+        /// Since when it is public, or when it goes public, in seconds since
+        /// the Unix epoch. Absent in the account export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        public_at: Option<i64>,
+    },
 }
 
 /// One notification of the caller.
@@ -186,8 +195,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The answer for `stored`, with what `decided` says of a comment.
-pub(crate) fn view(stored: Stored, decided: &[DecidedComment]) -> Notification {
+/// The answer for `stored`, with what is `known` of what it names.
+pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
     let about = match stored.subject {
         Subject::PostRemoved(case) => About::PostRemoved {
             case_id: hex(&case),
@@ -223,7 +232,10 @@ pub(crate) fn view(stored: Stored, decided: &[DecidedComment]) -> Notification {
             post_id: hex(&post),
         },
         Subject::CommentDecided(id) => {
-            let own = decided.iter().find(|c| c.comment_id.to_bytes() == id);
+            let own = known
+                .comments
+                .iter()
+                .find(|c| c.comment_id.to_bytes() == id);
             match own.map(|c| (c.on_appeal, c.post_id.to_text())) {
                 Some((true, post_id)) => About::AppealDecided { post_id },
                 Some((false, post_id)) => About::CommentNotPublished { post_id },
@@ -243,6 +255,12 @@ pub(crate) fn view(stored: Stored, decided: &[DecidedComment]) -> Notification {
         },
         Subject::ProjectOwned(project) => About::ProjectOwned {
             project: hex(&project),
+        },
+        Subject::ProjectAnnounced(project) => About::ProjectAnnounced {
+            project: hex(&project),
+            public_at: (known.public_at.iter())
+                .find(|(id, _)| *id == project)
+                .map(|(_, at)| *at),
         },
     };
     Notification {
@@ -281,15 +299,16 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 
 /// The caller's notifications.
 ///
-/// Newest first, 75 a page: what was done to the caller or decided about
+/// Newest first, 90 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `comment_not_published`, `appeal_decided`,
-/// `post_commented`, `followed`, `organisation_invited`, `project_invited` and
-/// `project_owned`. The last seven are left out while the comments, the
-/// follow, the invitation or the ownership do not stand, a follow and an
+/// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
+/// `project_owned` and `project_announced`. The last eight are left out while
+/// the comments, the follow, the invitation, the ownership or the announcement
+/// do not stand, a follow and an
 /// invitation also while a block stands between the caller and the other
 /// account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,
@@ -322,7 +341,7 @@ async fn list_own(
         .execute(&mut *tx)
         .await?;
     let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
-    let (ended, decided) = activity::ended(&state, &mut tx, &account, &done).await?;
+    let (ended, known) = activity::ended(&state, &mut tx, &account, &done).await?;
     let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
     tx.commit().await?;
     let next_cursor = match page.last() {
@@ -330,7 +349,7 @@ async fn list_own(
         _ => None,
     };
     Ok(Json(NotificationList {
-        notifications: page.into_iter().map(|row| view(row, &decided)).collect(),
+        notifications: page.into_iter().map(|row| view(row, &known)).collect(),
         next_cursor,
     }))
 }

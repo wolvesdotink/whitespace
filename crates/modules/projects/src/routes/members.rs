@@ -23,7 +23,10 @@ fn entry((account, role, joined_at): members::Member) -> ProjectMemberEntry {
 
 /// The members of a project.
 ///
-/// For every member, newest first, in pages, with no count.
+/// For every member, and once the project is public for everyone, newest
+/// first, in pages, with no count. Who is not a member may get a page with
+/// fewer entries than `limit` before the last one: accounts that are deleted
+/// or closed are left out for them.
 #[utoipa::path(
     get,
     path = "/{id}/members",
@@ -38,7 +41,7 @@ fn entry((account, role, joined_at): members::Member) -> ProjectMemberEntry {
         (status = 200, description = "One page of the project's members.", body = ProjectMemberPage),
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or it is private and the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -177,6 +180,7 @@ pub(super) async fn remove_project_member(
         (status = 204, description = "The caller is not a member any more."),
         (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`: the caller is the owner of a project that is not archived.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -189,7 +193,7 @@ pub(super) async fn leave_project(
 ) -> Result<StatusCode, Failure> {
     let project = project_id(path)?;
     no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    members::leave(state.pool(), standing(&state)?, &caller, &project).await?;
+    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
+    members::leave(state.pool(), standing, accounts, &signed.caller(), &project).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -170,6 +170,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.projectOwned",
     [`/project/${CASE}`],
   ],
+  [
+    "a project of the account that goes public",
+    { kind: "project_announced", project: CASE, public_at: 1_800_000_000 },
+    "notifications.projectAnnounced",
+    [`/project/${CASE}`],
+  ],
+  [
+    "a project that goes public without the day",
+    { kind: "project_announced", project: CASE },
+    "notifications.unknown",
+    [],
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
   const words = notificationSentence(notification(1, about), OWN);
@@ -181,14 +193,21 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
 
 it("shows each notification under its time, and links a removal to the statements", async () => {
   const memory = memoryApi({
-    notifications: [notification(2, { kind: "comment_liked" }), removal(1)],
+    notifications: [
+      notification(3, { kind: "project_announced", project: CASE, public_at: 1_800_000_000 }),
+      notification(2, { kind: "comment_liked" }),
+      removal(1),
+    ],
   });
   await renderScreens(memory.api, {
     index: () => <NotificationsScreen api={memory.api} />,
     decisions: () => null,
   });
-  const [unknown, removed] = await screen.findAllByTestId("notification");
-  if (unknown === undefined || removed === undefined) throw new Error("two notifications");
+  const [announced, unknown, removed] = await screen.findAllByTestId("notification");
+  if (!announced || !unknown || !removed) throw new Error("three notifications");
+  expect(
+    within(announced).getByText(/^From January 1[45], 2027 on, everyone sees/),
+  ).toBeOnTheScreen();
   for (const panel of [unknown, removed]) {
     expect(
       within(panel).getByRole("heading", { name: /^Notification of January 1[45], 2027, / }),

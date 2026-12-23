@@ -281,7 +281,7 @@ Followers of an organisation are counted for its members, and followers of a pro
 
 Each step is one pull request of at most about 600 lines with its tests. The sizes are estimates. The order is the order of merging.
 
-Two switches keep the early steps safe on `main`. The website check and the public page of an organisation exist already, so an organisation can be verified before it has a voice. Setting up a voice key, publishing in a voice, attaching and following an organisation therefore stay behind a switch of the hub that is off until step 18. No project can be published until step 16.
+Two switches keep the early steps safe on `main`. The website check and the public page of an organisation exist already, so an organisation can be verified before it has a voice. Setting up a voice key, publishing in a voice, attaching and following an organisation therefore stay behind a switch of the hub that is off until step 18. Publishing a project stays behind another, off until step 16.
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
@@ -297,12 +297,13 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, attach and detach, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included | 8 | 600 |
 | 12 | Posts: the feed's new reads and the measurement | 10, 11 | 400 |
-| 13 | Projects: publishing a project, its public page, who may post, following it, organisations as members and their erasure | 10 | 600 |
+| 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody until step 16. `ProjectPlaces::may_post` in `ws-core` is for step 14 | 10 | 600 |
+| 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned | 3, 13 | 500 |
 | 14 | Posts and stories in a project, for a private one to its members only. Blocks also hold in the row of stories | 9, 12, 13 | 500 |
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation | 4 | 600 |
-| 16 | App: project pages, attach, detach, follow, and words for `page_not_found`, for which the app has none yet. **Opens projects to users** | 14 | 600 |
+| 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once a moderator can take a project's page off | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
-| 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 15, 16, 17 | 600 |
+| 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 13b, 15, 16, 17 | 600 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
 | 20 | An organisation's export | 18 | 400 |
 
@@ -324,13 +325,25 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Suspension and closing by a moderator | Refused. A case can take the organisation's page off, and not its account | 6 |
 | The author a moderation case names | None: `lock_author` names active accounts only | 6 |
 | Likes and comments under a post of an organisation | Accepted, as under a person's. There is no such post yet | 7 |
-| Invitations to a chat, an organisation or a project, and support with money | Refused | 13 for projects |
+| Invitations to a chat, an organisation or a project, and support with money | Refused | 13b for projects |
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
 Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Every later step that opens something for the voice asks for the same switch, and step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
 
-An owner's device that is new (identity section 9.7) approves and revokes no voice key, closes no organisation, and neither gives nor takes away the role of owner, and an approval ends with the device that gave it. Rejected: letting a new device do it, which hands an organisation to whoever has just stolen the recovery phrase. Rejected: deleting the approvals of a device where it is revoked, which every way of ending a device would have to do.
+### Publishing a project
+
+A project has a switch of its own, `ProjectsOpen` of `ws-core`, which no hub puts into its state. Without it, publishing refuses everybody with `projects_closed`, and as no project is public, nobody reads or follows one they are not in. Step 16 sets it. Rejected: `VoicesOpen` for both, because projects open before the voice.
+
+The plan lists everyone in a public project with their role, so nobody in one can be left out, unlike a member of an organisation (step 17). A member's choice is to be in the project or not. So publishing takes effect 7 days after the owner decided it. The hub tells every member at once, the owner too, whose stolen phone may have announced it, and whoever joins later when they join, and an invitation says it too. Telling is an entry in the app's list, without a push: every push says that somebody signed in and leads to the devices, so one for this needs words and a target of its own in the push worker and both phone apps, which step 16 decides about, since a week is short for somebody who does not open the app. Whoever does not want to be named leaves before. The owner can call it off until then, and archiving does. A project that is public stays so, and an archived one still answers as public. Rejected: publishing at once and telling the members afterwards, when their names were out. Rejected: asking each member, with which one who does not answer holds up the others.
+
+The plan makes a paid collaboration public at the latest when its first deliverable goes live. The step that builds collaborations must announce the project 7 days before that, or have both sides agree to the time in the terms.
+
+Before step 16, moderation needs for a project what it has for an organisation's page **[code]**: a kind of content for reports and cases, a trait like `PublishedOrganisations` that withholds and restores a page, the cases that removed it in a column that `Pages`, the page and the list of members ask, and the statement and the notification for its owner. None of it is built.
+
+### Devices that are new
+
+An owner's device that is new (identity section 9.7) approves and revokes no voice key, closes no organisation, and neither gives nor takes away the role of owner. It hands over, archives and publishes no project, and does not end an owner's place in an archived project. It may call off that a project goes public: a device is new for 14 days and the notice runs for 7, so an owner who lost their phone could not stop its thief otherwise. An approval ends with the device that gave it. Rejected: letting a new device do it, which hands an organisation or a project to whoever has just stolen the recovery phrase. Rejected: deleting the approvals of a device where it is revoked, which every way of ending a device would have to do.
 
 Step 15 also depends on the app's flow for a second device and on accounts in native builds. Both exist now **[text]**. The plan asks for a short legal check of the legal notice and the website check before phase 4.
 

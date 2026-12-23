@@ -56,6 +56,10 @@ pub enum Code {
     ProjectArchived,
     /// `words_changed`: neither the replaced words nor the new ones stand.
     WordsChanged,
+    /// `project_public`: the project is public already, and stays so.
+    ProjectPublic,
+    /// `projects_closed`: no project of this hub goes public yet.
+    ProjectsClosed,
 }
 
 impl RefusalCode for Code {
@@ -88,6 +92,8 @@ impl RefusalCode for Code {
             Self::LastOwner => "last_owner",
             Self::ProjectArchived => "project_archived",
             Self::WordsChanged => "words_changed",
+            Self::ProjectPublic => "project_public",
+            Self::ProjectsClosed => "projects_closed",
         }
     }
 
@@ -107,10 +113,11 @@ impl RefusalCode for Code {
             | Self::InvitationLimitReached
             | Self::LastOwner
             | Self::ProjectArchived
-            | Self::WordsChanged => StatusCode::CONFLICT,
+            | Self::WordsChanged
+            | Self::ProjectPublic => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::ProjectsClosed => StatusCode::FORBIDDEN,
             Self::CannotInviteAccount | Self::InvalidRole => StatusCode::UNPROCESSABLE_ENTITY,
         }
     }

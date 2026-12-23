@@ -117,6 +117,27 @@ impl Event for ProjectPlaceOffered {
     }
 }
 
+/// `projects.announced`: everyone may read `project` from a time that its
+/// owner set, unless they call it off before, and `account` is a member who
+/// will be named there. The projects module publishes one for each member, the
+/// owner too, in the transaction that announces it, and one for who joins
+/// later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectAnnounced {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+    /// The member, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for ProjectAnnounced {
+    const TOPIC: &'static str = "projects.announced";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {
@@ -134,19 +155,44 @@ pub trait OpenInvitations: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<([u8; 16], Option<AccountId>)>>;
 }
 
-/// A project's id, whether the account owns it, and who sent the invitation
-/// if it does not, or `None` when the hub deleted that one.
-pub type ProjectPlace = ([u8; 16], bool, Option<AccountId>);
+/// What an account is to a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectPlace {
+    /// It has an invitation it can still accept, from this account, or `None`
+    /// when the hub deleted that one.
+    Invited(Option<AccountId>),
+    /// It owns the project.
+    Owner,
+    /// It is a member, in any role, and the project is public or its owner
+    /// announced that it will be: from this time on, in seconds since the Unix
+    /// epoch.
+    Announced(i64),
+}
 
 /// The places an account has in projects. The projects module implements it.
 pub trait ProjectPlaces: Any + Send + Sync + 'static {
-    /// The projects of `ids` that `account` owns, and those with an invitation
-    /// it can still accept. Blocks, transaction and locks are as in
-    /// [`OpenInvitations::open_invitations`].
+    /// Every [`ProjectPlace`] of `account` in the projects of `ids`. Blocks,
+    /// transaction and locks are as in [`OpenInvitations::open_invitations`].
     fn project_places<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         ids: &'a [[u8; 16]],
-    ) -> LookupFuture<'a, Vec<ProjectPlace>>;
+    ) -> LookupFuture<'a, Vec<([u8; 16], ProjectPlace)>>;
+
+    /// Whether `author` may post in `project` now: a member in any role may,
+    /// until the project is archived. Whether everyone may read the project
+    /// answers [`Pages`](crate::Pages).
+    ///
+    /// If so, the author stays a member and the project open to posts until
+    /// the caller's transaction ends. Otherwise the call never waits for a
+    /// lock, unless the author stops being one meanwhile. Call it at
+    /// `READ COMMITTED`, after the locks of accounts and device keys, and
+    /// before any reading of the hub clock.
+    fn may_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        author: &'a AccountId,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }

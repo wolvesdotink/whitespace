@@ -1078,6 +1078,20 @@ export const operationTable = {
       }
     }
   },
+  "/projects/{id}/publication": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/readyz": {
     "get": {
       "signed": false,

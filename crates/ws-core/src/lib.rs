@@ -185,8 +185,8 @@ mod transaction;
 mod usage;
 
 pub use activity::{
-    AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations, ProjectPlace,
-    ProjectPlaceOffered, ProjectPlaces,
+    AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations, ProjectAnnounced,
+    ProjectPlace, ProjectPlaceOffered, ProjectPlaces,
 };
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
@@ -223,7 +223,7 @@ pub use organisations::{
 pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
 };
-pub use pages::{PageKind, Pages, ProjectDeleted};
+pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen};
 pub use posts::{ManifestReleased, PostDeleted};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};

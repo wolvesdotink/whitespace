@@ -6,7 +6,8 @@
 //! 2. Project rows: `FOR UPDATE` in [`lock_for_member`], which archiving,
 //!    every change of a project's words or members and an invite go through,
 //!    and in both erasures, in ascending id order there. `FOR SHARE` in
-//!    [`crate::invitations::accept`].
+//!    [`crate::invitations::accept`] and for the callers of
+//!    [`crate::PlaceRecords`].
 //! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
 //!    constraint in an invite, through the delete in a removal and in
 //!    archiving.
@@ -14,8 +15,8 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Event, Page, Position, ProjectDeleted, ProjectPlaceOffered, begin_read_as,
-    begin_write, begin_write_as, hex, publish,
+    AccountStanding, Caller, Event, OrganisationAccounts, Page, Position, ProjectAnnounced,
+    ProjectDeleted, ProjectPlaceOffered, begin_read_as, begin_write, begin_write_as, hex,
 };
 use ws_protocol::AccountId;
 
@@ -40,6 +41,10 @@ pub(crate) const ROLE_OWNER: i16 = 2;
 
 /// The cursor prefix of the caller's projects.
 pub(crate) const CURSOR_MINE: char = 'p';
+
+/// How long before a project goes public its members learn of it: time to
+/// leave for whoever does not want to be named there.
+const NOTICE_DAYS: i32 = 7;
 
 /// How many rows one batch of an erasure handles at most.
 pub(crate) const ERASE_BATCH: i64 = 100;
@@ -118,10 +123,32 @@ pub(crate) async fn delete_without_members(
 
 /// Publishes `event` in the caller's transaction.
 async fn record(tx: &mut Transaction<'_, Postgres>, event: &impl Event) -> Result<(), Failure> {
-    publish(tx, event).await.map_err(|err| match err {
+    ws_core::publish(tx, event).await.map_err(unpublished)?;
+    Ok(())
+}
+
+fn unpublished(err: ws_core::Error) -> Failure {
+    match err {
         ws_core::Error::Database(err) => Failure::Database(err),
         _ => Failure::Internal("an event could not be published"),
-    })?;
+    }
+}
+
+/// Tells those `members` since when the project is public, or will be.
+pub(crate) async fn announce(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &[u8; 16],
+    members: &[[u8; 16]],
+) -> Result<(), Failure> {
+    let events: Vec<_> = members
+        .iter()
+        .map(|member| ProjectAnnounced {
+            project: hex(project),
+            account: hex(member),
+        })
+        .collect();
+    let published = ws_core::publish_all(tx, &events).await;
+    published.map_err(unpublished)?;
     Ok(())
 }
 
@@ -207,6 +234,13 @@ pub(crate) async fn lock_for_member(
     }))
 }
 
+fn archived() -> Failure {
+    Failure::refuse(
+        Code::ProjectArchived,
+        "This project is archived. Its members can only leave it.",
+    )
+}
+
 /// [`lock_for_member`] for a change that an archived project refuses.
 /// Returns the project's name and the caller's role.
 pub(crate) async fn lock_to_change(
@@ -215,10 +249,7 @@ pub(crate) async fn lock_to_change(
     caller: &AccountId,
 ) -> Result<Option<(String, i16)>, Failure> {
     match lock_for_member(conn, project, caller).await? {
-        Some(locked) if locked.archived => Err(Failure::refuse(
-            Code::ProjectArchived,
-            "This project is archived. Its members can only leave it.",
-        )),
+        Some(locked) if locked.archived => Err(archived()),
         locked => Ok(locked.map(|locked| (locked.name, locked.role))),
     }
 }
@@ -264,13 +295,15 @@ pub(crate) async fn set_words(
     })
 }
 
-/// The owner archives the project. A repeat changes nothing.
-pub(crate) async fn archive(
+/// Begins a transaction in which the owner decides about the whole project,
+/// which it holds locked. Returns whether the project is archived. Refuses
+/// every other member.
+async fn begin_as_owner(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     caller: &AccountId,
     project: &[u8; 16],
-) -> Result<(), Failure> {
+) -> Result<(Transaction<'static, Postgres>, bool), Failure> {
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let locked = lock_for_member(&mut tx, project, caller)
         .await?
@@ -278,19 +311,105 @@ pub(crate) async fn archive(
     if locked.role < ROLE_OWNER {
         return Err(Failure::refuse(
             Code::Forbidden,
-            "Only the owner may archive the project.",
+            "Only the owner may do this.",
         ));
     }
+    Ok((tx, locked.archived))
+}
+
+/// The owner announces that the project goes public [`NOTICE_DAYS`] from now,
+/// and every member is told, the owner too, whose stolen phone may have
+/// asked. A repeat changes nothing. Refuses a device that is new, and a
+/// project that is archived, also a public one.
+pub(crate) async fn publish(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
+    project: &[u8; 16],
+) -> Result<Project, Failure> {
+    let caller = &signer.account();
+    let (mut tx, is_archived) = begin_as_owner(pool, standing, caller, project).await?;
+    accounts.refuse_new_device(&mut tx, signer.key_id()).await?;
+    if is_archived {
+        return Err(archived());
+    }
+    let announced = sqlx::query(
+        "UPDATE projects.projects SET public_at = now() + make_interval(days => $2)
+         WHERE id = $1 AND public_at IS NULL",
+    )
+    .bind(&project[..])
+    .bind(NOTICE_DAYS)
+    .execute(&mut *tx)
+    .await?;
+    if announced.rows_affected() > 0 {
+        let members: Vec<[u8; 16]> = sqlx::query_scalar(
+            "SELECT member FROM projects.members WHERE project = $1 AND member_kind = 0",
+        )
+        .bind(&project[..])
+        .fetch_all(&mut *tx)
+        .await?;
+        announce(&mut tx, project, &members).await?;
+    }
+    let found = read(&mut tx, caller, project).await?;
+    tx.commit().await?;
+    found.ok_or_else(not_a_member)
+}
+
+/// The owner calls off that the project goes public. A repeat changes
+/// nothing. A project that is public already stays so. A device that is new
+/// may: the owner who lost a phone must stop what it announced, and who calls
+/// off without right costs a new announcement.
+pub(crate) async fn call_off(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    project: &[u8; 16],
+) -> Result<Project, Failure> {
+    let (mut tx, _) = begin_as_owner(pool, standing, caller, project).await?;
+    sqlx::query(
+        "UPDATE projects.projects SET public_at = NULL
+         WHERE id = $1 AND public_at > clock_timestamp()",
+    )
+    .bind(&project[..])
+    .execute(&mut *tx)
+    .await?;
+    let found = read(&mut tx, caller, project)
+        .await?
+        .ok_or_else(not_a_member)?;
+    if found.public_at.is_some() {
+        return Err(Failure::refuse(
+            Code::ProjectPublic,
+            "The project is public, and stays so.",
+        ));
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
+/// The owner archives the project, from no device that is new. A repeat
+/// changes nothing.
+pub(crate) async fn archive(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
+    project: &[u8; 16],
+) -> Result<(), Failure> {
+    let (mut tx, _) = begin_as_owner(pool, standing, &signer.account(), project).await?;
+    accounts.refuse_new_device(&mut tx, signer.key_id()).await?;
     write_archived(&mut tx, project).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Marks a project the caller holds `FOR UPDATE` as archived, and removes
-/// its open invitations, which nobody can accept any more.
+/// its open invitations, which nobody can accept any more. One that is not
+/// public by now stays private.
 async fn write_archived(conn: &mut PgConnection, project: &[u8]) -> Result<(), Failure> {
     sqlx::query(
-        "UPDATE projects.projects SET archived_at = now()
+        "UPDATE projects.projects SET archived_at = now(),
+             public_at = CASE WHEN public_at <= clock_timestamp() THEN public_at END
          WHERE id = $1 AND archived_at IS NULL",
     )
     .bind(project)
@@ -303,17 +422,20 @@ async fn write_archived(conn: &mut PgConnection, project: &[u8]) -> Result<(), F
     Ok(())
 }
 
-/// One project as a member sees it.
+/// One project as the caller sees it.
 #[derive(Debug, Clone)]
 pub(crate) struct Project {
     pub(crate) id: [u8; 16],
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) created_at: OffsetDateTime,
+    /// Whether only its members may read it now.
     pub(crate) is_private: bool,
+    /// Since when it is public, or when it goes public.
+    pub(crate) public_at: Option<OffsetDateTime>,
     pub(crate) archived_at: Option<OffsetDateTime>,
-    /// The caller's role.
-    pub(crate) role: i16,
+    /// The caller's role, if they are a member.
+    pub(crate) role: Option<i16>,
 }
 
 /// Creates a project with the caller as its owner. Returns it, and whether
@@ -352,6 +474,7 @@ pub(crate) async fn create(
     if let Some(project) = existing {
         let found = read(&mut tx, caller, &project).await?;
         return found
+            .filter(|project| project.role.is_some())
             .map(|project| (project, false))
             .ok_or_else(not_a_member);
     }
@@ -372,10 +495,10 @@ pub(crate) async fn create(
     }
 
     let project = random_id()?;
-    let (created_at, is_private) = sqlx::query_as(
+    let created_at = sqlx::query_scalar(
         "INSERT INTO projects.projects (id, name, description)
          VALUES ($1, $2, $3)
-         RETURNING created_at, is_private",
+         RETURNING created_at",
     )
     .bind(&project[..])
     .bind(name)
@@ -406,49 +529,58 @@ pub(crate) async fn create(
         name: name.to_owned(),
         description: description.to_owned(),
         created_at,
-        is_private,
+        is_private: true,
+        public_at: None,
         archived_at: None,
-        role: ROLE_OWNER,
+        role: Some(ROLE_OWNER),
     };
     Ok((created, true))
 }
 
-async fn read(
+/// The columns of a [`Project`] after its id, in its order.
+type Row = (
+    String,
+    String,
+    OffsetDateTime,
+    bool,
+    Option<OffsetDateTime>,
+    Option<OffsetDateTime>,
+    Option<i16>,
+);
+
+/// The project, if `caller` is a member or it is public.
+pub(crate) async fn read(
     conn: &mut PgConnection,
     caller: &AccountId,
     project: &[u8; 16],
 ) -> Result<Option<Project>, Failure> {
-    let row: Option<(
-        String,
-        String,
-        OffsetDateTime,
-        bool,
-        Option<OffsetDateTime>,
-        i16,
-    )> = sqlx::query_as(
-        "SELECT p.name, p.description, p.created_at, p.is_private, p.archived_at, m.role
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT p.name, p.description, p.created_at, coalesce(p.public_at > now(), TRUE),
+                p.public_at, p.archived_at, m.role
          FROM projects.projects p
-         JOIN projects.members m ON m.project = p.id
-         WHERE p.id = $1 AND m.member = $2 AND m.member_kind = 0",
+         LEFT JOIN projects.members m
+             ON m.project = p.id AND m.member = $2 AND m.member_kind = 0
+         WHERE p.id = $1 AND (m.member IS NOT NULL OR p.public_at <= now())",
     )
     .bind(&project[..])
     .bind(id(caller))
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(name, description, created_at, is_private, archived_at, role)| Project {
+        |(name, description, created_at, is_private, public_at, archived_at, role)| Project {
             id: *project,
             name,
             description,
             created_at,
             is_private,
+            public_at,
             archived_at,
             role,
         },
     ))
 }
 
-/// Reads one project for a member.
+/// Reads one project for a member, or for anyone once it is public.
 pub(crate) async fn get(
     pool: &PgPool,
     standing: &dyn AccountStanding,

@@ -712,11 +712,13 @@ async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
             ("POST", joined("33").await + "/leave", 204),
         ]);
     }
+    let own = post(author, "/projects", new("44")).await + "/publication";
+    removals.extend([("PUT", own.clone(), 403), ("DELETE", own, 200)]);
     site.suspend(&pool, Some(DAY)).await;
     for (method, path, status) in removals {
         let reply = setup.call(author, method, &path).await;
         assert_eq!(reply.status, status, "{path}: {:?}", reply.body);
-        assert!(status == 204 || reply.json()["code"] == "account_suspended");
+        assert!(status != 403 || reply.json()["code"] == "account_suspended");
     }
 }
 
@@ -912,6 +914,7 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
         "POST /identity/accounts/{account}/revocations",
         "POST /identity/accounts/{account}/root-key-changes",
         "POST /moderation/complaints",
+        "POST /projects/{id}/leave",
     ];
     assert_eq!(open, BTreeSet::from(expected.map(str::to_owned)));
     let (reply, bundle) = site.setup.export(&site.author).await;

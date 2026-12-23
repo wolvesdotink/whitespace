@@ -12,11 +12,12 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectPlaceOffered,
-    ReportDecided, StoryRemoved, Subscription, SuspensionEnded, parse_hex,
+    Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced,
+    ProjectPlaceOffered, ReportDecided, StoryRemoved, Subscription, SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
+use crate::activity::Known;
 use crate::error::{Failure, loggable};
 use crate::push;
 use crate::routes::view;
@@ -75,6 +76,13 @@ impl Notice for ProjectPlaceOffered {
         };
         let project = parse_hex(self.project.as_bytes())?;
         Some((account(&self.account)?, subject(project)))
+    }
+}
+
+impl Notice for ProjectAnnounced {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let project = parse_hex(self.project.as_bytes())?;
+        Some((account(&self.account)?, Subject::ProjectAnnounced(project)))
     }
 }
 
@@ -300,7 +308,8 @@ async fn write(
             if stored.subject.follower().is_some_and(|f| gone.contains(&f)) {
                 continue;
             }
-            sink.record("notification", &view(stored, &[])).await?;
+            sink.record("notification", &view(stored, &Known::default()))
+                .await?;
         }
         if !full {
             break;

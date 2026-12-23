@@ -132,15 +132,19 @@ async function readComplaints(api: AccountApi): Promise<ReadonlyMap<string, Mess
 /** What an entry says, by message id, and where its links lead. */
 type EntryWords = {
   readonly sentence: MessageId;
+  /** The day the sentence names, in seconds since the Unix epoch. */
+  readonly since?: number;
   readonly links: ReadonlyArray<{ readonly label: MessageId; readonly href: Href }>;
 };
 
 /**
  * The words of one kind, with the members of it this version knows: `kind`
  * and one id. A link that needs the id gets it, with the reader's account.
+ * `since` names the member that holds the day of the sentence.
  */
 type KindWords = {
   readonly members: ReadonlySet<string>;
+  readonly since?: string;
   readonly sentence: MessageId;
   readonly links: ReadonlyArray<{
     readonly label: MessageId;
@@ -293,6 +297,15 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
     },
   ],
+  [
+    "project_announced",
+    {
+      members: new Set(["kind", "project", "public_at"]),
+      since: "public_at",
+      sentence: "notifications.projectAnnounced",
+      links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
+    },
+  ],
 ]);
 
 const UNKNOWN: EntryWords = { sentence: "notifications.unknown", links: [] };
@@ -318,11 +331,15 @@ export function notificationSentence(notification: Notification, account: string
   if (words === undefined || !onlyKnownMembers(about, words.members)) return UNKNOWN;
   const values = new Map<string, unknown>(Object.entries(about));
   values.delete("kind");
-  const id = [...values].find(([member]) => words.members.has(member))?.[1];
+  const since = words.since === undefined ? undefined : values.get(words.since);
+  if (words.since !== undefined && typeof since !== "number") return UNKNOWN;
+  const id = [...values].find(
+    ([member]) => words.members.has(member) && member !== words.since,
+  )?.[1];
   if (typeof id !== "string" || id === "") return UNKNOWN;
   const links = words.links.map(({ label, href }) => ({
     label,
     href: typeof href === "function" ? href(id, account) : href,
   }));
-  return { sentence: words.sentence, links };
+  return { sentence: words.sentence, ...(typeof since === "number" && { since }), links };
 }
