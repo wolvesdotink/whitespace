@@ -3,8 +3,10 @@ import {
   type Entry,
   isPageId,
   isRemoved,
+  managesPage,
   type OnAccountDeletion,
   type PagesApi,
+  type PublicWords,
   pageFrom,
   pagesApi,
   type SentEntry,
@@ -49,9 +51,7 @@ export const isPublic = ({ verifiedAt, pageRemoved }: Organisation) =>
   verifiedAt !== null && !pageRemoved;
 
 /** What everyone who is signed in sees of a verified organisation. */
-export type PublicPage = {
-  readonly name: string;
-  readonly description: string;
+export type PublicPage = PublicWords & {
   readonly legalNotice: LegalNotice;
   /** `https://` and a host name in ASCII, so a name in other letters shows its `xn--` form. */
   readonly website: string;
@@ -127,6 +127,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         website,
         verifiedAt: verified_at,
         legalNotice: legal_notice,
+        manages: managesPage(answer.data),
       };
       return { ok: true, value: page };
     },

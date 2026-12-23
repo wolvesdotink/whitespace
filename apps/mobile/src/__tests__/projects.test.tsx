@@ -158,8 +158,9 @@ describe("going public", () => {
     hub.project.publicAt = 1_800_000_000;
     await openProject(hub);
     expect(note()).toHaveTextContent(
-      /^From January 15, 2027 on.*leave the project before that day/,
+      /^From January 15, 2027 on.*leave the project before that day.*take your posts out/,
     );
+    expect(screen.getByRole("link", { name: en["projectPosts.title"] })).toBeOnTheScreen();
     expect(button(en["project.callOff"])).toBeNull();
     await screen.unmount();
     hub.project.members = [{ account: MIRA, role: "owner" }];

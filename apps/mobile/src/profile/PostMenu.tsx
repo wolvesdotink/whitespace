@@ -19,14 +19,19 @@ type MenuState =
 
 export type PostMenuProps = {
   /**
-   * Deletes the account's own post at the hub. The caller takes it out of its
-   * lists once the hub did.
+   * Does what `subject` says at the hub, such as deleting the account's own
+   * post. The caller takes the post out of its list once the hub did.
    */
   onDelete?: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
   /** Where the menu leads, such as to who likes the own post, or to the report of another account's. */
   links?: readonly { readonly href: Href; readonly label: string; readonly name?: string }[];
-  /** What the menu belongs to, which its words name: a post, or one of the account's comments. */
-  subject?: "post" | "comment";
+  /**
+   * What `onDelete` ends, which the words name: a post, one of the account's
+   * comments, somebody's post on a page, or an own post in a project.
+   */
+  subject?: keyof typeof WORDS;
+  /** What the question of the last two names. */
+  values?: { readonly name: string; readonly left?: "nowhere" | "elsewhere" };
 };
 
 const WORDS = {
@@ -36,13 +41,24 @@ const WORDS = {
     delete: "commentMenu.delete",
     confirm: "commentMenu.confirm",
   },
+  pagePost: {
+    label: "postMenu.label",
+    delete: "pagePost.takeOff",
+    confirm: "pagePost.takeOffConfirm",
+  },
+  projectPost: {
+    label: "postMenu.label",
+    delete: "projectPosts.takeOut",
+    confirm: "projectPosts.takeOutConfirm",
+  },
 } as const;
 
 /**
  * The menu of a post, or of one of the account's own comments. Its first items
  * are the links, if there are any. The last deletes the account's own post,
- * after a question in place of the button, as `Confirm` asks: a deleted
- * post cannot come back, and its id is never published again. The links
+ * or takes a post off a page, after a question in place of the button, as
+ * `Confirm` asks: a deleted post cannot come back, its id is never published
+ * again, and only its author puts a post back on a page. The links
  * stand apart above it, so a tap meant for the one does not land on the
  * other, and leave while the deletion is asked, runs or failed.
  *
@@ -52,7 +68,7 @@ const WORDS = {
  * link closes the menu too, and coming back to the screen puts focus on the
  * button again.
  */
-export function PostMenu({ onDelete, links = [], subject = "post" }: PostMenuProps) {
+export function PostMenu({ onDelete, links = [], subject = "post", values }: PostMenuProps) {
   const intl = useIntl();
   const words = WORDS[subject];
   const linkTo = useLinkTo();
@@ -103,7 +119,7 @@ export function PostMenu({ onDelete, links = [], subject = "post" }: PostMenuPro
       if (onDelete === undefined) break;
       content = confirming ? (
         <Confirm
-          question={intl.formatMessage({ id: words.confirm })}
+          question={intl.formatMessage({ id: words.confirm }, values)}
           confirmLabel={intl.formatMessage({ id: words.delete })}
           cancelLabel={intl.formatMessage({ id: "common.cancel" })}
           onConfirm={() => void remove()}

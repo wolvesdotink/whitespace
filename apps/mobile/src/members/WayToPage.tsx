@@ -7,15 +7,15 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import type { AccountApi, Outcome } from "../session/controller";
 
-/** For the members of an organisation or project: the way to its public page. */
-export function WayToPage({ href }: { href: Href }) {
+/** For the members of an organisation or project: the way to its public page, or to what `label` says. */
+export function WayToPage({ href, label }: { href: Href; label?: string }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
     <View style={{ flexDirection: "row" }}>
       <PillButton
         {...linkTo(href)}
-        label={intl.formatMessage({ id: "organisation.seePublicPage" })}
+        label={label ?? intl.formatMessage({ id: "organisation.seePublicPage" })}
       />
     </View>
   );

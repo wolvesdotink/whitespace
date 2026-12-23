@@ -1,9 +1,11 @@
 // Where one's own post shows: the choice of the pages, what stands there
-// before anything is sent, and what the hub is asked to keep.
+// before anything is sent, what the hub is asked to keep, and the own posts
+// in one project.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { PostPlacesScreen } from "../places/PostPlacesScreen";
+import { ProjectPostsScreen } from "../places/ProjectPostsScreen";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountApi, PostPlaces } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -247,4 +249,74 @@ it("reads again after a failed read, and says when the post is gone", async () =
   await press(en["common.tryAgain"]);
   expect(await screen.findByText(en["problem.postGone"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+describe("the own posts in a project", () => {
+  const openPosts = async ({ memory }: ReturnType<typeof hub>) =>
+    renderScreens(memory.api, {
+      index: () => <ProjectPostsScreen api={memory.api} id={SHIFT} />,
+    });
+  const takeOut = async () => {
+    await press(en["postMenu.label"]);
+    await press(en["projectPosts.takeOut"]);
+  };
+
+  it("lists them alone, however far down, and out of a private one they show nowhere", async () => {
+    const world = hub({ ...PROFILE, project: SHIFT });
+    const found = world.memory.world.posts.get(OWN) ?? [];
+    const other = { ...textPost("2".repeat(64), OWN, "Dawn", 2), places: PROFILE };
+    const page = (posts: typeof found, nextCursor: string | null) =>
+      ({ ok: true, value: { posts, nextCursor } }) as const;
+    world.memory.queue("readPosts", page([other], "0"));
+    await openPosts(world);
+    expect(await screen.findByText("Dusk")).toBeOnTheScreen();
+    expect(screen.queryByText("Dawn")).toBeNull();
+    await takeOut();
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/only you see it/);
+    await press(en["projectPosts.takeOut"]);
+    expect(await screen.findByText(en["projectPosts.none"])).toBeOnTheScreen();
+    expect(sent(world)).toEqual([put({ ...PROFILE, onTimeline: false })]);
+  });
+
+  it("leaves a post of a public one where else it shows", async () => {
+    const world = hub({ ...PROFILE, project: SHIFT });
+    Object.assign(world.shift, { isPublic: true });
+    await openPosts(world);
+    await takeOut();
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/stays where else/);
+    await press(en["projectPosts.takeOut"]);
+    await waitFor(() => expect(sent(world)).toEqual([put(PROFILE)]));
+  });
+
+  it("offers no post while the list is read again, which may say that it shows elsewhere now", async () => {
+    const world = hub({ ...PROFILE, project: SHIFT });
+    Object.assign(world.shift, { isPublic: true });
+    await storesFor(world.memory.api).ownPosts.load();
+    // Meanwhile the author took it off the profile on another device.
+    const now = { ...PROFILE, project: SHIFT, onTimeline: false };
+    const read = deferred<Awaited<ReturnType<AccountApi["readPosts"]>>>();
+    world.memory.queue("readPosts", read.promise);
+    await openPosts(world);
+    expect(await screen.findByText(en["timeline.loading"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["postMenu.label"] })).toBeNull();
+    const posts = [{ ...textPost(POST, OWN, "Dusk", 1), places: now }];
+    await act(async () => read.resolve({ ok: true, value: { posts, nextCursor: null } }));
+    await takeOut();
+    await press(en["projectPosts.takeOut"]);
+    await waitFor(() => expect(sent(world)).toEqual([put({ ...now, project: null })]));
+  });
+
+  it("does not say that there are none while a page could not be read", async () => {
+    const world = hub();
+    world.memory.queue("readPosts", {
+      ok: true,
+      value: { posts: [], nextCursor: "0" },
+    });
+    world.memory.queue("readPosts", refused({ kind: "unreachable" }));
+    await openPosts(world);
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["projectPosts.none"])).toBeNull();
+    await press(en["common.tryAgain"]);
+    expect(await screen.findByText(en["projectPosts.none"])).toBeOnTheScreen();
+  });
 });

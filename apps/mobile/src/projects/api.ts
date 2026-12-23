@@ -3,12 +3,13 @@ import {
   type Entry,
   isPageId,
   isRemoved,
+  managesPage,
   type PagesApi,
+  type PublicWords,
   pageFrom,
   pagesApi,
   type SentEntry,
   type SentPage,
-  type Words,
 } from "../members/api";
 import type { Outcome } from "../session/controller";
 import { problemOf } from "../session/problems";
@@ -28,7 +29,7 @@ export type Project = ProjectEntry & {
   readonly pageRemoved: boolean;
 };
 /** What everyone who is signed in sees of a public project, apart from its members. */
-export type PublicProject = Words & { readonly archived: boolean };
+export type PublicProject = PublicWords & { readonly archived: boolean };
 export interface ProjectsApi extends PagesApi<Role, ProjectEntry, Project> {
   /** Archives a project for good. Doing it twice is safe. */
   archive(id: string): Promise<Outcome<null>>;
@@ -85,7 +86,9 @@ export function projectsApi(hub: ApiClient): ProjectsApi {
       if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "project") };
       const { name, description, archived_at, is_private } = answer.data;
       if (is_private) return gone;
-      return { ok: true, value: { name, description, archived: typeof archived_at === "number" } };
+      const archived = typeof archived_at === "number";
+      const manages = managesPage(answer.data);
+      return { ok: true, value: { name, description, archived, manages } };
     },
   };
 }

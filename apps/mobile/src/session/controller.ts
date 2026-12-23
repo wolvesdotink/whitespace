@@ -857,6 +857,8 @@ export interface AccountApi {
   readonly recordings?: RecordingKit;
   /** Says where one of the account's posts shows from now on, and nowhere else. Doing it twice is safe. */
   placePost(postId: string, places: PostPlaces): Promise<Outcome<null>>;
+  /** Takes somebody's post off a page the account owns or administers. Doing it twice is safe. */
+  takeOffPage(postId: string, page: string): Promise<Outcome<null>>;
   /** Deletes one of the account's posts. Deleting it twice is safe. */
   deletePost(postId: string): Promise<Outcome<null>>;
   /**
@@ -3268,6 +3270,14 @@ export class SessionController {
         return answer.ok
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "place") };
+      },
+      takeOffPage: async (postId, page) => {
+        const answer = await hub.delete("/posts/{post_id}/pages/{page}", {
+          path: { post_id: postId, page },
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "take_off") };
       },
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });

@@ -71,6 +71,44 @@ it("shows a stranger the words, the owner, the posts with their authors, and the
   expect(screen.getByText("Role: Contributor")).toBeOnTheScreen();
 });
 
+it("lets an admin take somebody's post off the page, after a question, and tells who may not", async () => {
+  const memory = hub();
+  const members = memory.world.projects.get(ID)?.members ?? [];
+  members.push({ account: OWN, role: "admin" });
+  // One of the page's own voice is not attached to it.
+  memory.world.posts.get(ID)?.push(textPost("3".repeat(64), ID, "In our voice", 0));
+  memory.queue("takeOffPage", refused({ kind: "not_taken_off" }));
+  await open(memory);
+  await screen.findByText("The last night");
+  const [first, , voice] = screen.getAllByRole("button", { name: en["postMenu.label"] });
+  if (first === undefined || voice === undefined) throw new Error("three posts show");
+  await fireEvent.press(voice);
+  expect(screen.queryByRole("button", { name: en["pagePost.takeOff"] })).toBeNull();
+  await fireEvent.press(voice);
+  await fireEvent.press(first);
+  await press(en["pagePost.takeOff"]);
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /off the page of .*Night Shift.*Only the author can put it back/,
+  );
+  await press(en["pagePost.takeOff"]);
+  expect(await screen.findByText(en["pagePost.notAllowed"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(screen.queryByText("The last night")).toBeNull());
+  expect(screen.getByText("Dusk")).toBeOnTheScreen();
+  expect(memory.requests).toContain(`DELETE /posts/${"2".repeat(64)}/pages/${ID}`);
+});
+
+it("offers a contributor no such thing", async () => {
+  const memory = hub();
+  memory.world.projects.get(ID)?.members.push({ account: OWN, role: "contributor" });
+  await open(memory);
+  await screen.findByText("Dusk");
+  for (const menu of screen.getAllByRole("button", { name: en["postMenu.label"] }))
+    await fireEvent.press(menu);
+  expect(screen.getAllByRole("link", { name: /^Report/ })).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: en["pagePost.takeOff"] })).toBeNull();
+});
+
 it("leaves out the posts of somebody the reader blocks", async () => {
   const memory = hub();
   memory.world.blocked.push(NOA);
@@ -117,6 +155,6 @@ it("takes the hub's word for who may read it, not the caller's role", async () =
   expect(await read({ is_private: true, role: "owner" })).toMatchObject({ ok: false });
   expect(await read({ is_private: false, role: "owner" })).toEqual({
     ok: true,
-    value: { name: "Night Shift", description: "", archived: true },
+    value: { name: "Night Shift", description: "", archived: true, manages: true },
   });
 });
