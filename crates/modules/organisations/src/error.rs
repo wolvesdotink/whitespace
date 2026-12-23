@@ -71,6 +71,8 @@ pub enum Code {
     InvalidWebsite,
     /// `legal_notice_missing`: the organisation has no legal notice.
     LegalNoticeMissing,
+    /// `words_changed`: neither the replaced words nor the new ones stand.
+    WordsChanged,
     /// `website_missing`: the organisation names no website.
     WebsiteMissing,
     /// `website_changed`: the website changed while the hub checked it.
@@ -122,6 +124,7 @@ impl RefusalCode for Code {
             Self::InvalidLegalContact => "invalid_legal_contact",
             Self::InvalidWebsite => "invalid_website",
             Self::LegalNoticeMissing => "legal_notice_missing",
+            Self::WordsChanged => "words_changed",
             Self::WebsiteMissing => "website_missing",
             Self::WebsiteChanged => "website_changed",
             Self::WebsiteUnreachable => "website_unreachable",
@@ -163,6 +166,7 @@ impl RefusalCode for Code {
             | Self::InvitationLimitReached
             | Self::LastOwner
             | Self::LegalNoticeMissing
+            | Self::WordsChanged
             | Self::WebsiteMissing
             | Self::WebsiteChanged => StatusCode::CONFLICT,
             Self::WebsiteCheckBusy => StatusCode::SERVICE_UNAVAILABLE,

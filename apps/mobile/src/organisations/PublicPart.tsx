@@ -15,7 +15,8 @@ import { CopyButton } from "./CopyButton";
 import { organisationPageHref } from "./routes";
 import { NoticeText } from "./WebsiteMark";
 
-type PartProps = {
+/** What the parts an owner changes the page in take. */
+export type PartProps = {
   api: AccountApi;
   page: Organisation;
   change: Change;
@@ -126,7 +127,7 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
  * What a form will do to the public page. It takes focus when the form opens,
  * so a screen reader says it before the person comes to the first field.
  */
-function Warning({ id, testID }: { id: MessageId; testID: string }) {
+export function Warning({ id, testID }: { id: MessageId; testID: string }) {
   const intl = useIntl();
   const start = useRef<FocusTarget>(null);
   useEffect(() => focus(start.current), []);
@@ -177,7 +178,7 @@ function NoticeForm({
 }
 
 /** The end of a form. Closing it also forgets why its last change failed. */
-function FormButtons({
+export function FormButtons({
   label,
   send,
   change,
