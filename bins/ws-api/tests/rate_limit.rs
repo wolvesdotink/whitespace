@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::{Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use common::Reply;
 use common::devices::{Device, Setup, hex, request};
 use serde_json::json;
@@ -671,6 +671,12 @@ fn every_documented_route_has_a_class_and_documents_429() {
         }
     }
     assert_eq!(classes.len(), operations);
+    // A moderator reads what this route takes, so it has the budget of the report.
+    let complaint = (
+        Method::POST,
+        "/moderation/open-reports/complaint".to_owned(),
+    );
+    assert_eq!(classes[&complaint], LimitClass::OpenReport);
     // Every class with an account budget has a route that spends it.
     for class in LimitClass::ALL {
         assert_eq!(
