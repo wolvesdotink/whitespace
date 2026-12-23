@@ -257,6 +257,10 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         )
     );
 
+    // Somebody else's read of the post is an entry of its own.
+    let read = format!("{path}/post");
+    staff_call(&setup, by_owner, "GET", &read, None).await;
+
     let (status, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
     let entry = |i: usize| {
         let entry = &log["entries"][i];
@@ -268,8 +272,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     };
     assert_eq!(status, StatusCode::OK, "{log}");
     assert_eq!(
-        [0, 1, 2, 3, 4, 5].map(entry),
+        [0, 1, 2, 3, 4, 5, 6].map(entry),
         [
+            (json!(owner_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("media_delist"), json!(case_id)),
@@ -363,22 +368,39 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
         (status, &answer["code"]),
         (StatusCode::NOT_FOUND, &json!("post_not_found"))
     );
-    // Each read wrote `case_read` for the case, after the decision's
-    // `case_decide`, and nothing more.
-    let (_, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
-    let actions: Vec<(Value, Value)> = log["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry["resource"] == json!(case_id))
-        .map(|entry| (entry["actor"].clone(), entry["action"].clone()))
-        .collect();
-    let read = (json!(owner_id), json!("case_read"));
-    let decided = (json!(owner_id), json!("case_decide"));
-    assert_eq!(
-        actions,
-        [read.clone(), read.clone(), decided, read.clone(), read]
-    );
+    // One entry `case_read` stands for reads of the comment that follow each
+    // other, and a decision ends that. Each opening of the case writes its
+    // own, which the read of its comment joins for a minute.
+    let logged = || async {
+        let (_, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
+        let entries = log["entries"].as_array().cloned().unwrap_or_default();
+        entries
+            .iter()
+            .filter(|entry| entry["resource"] == json!(case_id))
+            .map(|entry| entry["action"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut expected = vec!["case_read", "case_decide", "case_read"];
+    assert_eq!(logged().await, expected);
+    let case = format!("/moderation/cases/{case_id}");
+    let comment = format!("{case}/comment");
+    for (label, path, later, writes) in [
+        ("the case, opened again", &case, 0, true),
+        ("its comment", &comment, 0, false),
+        ("its comment a minute later", &comment, 61, true),
+        ("the case, opened at once", &case, 0, true),
+    ] {
+        sqlx::query("UPDATE staff.clock SET value = value + $1")
+            .bind(later)
+            .execute(setup.state.pool())
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        staff_call(&setup, by_owner, "GET", path, None).await;
+        if writes {
+            expected.insert(0, "case_read");
+        }
+        assert_eq!(logged().await, expected, "{label}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

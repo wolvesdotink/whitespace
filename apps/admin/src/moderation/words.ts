@@ -54,6 +54,12 @@ export function authorOf(content: ContentRef): string {
   return content.author ?? "none";
 }
 
+/** As `authorOf`, with the handle the author has now, for one with a profile. */
+export function accountOf({ content, author_handle }: CaseView): string {
+  const author = authorOf(content);
+  return author_handle == null ? author : `${author} (@${plain(author_handle)})`;
+}
+
 /**
  * The case id in a reference as people quote it: with spaces, in capitals,
  * or after its label as the statement prints it. `null` for anything else.

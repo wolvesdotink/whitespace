@@ -13,8 +13,8 @@ import {
   CURRENCIES,
   type Draft,
   EMPTY_DRAFT,
+  errorsOf,
   type Field,
-  missingOf,
   type NewEntry,
   questionOf,
   sentOf,
@@ -47,12 +47,16 @@ function CostsForm({ client }: { client: StaffClient }) {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   /** The sentence under each field that has one. */
   const [errors, setErrors] = useState<Partial<Record<Field, AdminMessageId>>>({});
-  const [success, setSuccess] = useState<"costs.added" | "costs.already" | null>(null);
+  /** What became of the entry sent last, and the id of its cost, which a correction names. */
+  const [success, setSuccess] = useState<{
+    key: "costs.added" | "costs.already";
+    cost: string;
+  } | null>(null);
   const idField = useRef<Input>(null);
   const monthField = useRef<Input>(null);
   const correctsField = useRef<Input>(null);
   const amountField = useRef<Input>(null);
-  // The empty field that takes focus once its sentence stands under it.
+  // The first wrong field, which takes focus once its sentence stands under it.
   const toField = useRef<Input>(null);
   const sending = useSending(
     (body: NewEntry, signal) => client.enterCosts([body], signal),
@@ -61,7 +65,7 @@ function CostsForm({ client }: { client: StaffClient }) {
       done: ({ added }) => {
         const key = added === 0 ? "costs.already" : "costs.added";
         announce(key);
-        setSuccess(key);
+        setSuccess({ key, cost: draft.kind === "cost" ? draft.id : draft.corrects });
         setDraft(EMPTY_DRAFT);
         sending.reset();
       },
@@ -94,9 +98,9 @@ function CostsForm({ client }: { client: StaffClient }) {
 
   const ask = () => {
     setSuccess(null);
-    const missing = missingOf(draft);
-    const first = missing[0];
-    setErrors(Object.fromEntries(missing.map((field) => [field, "costs.required"])));
+    const found = errorsOf(draft);
+    const first = found[0]?.[0];
+    setErrors(Object.fromEntries(found));
     if (first === undefined) return sending.ask(bodyOf(draft));
     const inputs = { id: idField, month: monthField, corrects: correctsField, amount: amountField };
     toField.current = inputs[first].current;
@@ -217,7 +221,12 @@ function CostsForm({ client }: { client: StaffClient }) {
             disabled={locked}
             {...fieldProps("note")}
           />
-          {success !== null && <Text testID="costs-success">{t(success)}</Text>}
+          {success !== null && (
+            <View>
+              <Text testID="costs-success">{t(success.key)}</Text>
+              <Text>{t("costs.keep_id", { id: success.cost })}</Text>
+            </View>
+          )}
           <SendControls
             sending={sending}
             question={(body) => questionOf(t, body)}

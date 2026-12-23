@@ -51,6 +51,12 @@ impl Site {
         )
     }
 
+    /// The handle of the author that the case names to its moderator.
+    async fn author_handle(&self, case_id: &str) -> Value {
+        let path = format!("/moderation/cases/{case_id}");
+        self.staff("GET", &path, None).await["author_handle"].clone()
+    }
+
     /// The words that the three public reads show of the owner's profile
     /// with the handle of `words`, the search also by a word of the name.
     async fn shown(&self, words: &Value) -> Vec<Value> {
@@ -171,6 +177,7 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
         site.read(&case_id).await,
         (json!("withheld"), reported.clone(), reported.clone())
     );
+    assert_eq!(site.author_handle(&case_id).await, reported["handle"]);
     let own = site.own(&site.owner, "/profiles/me").await;
     assert_eq!(
         (&own["handle"], &own["removed_fields"]),
@@ -230,6 +237,12 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     assert_eq!(site.shown(&other).await, vec![other; 4]);
     let own = site.own(&site.owner, "/profiles/me").await;
     assert_eq!(own["removed_fields"], json!([]));
+
+    // The case names the owner until they delete their account, before any
+    // handler ran.
+    assert_eq!(site.author_handle(&case_id).await, "fern.eater");
+    site.delete_account(&site.owner).await;
+    assert_eq!(site.author_handle(&case_id).await, Value::Null);
 }
 
 #[sqlx::test(migrations = false)]

@@ -116,6 +116,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 ```json
 {"case_id": "9a3e...0c",
  "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
+ "author_handle": "moss.eater",
  "started_by": "report", "state": "open", "opened_at": 1767225600,
  "reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "category": "hate",
               "ground": "illegal", "explanation": "Calls for violence against a group.",
@@ -128,13 +129,15 @@ A case of a comment names the comment's writer as `author`, the post it stands u
                    "after_removals": null}}
 ```
 
+`author_handle` is the handle the content's author has now, also one that a removal hides; null without a profile, for a case of an organisation and once the hub deleted the account.
+
 `read_by_other` names the other member of staff who read the case or its content last and when, if in the last 30 minutes and, for a closed case, since its decision; otherwise null. A member revoked since is left out. It locks nothing.
 
 `author_record` says what earlier decisions count against the content's author in this case (section 4): `removals`, the ground and the time of each earlier removal that counts, all of the last 184 days, oldest first; and three members that are null unless the author sent this content after what they name: `after_illegal`, a removal of illegal content that stands, however long ago, on which a suspension on the ground `illegal` then rests; `after_suspension`, an earlier decision that suspended them and stands, on which a closing can rest; `after_removals`, the last of `removals`, if they are enough for a suspension. Each lists for a profile the fields sent after it, of which the removal MUST name one, and is empty for other content. A client MUST NOT say that nothing counts against the author because `removals` is empty while `after_illegal` is not null. It is null for a closed case, an appeal and an author without an account. It names no other case.
 
 `state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), in the order received, each as `{"complaint_id": "c41e...07", "party": "author", "received_at": 1767312000, "explanation": "...", "without_account": false, "decision": null}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text, and `decision` null while the complaint is open, then its decision as section 8.4 answers it, whose `removal_case_id` names the case of a removal the reversal made. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds an open complaint in the list of section 8.3.
 
-`malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has. Each read writes an entry `case_read` to the staff log. The staff routes also answer the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the read's entry was written.
+`malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has. Each read writes an entry `case_read` to the staff log. A read of the case's content (sections 3.1 to 3.5) writes one too, unless the last entry `case_read` of the case is by the same signer, at most 60 seconds old and written since the case's decision: one opening of a case is one entry. The staff routes also answer the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the read's entry was written.
 
 ### 3.1 The comment a case names
 
@@ -150,7 +153,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 - `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; `held` or `rephrase`, for an appeal case, still waiting for a decision, with `reason` (a code from section 11.1 of [comments](comments.md)) and `published_at` null; `deleted`, by its writer or with its post, and kept for the case alone, as a deleted post is (section 3.4); or `gone`, deleted with no case that needs it, replaced, or gone with an account, the writer's from the moment of its deletion. The answer holds no text of a comment that is gone: `comment`, `record`, `reason` and `published_at` are then null and `directory` holds two empty lists.
 - `comment`, `record`, `published_at` and `directory` are what `GET /comments/by-post/{post_id}` serves for the comment: the envelope and the record in base64url, the publication time, and the directory answers for the device key that signed the comment and the hub media key that signed the record. The hub does not vouch for the text: a client verifies it as it verifies the post's list (section 9 of [comments](comments.md)).
 
-`malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has, and `comment_not_found` (404) a case of a post. None of them reads a comment or writes to the staff log. Each read of a comment's case writes an entry `case_read` to the staff log before the hub asks the directory, so the log holds every read, also one that then fails with `hub_key_unusable` or `busy` (503). The staff refusals are those of section 3.
+`malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has, and `comment_not_found` (404) a case of a post. None of them reads a comment or writes to the staff log. The entry `case_read` of section 3 is in the staff log before the hub asks the directory, so the log holds every opening, also one that then fails with `hub_key_unusable` or `busy` (503). The staff refusals are those of section 3.
 
 ### 3.2 The story a case names
 

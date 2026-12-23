@@ -3,8 +3,8 @@ import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
+  accountOf,
   appealCommentNotice,
-  authorOf,
   type CaseSummary,
   type CaseView,
   type CommentShown,
@@ -128,11 +128,14 @@ test("a case with something left to decide says who else opened it lately", () =
   expect(otherReader(view("open", null, null))).toBeNull();
 });
 
-test("a case whose author's account was deleted says so instead of an id", () => {
+test("a case names its author by id and handle, and says so when the account was deleted", () => {
   const { content } = summary(1, false, "comment");
-  const says = (id: AdminMessageId, author: string | null) =>
-    intl.formatMessage({ id }, { author: authorOf({ ...content, author }) });
+  const says = (id: AdminMessageId, author: string | null, author_handle: string | null = null) => {
+    const view = { content: { ...content, author }, author_handle } as unknown as CaseView;
+    return intl.formatMessage({ id }, { author: accountOf(view) });
+  };
   expect(says("case.author", "5f0c")).toBe("Author's account: 5f0c");
+  expect(says("case.author", "5f0c", "moss.eater")).toBe("Author's account: 5f0c (@moss.eater)");
   expect(says("case.author", null)).toBe("The author's account was deleted.");
   expect(says("case.writer", null)).toBe("The writer's account was deleted.");
   expect(says("case.about_comment", null)).toMatch(/^This case is about a comment whose writer's /);

@@ -1,11 +1,12 @@
 // A cost entry as the form builds it, the body sent, the confirmation
 // question, and what the hub's answer means. The hub's rules own what an
 // entry may hold: the app checks presence of the fields a person must
-// fill (id, amount, month of a cost, corrects of a correction) and no
-// other rule. The amount is typed as text and sent as typed, so no
+// fill (id, amount, month of a cost, corrects of a correction) and how the
+// amount is written, and no other rule. The amount stays text, so no
 // number ever holds it.
 
 import type { ApiError, components } from "@whitespace/api-client";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { type Format, type Sent, sentWith } from "../moderation/decision";
 
 export type NewEntry = components["schemas"]["NewEntry"];
@@ -58,14 +59,15 @@ const FIELDS = ["id", "month", "category", "amount", "currency", "note", "correc
 /** A field the hub's refusal can name with its pointer. */
 export type Field = (typeof FIELDS)[number];
 
-/** The body for one entry from a draft. The amount is sent as typed. */
+/** The body for one entry from a draft without `errorsOf`. A comma in the amount becomes the hub's point. */
 export function bodyOf(draft: Draft): NewEntry {
+  const amount = draft.amount.trim().replace(",", ".");
   if (draft.kind === "cost") {
     return {
       id: draft.id,
       month: draft.month,
       category: draft.category,
-      amount: draft.amount,
+      amount,
       currency: draft.currency,
       ...(draft.note !== "" && { note: draft.note }),
     };
@@ -73,7 +75,7 @@ export function bodyOf(draft: Draft): NewEntry {
   return {
     id: draft.id,
     corrects: draft.corrects,
-    amount: draft.amount,
+    amount,
     currency: draft.currency,
     ...(draft.note !== "" && { note: draft.note }),
   };
@@ -97,14 +99,23 @@ export function questionOf(t: Format, body: NewEntry): string {
   return [entry, ...noted, t("costs.question_once")].join(" ");
 }
 
-/** The required fields that are empty or hold only blanks, in the form's order. */
-export function missingOf(d: Draft): ("id" | "month" | "corrects" | "amount")[] {
-  const required: ["id" | "month" | "corrects" | "amount", string][] = [
+type Required = "id" | "month" | "corrects" | "amount";
+
+/** An amount as people write it: two digits, as every currency here has, after its one point or comma, so neither can group thousands. */
+const AMOUNT = /^-?\d+[.,]\d{2}$/;
+
+/** The sentence at each field that stops the question, in the form's order: a required one left blank, and an amount the hub cannot read. */
+export function errorsOf(d: Draft): [Required, AdminMessageId][] {
+  const required: [Required, string][] = [
     ["id", d.id],
     d.kind === "cost" ? ["month", d.month] : ["corrects", d.corrects],
     ["amount", d.amount],
   ];
-  return required.filter(([, value]) => value.trim() === "").map(([field]) => field);
+  return required.flatMap(([field, value]): [Required, AdminMessageId][] => {
+    if (value.trim() === "") return [[field, "costs.required"]];
+    const unread = field === "amount" && !AMOUNT.test(value.trim());
+    return unread ? [[field, "costs.error.amount"]] : [];
+  });
 }
 
 /**

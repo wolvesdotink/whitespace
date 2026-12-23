@@ -5884,7 +5884,7 @@
           "moderation"
         ],
         "summary": "The comment a case names. Requires `moderate`.",
-        "description": "The comment as the hub holds it now, published, hidden by the post's\nauthor, withheld by a removal or deleted, with its signed bytes and the\ndirectory answers to verify them as for the post's list, or `gone`\nwith no text. The hub keeps a comment that its writer deleted or that went\nwith its post as it keeps a deleted post. Every read writes an entry\n`case_read` to the staff log before it answers.",
+        "description": "The comment as the hub holds it now, published, hidden by the post's\nauthor, withheld by a removal or deleted, with its signed bytes and the\ndirectory answers to verify them as for the post's list, or `gone`\nwith no text. The hub keeps a comment that its writer deleted or that went\nwith its post as it keeps a deleted post. The staff log holds an entry\n`case_read` of this opening of the case before it answers.",
         "operationId": "get_case_comment",
         "parameters": [
           {
@@ -6215,7 +6215,7 @@
           "moderation"
         ],
         "summary": "The organisation a case names. Requires `moderate`.",
-        "description": "The words its public page had when the case opened, which the case is\nabout, beside what it says now, or `gone` once the organisation closed.\n`state` says who reads the page now. The answer never says who belongs to\nthe organisation. Every read writes an entry `case_read` to the staff log\nbefore it answers.",
+        "description": "The words its public page had when the case opened, which the case is\nabout, beside what it says now, or `gone` once the organisation closed.\n`state` says who reads the page now. The answer never says who belongs to\nthe organisation. The staff log holds an entry `case_read` of\nthis opening of the case before it answers.",
         "operationId": "get_case_organisation",
         "parameters": [
           {
@@ -6304,7 +6304,7 @@
           "moderation"
         ],
         "summary": "The post a case is about. Requires `moderate`.",
-        "description": "The post as the hub holds it now, also while a removal withholds it, with\nits signed bytes and the directory answers to verify them as for `GET\n/posts/{post_id}`, or `gone` with nothing. `state` says what moderation\ndecisions left of it. Every read writes an entry `case_read` to the staff\nlog before it answers.",
+        "description": "The post as the hub holds it now, also while a removal withholds it, with\nits signed bytes and the directory answers to verify them as for `GET\n/posts/{post_id}`, or `gone` with nothing. `state` says what moderation\ndecisions left of it. The staff log holds an entry `case_read` of\nthis opening of the case before it answers.",
         "operationId": "get_case_post",
         "parameters": [
           {
@@ -6403,7 +6403,7 @@
           "moderation"
         ],
         "summary": "The profile a case names. Requires `moderate`.",
-        "description": "The words the profile had when the case opened, which the case is about,\nbeside what it says now, or `gone` when the owner deleted it. Both go with\nthe deletion of the account. Every read writes an entry `case_read` to the\nstaff log before it answers.",
+        "description": "The words the profile had when the case opened, which the case is about,\nbeside what it says now, or `gone` when the owner deleted it. Both go with\nthe deletion of the account. The staff log holds an entry `case_read` of this\nopening of the case before it answers.",
         "operationId": "get_case_profile",
         "parameters": [
           {
@@ -6492,7 +6492,7 @@
           "moderation"
         ],
         "summary": "The story a case names. Requires `moderate`.",
-        "description": "The story as the hub holds it now, live, withheld by a removal, ended or\ndeleted by its author, with its signed bytes and the directory answers to\nverify them, or `gone` with nothing. The hub keeps an ended story for its\ncase alone, while the case is open, for 184 days after its decision and\nwhile a complaint is open, and a deleted one as it keeps a deleted post.\nIt serves both nowhere else. Every read writes an entry `case_read` to the\nstaff log before it answers.",
+        "description": "The story as the hub holds it now, live, withheld by a removal, ended or\ndeleted by its author, with its signed bytes and the directory answers to\nverify them, or `gone` with nothing. The hub keeps an ended story for its\ncase alone, while the case is open, for 184 days after its decision and\nwhile a complaint is open, and a deleted one as it keeps a deleted post.\nIt serves both nowhere else. The staff log holds an entry `case_read` of\nthis opening of the case before it answers.",
         "operationId": "get_case_story",
         "parameters": [
           {
@@ -17211,6 +17211,13 @@
           "complaints"
         ],
         "properties": {
+          "author_handle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The handle the content's author has now, also one a removal hides.\nNull without a profile, for an organisation and once the author's\naccount is deleted."
+          },
           "author_record": {
             "oneOf": [
               {

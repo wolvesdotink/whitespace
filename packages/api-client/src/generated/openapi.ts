@@ -1526,8 +1526,8 @@ export interface paths {
          *     author, withheld by a removal or deleted, with its signed bytes and the
          *     directory answers to verify them as for the post's list, or `gone`
          *     with no text. The hub keeps a comment that its writer deleted or that went
-         *     with its post as it keeps a deleted post. Every read writes an entry
-         *     `case_read` to the staff log before it answers.
+         *     with its post as it keeps a deleted post. The staff log holds an entry
+         *     `case_read` of this opening of the case before it answers.
          */
         get: operations["get_case_comment"];
         put?: never;
@@ -1631,8 +1631,8 @@ export interface paths {
          * @description The words its public page had when the case opened, which the case is
          *     about, beside what it says now, or `gone` once the organisation closed.
          *     `state` says who reads the page now. The answer never says who belongs to
-         *     the organisation. Every read writes an entry `case_read` to the staff log
-         *     before it answers.
+         *     the organisation. The staff log holds an entry `case_read` of
+         *     this opening of the case before it answers.
          */
         get: operations["get_case_organisation"];
         put?: never;
@@ -1655,8 +1655,8 @@ export interface paths {
          * @description The post as the hub holds it now, also while a removal withholds it, with
          *     its signed bytes and the directory answers to verify them as for `GET
          *     /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
-         *     decisions left of it. Every read writes an entry `case_read` to the staff
-         *     log before it answers.
+         *     decisions left of it. The staff log holds an entry `case_read` of
+         *     this opening of the case before it answers.
          */
         get: operations["get_case_post"];
         put?: never;
@@ -1678,8 +1678,8 @@ export interface paths {
          * The profile a case names. Requires `moderate`.
          * @description The words the profile had when the case opened, which the case is about,
          *     beside what it says now, or `gone` when the owner deleted it. Both go with
-         *     the deletion of the account. Every read writes an entry `case_read` to the
-         *     staff log before it answers.
+         *     the deletion of the account. The staff log holds an entry `case_read` of this
+         *     opening of the case before it answers.
          */
         get: operations["get_case_profile"];
         put?: never;
@@ -1704,8 +1704,8 @@ export interface paths {
          *     verify them, or `gone` with nothing. The hub keeps an ended story for its
          *     case alone, while the case is open, for 184 days after its decision and
          *     while a complaint is open, and a deleted one as it keeps a deleted post.
-         *     It serves both nowhere else. Every read writes an entry `case_read` to the
-         *     staff log before it answers.
+         *     It serves both nowhere else. The staff log holds an entry `case_read` of
+         *     this opening of the case before it answers.
          */
         get: operations["get_case_story"];
         put?: never;
@@ -4100,6 +4100,12 @@ export interface components {
         };
         /** @description A case with its reports. */
         CaseView: {
+            /**
+             * @description The handle the content's author has now, also one a removal hides.
+             *     Null without a profile, for an organisation and once the author's
+             *     account is deleted.
+             */
+            author_handle?: string | null;
             author_record?: components["schemas"]["AuthorRecord"] | null;
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;

@@ -208,18 +208,19 @@ export function suspensionBasisOf(
  * of an organisation's page, which touches no account. Where the
  * removal of a post or a story leaves its author without a statement,
  * `suspends`, whether the form offers a suspension or a closing now, adds
- * that either brings a statement.
+ * that either brings a statement. Nothing of a removal once no action is `chosen`.
  */
 export function outcomeHintOf(
   t: Format,
   outcome: Outcome,
   content: Shown,
   suspends: boolean,
+  chosen: Outcome | null = null,
 ): string | null {
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
-  if (outcome !== "removed") return null;
+  if (outcome !== "removed" || chosen === "no_action") return null;
   if (content.kind === "profile") {
     const { shown } = content;
     const state = shown?.kind === "profile" ? shown.state : (shown?.kind ?? "loading");
