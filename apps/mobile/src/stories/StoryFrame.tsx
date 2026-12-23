@@ -1,8 +1,8 @@
 import { SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
-import { useRef } from "react";
+import { type ComponentProps, useRef } from "react";
 import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Pressable, ScrollView, View } from "react-native";
-import type { PostImage } from "../images/read";
+import { useNodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, useWanted } from "../page/PostImages";
 import type { StoryContent } from "../session/controller";
 import type { ImageStore } from "../state/images";
@@ -16,7 +16,8 @@ import type { ImageStore } from "../state/images";
  * it away, and begins the frame's name. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
  * and a screen reader, so the frame is no control of its own. The picture
- * is fetched only while `wanted` holds.
+ * is fetched only while `wanted` holds. The question about somebody's own
+ * computer stands below the frame, where a tap does not turn the story.
  */
 export function StoryFrame({
   content,
@@ -45,6 +46,10 @@ export function StoryFrame({
     const start = event.nativeEvent.locationX < width.current / 2;
     onStep?.(start === (theme.direction === "rtl") ? 1 : -1);
   };
+  const { question, ...asking } = useNodeQuestion(
+    store,
+    content.kind === "image" ? content.image : null,
+  );
   const captionText = (
     <Text variant="caption" tone="muted">
       {caption}
@@ -66,6 +71,7 @@ export function StoryFrame({
           store={store}
           testID={`${testID}-image`}
           wanted={wanted}
+          {...asking}
         />
       </Pressable>
     );
@@ -120,20 +126,13 @@ export function StoryFrame({
           <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
         </View>
       </View>
+      {question !== null && <ScrollView style={{ flexGrow: 0 }}>{question}</ScrollView>}
     </>
   );
 }
 
 /** A story's picture, wanted from the store while `wanted` holds. */
-function StoryPhoto({
-  wanted,
-  ...props
-}: {
-  image: PostImage;
-  store: ImageStore;
-  testID: string;
-  wanted: boolean;
-}) {
+function StoryPhoto({ wanted, ...props }: ComponentProps<typeof PostPhoto> & { wanted: boolean }) {
   useWanted(props.store, props.image, wanted);
   return <PostPhoto {...props} />;
 }

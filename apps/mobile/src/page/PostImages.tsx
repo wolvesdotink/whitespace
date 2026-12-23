@@ -39,9 +39,11 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import type { ImageFailure, PostImage } from "../images/read";
 import type { ImageState, ImageStore } from "../state/images";
+import { useNodeQuestion } from "./NodeQuestion";
 
 const FAILURES: Record<ImageFailure, MessageId> = {
   unreachable: "image.failed.unreachable",
+  away: "image.failed.away",
   altered: "image.failed.altered",
   unlisted: "image.failed.unlisted",
   format: "image.failed.format",
@@ -94,6 +96,13 @@ type PhotoProps = {
   maxHeight?: number;
   /** What a tap on the image does. */
   press?: PhotoFrameProps["press"];
+  /**
+   * Opens the question about somebody's own computer (`useNodeQuestion`), or
+   * `null` while it is open, and for the picture of a player, whose play
+   * button asks.
+   */
+  onAsk: (() => void) | null;
+  frameRef: RefObject<FocusTarget | null>;
   testID?: string;
 };
 
@@ -101,9 +110,19 @@ type PhotoProps = {
  * One image in its signed frame. The hub's hints fill it until the bytes
  * arrive and stay behind them only while they agree with the decoded size;
  * a failure drops them and says what happened, with "Try again" where
- * another try can help.
+ * another try can help. For a photo on somebody's own computer that may
+ * not be asked, or does not answer now, they stay under the words.
  */
-export function PostPhoto({ store, image, label, maxHeight, press, testID }: PhotoProps) {
+export function PostPhoto({
+  store,
+  image,
+  label,
+  maxHeight,
+  press,
+  onAsk,
+  frameRef,
+  testID,
+}: PhotoProps) {
   const intl = useIntl();
   const state = useImageState(store, image);
   const name = useLabel(image);
@@ -116,17 +135,27 @@ export function PostPhoto({ store, image, label, maxHeight, press, testID }: Pho
     <Photo
       ratio={image.ratio}
       {...(maxHeight !== undefined && { maxHeight })}
-      {...(press !== undefined && { press })}
+      {...(press !== undefined && (state.kind !== "asks" || press.icon !== undefined) && { press })}
       label={label ?? name}
+      frameRef={frameRef}
       fit="cover"
       {...(placeholder !== undefined && { placeholder })}
       {...(state.kind === "shown" && {
         uri: state.uri,
         size: { width: state.width, height: state.height },
       })}
+      {...(state.kind === "asks" &&
+        onAsk !== null && {
+          message: {
+            text: intl.formatMessage({ id: "node.kept" }),
+            overPlaceholder: true,
+            action: { label: intl.formatMessage({ id: "node.show" }), onPress: onAsk },
+          },
+        })}
       {...(state.kind === "failed" && {
         message: {
           text: intl.formatMessage({ id: FAILURES[state.failure] }),
+          overPlaceholder: state.failure === "away",
           ...(state.retry && {
             action: {
               label: intl.formatMessage({ id: "common.tryAgain" }),
@@ -182,14 +211,13 @@ export function PostImages({ store, images, near, testID }: PostImagesProps) {
   if (first === undefined) return null;
   if (images.length === 1) {
     return (
-      <Wanted store={store} image={first} wanted={near}>
-        <OpeningPhoto
-          store={store}
-          image={first}
-          maxHeight={maxHeight}
-          {...(testID !== undefined && { testID })}
-        />
-      </Wanted>
+      <SinglePhoto
+        store={store}
+        image={first}
+        near={near}
+        maxHeight={maxHeight}
+        {...(testID !== undefined && { testID })}
+      />
     );
   }
   return (
@@ -201,6 +229,28 @@ export function PostImages({ store, images, near, testID }: PostImagesProps) {
       {...(testID !== undefined && { testID })}
     />
   );
+}
+
+function SinglePhoto({
+  near,
+  ...photo
+}: Pick<PhotoProps, "store" | "image" | "testID"> & { near: boolean; maxHeight: number }) {
+  const { store, image } = photo;
+  useWanted(store, image, near);
+  const { question, ...asking } = useNodeQuestion(store, image);
+  return (
+    <>
+      <OpeningPhoto {...photo} {...asking} />
+      <UnderPhoto>{question}</UnderPhoto>
+    </>
+  );
+}
+
+/** Lines the question up with the text of the post (`PostCard` in `Timeline.tsx`). */
+function UnderPhoto({ children }: { children: ReactNode }) {
+  const { space } = useTheme();
+  if (children === null) return null;
+  return <View style={{ paddingHorizontal: space.xl - space.sm }}>{children}</View>;
 }
 
 /** `children`, with `image` fetched while it is `wanted`. */
@@ -250,6 +300,8 @@ function PhotoSet({
   // The frame of the first image holds every image of the set. Its height
   // is known from its ratio and the window, so the set never jumps.
   const frame = images[0];
+  const shown = images[at] ?? null;
+  const { question, ...asking } = useNodeQuestion(store, shown);
   const swipe = useMemo(
     () =>
       PanResponder.create({
@@ -265,8 +317,7 @@ function PhotoSet({
       }),
     [],
   );
-  if (frame === undefined) return null;
-  const shown = images[at] ?? frame;
+  if (frame === undefined || shown === null) return null;
   // They stand here and in the viewer, and one of the two says the place.
   const turns = (live: "polite" | "off") => (
     <View
@@ -325,12 +376,14 @@ function PhotoSet({
           turns={turns("polite")}
           swiped={swiped}
           onOpen={setOpen}
+          {...asking}
           {...(testID !== undefined && { testID: `${testID}-photo` })}
         />
       </View>
       <View ref={place} tabIndex={-1}>
         {turns(open ? "off" : "polite")}
       </View>
+      <UnderPhoto>{question}</UnderPhoto>
     </View>
   );
 }
@@ -430,6 +483,7 @@ function PhotoViewer({
   // screens has taken the top inset from them.
   const top = Math.max(insets.top, initialWindowMetrics?.insets.top ?? 0);
   const label = useLabel(image);
+  const { question, ...asking } = useNodeQuestion(store, image);
   const [height, setHeight] = useState(0);
   const closing = useRef(false);
   const back = useEffectEvent(onClose);
@@ -448,6 +502,12 @@ function PhotoViewer({
     else if (!closing.current) window.history.back();
     closing.current = true;
   };
+  const below = {
+    width: "100%",
+    maxWidth: theme.layout.maxContentWidth,
+    alignSelf: "center",
+    padding: theme.layout.gutter,
+  } as const;
   return (
     <Modal aria-label={label} onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
       <SurfaceProvider surface="frame">
@@ -463,19 +523,25 @@ function PhotoViewer({
             onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
             style={{ flex: 1, justifyContent: "center", marginHorizontal: theme.layout.gutter }}
           >
-            <PostPhoto store={store} image={image} maxHeight={height} testID="photo-viewer-photo" />
+            <PostPhoto
+              store={store}
+              image={image}
+              maxHeight={height}
+              {...asking}
+              testID="photo-viewer-photo"
+            />
           </View>
+          {question !== null && (
+            <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={below}>
+              {question}
+            </ScrollView>
+          )}
           {image.altText !== "" && (
             // A long description scrolls, also by keyboard.
             <ScrollView
               tabIndex={0}
               style={{ flexGrow: 0, maxHeight: "30%" }}
-              contentContainerStyle={{
-                width: "100%",
-                maxWidth: theme.layout.maxContentWidth,
-                alignSelf: "center",
-                padding: theme.layout.gutter,
-              }}
+              contentContainerStyle={below}
             >
               <Text>{image.altText}</Text>
             </ScrollView>

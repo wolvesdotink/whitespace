@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { type ComponentRef, type Ref, useMemo, useRef, useState } from "react";
+import { type ComponentRef, type Ref, type RefObject, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, Pressable, StyleSheet, View } from "react-native";
 import { bmpDataUri, decodeBlurhash } from "../blurhash";
 import { Icon } from "../icons/Icon";
@@ -51,10 +51,13 @@ export type PhotoProps = {
    * Words in place of the image, such as why it is not there, with an
    * optional way on. They are not announced when they appear: a list that
    * scrolls past many would read each one out. A press of the way on moves
-   * focus to the frame, so focus stays on the photo when the words go.
+   * focus to the frame, so focus stays on the photo when the words go. With
+   * `overPlaceholder` the placeholder stays, and the words stand on a plate
+   * over it: for an image that may still come.
    */
   message?: {
     readonly text: string;
+    readonly overPlaceholder?: boolean;
     readonly action?: { readonly label: string; readonly onPress: () => void };
   };
   /**
@@ -73,6 +76,8 @@ export type PhotoProps = {
      */
     readonly icon?: IconName;
   };
+  /** The frame, for a caller that gives focus back to the photo. */
+  frameRef?: RefObject<ComponentRef<typeof View> | null>;
   testID?: string;
 };
 
@@ -94,6 +99,7 @@ export function Photo({
   fit = "cover",
   message,
   press,
+  frameRef,
   testID,
 }: PhotoProps) {
   const theme = useTheme();
@@ -112,6 +118,8 @@ export function Photo({
   const color = placeholder?.color;
   const fill = color !== undefined && HEX.test(color) ? color : surface.hairline;
   const showMessage = message !== undefined;
+  const plate = message?.overPlaceholder === true;
+  const showPlaceholder = !showMessage || plate;
   const known =
     uri !== undefined &&
     size !== undefined &&
@@ -129,7 +137,8 @@ export function Photo({
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const smaller =
     known !== undefined && box !== null && (known.width < box.width || known.height < box.height);
-  const frame = useRef<ComponentRef<typeof View>>(null);
+  const ownFrame = useRef<ComponentRef<typeof View>>(null);
+  const frame = frameRef ?? ownFrame;
   const action = message?.action;
   const onAction =
     action === undefined
@@ -174,11 +183,11 @@ export function Photo({
             overflow: "hidden",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: showMessage ? surface.hairline : fill,
+            backgroundColor: showPlaceholder ? fill : surface.hairline,
           },
         ]}
       >
-        {!showMessage && blur !== null && !smaller && (
+        {showPlaceholder && blur !== null && !smaller && (
           <Image
             {...partID(testID, "placeholder")}
             source={{ uri: blur }}
@@ -249,17 +258,28 @@ export function Photo({
             {
               alignItems: "center",
               justifyContent: "center",
-              gap: theme.space.md,
               padding: theme.space.lg,
             },
           ]}
         >
-          <Text tone="muted" align="center">
-            {message.text}
-          </Text>
-          {action !== undefined && onAction !== undefined && (
-            <PillButton label={action.label} onPress={onAction} />
-          )}
+          <View
+            style={{
+              alignItems: "center",
+              gap: theme.space.md,
+              ...(plate && {
+                padding: theme.space.md,
+                borderRadius: theme.radius.thumbnail,
+                backgroundColor: surface.background,
+              }),
+            }}
+          >
+            <Text tone="muted" align="center">
+              {message.text}
+            </Text>
+            {action !== undefined && onAction !== undefined && (
+              <PillButton label={action.label} onPress={onAction} />
+            )}
+          </View>
         </View>
       )}
     </View>

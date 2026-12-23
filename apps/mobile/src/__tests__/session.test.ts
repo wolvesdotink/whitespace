@@ -491,6 +491,7 @@ describe("a record the app cannot use", () => {
     const { api, account } = signedIn(first.getState());
     api.openedStorage().write(new Set(["s1"]));
     api.seenStorage().write(5);
+    api.nodeStorage().write(["n"]);
     api.dismissedStorage().write(["k"]);
     api.pushChoice().write("on");
     device.payment.of(account).write("1");
@@ -500,7 +501,13 @@ describe("a record the app cannot use", () => {
     await controller.removeDamaged();
     expect(controller.getState()).toMatchObject({ status: "none" });
     expect(device.opened.of(account).read().size).toBe(0);
-    for (const value of [device.seen, device.dismissed, device.pushChoice, device.payment]) {
+    for (const value of [
+      device.seen,
+      device.nodes,
+      device.dismissed,
+      device.pushChoice,
+      device.payment,
+    ]) {
       expect(value.of(account).read()).toBeNull();
     }
   });
@@ -684,6 +691,7 @@ describe("signing out", () => {
     await state.api.readProfile();
     state.api.openedStorage().write(new Set(["s1"]));
     state.api.seenStorage().write(5);
+    state.api.nodeStorage().write(["n"]);
     state.api.dismissedStorage().write(["k"]);
     state.api.pushChoice().write("on");
     device.payment.of(state.account).write("1");
@@ -695,6 +703,7 @@ describe("signing out", () => {
     expect(device.payment.of(state.account).read()).toBeNull();
     expect(device.opened.of(state.account).read().size).toBe(0);
     expect(device.seen.of(state.account).read()).toBeNull();
+    expect(device.nodes.of(state.account).read()).toBeNull();
     // The ended session writes none again.
     expect(state.api.openedStorage().write(new Set(["s2"]))).toBe(false);
     expect(controller.getState()).toEqual({

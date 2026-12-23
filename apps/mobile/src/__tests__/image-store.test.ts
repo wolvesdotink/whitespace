@@ -238,9 +238,9 @@ describe("downloads per provider", () => {
     const fetching: string[] = [];
     const answers = new Map<string, (read: ImageRead) => void>();
     const store = new ImageStore(async (image, signal, gate) => {
-      const giveBack = await gate(image.locations[0] ?? "", signal);
+      const giveBack = await gate(image.locations[0] ?? "", false, signal);
       if (signal.aborted) {
-        giveBack();
+        giveBack?.("stopped");
         return { kind: "aborted" };
       }
       fetching.push(image.original);
@@ -249,7 +249,7 @@ describe("downloads per provider", () => {
         signal.addEventListener("abort", () => settle({ kind: "aborted" }));
       });
       fetching.splice(fetching.indexOf(image.original), 1);
-      giveBack();
+      giveBack?.("failed");
       return read;
     });
     const at = (provider: string, original: string): PostImage => ({

@@ -4,9 +4,12 @@ import { attach } from "@whitespace/crypto/feed";
 import type { MessageId } from "@whitespace/i18n";
 import { Photo } from "@whitespace/ui";
 import { Player, type PlayerFailure } from "@whitespace/ui/player";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
+import type { FocusTarget } from "../components/focus";
+import { NodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, usePhotoMaxHeight, Wanted } from "../page/PostImages";
-import type { ImageStore } from "../state/images";
+import type { ImageState, ImageStore } from "../state/images";
 import type { PostRecording } from "./read";
 
 const FAILURES: Record<PlayerFailure, MessageId> = {
@@ -31,7 +34,7 @@ export type RecordingPlayerProps = {
 /**
  * A video or a recording in its post. Until a person presses play, only the
  * picture is fetched. Once its post is no longer near, it neither plays nor
- * loads.
+ * loads. If it lies on somebody's own computer without a yes, play asks.
  */
 export function RecordingPlayer({
   recording,
@@ -44,6 +47,16 @@ export function RecordingPlayer({
   const maxHeight = usePhotoMaxHeight();
   const { medium, title, altText, ratio, picture, open } = recording;
   const video = medium === "video";
+  const frameRef = useRef<FocusTarget>(null);
+  /** Why the image store let the last play ask no node, if that ended it. */
+  const [refused, setRefused] = useState<ImageState | null>(null);
+  const question =
+    typeof open !== "string" && refused?.kind === "asks"
+      ? { account: open.account, provider: refused.provider }
+      : null;
+  // A yes may also come from elsewhere.
+  const asks = () => question !== null && !store.nodes.allows(question.account, question.provider);
+  const asking = useSyncExternalStore(store.nodes.subscribe, asks, asks);
   const say = (id: MessageId, values?: Record<string, string>) =>
     intl.formatMessage({ id }, values);
   const nameless = say(video ? "recording.videoWithoutAlt" : "recording.coverWithoutAlt");
@@ -57,7 +70,31 @@ export function RecordingPlayer({
       seconds={recording.seconds}
       removed={recording.removed}
       near={near}
-      attach={(element, ...hears) => attach(element, open, ...hears)}
+      attach={(element, from, begins, failed) => {
+        setRefused(null);
+        if (typeof open === "string") return attach(element, open, from, begins, failed);
+        let last: ImageState | null = null;
+        const gate = store.recordingGate(open.account, (state) => {
+          last = state;
+        });
+        const heard = (reason: PlayerFailure, why: ImageState | null) => {
+          setRefused(why);
+          failed(why?.kind === "asks" ? null : reason);
+        };
+        return attach(
+          element,
+          (signal) => open.read(signal, gate),
+          from,
+          begins,
+          (reason) => heard(reason, reason === "unreachable" ? last : null),
+        );
+      }}
+      {...(question !== null &&
+        asking && {
+          instead: (start) => (
+            <NodeQuestion store={store} {...question} onYes={start} onNo={() => setRefused(null)} />
+          ),
+        })}
       words={{
         start: say("recording.play"),
         pause: say("recording.pause"),
@@ -70,7 +107,8 @@ export function RecordingPlayer({
         retry: say("common.tryAgain"),
         length: (length) => say(video ? "recording.video" : "recording.sound", { length }),
         at: (at, length) => say("recording.at", { at, length }),
-        failed: (failure) => say(FAILURES[failure], { medium }),
+        failed: (failure) =>
+          say(refused === null ? FAILURES[failure] : "recording.failed.away", { medium }),
       }}
       picture={
         !video && picture === null
@@ -93,7 +131,13 @@ export function RecordingPlayer({
                 />
               ) : (
                 <Wanted store={store} image={picture} wanted={near}>
-                  <PostPhoto store={store} image={picture} {...frame} />
+                  <PostPhoto
+                    store={store}
+                    image={picture}
+                    onAsk={null}
+                    frameRef={frameRef}
+                    {...frame}
+                  />
                 </Wanted>
               );
             }

@@ -8,6 +8,7 @@ import * as core from "@whitespace/crypto";
 import { type DownloadResult, loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import type { ImageDecoder, PostImage } from "../images/read";
 import type { AccountApi } from "../session/controller";
+import type { ImageGate } from "../state/images";
 import { fakeHub } from "../testing/fakeHub";
 import { environmentFor, newDevice, startedController } from "../testing/session";
 import {
@@ -34,6 +35,9 @@ beforeAll(async () => {
 /** A JPEG up to its frame header, which states 16 by 20 pixels. */
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 20, 0, 16, 1, 1, 0x11, 0]);
 
+/** The addresses the download hands the gate. The session's hub is `https://hub.example`. */
+let served: readonly string[] = PROVIDER_ADDRESSES;
+
 const decodeImage: ImageDecoder = async (bytes) => ({
   uri: "memory:decoded",
   width: 16,
@@ -48,7 +52,7 @@ const decodeImage: ImageDecoder = async (bytes) => ({
  * the session hands it where that provider is kept, and serves the image
  * once the answer is the provider's verified addresses.
  */
-const downloadImage: typeof core.downloadImage = async ({ addresses, signal }) => {
+const downloadImage: typeof core.downloadImage = async ({ addresses, signal, gate }) => {
   const found = await addresses(PROVIDER_ID, signal);
   if (found === "unverified") {
     return {
@@ -58,6 +62,7 @@ const downloadImage: typeof core.downloadImage = async ({ addresses, signal }) =
     } satisfies DownloadResult;
   }
   expect(found).toEqual(PROVIDER_ADDRESSES);
+  await gate?.(PROVIDER_ID, served, signal);
   return { ok: true, bytes: JPEG, mediaType: "image/jpeg" };
 };
 
@@ -105,7 +110,7 @@ function firstImage(read: Awaited<ReturnType<AccountApi["readPosts"]>>): PostIma
   throw new Error("the post has no image");
 }
 
-const open = async () => () => {};
+const open: ImageGate = async () => () => {};
 
 /**
  * What reading `image` gives, as the image store asks for it. The fixture's
@@ -143,6 +148,23 @@ describe("an image of another account's post", () => {
     expect(await shown(api, image)).toMatchObject(SHOWN);
   });
 });
+
+it.each([
+  ["the hub's own storage", ["https://hub.example/hosted-storage"], false],
+  ["a name below the hub's", ["https://node.hub.example"], true],
+  ["a node that also names the hub", ["https://hub.example", "https://node.example"], true],
+])(
+  "tells the image store whether a photo lies on somebody's own computer: %s",
+  async (_, at, node) => {
+    served = at;
+    const { api } = await signedIn(OTHER);
+    const image = firstImage(await api.readPostsOf(AUTHOR, null));
+    expect(image.account).toBe(AUTHOR);
+    const gate = jest.fn(open);
+    await api.readImage({ ...image, locations: [PROVIDER_ID] }, new AbortController().signal, gate);
+    expect(gate.mock.calls).toEqual([[PROVIDER_ID, node, expect.anything()]]);
+  },
+);
 
 it("gives a story its signed label, and says that another is of an unknown kind, not that it failed", async () => {
   const kept = {

@@ -15,6 +15,7 @@ import { storedPushChoice } from "../push/push";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import { november, page } from "../testing/costs";
 import { ROUTES } from "../testing/routes";
@@ -43,6 +44,7 @@ const loading: SessionEnvironment = {
   progress: memoryProgress(),
   opened: storedOpened(undefined),
   seen: storedSeen(undefined),
+  nodes: storedNodes(undefined),
   dismissed: storedDismissed(undefined),
   pushChoice: storedPushChoice(undefined),
   payment: storedPayment(undefined),

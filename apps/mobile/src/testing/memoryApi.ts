@@ -69,6 +69,7 @@ import {
   type WithheldPost,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
 import {
@@ -102,6 +103,7 @@ type Method = Exclude<
   | "pendingStore"
   | "openedStorage"
   | "seenStorage"
+  | "nodeStorage"
   | "signComment"
   | "signStory"
   | "storyTime"
@@ -244,6 +246,9 @@ export function textPost(
   return imagePost(id, author, [text], publishedAt);
 }
 
+/** The provider id that `readImage` takes for a storage node, somebody's own computer. */
+export const NODE = "e".repeat(64);
+
 /** The directory lookup of every `photo`: the memory API's `readImage` does not ask it. */
 const NOWHERE: ProviderAddresses = async () => [];
 
@@ -254,6 +259,7 @@ const NOWHERE: ProviderAddresses = async () => [];
 export function photo(original: string, ratio = 4 / 5, altText = "A photo."): PostImage {
   const height = 1000;
   return {
+    account: "b".repeat(32),
     original,
     size: 4096,
     mediaType: "image/jpeg",
@@ -312,6 +318,7 @@ export function memoryApi(
   const pageSize = options.pageSize ?? 20;
   const opened = storedOpened(options.storage ?? memoryStorage());
   const seen = storedSeen(options.storage ?? memoryStorage());
+  const nodes = storedNodes(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const payment = storedPayment(options.storage ?? memoryStorage());
@@ -1178,6 +1185,7 @@ export function memoryApi(
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
     seenStorage: () => seen.of(OWN),
+    nodeStorage: () => nodes.of(OWN),
     readDevices: async () => {
       requests.push("GET /identity/accounts/{account}/keys");
       const value = { devices: [...state.devices], changedTerms: state.changedTerms };
@@ -1250,7 +1258,13 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       return { ok: true, value: { days: [], next_before: null } };
     },
-    readImage: async (image, signal) => {
+    readImage: async (image, signal, gate) => {
+      const [provider = ""] = image.locations;
+      if (provider === NODE) {
+        const giveBack = await gate(provider, true, signal);
+        if (giveBack === null) return { kind: "failed", failure: "unreachable" };
+        giveBack("answered");
+      }
       requests.push(`GET /v1/objects/${image.original}`);
       const answer = state.images.get(image.original);
       if (typeof answer === "function") return answer(signal);

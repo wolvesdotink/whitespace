@@ -19,6 +19,8 @@ export type ConfirmProps = {
    * they did; until then the action is disabled.
    */
   gate?: { readonly field: ReactNode; readonly ready: boolean };
+  /** The place around it scrolls, so the question stands in full, whatever the window's height. */
+  inScroll?: boolean;
 };
 
 type Handle = FocusTarget;
@@ -40,6 +42,7 @@ export function Confirm({
   busy = false,
   refused,
   gate,
+  inScroll = false,
 }: ConfirmProps) {
   const theme = useTheme();
   const { height } = useWindowDimensions();
@@ -61,7 +64,10 @@ export function Confirm({
   return (
     <View ref={box} style={{ gap: theme.space.md }} testID="confirm">
       {refused}
-      <ScrollView style={{ flexGrow: 0, maxHeight: height / 3 }} persistentScrollbar>
+      <ScrollView
+        style={{ flexGrow: 0, ...(!inScroll && { maxHeight: height / 3 }) }}
+        persistentScrollbar
+      >
         <View ref={asked} tabIndex={-1} testID="confirm-question">
           <Text role="alert">{question}</Text>
         </View>

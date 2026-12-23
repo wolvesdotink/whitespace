@@ -83,6 +83,7 @@ function SignedInDevice({
   const atStake = useSnapshot(storesFor(state.api).draft).pending !== "none";
   // The tab bar asks the hub (`useNewMark`).
   const fresh = useSnapshot(storesFor(state.api).newNotifications);
+  const nodeAccounts = useSnapshot(storesFor(state.api).nodes);
   const asks: MessageId[] = ["account.confirm"];
   if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
@@ -187,6 +188,19 @@ function SignedInDevice({
         )}
       </Panel>
       <ReadersPanel disabled={busy} />
+      {nodeAccounts.length > 0 && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "node.title" })}
+          </Text>
+          <Text>{intl.formatMessage({ id: "node.accountBody" })}</Text>
+          <PillButton
+            label={intl.formatMessage({ id: "node.link" })}
+            {...linkTo("/own-computers")}
+            disabled={busy}
+          />
+        </Panel>
+      )}
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">

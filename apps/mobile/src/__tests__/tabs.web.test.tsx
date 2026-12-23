@@ -11,6 +11,7 @@ import { storedPushChoice } from "../push/push";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import { ROUTES } from "../testing/routes";
 
@@ -251,6 +252,7 @@ describe("the cover while the session loads", () => {
       progress: memoryProgress(),
       opened: storedOpened(undefined),
       seen: storedSeen(undefined),
+      nodes: storedNodes(undefined),
       dismissed: storedDismissed(undefined),
       pushChoice: storedPushChoice(undefined),
       payment: storedPayment(undefined),

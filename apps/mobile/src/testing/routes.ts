@@ -29,6 +29,7 @@ import NewRecoveryWordsScreen from "../app/new-recovery-words";
 import NewStoryScreen from "../app/new-story";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
+import OwnComputersScreen from "../app/own-computers";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
@@ -60,6 +61,7 @@ export const ROUTES = {
   followers: FollowersScreen,
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,
+  "own-computers": OwnComputersScreen,
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
   "post-comments/[post]": CommentsScreen,

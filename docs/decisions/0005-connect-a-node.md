@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`) and its process on the hub's server, the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes"), the provider entries of connected nodes (`crates/modules/directory/README.md`), the store of previews (`crates/modules/media/README.md`, "Previews of images on nodes"), and publishing with a node (the same README, "A post on a node"), which the hub does not turn on yet.
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`) and its process on the hub's server, the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes"), the provider entries of connected nodes (`crates/modules/directory/README.md`), the store of previews (`crates/modules/media/README.md`, "Previews of images on nodes"), publishing with a node (the same README, "A post on a node"), which the hub does not turn on yet, and the viewer's ask with the back-off (`apps/mobile/README.md`, "Media on somebody's own computer").
 
 ## Decision
 
@@ -114,7 +114,7 @@ Before a person disconnects a node or cancels hosted storage, the app shows: "Po
 
 A node's operator sees the network address of everyone who loads media from it, the time and the content id, and the leases tell it which manifest each belongs to.
 
-**The ask.** The app loads no media from a node until the viewer agreed. Until then a picture shows its blurhash and one control: "This account keeps its media on its own server. Its operator can see your network address and what you load. Load from this server?" with "Once" and "Always for this account". The choice stays on the device. "Always" holds for this account at this provider id: when the account moves to another node, another operator would see the address, so the app asks again. This holds wherever media appears: feed, Explore, profile, shared link, story, notification.
+**The ask.** The app loads no media from a node until the viewer agreed. Until then a picture shows its blurhash, the sentence "This photo is kept on a computer this person chose, not at Whitespace." and one button, "Show photo". The button opens the question below the picture: what whoever runs that computer then sees, that the blurred preview stays after a no, and where a yes is taken back. A video or a recording shows no picture, and its play button opens the same question in place of its controls. "Not now" stores nothing and leaves the button. A yes counts for every photo, video and recording of this account at this node until the app is closed or reloaded, or with "Always load from there for this person" until the person takes it back on the account screen. An answer stays on the device and goes with a sign-out; a visitor without an account gets no "always". "Always" holds for this account at this provider id: when the account moves to another node, another operator would see the address, so the app asks again. This holds wherever media appears: feed, Explore, profile, shared link, story, notification.
 
 | | Direct by default | Ask per account (chosen) | Proxy first |
 |---|---|---|---|
@@ -122,7 +122,7 @@ A node's operator sees the network address of everyone who loads media from it, 
 | What the platform pays | Nothing | Nothing | The traffic of every node viewer |
 | What must be built | Nothing | The ask | A proxy with the fetcher rules |
 
-Rejected: direct by default (no notice to the viewer); proxy first (its cost from the start). The cost of the ask falls on the person who self-hosts: each new viewer must tap once. When a proxy exists it becomes the default.
+Rejected: direct by default (no notice to the viewer); proxy first (its cost from the start). Rejected for the ask: a dialog, or a question that opens by itself, which a feed of twenty such pictures would repeat; and a yes for one picture, which asks again at the next. The cost of the ask falls on the person who self-hosts: each new viewer must answer once. When a proxy exists it becomes the default.
 
 **Plan change.** "The app tells users this when they follow someone who self-hosts, and offers a setting to route such media through our proxy" becomes: "When a viewer first sees a post whose media is on a self-hosted node, the app asks whether to load media from that account's server, and says what the operator sees. Version 1 has no proxy; it comes later as the default."
 
@@ -132,7 +132,7 @@ An operator can point the node's name at a victim, or at an address inside a vie
 
 - Only viewers who agreed load at all.
 - The certificate must match the name, so a victim sees connections and failed handshakes, never a request.
-- After 3 failures the app sends nothing to that provider for 10 minutes. With at most 2 downloads at a time per provider, one viewer makes at most 4 attempts before that. This back-off is not built yet.
+- After 3 failures the app sends nothing to that provider for 10 minutes. With at most 2 downloads at a time per provider, one viewer makes at most 4 attempts before that. The pictures that got no answer then say that the computer does not answer, and load by themselves after the pause. A reload of the app forgets the pause.
 
 The hub's daily check (see "Abuse and limits") finds only a name that gives the hub a bad address too. Viewers then stop within the 86,700 seconds an entry they hold stays fresh.
 
@@ -154,7 +154,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 
 1. **The connection statement.** Done.
 2. **The node's identity key.** Done. **`--connect` and the served accounts.** Done.
-3. **The viewer's ask and the back-off.**
+3. **The viewer's ask and the back-off.** Done, also for the web's player of videos and recordings, though version 1 keeps photos only on a node. A post with a photo at a node cannot exist before step 11, so nobody meets the ask until then. The admin app loads a reported photo without asking: step 11 must first give a moderator the preview of step 8.
 4. **The fetcher.** Done.
 5. **Egress of the fetcher** (question 4). Done, in `deploy/` and not in `infra/`, whose firewalls do not see the private network: `crates/ws-fetch/README.md`, "The fetch process".
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
@@ -163,7 +163,6 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 9. **The connection record.** Done: `POST`, `GET` and `DELETE /media/nodes`, the daily check, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. The record keeps `suspended`, which the directory reads.
 10. **The directory's read of connected nodes.** Done: `GET /directory/providers/{provider_id}` answers for a connected node too, by the record at that moment, and with the 404 of an unknown provider for a suspended one. It names no account, and nobody can ask it for the node of an account: a viewer learns the provider id from the manifest of a post they may read. For step 3 this gives the provider id and the address. The app asks before its first request to that address, and keys "Always" by the account and the provider id.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Done, with the switch off: `Nodes::with_uploads` in `crates/modules/media`, which `bins/ws-api` does not call. A video or a file of sound is refused for an account with a node (`node_photos_only`, question 10). Rejected: sending it to hosted storage, which stores what the person chose to keep at home. Before the switch goes on:
-    - Step 3 must be there: without it no app asks a reader before it loads from a node, and the app of today knows no provider but the hub's.
     - The staff app must show the preview of a reported picture on a node. The route of a case's image reads hosted storage alone (`image_for_case`), and nothing calls `preview_for_case` yet.
     - One run must have published, renewed and deleted a post through a real `ws-node`.
     - The app needs words for a node that is silent or full at the upload. Today it says that Whitespace cannot be reached, or asked it to wait.
@@ -213,7 +212,7 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 
 ## Open questions for the owner
 
-1. **Ask per account, or load directly?** This decision asks.
+1. **Ask per account, or load directly?** This decision asks, and step 3 is built so. To confirm: a yes without "always" lasts until the app is closed or reloaded.
 2. **What the terms say about an operator's duty**, for legal review: apply delist pages, delete when leases end, cooperate with removal orders.
 3. **A deletion signal to a node.** A later version could add a hub-signed statement that an account ended, polled like delist pages.
 4. **Egress of the fetcher.** Hetzner's firewall cannot do it. Recommended, and built for the owner to confirm: a system user of its own for a small fetch process, with a local rule that refuses the private network. Alternative: a proxy on a host outside that network, which costs a server.

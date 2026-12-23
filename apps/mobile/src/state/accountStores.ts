@@ -20,6 +20,7 @@ import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
 import { LikeStore } from "./likes";
+import { NodeChoices } from "./nodeChoices";
 import { PagedList, type PageReader } from "./pagedList";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
@@ -58,6 +59,8 @@ export type AccountStores = {
   readonly announcer: Announcer;
   /** The images of posts, by what their author signed of them: the one owner of their bytes. */
   readonly images: ImageStore;
+  /** From whose own computers the images may come. The account screen takes an answer back. */
+  readonly nodes: NodeChoices;
   /** The followed accounts with a live story, above the feed. */
   readonly storyRow: StoryRowStore;
   /** The stories this account opened on this device, which draw the row's ring. */
@@ -158,7 +161,8 @@ export function storesFor(api: AccountApi): AccountStores {
     },
     api.pendingStore(),
   );
-  const images = new ImageStore(api.readImage);
+  const nodes = new NodeChoices(api.account, api.nodeStorage());
+  const images = new ImageStore(api.readImage, { nodes });
   const storyDraft = new StoryDraftStore(api, announcer);
   const newNotifications = new NewNotifications(api.seenStorage(), async (newerThan) => {
     const answer = await api.readNotifications({ cursor: null, newerThan });
@@ -175,6 +179,7 @@ export function storesFor(api: AccountApi): AccountStores {
     storyDraft,
     announcer,
     images,
+    nodes,
     storyRow,
     opened,
     statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
