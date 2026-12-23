@@ -1204,7 +1204,8 @@ impl Site {
         sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM comments.comments WHERE post_id = $1)
                   + (SELECT count(*) FROM comments.commented_posts WHERE post_id = $1)
-                  + (SELECT count(*) FROM comments.closed_posts WHERE post_id = $1)",
+                  + (SELECT count(*) FROM comments.closed_posts WHERE post_id = $1)
+                  + (SELECT count(*) FROM comments.pins WHERE post_id = $1)",
         )
         .bind(post.to_bytes().to_vec())
         .fetch_one(&self.pool)

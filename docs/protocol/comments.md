@@ -246,7 +246,8 @@ For each comment, the hub keeps outside the writer's signature:
 - the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), hidden (the post's author took it out of the post's list, by itself or by blocking its writer, which is no judgement of its manner either), withheld (a moderator's decision removed it, see [moderation requests](moderation.md)), or deleted;
 - for a comment sent back or held, the reason, a code from a closed set;
 - for a published, hidden or withheld comment, the publication time and its position among the comments of its post;
-- for a comment that replaced one sent back, the id of the one it replaced.
+- for a comment that replaced one sent back, the id of the one it replaced;
+- whether the post's author pinned it.
 
 None of these are signed, and a viewer MUST NOT read them as part of what the writer signed. The publication time and the order are the hub's word, like the order of feeds (posts section 12.3).
 

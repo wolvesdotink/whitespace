@@ -1,4 +1,4 @@
-//! The routes that send, delete, hide and show comments, and turn them off and on.
+//! The routes that send, delete, hide, show and pin comments, and turn them off and on.
 
 use axum::Json;
 use axum::extract::State;
@@ -415,6 +415,144 @@ async fn set_hidden(
     pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
     store::set_hidden(state, standing(state)?, signed, &comment_id, hidden).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Pin a comment under one of the caller's posts.
+///
+/// The post's author names one published comment, their own or another's,
+/// that the first page of the post's list carries in `pinned`. It keeps its
+/// place in the list. Pinning another one replaces it. The pin falls when
+/// the comment is hidden, deleted or removed, and does not come back when it
+/// is shown again. Nobody is told of a pin. Idempotent: 204 also when the
+/// comment is pinned already. A comment that is not published, that answers
+/// another account's post, or that the hub never received, gets the same 404.
+#[utoipa::path(
+    put,
+    path = "/{comment_id}/pinned",
+    tag = "comments",
+    params(
+        ("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The comment is pinned."),
+        (
+            status = 400,
+            description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has another query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`comment_not_found`: no published comment with this id \
+                           answers a post of the caller. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+pub(super) async fn pin_comment(
+    State(state): State<AppState>,
+    comment_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    set_pinned(&state, comment_id, &signed, true).await
+}
+
+/// Take the pin of a comment away.
+///
+/// Idempotent: 204 also when the comment is not pinned, and then another
+/// comment's pin stays. The same 404 as for pinning.
+#[utoipa::path(
+    delete,
+    path = "/{comment_id}/pinned",
+    tag = "comments",
+    params(
+        ("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The comment is not pinned."),
+        (
+            status = 400,
+            description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has another query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`comment_not_found`: no published comment with this id \
+                           answers a post of the caller. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+pub(super) async fn unpin_comment(
+    State(state): State<AppState>,
+    comment_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    set_pinned(&state, comment_id, &signed, false).await
+}
+
+async fn set_pinned(
+    state: &AppState,
+    comment_id: PathParam,
+    signed: &SignedRequest,
+    pinned: bool,
+) -> Result<StatusCode, Failure> {
+    let comment_id = path_id(comment_id, COMMENT_ID)?;
+    pick(signed.query_pairs(), [b"organisation"])?;
+    no_body(signed.body())?;
+    store::set_pinned(state, standing(state)?, signed, &comment_id, pinned).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

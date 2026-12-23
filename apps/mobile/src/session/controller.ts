@@ -307,6 +307,11 @@ export type CommentsPage = {
   readonly failed: boolean;
   readonly nextCursor: string | null;
   /**
+   * The comment the post's author pinned, if it verified: on the first page of
+   * the public list, whose pages hold it at its place too.
+   */
+  readonly pinned?: PostComment;
+  /**
    * Whether the post's author turned comments off. `true` on every page of
    * the public list while comments are off; left out otherwise and on the
    * hidden list.
@@ -651,6 +656,12 @@ export interface AccountApi {
    * and it is out of the list asked about either way.
    */
   setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<"done" | "gone">>;
+  /**
+   * Pins a published comment under one of this account's posts, in place of
+   * the one pinned before, or takes its pin away. Doing it twice is safe. A
+   * comment the hub no longer publishes under such a post answers `"gone"`.
+   */
+  setCommentPinned(commentId: string, pinned: boolean): Promise<Outcome<"done" | "gone">>;
   /**
    * Turns comments off for one of this account's posts, or on again.
    * Doing it twice is safe. A post the hub no longer holds as this
@@ -2813,16 +2824,10 @@ export class SessionController {
           stored,
         );
       },
-      setCommentHidden: async (commentId, hidden) => {
-        const answer = await env.core.setCommentHidden({ client: hub, commentId, hidden });
-        if (answer.ok) return { ok: true, value: "done" };
-        // The hub holds no published or hidden comment of this id under a
-        // post of the caller: nothing was hidden or shown.
-        if (answer.error.kind === "problem" && answer.error.is("comment_not_found")) {
-          return { ok: true, value: "gone" };
-        }
-        return { ok: false, problem: problemOf(answer.error, "signed") };
-      },
+      setCommentHidden: async (commentId, hidden) =>
+        onOwnPost(await env.core.setCommentHidden({ client: hub, commentId, hidden })),
+      setCommentPinned: async (commentId, pinned) =>
+        onOwnPost(await env.core.setCommentPinned({ client: hub, commentId, pinned })),
       setCommentsClosed: async (postId, closed) => {
         const answer = await env.core.setCommentsClosed({ client: hub, postId, closed });
         if (answer.ok) return { ok: true, value: "done" };
@@ -3350,7 +3355,7 @@ export class SessionController {
         return { ok: false, problem: problemOf(error, hidden ? "signed" : undefined) };
       }
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const comments = page.comments.flatMap(({ comment }): PostComment[] =>
+      const shown = ({ comment }: (typeof page.comments)[number]): PostComment[] =>
         // A published comment carries the hub's record; without its time
         // it counts as one that did not verify.
         comment.receivedAt === null
@@ -3363,14 +3368,16 @@ export class SessionController {
                 language: comment.language,
                 receivedAt: comment.receivedAt,
               },
-            ],
-      );
+            ];
+      const comments = page.comments.flatMap(shown);
+      const [pinned] = page.pinned === undefined ? [] : shown(page.pinned);
       return {
         ok: true,
         value: {
           comments,
           failed: page.failed > 0 || comments.length < page.comments.length,
           nextCursor: page.nextCursor,
+          ...(pinned !== undefined && { pinned }),
           ...(page.closed === true && { closed: true }),
         },
       };
@@ -3748,6 +3755,17 @@ function isEnrolment(input: string): boolean {
 
 function isNamed(error: unknown, name: string): boolean {
   return error instanceof Error && error.name === name;
+}
+
+/** What a change of a comment under an own post came to: `"gone"` if the hub holds none it can change. */
+function onOwnPost(
+  answer: { readonly ok: true } | { readonly ok: false; readonly error: ApiError },
+): Outcome<"done" | "gone"> {
+  if (answer.ok) return { ok: true, value: "done" };
+  if (answer.error.kind === "problem" && answer.error.is("comment_not_found")) {
+    return { ok: true, value: "gone" };
+  }
+  return { ok: false, problem: problemOf(answer.error, "signed") };
 }
 
 function readersOf(

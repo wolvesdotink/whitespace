@@ -42,6 +42,7 @@ export {
   readPostComments,
   sendComment,
   setCommentHidden,
+  setCommentPinned,
   setCommentsClosed,
   verifyOwnComments,
 } from "./comments.ts";

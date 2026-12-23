@@ -1297,7 +1297,9 @@ async fn editors_keep_the_comments_under_a_post_of_the_organisation(pool: PgPool
     let list = format!("/comments/by-post/{post}/hidden");
     let closed = format!("/comments/by-post/{post}/closed");
     let of_org = |path: &str| format!("{path}?organisation={}", id(&org));
+    let pinned = format!("/comments/{written}/pinned");
     let all = [("PUT", &hidden), ("DELETE", &hidden), ("GET", &list)];
+    let all = [&all[..], &[("PUT", &pinned), ("DELETE", &pinned)]].concat();
     let all = [&all[..], &[("PUT", &closed), ("DELETE", &closed)]].concat();
     for (method, path) in &all {
         for by in [&member, stranger] {
@@ -1319,6 +1321,10 @@ async fn editors_keep_the_comments_under_a_post_of_the_organisation(pool: PgPool
     assert_eq!(show.status, StatusCode::NO_CONTENT, "{:?}", show.body);
     let read = setup.send(common::get(&public)).await.json();
     assert_eq!(read["comments"][0]["comment_id"], json!(written));
+    let pin = setup.call(&editor, "PUT", &of_org(&pinned)).await;
+    assert_eq!(pin.status, StatusCode::NO_CONTENT, "{:?}", pin.body);
+    let read = setup.send(common::get(&public)).await.json();
+    assert_eq!(read["pinned"]["comment_id"], json!(written));
 
     let refused = comment(stranger, &post, "And another.");
     let close = setup.call(&editor, "PUT", &of_org(&closed)).await;

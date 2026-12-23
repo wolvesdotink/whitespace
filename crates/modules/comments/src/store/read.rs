@@ -32,8 +32,18 @@ pub(crate) struct Page {
     /// The first comment after the page that the hub may serve, if the
     /// list goes on.
     pub(crate) following: Option<Shown>,
+    /// The comment the post's author pinned, on the first page of the
+    /// published ones, wherever it stands in the list.
+    pub(crate) pinned: Option<Shown>,
     /// Whether the post's author turned comments off for the post.
     pub(crate) closed: bool,
+}
+
+impl Page {
+    /// Every comment the answer holds.
+    pub(crate) fn sent(&self) -> impl Iterator<Item = &Shown> {
+        self.comments.iter().chain(&self.pinned)
+    }
 }
 
 /// The comment `id` of `account` as its writer sees it, in any state but
@@ -153,14 +163,22 @@ pub(crate) async fn mine(
     Ok((list, next))
 }
 
+/// The columns of a [`ShownRow`], as a literal.
+macro_rules! shown_columns {
+    () => {
+        "comment_id, account, envelope, record, signer_key_id, media_key_id,
+         received_at, published_at, position"
+    };
+}
+
 /// The query of one batch of a page of the comments of a post in the
 /// state `$state`, as a literal.
 macro_rules! page_query {
     ($state:literal) => {
         concat!(
-            "SELECT comment_id, account, envelope, record, signer_key_id, media_key_id,
-                    received_at, published_at, position
-             FROM comments.comments
+            "SELECT ",
+            shown_columns!(),
+            " FROM comments.comments
              WHERE post_id = $1 AND state = '",
             $state,
             "' AND position > $2
@@ -344,6 +362,20 @@ pub(crate) async fn page(
         return Err(Failure::SignInRequired);
     }
     let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
+    let mut pinned: Vec<Shown> = Vec::new();
+    if matches!(listed, Listed::Published) && after == 0 {
+        let row: Option<ShownRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            shown_columns!(),
+            " FROM comments.comments
+             WHERE comment_id = (SELECT comment_id FROM comments.pins WHERE post_id = $1)"
+        ))
+        .bind(&post_id.to_bytes()[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+        let rows = row.map(shown).transpose()?.into_iter().collect();
+        pinned = servable(&mut tx, directory, hub, standing, reader, rows).await?;
+    }
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut above = text::u64_to_db(after)?;
     let mut batch = i64::from(limit).saturating_add(1);
@@ -379,6 +411,7 @@ pub(crate) async fn page(
     Ok(Some(Page {
         comments: kept,
         following,
+        pinned: pinned.pop(),
         closed,
     }))
 }

@@ -134,6 +134,17 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   const authorList = ada.page.getByTestId("comments-timeline");
   const hide = authorList.getByRole("button", { name: text("comments.hideName", byWriter) });
   await expect(hide).toBeVisible();
+  // The author pins it: every reader's list says so, until they hide it.
+  await authorList.getByRole("button", { name: text("comments.pinName", byWriter) }).click();
+  await expect(authorList.getByTestId("pinned")).toBeVisible();
+  await expectAnnounced(ada.page, "announcements", text("comments.pinnedNow"));
+  await expect(authorList.getByTestId("timeline-start")).toBeFocused();
+  const pinnedId = async () => {
+    const answer = await list.get("/comments/by-post/{post_id}", { path: { post_id: postId } });
+    return answer.ok ? (answer.data.pinned?.comment_id ?? null) : undefined;
+  };
+  expect(await pinnedId()).toBe(commentId);
+  await shoot(ada.page, "a pinned comment");
   await walkScreen(ada.page, "comments of the own post");
   await hide.click();
   await ada.page
@@ -152,6 +163,7 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   await expect(hidden.getByText(text("comments.hiddenEmptyTitle"))).toBeVisible();
   await expectAnnounced(ada.page, "announcements", text("comments.shownAgain"));
   expect(await publicIds()).toEqual([commentId]);
+  expect(await pinnedId()).toBeNull();
 
   // The author turns comments off from the comments screen, reached by
   // going back from the hidden comments. The toggle says "Turn comments

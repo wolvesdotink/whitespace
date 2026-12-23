@@ -36,6 +36,8 @@
 //!    [`write::WRITER_LOCK_CLASS`], for a send;
 //! 6. rows of `comments`, with `SELECT ... FOR UPDATE` or by inserting
 //!    them;
+//!    6b. the post's row of `pins`, which a comment that leaves the post's
+//!    list takes with it;
 //! 7. the signing key's record, shared, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation takes
 //!    exclusively;
@@ -52,6 +54,7 @@
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
 //! | [`set_hidden`] | 2 the post's author, and for an organisation also the caller and then its row, shared; 6 |
+//! | [`set_pinned`] | 2 as for [`set_hidden`]; 6; 6b |
 //! | [`hide_blocked`] in the handler of a block, one batch | 2 both accounts; 2b; 6, in the order of their ids |
 //! | [`appealable`], in a writer's appeal | 6, after the appeal took 2 |
 //! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1, 2 and 2b |
@@ -132,7 +135,9 @@ pub(crate) use queue::{
 pub(crate) use read::{
     Listed, MinePlace, Page, Readers, Shown, may_serve, mine, page, read_own, read_withheld,
 };
-pub(crate) use write::{Collaborators, Sent, delete, hide_blocked, send, set_closed, set_hidden};
+pub(crate) use write::{
+    Collaborators, Sent, delete, hide_blocked, send, set_closed, set_hidden, set_pinned,
+};
 
 /// The state of a comment. Section 11 of `docs/protocol/comments.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
