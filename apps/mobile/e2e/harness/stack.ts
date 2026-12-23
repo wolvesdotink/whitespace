@@ -40,6 +40,8 @@ export interface StackOptions {
   readonly hubEnv?: Readonly<Record<string, string>>;
   /** Where the app calls the hub. `same` unless given. */
   readonly hubOrigin?: HubOrigin;
+  /** Whether the app shows the way to connect a computer of one's own. */
+  readonly ownComputer?: boolean;
   /** Whether the hub delivers outbox events to the modules' handlers (`--handlers`). */
   readonly handlers?: boolean;
   /** Whether the composer offers videos and sound. */
@@ -72,6 +74,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     const build = await buildExport({
       rootKey: hubRootKey,
       hubUrl: other ? hubUrl : "/",
+      ownComputer: options.ownComputer === true,
       recordings: options.recordings === true,
     });
     const server = await serveApp(build.dir, other ? null : hub.url);

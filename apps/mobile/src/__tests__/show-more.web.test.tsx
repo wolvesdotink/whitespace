@@ -149,6 +149,7 @@ it("moves focus on the footprint to the first new day after Show more", async ()
   }));
   await open(
     <FootprintScreen
+      readNode={async () => ({ ok: true, value: null })}
       read={async (before) => ({
         ok: true,
         value: {

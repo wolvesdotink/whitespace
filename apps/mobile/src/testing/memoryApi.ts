@@ -51,6 +51,7 @@ import {
   type Outcome,
   type OwnComment,
   type OwnComments,
+  type OwnNode,
   type OwnProfile,
   type OwnReport,
   type PhotoKit,
@@ -89,6 +90,7 @@ const OFF = { kind: "payment", code: "payments_off" } as const;
 type Method = Exclude<
   keyof AccountApi | keyof MoneyApi | PagesMethod,
   | "account"
+  | "hub"
   | "money"
   | "underWay"
   | "versionOf"
@@ -247,6 +249,18 @@ export function textPost(
   return imagePost(id, author, [text], publishedAt);
 }
 
+/** The key id of the hub root key the memory API names. */
+export const HUB_KEY_ID = "eb".repeat(32);
+
+/** A computer that a test's account connected, and that is off. */
+export const OWN_NODE: OwnNode = {
+  provider_id: "84".repeat(32),
+  base_url: "https://photos.example.com",
+  connected_at: 1_800_000_000,
+  answered_at: 1_800_100_000,
+  answering: false,
+};
+
 /** The provider id that `readImage` takes for a storage node, somebody's own computer. */
 export const NODE = "e".repeat(64);
 
@@ -383,6 +397,7 @@ export function memoryApi(
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
   let readers: Readers = "everybody";
+  let node: OwnNode | null = null;
   let signed = 0;
   let runs = 0;
   let abandons = 0;
@@ -1253,6 +1268,23 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       readers = wanted;
       return { ok: true, value: readers };
+    },
+    hub: { address: "https://hub.example", keyId: HUB_KEY_ID },
+    readNode: async () => {
+      requests.push("GET /media/nodes");
+      return (await queued<OwnNode | null>("readNode")) ?? { ok: true, value: node };
+    },
+    connectNode: async () => {
+      requests.push("POST /media/nodes");
+      const answer = await queued<OwnNode>("connectNode");
+      if (answer?.ok) node = answer.value;
+      return answer ?? { ok: false, problem: { kind: "node", code: "node_unreachable" } };
+    },
+    disconnectNode: async () => {
+      requests.push("DELETE /media/nodes");
+      const answer = await queued<null>("disconnectNode");
+      if (answer?.ok !== false) node = null;
+      return answer ?? { ok: true, value: null };
     },
     readUsage: async (before) => {
       requests.push(`GET /costs/usage${before === null ? "" : `?before=${before}`}`);

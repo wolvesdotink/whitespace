@@ -388,6 +388,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
         />
         <Stack.Screen
+          name="photo-computer"
+          options={{ title: intl.formatMessage({ id: "computer.title" }) }}
+        />
+        <Stack.Screen
           name="own-computers"
           options={{ title: intl.formatMessage({ id: "node.title" }) }}
         />

@@ -199,13 +199,13 @@ A person connects one storage node of their own, by [decision 0005](../../../doc
 
 | Code | The person fixes it by |
 |---|---|
-| `expired`, `malformed` | running the command on the node again, and pasting all of it |
+| `expired`, `malformed` | running the command on the node again, and sending the whole code and nothing else |
 | `not_yet_valid` | setting the node's clock |
 | `wrong_account`, `wrong_audience` | running the command with their own account and this hub |
 | `address_not_allowed` | giving the node an HTTPS address with a public DNS name on port 443 |
 | `node_unreachable` | checking the name, the certificate and that the node is up |
 | `node_mismatch` | pointing the address at the node that printed the code |
-| `node_refused` | running the command on the node, which records the hub and the account |
+| `node_refused` | checking that `WS_NODE_HUB_BASE` is this hub's address and that `ws-node` runs, waiting a minute and connecting again. The command records the account before it prints the code, so the node most likely has not read the hub's keys yet and answered `wrong_signer`. After `account_not_served`, the command has to run again |
 | `node_check_failed` | running `ws-conformance` against the node |
 | `node_conflict` | disconnecting the other node first |
 

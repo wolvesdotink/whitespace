@@ -13,6 +13,7 @@ export default function FootprintRoute() {
   return (
     <FootprintScreen
       key={api.account}
+      readNode={api.readNode}
       read={async (before) => {
         const answer = await api.readUsage(before);
         return answer.ok ? parseUsagePage(answer.value, before) : answer;

@@ -20,18 +20,19 @@ export async function handOver(text: string): Promise<MessageId | null> {
   }
 }
 
-/** A button that copies `text`, and says whether it did. */
+/** A button that copies `text`, and says whether it did. Its label can name `what` it copies. */
 export function CopyButton({
   text,
   copy,
   share,
-}: { text: string } & Record<"copy" | "share", MessageId>) {
+  what = "",
+}: { text: string; what?: string } & Record<"copy" | "share", MessageId>) {
   const intl = useIntl();
   const [said, setSaid] = useState<MessageId | null>(null);
   return (
     <>
       <PillButton
-        label={intl.formatMessage({ id: web ? copy : share })}
+        label={intl.formatMessage({ id: web ? copy : share }, { what })}
         onPress={() => {
           // Emptied first, or a second copy would change nothing to announce.
           setSaid(null);

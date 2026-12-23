@@ -30,6 +30,8 @@ export interface BuildOptions {
   readonly rootKey: string;
   /** `EXPO_PUBLIC_HUB_URL`: `/` for the page's own origin, or the hub's address. */
   readonly hubUrl: string;
+  /** Whether the way to connect a computer of one's own shows (`src/node/open.ts`). */
+  readonly ownComputer: boolean;
   /** Whether the composer offers videos and sound (`EXPO_PUBLIC_RECORDINGS`). */
   readonly recordings?: boolean;
 }
@@ -42,11 +44,12 @@ export interface BuildOptions {
 export async function buildExport({
   rootKey,
   hubUrl,
+  ownComputer,
   recordings = false,
 }: BuildOptions): Promise<WebBuild> {
   const offers = recordings ? "on" : "";
   const id = createHash("sha256")
-    .update(`${rootKey} ${hubUrl} ${offers}`)
+    .update(`${rootKey} ${hubUrl} ${ownComputer} ${offers}`)
     .digest("hex")
     .slice(0, 16);
   const dir = join(buildsDir, id);
@@ -64,6 +67,7 @@ export async function buildExport({
           EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
           EXPO_PUBLIC_RECORDINGS: offers,
           EXPO_PUBLIC_VERSION: "of this test",
+          EXPO_PUBLIC_OWN_COMPUTER: ownComputer ? "open" : "",
           EXPO_NO_TELEMETRY: "1",
           CI: "1",
         },

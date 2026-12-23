@@ -3,8 +3,19 @@ import { fireEvent, screen, within } from "expo-router/testing-library";
 import { FootprintScreen } from "../footprint/FootprintScreen";
 import { parseUsagePage } from "../footprint/store";
 import type { Problem } from "../session/problems";
-import { memoryApi } from "../testing/memoryApi";
+import { memoryApi, OWN_NODE } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+
+let mockOpen = false;
+jest.mock("../node/open", () => ({
+  get OWN_COMPUTER_OPEN() {
+    return mockOpen;
+  },
+}));
+
+beforeEach(() => {
+  mockOpen = false;
+});
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -30,10 +41,25 @@ async function renderFootprint(
     const next = answers.length > 0 ? (answer.at(-1)?.day ?? null) : null;
     return parseUsagePage({ days: answer, next_before: next }, before);
   };
-  await renderScreens(memoryApi().api, { index: () => <FootprintScreen read={read} /> }, "/", {
-    locale,
-  });
+  const memory = memoryApi();
+  memory.queue("readNode", { ok: true, value: OWN_NODE });
+  const index = () => <FootprintScreen read={read} readNode={memory.api.readNode} />;
+  await renderScreens(memory.api, { index }, "/", { locale });
+  return memory;
 }
+
+it("says of a connected computer that no number counts it, and asks for none while the way there is hidden", async () => {
+  const hidden = await renderFootprint([[DECEMBER_15]]);
+  await screen.findByTestId("footprint-summary");
+  expect(hidden.requests).toEqual([]);
+  await screen.unmount();
+  mockOpen = true;
+  await renderFootprint([[DECEMBER_15]]);
+  const panel = within(await screen.findByTestId("footprint-computer"));
+  expect(panel.getByText(OWN_NODE.base_url)).toBeOnTheScreen();
+  expect(panel.getByText(/^It did not answer the last check/)).toBeOnTheScreen();
+  expect(panel.getByText(en["computer.footprint"])).toBeOnTheScreen();
+});
 
 it("shows a day, then with Show more the earlier ones, and the sum of the days shown", async () => {
   await renderFootprint([[DECEMBER_15], [DECEMBER_10]]);
