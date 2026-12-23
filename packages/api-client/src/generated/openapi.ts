@@ -1708,6 +1708,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The project a case names. Requires `moderate`.
+         * @description As for an organisation: the words its public page had when the case opened,
+         *     beside what it says now, or `gone` once the hub has no such project. The
+         *     answer never says who belongs to it.
+         */
+        get: operations["get_case_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases/{case_id}/story": {
         parameters: {
             query?: never;
@@ -1934,10 +1956,10 @@ export interface paths {
         get: operations["list_own_reports"];
         put?: never;
         /**
-         * Report a post, a comment, a story, a profile or an organisation.
+         * Report a post, a comment, a story, a profile, an organisation or a project.
          * @description The signed-in caller tells the platform that a published post, a comment
          *     others can see under it, a live story, the profile of an account, or the
-         *     public page of an organisation is illegal or breaks the guideline. A report
+         *     public page of an organisation or a project is illegal or breaks the guideline. A report
          *     of a profile or an organisation is about the words it shows when the hub
          *     takes the report: once its owner changes them, a report opens a case of its
          *     own. A report of illegal content is a notice of
@@ -2010,7 +2032,7 @@ export interface paths {
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
-         *     `organisation_removed`, `account_suspended`, `account_closed`,
+         *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_announced` and `support_received`. The eight
@@ -3040,8 +3062,8 @@ export interface paths {
         };
         /**
          * Read one project.
-         * @description Returns the project if the caller is a member or the project is public.
-         *     For anyone else, and for an id that does not exist, the same 404 with the
+         * @description Returns the project if the caller is a member, or if the project is public
+         *     and no moderator removed its page. For anyone else, and for an id that does not exist, the same 404 with the
          *     same body and headers, so the route tells nobody whether a project exists.
          */
         get: operations["get_project"];
@@ -3182,8 +3204,8 @@ export interface paths {
         };
         /**
          * The members of a project.
-         * @description For every member, and once the project is public for everyone, newest
-         *     first, in pages, with no count. Who is not a member may get a page with
+         * @description For every member, and for everyone once the project is public and while no
+         *     moderator removed its page, newest first, in pages, with no count. Who is not a member may get a page with
          *     fewer entries than `limit` before the last one: accounts that are deleted
          *     or closed are left out for them.
          */
@@ -3235,7 +3257,7 @@ export interface paths {
         /**
          * Announce that a project goes public.
          * @description Seven days later everyone may read its page and who its members are, with
-         *     their roles, for good. Every member is told at once, so that whoever does
+         *     their roles, for good, unless a moderator removes the page. Every member is told at once, so that whoever does
          *     not want to be named there can leave before, and the owner can call off
          *     what a stolen device announced. A repeat changes nothing.
          */
@@ -3903,6 +3925,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "project_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "account_suspended";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -4222,16 +4249,16 @@ export interface components {
          *     its page says now. A page is not signed, so the hub vouches for both.
          */
         CaseOrganisation: {
-            now?: components["schemas"]["OrganisationWords"] | null;
+            now?: components["schemas"]["PageWords"] | null;
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation_id: string;
             /** @description The words its public page had when the case opened. */
-            reported: components["schemas"]["OrganisationWords"];
+            reported: components["schemas"]["PageWords"];
             /** @description Who reads its page now. */
             state: components["schemas"]["CaseOrganisationState"];
         };
         /**
-         * @description Who reads the page of the organisation a case names now.
+         * @description Who reads the page of the organisation or the project a case names now.
          * @enum {string}
          */
         CaseOrganisationState: "shown" | "unverified" | "withheld" | "gone";
@@ -4312,6 +4339,19 @@ export interface components {
             display_name: string;
             /** @description The handle, in lowercase. */
             handle: string;
+        };
+        /**
+         * @description The project a case names, as [`CaseOrganisation`] an organisation. Its
+         *     words hold no website and no legal notice.
+         */
+        CaseProject: {
+            now?: components["schemas"]["PageWords"] | null;
+            /** @description The project's id, 32 lowercase hex digits. */
+            project_id: string;
+            /** @description The words its public page had when the case opened. */
+            reported: components["schemas"]["PageWords"];
+            /** @description Who reads its page now. */
+            state: components["schemas"]["CaseOrganisationState"];
         };
         /**
          * @description Where a case stands.
@@ -4684,7 +4724,7 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "post" | "comment" | "story" | "profile" | "organisation";
+        ContentKind: "post" | "comment" | "story" | "profile" | "organisation" | "project";
         /** @description The content a case names. */
         ContentRef: {
             /**
@@ -4713,6 +4753,11 @@ export interface components {
              *     through `GET /moderation/cases/{case_id}/profile`.
              */
             post_id?: string | null;
+            /**
+             * @description For a project only: its id, 32 lowercase hex digits. Read its words
+             *     through `GET /moderation/cases/{case_id}/project`.
+             */
+            project_id?: string | null;
             /**
              * @description For a story only: the story id, 66 lowercase hex digits. Read the
              *     story through `GET /moderation/cases/{case_id}/story`.
@@ -6181,6 +6226,11 @@ export interface components {
              */
             post_id?: string | null;
             /**
+             * @description For a report of a project: its id, 32 lowercase hex digits, by the
+             *     same rule.
+             */
+            project_id?: string | null;
+            /**
              * @description For a report without an account only, and then required: 32 bytes the
              *     client draws from a cryptographically secure random source for this
              *     report, 64 lowercase hex digits. The code follows from it, so the
@@ -6455,19 +6505,6 @@ export interface components {
              */
             website?: string | null;
         };
-        /**
-         * @description The words of an organisation's page: what its owners wrote and its public
-         *     page shows. The hub vouches for them, since a page is not signed.
-         */
-        OrganisationWords: {
-            /** @description The description, empty when there is none. */
-            description: string;
-            legal_notice?: components["schemas"]["LegalNotice"] | null;
-            /** @description The name. */
-            name: string;
-            /** @description The website, an https origin, or null. */
-            website?: string | null;
-        };
         /** @description A read of a case by another member of staff, from the staff log. */
         OtherRead: {
             /**
@@ -6612,6 +6649,24 @@ export interface components {
              */
             updated_at: number;
         };
+        /** @description A report of a project the caller sent, with the decision of its case. */
+        OwnProjectReport: {
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
+            decision?: components["schemas"]["OwnReportDecision"] | null;
+            /** @description The project the report named, 32 lowercase hex digits. */
+            project_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The report id, 32 lowercase hex digits, as the confirmation gave
+             *     it.
+             */
+            report_id: string;
+        };
         /** @description A report the caller sent, with the decision of its case. */
         OwnReport: {
             /** @description What the caller said is wrong. */
@@ -6685,6 +6740,8 @@ export interface components {
             organisation_reports: components["schemas"]["OwnOrganisationReport"][];
             /** @description The reports of profiles, newest first, apart for the same reason. */
             profile_reports: components["schemas"]["OwnProfileReport"][];
+            /** @description The reports of projects, newest first, apart for the same reason. */
+            project_reports: components["schemas"]["OwnProjectReport"][];
             /** @description The reports of posts, newest first. */
             reports: components["schemas"]["OwnReport"][];
             /** @description The reports of stories, newest first, apart for the same reason. */
@@ -6725,6 +6782,20 @@ export interface components {
              * @example 8f14e45fceea167a5a36dedd4bea2543
              */
             page: string;
+        };
+        /**
+         * @description The words of the page of an organisation or a project: what its owners
+         *     wrote and its public page shows. A project has no website and no legal
+         *     notice. The hub vouches for them, since a page is not signed.
+         */
+        PageWords: {
+            /** @description The description, empty when there is none. */
+            description: string;
+            legal_notice?: components["schemas"]["LegalNotice"] | null;
+            /** @description The name. */
+            name: string;
+            /** @description The website, an https origin, or null. */
+            website?: string | null;
         };
         /**
          * @description Who lodged a complaint against a decision.
@@ -7082,7 +7153,8 @@ export interface components {
              * Format: int64
              * @description Since when everyone may read the project and who its members are, or
              *     from when on, in seconds since the Unix epoch. Null unless its owner
-             *     announced it.
+             *     announced it. It does not say that a moderator removed the page, after
+             *     which only members read both.
              */
             public_at?: number | null;
             /** @description The offered role. */
@@ -7170,6 +7242,13 @@ export interface components {
              *     Unix epoch. Null unless its owner announced it.
              */
             public_at?: number | null;
+            /**
+             * @description The ids of the moderation cases whose decisions removed the page, so
+             *     that only members read it whatever `public_at` says. The owner reads
+             *     why in the statement with the case id at `GET /moderation/statements`.
+             *     Absent while there is none.
+             */
+            removed_by_cases?: string[];
             /**
              * @description The caller's role: `owner`, `admin` or `contributor`. Only for a
              *     member.
@@ -7762,6 +7841,7 @@ export interface components {
             /** @description What was decided. */
             outcome: components["schemas"]["Outcome"];
             profile?: components["schemas"]["CaseProfileWords"] | null;
+            project?: components["schemas"]["StatementProject"] | null;
             /**
              * Format: int64
              * @description For a story only: when it was published, in seconds since the Unix
@@ -7840,6 +7920,11 @@ export interface components {
              *     for the same reason and under the same bound.
              */
             profile_statements: components["schemas"]["Statement"][];
+            /**
+             * @description The statements about projects the caller owns now, by the same rule,
+             *     each with the reported words in `project`.
+             */
+            project_statements: components["schemas"]["Statement"][];
             /** @description The statements about posts, newest first. */
             statements: components["schemas"]["Statement"][];
             /**
@@ -7860,6 +7945,13 @@ export interface components {
             name: string;
             /** @description The website, an https origin. */
             website?: string | null;
+        };
+        /** @description The words of a project's page that a decision is about. */
+        StatementProject: {
+            /** @description The description, empty when there was none. */
+            description: string;
+            /** @description The name. */
+            name: string;
         };
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
@@ -12069,6 +12161,56 @@ export interface operations {
             };
         };
     };
+    get_case_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CaseProject"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `project_not_found`: the case names no project. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_case_story: {
         parameters: {
             query?: never;
@@ -12416,7 +12558,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found` or `organisation_not_found`, as for `POST /moderation/reports`. */
+            /** @description `post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found`, `organisation_not_found` or `project_not_found`, as for `POST /moderation/reports`. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -12619,7 +12761,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. Content of an account a moderator's decision closed answers as content that is not there. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. Content of an account a moderator's decision closed answers as content that is not there. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

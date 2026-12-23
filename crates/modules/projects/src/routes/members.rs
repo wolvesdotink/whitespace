@@ -23,8 +23,8 @@ fn entry((account, role, joined_at): members::Member) -> ProjectMemberEntry {
 
 /// The members of a project.
 ///
-/// For every member, and once the project is public for everyone, newest
-/// first, in pages, with no count. Who is not a member may get a page with
+/// For every member, and for everyone once the project is public and while no
+/// moderator removed its page, newest first, in pages, with no count. Who is not a member may get a page with
 /// fewer entries than `limit` before the last one: accounts that are deleted
 /// or closed are left out for them.
 #[utoipa::path(

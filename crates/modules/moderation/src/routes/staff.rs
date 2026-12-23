@@ -8,29 +8,29 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, HeldContent, LookupError, OrganisationStanding, PostStanding,
+    AppState, CommentStanding, HeldContent, HeldPage, LookupError, PageStanding, PostStanding,
     Problem, ProfileField, StaffRequest, StoryStanding, require,
 };
 use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
     AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState, CaseStory,
-    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary,
-    ComplaintView, Contact, CountedRemoval, DecisionView, NewComplaintDecision, NewDecision,
-    NewSuspensionEnd, OtherRead, ReportView,
+    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState, CaseProject,
+    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
+    ComplaintSummary, ComplaintView, Contact, CountedRemoval, DecisionView, NewComplaintDecision,
+    NewDecision, NewSuspensionEnd, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, organisations, posts, profiles, restrictions,
-    staff_log, standing, stories, wired, words_view,
+    PROBLEM, answer, comments, content_ref, pages, posts, profiles, restrictions, staff_log,
+    standing, stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
-use crate::store::{self, AFTER_URGENT, Decided, Earlier};
+use crate::store::{self, AFTER_URGENT, Decided, Earlier, PageOf};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -155,7 +155,7 @@ pub(super) async fn get_case(
     let case = store::read_case(
         state.pool(),
         staff_log(&state)?,
-        (profiles(&state)?, organisations(&state)?),
+        (profiles(&state)?, pages(&state)?.organisations),
         standing(&state)?,
         staff.caller(),
         case_id,
@@ -603,22 +603,66 @@ pub(super) async fn get_case_organisation(
     case_id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseOrganisation>, Failure> {
-    let (id, reported, now) = store::read_case_organisation(
+    let (id, reported, now) = store::read_case_page(
         state.pool(),
         staff_log(&state)?,
-        organisations(&state)?,
+        (pages(&state)?, PageOf::Organisation),
         staff.caller(),
         case_id_of(case_id)?,
     )
     .await?;
     Ok(Json(CaseOrganisation {
         organisation_id: hex(&id),
-        state: match now.as_ref().map(|held| held.standing) {
-            Some(OrganisationStanding::Shown) => CaseOrganisationState::Shown,
-            Some(OrganisationStanding::Unverified) => CaseOrganisationState::Unverified,
-            Some(OrganisationStanding::Withheld) => CaseOrganisationState::Withheld,
-            None => CaseOrganisationState::Gone,
-        },
+        state: page_state(now.as_ref()),
+        reported,
+        now: now.map(|held| held.words),
+    }))
+}
+
+fn page_state(now: Option<&HeldPage>) -> CaseOrganisationState {
+    match now.map(|held| held.standing) {
+        Some(PageStanding::Shown) => CaseOrganisationState::Shown,
+        Some(PageStanding::Unverified) => CaseOrganisationState::Unverified,
+        Some(PageStanding::Withheld) => CaseOrganisationState::Withheld,
+        None => CaseOrganisationState::Gone,
+    }
+}
+
+/// The project a case names. Requires `moderate`.
+///
+/// As for an organisation: the words its public page had when the case opened,
+/// beside what it says now, or `gone` once the hub has no such project. The
+/// answer never says who belongs to it.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/project",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The project.", body = CaseProject),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `project_not_found`: the case names no project.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_project(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseProject>, Failure> {
+    let (id, reported, now) = store::read_case_page(
+        state.pool(),
+        staff_log(&state)?,
+        (pages(&state)?, PageOf::Project),
+        staff.caller(),
+        case_id_of(case_id)?,
+    )
+    .await?;
+    Ok(Json(CaseProject {
+        project_id: hex(&id),
+        state: page_state(now.as_ref()),
         reported,
         now: now.map(|held| held.words),
     }))

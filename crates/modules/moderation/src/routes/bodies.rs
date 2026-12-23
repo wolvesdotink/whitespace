@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{DerivationView, OrganisationWords, ProfileField};
+use ws_core::{DerivationView, PageWords, ProfileField};
 
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
@@ -39,6 +39,10 @@ pub struct NewReport {
     /// report is about the words its public page shows when the hub takes it.
     #[serde(default)]
     pub organisation_id: Option<String>,
+    /// For a report of a project: its id, 32 lowercase hex digits, by the
+    /// same rule.
+    #[serde(default)]
+    pub project_id: Option<String>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -134,6 +138,10 @@ pub struct ContentRef {
     /// words through `GET /moderation/cases/{case_id}/organisation`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organisation_id: Option<String>,
+    /// For a project only: its id, 32 lowercase hex digits. Read its words
+    /// through `GET /moderation/cases/{case_id}/project`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 /// An open case as the queue lists it.
@@ -410,13 +418,13 @@ pub struct CaseProfile {
     pub withheld_fields: Vec<ProfileField>,
 }
 
-/// Who reads the page of the organisation a case names now.
+/// Who reads the page of the organisation or the project a case names now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CaseOrganisationState {
     /// Everyone with an account, with the words in `now`.
     Shown,
-    /// Its members alone: it is not verified any more.
+    /// Its members alone: the organisation is not verified any more.
     Unverified,
     /// Its members alone: a removal withholds it.
     Withheld,
@@ -433,9 +441,23 @@ pub struct CaseOrganisation {
     /// Who reads its page now.
     pub state: CaseOrganisationState,
     /// The words its public page had when the case opened.
-    pub reported: OrganisationWords,
+    pub reported: PageWords,
     /// What its page says now, null when gone.
-    pub now: Option<OrganisationWords>,
+    pub now: Option<PageWords>,
+}
+
+/// The project a case names, as [`CaseOrganisation`] an organisation. Its
+/// words hold no website and no legal notice.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseProject {
+    /// The project's id, 32 lowercase hex digits.
+    pub project_id: String,
+    /// Who reads its page now.
+    pub state: CaseOrganisationState,
+    /// The words its public page had when the case opened.
+    pub reported: PageWords,
+    /// What its page says now, null when gone.
+    pub now: Option<PageWords>,
 }
 
 /// A case with its reports.
@@ -837,6 +859,9 @@ pub struct Statement {
     /// which it may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organisation: Option<StatementOrganisation>,
+    /// For a project only: the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<StatementProject>,
     /// For a profile only: the fields whose words the decision removed.
     /// Absent when it removed none, because the profile said other words in
     /// each of them by then.
@@ -925,6 +950,9 @@ pub struct StatementList {
     /// each with a `content` of kind `organisation` and the reported words in
     /// `organisation`, apart for the same reason and under the same bound.
     pub organisation_statements: Vec<Statement>,
+    /// The statements about projects the caller owns now, by the same rule,
+    /// each with the reported words in `project`.
+    pub project_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -941,6 +969,15 @@ pub struct StatementOrganisation {
     pub description: String,
     /// The website, an https origin.
     pub website: Option<String>,
+}
+
+/// The words of a project's page that a decision is about.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementProject {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there was none.
+    pub description: String,
 }
 
 /// The decision of a report's case, as its reporter reads it: what was
@@ -1058,6 +1095,22 @@ pub struct OwnOrganisationReport {
     pub decision: Option<OwnReportDecision>,
 }
 
+/// A report of a project the caller sent, with the decision of its case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnProjectReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
+    /// The project the report named, 32 lowercase hex digits.
+    pub project_id: String,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
@@ -1074,6 +1127,8 @@ pub struct OwnReportList {
     pub profile_reports: Vec<OwnProfileReport>,
     /// The reports of organisations, newest first, apart for the same reason.
     pub organisation_reports: Vec<OwnOrganisationReport>,
+    /// The reports of projects, newest first, apart for the same reason.
+    pub project_reports: Vec<OwnProjectReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,

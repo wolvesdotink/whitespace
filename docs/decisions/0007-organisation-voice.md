@@ -315,7 +315,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned | 3, 13 | 500 |
 | 14 | Posts and stories in a project, for a private one to its members only. Blocks also hold in the row of stories | 9, 12, 13 | 500 |
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation | 4 | 600 |
-| 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once a moderator can take a project's page off | 14 | 600 |
+| 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once the app shows members that a moderator removed the page (`removed_by_cases`), and it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
 | 18 | App: posting as the organisation. **Opens the voice to users**, once the account export of a person names the removals whose decisions keep them as an owner, with a line in `docs/data-export-and-deletion.md` | 9, 12, 13b, 15, 16, 17 | 600 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
@@ -353,7 +353,14 @@ The plan lists everyone in a public project with their role, so nobody in one ca
 
 The plan makes a paid collaboration public at the latest when its first deliverable goes live. The step that builds collaborations must announce the project 7 days before that, or have both sides agree to the time in the terms.
 
-Before step 16, moderation needs for a project what it has for an organisation's page **[code]**: a kind of content for reports and cases, a trait like `PublishedOrganisations` that withholds and restores a page, the cases that removed it in a column that `Pages`, the page and the list of members ask, and the statement and the notification for its owner. None of it is built.
+Moderators can take the page of a project down, as step 16 needs. Built after step 6:
+
+- A project is a kind of its own in reports and cases. A case keeps the reported name and description, and the staff read shows them beside what the page says now.
+- A removal withholds the page, the list of members and following from everyone but the members, and ends when it is reversed. The projects module keeps the cases that removed the page, and `Pages`, the page and the list ask that one column.
+- The owner is notified, and whoever owns the project at the time reads the statement and complains, also an admin who took it over since. No decision suspends anybody for a page.
+- `PublishedPages` in `ws-core` serves organisations and projects. Rejected: a second trait with the same six questions.
+
+Step 16 adds in the app: reporting a project's page, the words for the notification `project_removed`, the statement in `project_statements`, and that a member reads on the page that it was removed, which `GET /projects/{id}` does not say yet. Step 13b adds that an organisation which owns a project reads its statement: `PublishedPages::owned` of the projects module finds people only.
 
 ### Devices that are new
 

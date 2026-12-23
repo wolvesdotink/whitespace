@@ -11,7 +11,7 @@ use common::{Reply, Site, TestStanding, account, hex, notice};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
-use ws_core::{PublishedOrganisations, parse_hex};
+use ws_core::{PublishedPages, parse_hex};
 use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
 use ws_organisations::{OrganisationRecords, Organisations, ReadFuture, WebsiteReader};
 

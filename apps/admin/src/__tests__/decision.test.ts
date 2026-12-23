@@ -66,10 +66,10 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
-  type OrganisationWords,
-  organisationShown,
+  type PageWords,
   type ProfileField,
   type ProfileWords,
+  pageShown,
   profileSentence,
   profileShown,
   type Shown,
@@ -106,7 +106,7 @@ const aComment: Shown = { kind: "comment", shown: null };
 const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0, played: 0 };
 const closedOrganisation: Shown = {
   kind: "organisation",
-  shown: { kind: "organisation", reported: {} as OrganisationWords, changed: null, state: "gone" },
+  shown: { kind: "page", reported: {} as PageWords, changed: null, state: "gone" },
 };
 const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   kind: "story",
@@ -805,7 +805,7 @@ test("the words on what a removal does go once no action is chosen", () => {
 });
 
 // The same for the reported organisation, whose removal holds whatever its page says by then.
-type OrganisationRead = Parameters<typeof organisationShown>[0];
+type OrganisationRead = Parameters<typeof pageShown>[0];
 const notice = { entity: "Fern Ltd", address: "1 Example Street", contact: "office@example.org" };
 const words = {
   name: "Fern",
@@ -813,11 +813,11 @@ const words = {
   website: "https://example.org",
   legal_notice: notice,
 };
-const organisation = (state: string, now: OrganisationWords | null) =>
+const organisation = (state: string, now: PageWords | null) =>
   ({ ok: true, data: { organisation_id: "0f", state, reported: words, now } }) as OrganisationRead;
 const moved = { ...words, legal_notice: { ...notice, address: "2 Example Street" } };
 const withholds = /^Removing hides the page at once .+ It suspends nobody and closes no account/;
-test.each<[string, OrganisationRead, OrganisationWords | null, RegExp, boolean]>([
+test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   ["with the reported words", organisation("shown", { ...words }), null, withholds, false],
   ["with another legal notice", organisation("shown", moved), moved, withholds, false],
   [
@@ -831,9 +831,9 @@ test.each<[string, OrganisationRead, OrganisationWords | null, RegExp, boolean]>
   ["not read", { ok: false, error: new ApiNetworkError(false) }, null, withholds, true],
   ["without its words", { ok: true, data: {} } as OrganisationRead, null, withholds, true],
 ])("an organisation %s shows as such", (_, read, changed, removing, unseen) => {
-  const shown = organisationShown(read);
+  const shown = pageShown(read);
   const content = { kind: "organisation", shown } as const;
-  expect(shown.kind === "organisation" ? shown.changed : null).toEqual(changed);
+  expect(shown.kind === "page" ? shown.changed : null).toEqual(changed);
   expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect(unseenOf(t, content) !== null).toBe(unseen);
 });

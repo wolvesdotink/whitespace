@@ -4,16 +4,18 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, BlockCheck, CommentRemoved,
-    MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField, ProfileRemoved,
-    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
-    ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
-    Standing, StoryRemoved,
+    MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField, ProfileRemoved, ProjectRemoved,
+    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
+    StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
 use super::suspension::ended;
-use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
+use super::{
+    Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, started_by,
+};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, SuspensionEnd, hex};
 
@@ -266,7 +268,7 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) comments: &'a dyn PublishedComments,
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
-    pub(crate) organisations: &'a dyn PublishedOrganisations,
+    pub(crate) pages: PageSources<'a>,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) blocks: &'a dyn BlockCheck,
@@ -313,11 +315,14 @@ impl Restrictions<'_> {
                 }
                 (None, _) | (_, None) => Withheld::default(),
             },
-            Named::Organisation { id, words } => {
+            Named::Page { of, id, words } => {
                 let organisation = AccountId::from_bytes(*id);
-                let voice = self.owners_of_voice(conn, &organisation).await?;
+                let voice = match of {
+                    PageOf::Organisation => self.owners_of_voice(conn, &organisation).await?,
+                    PageOf::Project => None,
+                };
                 let website = words.website.as_deref();
-                let withheld = self.organisations.withhold(conn, id, website, case_id);
+                let withheld = self.pages.of(*of).withhold(conn, id, website, case_id);
                 match (withheld.await?, voice) {
                     (None, _) => Withheld::default(),
                     (Some(_), Some(owners)) => Withheld {
@@ -363,6 +368,7 @@ impl Restrictions<'_> {
         organisation: &AccountId,
     ) -> Result<Option<Vec<AccountId>>, Failure> {
         let mut accounts = self
+            .pages
             .organisations
             .owners(conn, organisation.as_bytes())
             .await?;
@@ -397,7 +403,7 @@ impl Restrictions<'_> {
                     self.profiles.lift(tx, account, case_id).await?;
                 }
             }
-            Named::Organisation { id, .. } => self.organisations.lift(tx, id, case_id).await?,
+            Named::Page { of, id, .. } => self.pages.of(*of).lift(tx, id, case_id).await?,
         }
         Ok(())
     }
@@ -407,7 +413,7 @@ impl Restrictions<'_> {
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
-/// [`ProfileRemoved`] or [`OrganisationRemoved`] for a removal that withheld the content, and
+/// [`ProfileRemoved`], [`OrganisationRemoved`] or [`ProjectRemoved`] for a removal that withheld the content, and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
@@ -463,7 +469,7 @@ pub(crate) async fn decide(
         }
         (
             Ruling::AppealUpheld | Ruling::AppealRejected,
-            Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Organisation { .. },
+            Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Page { .. },
         ) => return Err(Failure::Internal("an appeal case names no comment")),
     };
     // Listed with the decision, so the list holds the media if and only if
@@ -565,7 +571,7 @@ async fn sanction_author(
             .await?;
     let gone = || {
         let detail = "The case names no person's account to suspend or close: the author's is \
-                      gone, or an organisation published this.";
+                      gone, or this is a page or by an organisation.";
         Failure::invalid_decision(pointer, detail)
     };
     let account = author(stored)?.ok_or_else(gone)?;
@@ -735,7 +741,7 @@ pub(super) fn refuse_delisting(
     pointer: &'static str,
 ) -> Result<(), Failure> {
     match content.named {
-        Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. }
+        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. }
             if decision.ruling.delists_media() =>
         {
             Err(Failure::invalid_decision(
@@ -747,7 +753,7 @@ pub(super) fn refuse_delisting(
         | Named::Post(_)
         | Named::Story(_)
         | Named::Profile(_)
-        | Named::Organisation { .. } => Ok(()),
+        | Named::Page { .. } => Ok(()),
     }
 }
 
@@ -776,8 +782,8 @@ pub(super) fn refuse_fields(
 /// closes the case, publishes [`PostRemoved`] for a removal that
 /// withheld a post, [`StoryRemoved`] for one that withheld a story,
 /// [`CommentRemoved`] or [`ProfileRemoved`] for one that withheld a comment
-/// or a profile whose author the case still names, [`OrganisationRemoved`] for
-/// each account it tells of a page it withheld,
+/// or a profile whose author the case still names, [`OrganisationRemoved`] or
+/// [`ProjectRemoved`] for each account it tells of a page it withheld,
 /// and [`ReportDecided`] for each report that still names its reporter.
 /// Returns when the hub recorded it: the latest of the database's clock, the
 /// hub clock, by which the modules time posts, comments and stories, and the
@@ -847,14 +853,26 @@ pub(super) async fn record_decision(
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
     let published = match (withheld.any, &content.named, account) {
         (false, _, _) | (true, Named::Comment { .. } | Named::Profile(_), None) => Ok(()),
-        (true, Named::Organisation { .. }, _) => {
-            let told = withheld.told.iter().map(|account| OrganisationRemoved {
-                case_id: hex(&case_id),
-                account: hex(account.as_bytes()),
-            });
-            ws_core::publish_all(tx, &told.collect::<Vec<_>>())
-                .await
-                .map(drop)
+        (true, Named::Page { of, .. }, _) => {
+            let told = withheld.told.iter().map(|to| hex(to.as_bytes()));
+            let case_id = hex(&case_id);
+            match of {
+                PageOf::Organisation => {
+                    let told = told.map(|account| OrganisationRemoved {
+                        case_id: case_id.clone(),
+                        account,
+                    });
+                    ws_core::publish_all(tx, &told.collect::<Vec<_>>()).await
+                }
+                PageOf::Project => {
+                    let told = told.map(|account| ProjectRemoved {
+                        case_id: case_id.clone(),
+                        account,
+                    });
+                    ws_core::publish_all(tx, &told.collect::<Vec<_>>()).await
+                }
+            }
+            .map(drop)
         }
         (true, Named::Story(_), account) => {
             let event = StoryRemoved {

@@ -10,24 +10,23 @@ use ws_protocol::ContentId;
 
 use super::bodies::{
     AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnOrganisationReport,
-    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportReceived, Statement, StatementList, StatementOrganisation,
+    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnStoryReport, ReplacingRemoval, ReportReceived, Statement, StatementList,
+    StatementOrganisation, StatementProject,
 };
 use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
 };
-use super::{
-    PROBLEM, answer, comments, content_ref, organisations, reporting, standing, words_view,
-};
+use super::{PROBLEM, answer, comments, content_ref, pages, reporting, standing, words_view};
 use crate::error::Failure;
-use crate::store::{self, Named, OwnDecision, Person, Verdict};
+use crate::store::{self, Named, OwnDecision, PageOf, Person, Verdict};
 use crate::{Ground, Outcome, hex};
 
-/// Report a post, a comment, a story, a profile or an organisation.
+/// Report a post, a comment, a story, a profile, an organisation or a project.
 ///
 /// The signed-in caller tells the platform that a published post, a comment
 /// others can see under it, a live story, the profile of an account, or the
-/// public page of an organisation is illegal or breaks the guideline. A report
+/// public page of an organisation or a project is illegal or breaks the guideline. A report
 /// of a profile or an organisation is about the words it shows when the hub
 /// takes the report: once its owner changes them, a report opens a case of its
 /// own. A report of illegal content is a notice of
@@ -48,7 +47,7 @@ use crate::{Ground, Outcome, hex};
         (status = 200, description = "The caller reported this content in its open case before: the first report, unchanged.", body = ReportReceived),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. Content of an account a moderator's decision closed answers as content that is not there.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. Content of an account a moderator's decision closed answers as content that is not there.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
     ),
@@ -122,13 +121,25 @@ pub(super) async fn post_appeal(
 }
 
 fn statement_view(statement: store::Statement) -> Statement {
-    let organisation = match &statement.content.named {
-        Named::Organisation { words, .. } => Some(StatementOrganisation {
-            name: words.name.clone(),
-            description: words.description.clone(),
-            website: words.website.clone(),
-        }),
-        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => None,
+    let (organisation, project) = match &statement.content.named {
+        Named::Page { of, words, .. } => {
+            let (name, description) = (words.name.clone(), words.description.clone());
+            let website = words.website.clone();
+            match of {
+                PageOf::Organisation => {
+                    let words = StatementOrganisation {
+                        name,
+                        description,
+                        website,
+                    };
+                    (Some(words), None)
+                }
+                PageOf::Project => (None, Some(StatementProject { name, description })),
+            }
+        }
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
+            (None, None)
+        }
     };
     let decided = statement.decided;
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -142,6 +153,7 @@ fn statement_view(statement: store::Statement) -> Statement {
             .filter(|_| matches!(statement.content.named, Named::Story(_))),
         profile: statement.content.words().cloned().map(words_view),
         organisation,
+        project,
         withheld_fields: decided.withheld.fields,
         outcome,
         reach: decided.reach,
@@ -206,8 +218,8 @@ pub(super) async fn list_statements(
 ) -> Result<Json<StatementList>, Failure> {
     let after = read_time_cursor(&signed)?;
     let account = reading_account(&state, &signed, ActingRole::Admin).await?;
-    let (organisations, standing) = (organisations(&state)?, standing(&state)?);
-    let page = store::statements(state.pool(), organisations, standing, &account, after).await?;
+    let (pages, standing) = (pages(&state)?, standing(&state)?);
+    let page = store::statements(state.pool(), pages, standing, &account, after).await?;
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.decided.decided_at, last.case_id))
     });
@@ -217,6 +229,7 @@ pub(super) async fn list_statements(
         story_statements: Vec::new(),
         profile_statements: Vec::new(),
         organisation_statements: Vec::new(),
+        project_statements: Vec::new(),
         next_cursor,
     };
     for statement in page {
@@ -225,7 +238,10 @@ pub(super) async fn list_statements(
             Named::Comment { .. } => &mut list.comment_statements,
             Named::Story(_) => &mut list.story_statements,
             Named::Profile(_) => &mut list.profile_statements,
-            Named::Organisation { .. } => &mut list.organisation_statements,
+            Named::Page { of, .. } => match of {
+                PageOf::Organisation => &mut list.organisation_statements,
+                PageOf::Project => &mut list.project_statements,
+            },
         }
         .push(statement_view(statement));
     }
@@ -307,6 +323,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
         story_reports: Vec::new(),
         profile_reports: Vec::new(),
         organisation_reports: Vec::new(),
+        project_reports: Vec::new(),
         next_cursor,
     };
     for report in page {
@@ -345,14 +362,23 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
                 });
                 continue;
             }
-            Named::Organisation { id, .. } => {
-                list.organisation_reports.push(OwnOrganisationReport {
-                    report_id,
-                    received_at,
-                    category,
-                    organisation_id: hex(&id),
-                    decision,
-                });
+            Named::Page { of, id, .. } => {
+                match of {
+                    PageOf::Organisation => list.organisation_reports.push(OwnOrganisationReport {
+                        report_id,
+                        received_at,
+                        category,
+                        organisation_id: hex(&id),
+                        decision,
+                    }),
+                    PageOf::Project => list.project_reports.push(OwnProjectReport {
+                        report_id,
+                        received_at,
+                        category,
+                        project_id: hex(&id),
+                        decision,
+                    }),
+                }
                 continue;
             }
         };
@@ -412,7 +438,7 @@ pub(super) async fn post_complaint(
     let written = store::complain(
         tx,
         standing(&state)?,
-        organisations(&state)?,
+        pages(&state)?,
         &complainant,
         contested,
         &explanation,

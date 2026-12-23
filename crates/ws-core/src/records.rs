@@ -42,7 +42,7 @@
 //! - [`PublishedProfiles`]: the words of an account's profile, from the
 //!   profiles module, which also withholds a profile for a moderation
 //!   decision through it and lifts that again on a reversal.
-//! - [`PublishedOrganisations`]: the words of an organisation's page, from
+//! - [`PublishedPages`]: the words of an organisation's page, from
 //!   the organisations module.
 //! - [`ContentCases`]: which content a moderation case still needs, from the
 //!   moderation module, so that its owner keeps it past its end or its
@@ -1657,10 +1657,11 @@ pub struct LegalNotice {
     pub contact: String,
 }
 
-/// The words of an organisation's page: what its owners wrote and its public
-/// page shows. The hub vouches for them, since a page is not signed.
+/// The words of the page of an organisation or a project: what its owners
+/// wrote and its public page shows. A project has no website and no legal
+/// notice. The hub vouches for them, since a page is not signed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct OrganisationWords {
+pub struct PageWords {
     /// The name.
     pub name: String,
     /// The description, empty when there is none.
@@ -1673,35 +1674,37 @@ pub struct OrganisationWords {
 
 /// Who reads the page of an organisation now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OrganisationStanding {
+pub enum PageStanding {
     /// Everyone with an account, while the account of an owner is open.
     Shown,
-    /// Its members alone: it is not verified, or no longer.
+    /// Its members alone: an organisation that is not verified, or no longer,
+    /// or a project that is not public.
     Unverified,
     /// Its members alone: a decision removed it.
     Withheld,
 }
 
-/// An organisation as [`PublishedOrganisations::held_organisation`]
+/// An organisation as [`PublishedPages::held_page`]
 /// answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldOrganisation {
+pub struct HeldPage {
     /// What its page says now.
-    pub words: OrganisationWords,
+    pub words: PageWords,
     /// Who reads it.
-    pub standing: OrganisationStanding,
+    pub standing: PageStanding,
 }
 
 /// The pages of organisations, for the moderation module, which keeps cases
-/// about them. As with [`PublishedProfiles`], a case is about the words the
+/// about them, and as a source of its own those of projects, whose ids then
+/// stand for the organisation's. As with [`PublishedProfiles`], a case is about the words the
 /// page had. The answers tell who owns an organisation, for the statement of
 /// reasons, and nothing of its other members.
 ///
-/// The organisations module implements it. Every method runs on the caller's
+/// The organisations and the projects module implement it. Every method runs on the caller's
 /// connection, inside the caller's transaction, at `READ COMMITTED`. The
 /// methods that lock come after [`AccountStanding::lock_standing`] and before
 /// any lock of the caller's own schema.
-pub trait PublishedOrganisations: Any + Send + Sync + 'static {
+pub trait PublishedPages: Any + Send + Sync + 'static {
     /// The words of the public page of `organisation`, or `None` when it has
     /// none, no account of an owner is open or it does not exist. Every
     /// change of the page waits until the caller's transaction ends. Without a
@@ -1711,15 +1714,15 @@ pub trait PublishedOrganisations: Any + Send + Sync + 'static {
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
-    ) -> LookupFuture<'a, Option<OrganisationWords>>;
+    ) -> LookupFuture<'a, Option<PageWords>>;
 
     /// `organisation` as it is now, for a moderator who reads the case about
     /// it, or `None` once it closed. Locks nothing.
-    fn held_organisation<'a>(
+    fn held_page<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
-    ) -> LookupFuture<'a, Option<HeldOrganisation>>;
+    ) -> LookupFuture<'a, Option<HeldPage>>;
 
     /// Withholds the page of `organisation` for the decision of the case
     /// `case_id`, whatever it says by now: once the caller commits, its

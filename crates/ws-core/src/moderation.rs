@@ -181,7 +181,7 @@ impl Event for ProfileRemoved {
 ///
 /// The moderation module publishes it in the transaction that records the
 /// decision and withholds the page through
-/// [`PublishedOrganisations::withhold`](crate::PublishedOrganisations::withhold):
+/// [`PublishedPages::withhold`](crate::PublishedPages::withhold):
 /// one for the organisation, or while that has no account one for each owner,
 /// which does not name the organisation. The statement with this case id is at
 /// `GET /moderation/statements`.
@@ -202,6 +202,37 @@ impl OrganisationRemoved {
 
 impl Event for OrganisationRemoved {
     const TOPIC: &'static str = "moderation.organisation_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.project_removed`: a moderator decided in the case `case_id`
+/// that the page of a project is no longer shown.
+///
+/// The moderation module publishes it in the decision's transaction for the
+/// owner of the project, who reads the statement with this case id at
+/// `GET /moderation/statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The owner's account, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl ProjectRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for ProjectRemoved {
+    const TOPIC: &'static str = "moderation.project_removed";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

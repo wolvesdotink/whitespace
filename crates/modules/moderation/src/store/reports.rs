@@ -2,14 +2,13 @@
 
 use sqlx::PgPool;
 use ws_core::{
-    AccountStanding, PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles,
-    PublishedStories,
+    AccountStanding, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::{
-    Content, Named, Person, Received, Written, begin, db_now, lock_active, open_case, random_id,
-    received,
+    Content, Named, PageOf, PageSources, Person, Received, Written, begin, db_now, lock_active,
+    open_case, random_id, received,
 };
 use crate::error::{Code, Failure};
 use crate::{Category, Ground};
@@ -30,7 +29,7 @@ pub(crate) enum Reported {
     /// The profile of an account.
     Profile(AccountId),
     /// The public page of an organisation.
-    Organisation([u8; 16]),
+    Page(PageOf, [u8; 16]),
 }
 
 /// A report as the route checked it.
@@ -108,15 +107,15 @@ pub(crate) async fn report(
                 named: Named::Profile(Some(words)),
             }
         }
-        Reported::Organisation(id) => {
+        Reported::Page(of, id) => {
             lock_active(&mut tx, with.standing, reporter.account(), &[]).await?;
-            let words = with.organisations.lock_shown(&mut tx, &id).await?;
+            let words = with.pages.of(of).lock_shown(&mut tx, &id).await?;
             let Some(words) = words else {
-                return Err(organisation_not_found());
+                return Err(page_not_found(of));
             };
             Content {
                 author: None,
-                named: Named::Organisation { id, words },
+                named: Named::Page { of, id, words },
             }
         }
         Reported::Comment {
@@ -166,7 +165,7 @@ pub(crate) async fn report(
         }
         (Named::Story(id), _) => with.stories.sent_at(&mut tx, id).await?,
         (Named::Profile(_), Some(account)) => with.profiles.sent_at(&mut tx, account).await?,
-        (Named::Profile(_), None) | (Named::Organisation { .. }, _) => None,
+        (Named::Profile(_), None) | (Named::Page { .. }, _) => None,
     };
     let case_id = open_case(&mut tx, random_id()?, &content, None, sent_at).await?;
     let (name, email) = report.contact.clone().unzip();
@@ -225,13 +224,19 @@ fn profile_not_found() -> Failure {
     )
 }
 
-/// The one answer for an organisation that does not exist and one without a
-/// public page.
-fn organisation_not_found() -> Failure {
-    Failure::refuse(
-        Code::OrganisationNotFound,
-        "No organisation with this id has a public page.",
-    )
+/// The one answer for an organisation or a project that does not exist and
+/// one without a public page.
+fn page_not_found(of: PageOf) -> Failure {
+    match of {
+        PageOf::Organisation => Failure::refuse(
+            Code::OrganisationNotFound,
+            "No organisation with this id has a public page.",
+        ),
+        PageOf::Project => Failure::refuse(
+            Code::ProjectNotFound,
+            "No project with this id has a public page.",
+        ),
+    }
 }
 
 fn comment_not_visible() -> Failure {
@@ -248,6 +253,6 @@ pub(crate) struct Reporting<'a> {
     pub(crate) comments: &'a dyn PublishedComments,
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
-    pub(crate) organisations: &'a dyn PublishedOrganisations,
+    pub(crate) pages: PageSources<'a>,
     pub(crate) standing: &'a dyn AccountStanding,
 }

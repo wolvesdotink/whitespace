@@ -10,7 +10,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Failure, loggable};
-use crate::store::{self, Named};
+use crate::store::{self, Named, PageOf};
 
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
@@ -62,8 +62,12 @@ async fn write(
                 ],
                 Named::Story(id) => vec![("story_id", Some(id.to_text()))],
                 Named::Profile(_) => vec![("account", account)],
-                Named::Organisation { id, .. } => {
-                    vec![("organisation_id", Some(crate::hex(id)))]
+                Named::Page { of, id, .. } => {
+                    let name = match of {
+                        PageOf::Organisation => "organisation_id",
+                        PageOf::Project => "project_id",
+                    };
+                    vec![(name, Some(crate::hex(id)))]
                 }
             };
             if let Some(data) = data.as_object_mut() {

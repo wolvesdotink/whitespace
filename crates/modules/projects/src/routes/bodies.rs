@@ -56,6 +56,12 @@ pub struct ProjectViewResponse {
     /// Since when everyone may read it, or from when on, in seconds since the
     /// Unix epoch. Null unless its owner announced it.
     pub public_at: Option<i64>,
+    /// The ids of the moderation cases whose decisions removed the page, so
+    /// that only members read it whatever `public_at` says. The owner reads
+    /// why in the statement with the case id at `GET /moderation/statements`.
+    /// Absent while there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_by_cases: Vec<String>,
     /// When the project was archived, in seconds since the Unix epoch, or
     /// null.
     pub archived_at: Option<i64>,
@@ -125,7 +131,8 @@ pub struct ProjectInvitation {
     pub invited_at: i64,
     /// Since when everyone may read the project and who its members are, or
     /// from when on, in seconds since the Unix epoch. Null unless its owner
-    /// announced it.
+    /// announced it. It does not say that a moderator removed the page, after
+    /// which only members read both.
     pub public_at: Option<i64>,
 }
 

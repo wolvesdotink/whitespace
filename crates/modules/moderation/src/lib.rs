@@ -60,6 +60,7 @@
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
 //! | `GET /moderation/cases/{case_id}/story` | The story a case names, also after its end, or that it is gone |
 //! | `GET /moderation/cases/{case_id}/profile` | The words a case about a profile is about, beside what it says now |
+//! | `GET /moderation/cases/{case_id}/project` | The same for a project |
 //! | `GET /moderation/cases/{case_id}/organisation` | The words a case about an organisation is about, beside what its page says now |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `POST /moderation/cases/{case_id}/suspension-end` | Ends the suspension the decision made, before its time |
@@ -113,13 +114,14 @@ use ws_protocol::ContentId;
 pub use routes::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
     CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
-    Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport,
-    NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
-    ReportView, Statement, StatementList, StatementOrganisation, SuspensionEnd,
+    CaseProfileState, CaseProfileWords, CaseProject, CaseStory, CaseStoryState, CaseSummary,
+    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
+    ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS,
+    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval,
+    NewReport, NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport,
+    OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
+    StatementOrganisation, StatementProject, SuspensionEnd,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -355,6 +357,8 @@ closed_set! {
         Profile = "profile",
         /// An organisation, by the words its page had when the case opened.
         Organisation = "organisation",
+        /// A project, by the words its page had when the case opened.
+        Project = "project",
     }
 }
 
@@ -587,6 +591,11 @@ impl Module for Moderation {
                 26,
                 "owners of an organisation at a removal",
                 include_str!("../migrations/0026_owners.sql"),
+            ),
+            Migration::new(
+                27,
+                "cases of projects",
+                include_str!("../migrations/0027_project_cases.sql"),
             ),
         ]
     }

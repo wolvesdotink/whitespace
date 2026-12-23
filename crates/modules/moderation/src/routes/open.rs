@@ -46,7 +46,7 @@ pub(super) const CODE_BODY_LIMIT: usize = 256;
         (status = 201, description = "The hub took the report now.", body = ReportReceived),
         (status = 200, description = "The hub took a report with this `request_id` before: that report, unchanged, with its code.", body = ReportReceived),
         (status = 400, description = "`malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found` or `organisation_not_found`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found`, `organisation_not_found` or `project_not_found`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
         (status = 413, description = "The body is larger than any valid report.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`, as for `POST /moderation/reports`.", body = Problem, content_type = PROBLEM),
     ),

@@ -132,6 +132,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
         created_at: project.created_at.unix_timestamp(),
         is_private: project.is_private,
         public_at: project.public_at.map(OffsetDateTime::unix_timestamp),
+        removed_by_cases: project.removed_by.iter().map(|case| hex(case)).collect(),
         archived_at: project.archived_at.map(OffsetDateTime::unix_timestamp),
         role: project.role.map(|role| store::role_name(role).to_owned()),
     }
@@ -239,8 +240,8 @@ async fn create_project(
 
 /// Read one project.
 ///
-/// Returns the project if the caller is a member or the project is public.
-/// For anyone else, and for an id that does not exist, the same 404 with the
+/// Returns the project if the caller is a member, or if the project is public
+/// and no moderator removed its page. For anyone else, and for an id that does not exist, the same 404 with the
 /// same body and headers, so the route tells nobody whether a project exists.
 #[utoipa::path(
     get,
@@ -380,7 +381,7 @@ async fn archive_project(
 /// Announce that a project goes public.
 ///
 /// Seven days later everyone may read its page and who its members are, with
-/// their roles, for good. Every member is told at once, so that whoever does
+/// their roles, for good, unless a moderator removes the page. Every member is told at once, so that whoever does
 /// not want to be named there can leave before, and the owner can call off
 /// what a stolen device announced. A repeat changes nothing.
 #[utoipa::path(

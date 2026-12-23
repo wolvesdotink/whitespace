@@ -319,6 +319,7 @@ impl Setup {
             .with_open_invitations(ws_organisations::InvitationRecords)
             .with_project_places(ws_projects::PlaceRecords)
             .with_pages(ws_projects::PlaceRecords)
+            .with_published_projects(ws_projects::PlaceRecords)
             .with_account_exports(registry.account_exports())
             .with_hub_directory(wrap(directory))
             .with_export_signer(export_signer)

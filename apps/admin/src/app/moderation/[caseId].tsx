@@ -25,12 +25,12 @@ import {
 import {
   Quoted,
   ReportedComment,
-  ReportedOrganisation,
+  ReportedPage,
   ReportedPost,
   ReportedProfile,
   ReportedStory,
   useComment,
-  useOrganisation,
+  usePage,
   usePost,
   usePostUnder,
   useProfile,
@@ -281,12 +281,8 @@ function CaseBody({
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);
   const profile = useProfile(client, hub, kind === "profile" ? view : null, reversed);
-  const organisation = useOrganisation(
-    client,
-    hub,
-    kind === "organisation" ? view : null,
-    reversed,
-  );
+  const paged = kind === "organisation" || kind === "project" ? kind : null;
+  const page = usePage(client, hub, paged !== null ? view : null, reversed);
   // A case shows the images of a post or of a story, never of both.
   const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
   const pictured = kind === "story" ? story.shown : read;
@@ -311,7 +307,8 @@ function CaseBody({
       case "profile":
         return { kind, shown: profile.shown };
       case "organisation":
-        return { kind, shown: organisation.shown };
+      case "project":
+        return { kind, shown: page.shown };
     }
   })();
   return (
@@ -413,7 +410,7 @@ function CaseBody({
       )}
       {kind === "story" && <ReportedStory view={view} story={story} frames={frames} />}
       {kind === "profile" && <ReportedProfile view={view} profile={profile} />}
-      {kind === "organisation" && <ReportedOrganisation view={view} organisation={organisation} />}
+      {paged !== null && <ReportedPage kind={paged} view={view} page={page} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}

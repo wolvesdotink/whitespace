@@ -13,7 +13,7 @@
 //! 3. the comment's row, through [`ws_core::PublishedComments`], or the
 //!    account's row of the profiles module and the row of the profile's
 //!    handle, through [`ws_core::PublishedProfiles`], or the organisation's
-//!    row, through [`ws_core::PublishedOrganisations`]: shared for a report,
+//!    row, through [`ws_core::PublishedPages`]: shared for a report,
 //!    exclusive to withhold or lift;
 //! 4. the rows of the media module's delist list of the post or the story,
 //!    through [`ws_core::MediaDelisting::delist_media`];
@@ -36,7 +36,7 @@
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; of 8 the suspension alone, for the author's; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
-//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_organisation`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_page`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7, or rows of decisions, by case id |
 //! | [`clear_contacts`], one batch | 6 |
 //!
@@ -87,7 +87,7 @@ mod suspension;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
-use ws_core::{AccountStanding, OrganisationWords, ProfileWords, PublishedOrganisations, Standing};
+use ws_core::{AccountStanding, PageWords, ProfileWords, PublishedPages, Standing};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
@@ -100,7 +100,7 @@ pub(crate) use accounts::{
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
     AFTER_URGENT, COMPLAINT_DAYS, Position, needed, queue, read_case, read_case_comment,
-    read_case_manifest, read_case_organisation, read_case_post, read_case_profile, read_case_story,
+    read_case_manifest, read_case_page, read_case_post, read_case_profile, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
@@ -157,17 +157,18 @@ pub(crate) enum Written<T> {
     Existing(T),
 }
 
-/// The organisations the decisions about whose page `account` reads and
-/// contests, as the queries bind them: an organisation its own, and a person
-/// those they own that have no account of their own. Locks their standing,
+/// The organisations and projects the decisions about whose page `account`
+/// reads and contests, as the queries bind them: an organisation its own, and
+/// a person those they own that have no account of their own. Locks their standing,
 /// shared.
 async fn pages_of(
     conn: &mut PgConnection,
-    organisations: &dyn PublishedOrganisations,
+    sources: PageSources<'_>,
     standing: &dyn AccountStanding,
     account: &AccountId,
 ) -> Result<Vec<Vec<u8>>, Failure> {
-    let owned = organisations.owned(conn, account).await?;
+    let mut owned = sources.organisations.owned(conn, account).await?;
+    owned.extend(sources.projects.owned(conn, account).await?);
     let mut pages: Vec<_> = owned.into_iter().map(AccountId::from_bytes).collect();
     pages.push(*account);
     let standings = standing.lock_standing(conn, &pages).await?;
@@ -261,10 +262,12 @@ pub(crate) enum Named {
     /// The profile of the case's author, by the words it had when the case
     /// opened, `None` once their account was deleted.
     Profile(Option<ProfileWords>),
-    /// An organisation, and the words its page had when the case opened.
-    Organisation {
+    /// An organisation or a project, and the words its page had when the case
+    /// opened.
+    Page {
+        of: PageOf,
         id: [u8; 16],
-        words: OrganisationWords,
+        words: PageWords,
     },
 }
 
@@ -275,7 +278,10 @@ impl Named {
             Self::Comment { .. } => ContentKind::Comment,
             Self::Story(_) => ContentKind::Story,
             Self::Profile(_) => ContentKind::Profile,
-            Self::Organisation { .. } => ContentKind::Organisation,
+            Self::Page { of, .. } => match of {
+                PageOf::Organisation => ContentKind::Organisation,
+                PageOf::Project => ContentKind::Project,
+            },
         }
     }
 
@@ -283,7 +289,31 @@ impl Named {
     fn under(&self) -> Option<[u8; 33]> {
         match self {
             Self::Comment { post_id, .. } => Some(post_id.to_bytes()),
-            Self::Post(_) | Self::Story(_) | Self::Profile(_) | Self::Organisation { .. } => None,
+            Self::Post(_) | Self::Story(_) | Self::Profile(_) | Self::Page { .. } => None,
+        }
+    }
+}
+
+/// What the page a case names is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageOf {
+    Organisation,
+    Project,
+}
+
+/// Where the pages of organisations and of projects are read, withheld and
+/// lifted.
+#[derive(Clone, Copy)]
+pub(crate) struct PageSources<'a> {
+    pub(crate) organisations: &'a dyn PublishedPages,
+    pub(crate) projects: &'a dyn PublishedPages,
+}
+
+impl<'a> PageSources<'a> {
+    fn of(self, of: PageOf) -> &'a dyn PublishedPages {
+        match of {
+            PageOf::Organisation => self.organisations,
+            PageOf::Project => self.projects,
         }
     }
 }
@@ -299,7 +329,7 @@ pub(crate) struct Content {
 
 impl Content {
     /// What the column `content_id` holds: the id of the content, and for a
-    /// profile or an organisation the content id of whose it is and its words,
+    /// profile or a page the content id of whose it is and its words,
     /// so that the same words of the same account or organisation are one
     /// piece of content. `None` for the profile of a deleted account. No word
     /// holds a NUL, and only a description is stored empty.
@@ -312,7 +342,7 @@ impl Content {
                 let texts = [&words.handle, &words.display_name, bio];
                 Some(words_id(account.as_bytes(), &texts))
             }
-            (Named::Organisation { id, words }, _) => {
+            (Named::Page { id, words, .. }, _) => {
                 let notice = words.legal_notice.as_ref();
                 let texts: [&str; 6] = [
                     &words.name,
@@ -332,10 +362,7 @@ impl Content {
     pub(crate) fn words(&self) -> Option<&ProfileWords> {
         match &self.named {
             Named::Profile(words) => words.as_ref(),
-            Named::Post(_)
-            | Named::Comment { .. }
-            | Named::Story(_)
-            | Named::Organisation { .. } => None,
+            Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Page { .. } => None,
         }
     }
 }
@@ -349,7 +376,7 @@ fn words_id(whose: &[u8; 16], texts: &[&str]) -> ContentId {
 macro_rules! content_columns {
     () => {
         "c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
-         c.organisation, c.page"
+         c.organisation, c.project, c.page"
     };
 }
 use content_columns;
@@ -366,20 +393,23 @@ async fn open_case(
     sent_at: Option<i64>,
 ) -> Result<[u8; 16], Failure> {
     let words = content.words();
-    let (organisation, page) = match &content.named {
-        Named::Organisation { id, words } => (Some(id), Some(Json(words))),
+    let (organisation, project, page) = match &content.named {
+        Named::Page { of, id, words } => match of {
+            PageOf::Organisation => (Some(id), None, Some(Json(words))),
+            PageOf::Project => (None, Some(id), Some(Json(words))),
+        },
         Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
-            (None, None)
+            (None, None, None)
         }
     };
     // A no-op update on the conflict returns the open case and locks it.
     let open: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
-              handle, display_name, bio, organisation, page, sent_at)
+              handle, display_name, bio, organisation, page, project, sent_at)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
-                 $8, $9, $10, $11, $12,
-                 coalesce($13, (SELECT w.sent_at FROM moderation.complaints k
+                 $8, $9, $10, $11, $12, $13,
+                 coalesce($14, (SELECT w.sent_at FROM moderation.complaints k
                                 JOIN moderation.cases w USING (case_id)
                                 WHERE k.complaint_id = $7)))
          ON CONFLICT (kind, content_id) WHERE state = 'open'
@@ -398,6 +428,7 @@ async fn open_case(
     .bind(words.and_then(|words| words.bio.as_ref()))
     .bind(organisation)
     .bind(page)
+    .bind(project)
     .bind(sent_at)
     .fetch_one(conn)
     .await?;
@@ -416,6 +447,17 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
     let content_id = content_id.map(id).transpose()?;
     let post_id: Option<&[u8]> = row.try_get("post_id")?;
     let kind = ContentKind::parse(row.try_get("kind")?);
+    let page = |of| {
+        let column = match of {
+            PageOf::Organisation => "organisation",
+            PageOf::Project => "project",
+        };
+        Ok::<_, Failure>(Named::Page {
+            of,
+            id: id16(row.try_get(column)?)?,
+            words: row.try_get::<Json<_>, _>("page")?.0,
+        })
+    };
     let named = match (kind, content_id, post_id) {
         (Some(ContentKind::Post), Some(id), None) => Named::Post(id),
         (Some(ContentKind::Story), Some(id), None) => Named::Story(id),
@@ -429,10 +471,8 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
             display_name: row.try_get("display_name")?,
             bio: row.try_get("bio")?,
         })),
-        (Some(ContentKind::Organisation), Some(_), None) => Named::Organisation {
-            id: id16(row.try_get("organisation")?)?,
-            words: row.try_get::<Json<_>, _>("page")?.0,
-        },
+        (Some(ContentKind::Organisation), Some(_), None) => page(PageOf::Organisation)?,
+        (Some(ContentKind::Project), Some(_), None) => page(PageOf::Project)?,
         _ => return Err(Failure::Internal("a stored case names its content wrongly")),
     };
     Ok(Content {
