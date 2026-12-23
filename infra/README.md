@@ -10,7 +10,7 @@ This folder declares the servers of the hosted platform with [OpenTofu](https://
 | `variables.tf` | One object per role with its server type, image, location and, for a pool, its size and limits. The volume for hosted storage, the Storage Box for the backups, SSH keys and the addresses that may use SSH |
 | `network.tf` | A private network `10.0.0.0/16` with one subnet `10.0.1.0/24` in the network zone `eu-central` |
 | `firewalls.tf` | A firewall for each role, applied to the servers by their labels |
-| `servers.tf` | The pools of hub, worker and reviewer servers, the database server, the volumes of the database and of hosted storage, the Storage Box and the SSH keys |
+| `servers.tf` | The pools of hub, worker, reviewer and transcoder servers, the database server, the volumes of the database and of hosted storage, the Storage Box and the SSH keys |
 | `outputs.tf` | Ids, private addresses and the pools' limits, for a later tool. No secret |
 | `tests/limits.tftest.hcl` | Plans against a mock of the provider: the defaults plan, and a pool outside its limits or a location outside Germany and Finland is refused |
 
@@ -19,6 +19,7 @@ The shape:
 - **Hub pool**: servers that run `ws-api`. Default 1, within 1 to 3.
 - **Worker pool**: servers that run `ws-worker`. Default 0, within 0 to 2: at the start the hub server runs the worker too. The outbox hands each event to one dispatcher at a time (`FOR UPDATE SKIP LOCKED` in `crates/ws-core/src/dispatch.rs`), so a second worker shares the work.
 - **Reviewer pool**: CPU servers for the comment reviewer's model server. Default 0, within 0 to 1. The plan picks the model by benchmark, and that benchmark also says whether a CPU is enough. Until then no reviewer server runs, and comments wait (`WS_REVIEWER_URL` unset, see the root README).
+- **Transcoder pool**: servers that make smaller versions of videos ([decision 0008](../docs/decisions/0008-transcoding-service.md)). Default 0, within 0 to 5: none is rented before the owner says so. Until then every video plays as it was uploaded.
 - **Database**: one server for Postgres and one volume of 50 GB for its data, attached by a separate attachment so the volume outlives the server.
 - **Hosted storage**: one volume of 50 GB for the photos, attached the same way to `hub-1`, the one hub that runs hosted storage and the last server a shrinking hub pool keeps.
 - **Backups**: one Storage Box, which takes them encrypted over SFTP and keeps seven daily snapshots of itself.
@@ -29,7 +30,7 @@ The locations are limited to `fsn1` (Falkenstein), `nbg1` (Nuremberg) and `hel1`
 
 ### Firewalls
 
-The public reaches only TCP port 443 of the hub servers. The worker, reviewer and database servers let nothing in from the public side. SSH, port 22, is closed on every server unless `ssh_allowed_ips` names the addresses that may use it.
+The public reaches only TCP port 443 of the hub servers. The worker, reviewer, transcoder and database servers let nothing in from the public side. SSH, port 22, is closed on every server unless `ssh_allowed_ips` names the addresses that may use it.
 
 Hetzner's firewalls filter only the public interface. Its [firewall FAQ](https://docs.hetzner.com/cloud/firewalls/faq) answers "Can Firewalls secure traffic to my private Hetzner Cloud Networks?" with "Not yet". So the database takes connections only from the private network because nothing reaches it from the public side, and every server on the private network can reach every port of every other. Postgres must listen on its private address only, and the hosts' own firewalls narrow private traffic further. Both are the hosts' setup, `deploy/setup.sh`.
 
@@ -45,7 +46,8 @@ Each default is a proposal. The alternative we rejected follows each one.
 - **A volume for hosted storage, on the first hub.** `ws-storage` keeps files on a disk, so one hub holds them. Rejected for now: an S3 backend in `ws-storage` with a bucket on Object Storage, which is a change of the provider and a third-party OpenTofu provider before the first photo.
 - **The backups on a Storage Box in Helsinki**, away from the servers in Falkenstein and in a data centre the hosting rule allows. Rejected: Hetzner's server backups, which leave out volumes; Object Storage, whose buckets and keys the provider does not declare. The API requires a password for the box, which lands in the state.
 - **One database server, no standby.** One server and one volume are the smallest that runs the platform. A standby needs replication and a way to fail over, which is more to run than the start needs. Rejected: a second server with streaming replication. The volume and the backups are what protect the data.
-- **One location.** Every role defaults to `fsn1`, so all servers sit together and a volume can attach to the database server, which needs both in the same location ("Create a Volume" in the [API reference](https://docs.hetzner.cloud/reference/cloud#tag/volumes)). Rejected: spreading roles over locations, which would add latency between hub and database for no gain while there is one database.
+- **One location.** Every role but the transcoder defaults to `fsn1`, so these servers sit together and a volume can attach to the database server, which needs both in the same location ("Create a Volume" in the [API reference](https://docs.hetzner.cloud/reference/cloud#tag/volumes)). Rejected: spreading roles over locations, which would add latency between hub and database for no gain while there is one database.
+- **The transcoder in Helsinki**, on `cpx22`, where that type costs less and a job of minutes does not notice the way to Falkenstein. The private network spans both. Rejected: the location of the hub; and a server that starts only when a video waits, which needs the token that can delete every server.
 - **No load balancer.** With one hub, DNS points at that server. Rejected for now: an `hcloud_load_balancer`, which the provider reaches and which a hub pool of more than one needs (or DNS records for each hub). Before the hub pool grows past one, read "Before the hub pool grows" below.
 - **SSH closed by default.** No address may use SSH until the owner names one in `ssh_allowed_ips`. Rejected: SSH open to everyone with key login only, which leaves the port open to every scanner. Without keys in `ssh_public_keys`, the API makes a root password for each server and returns it once (the `root_password` field of "Create a Server" in the [API reference](https://docs.hetzner.cloud/reference/cloud#tag/servers)); the provider has no attribute that keeps it, so it does not land in the state and nobody can read it later. So put a key in `ssh_public_keys` before the first `apply`. Without one, a server takes password logins over SSH from whatever `ssh_allowed_ips` names, and the way back in is a password reset, in the Hetzner Console or through the API, or the rescue system.
 - **Public addresses on every server.** Each server gets a public IPv4 and IPv6 address, the provider's default. The firewalls close them, and the servers reach the internet through them. Rejected: servers on the private network only, which then need a NAT gateway of their own to reach the internet.
@@ -79,6 +81,8 @@ tofu -chdir=infra test
 ```
 
 `validate` does not evaluate the values of variables, so it cannot show that a validation refuses a value. `test` does: it plans against a mock of the provider, without a token. The CI job `infra` runs all four.
+
+Before the first `tofu apply`, check in the console or with the API (`server_types`: `locations`, `available`) that `hel1` and the other locations offer the server types named in `variables.tf`. Hetzner's documents do not say it for each location.
 
 To plan or apply, the provider reads the API token of a Hetzner Cloud project from `HCLOUD_TOKEN`. No variable holds it and no file names it. Once the pipeline exists, nobody applies from a laptop: the plan makes every change to what is declared a reviewed change that a pipeline applies.
 

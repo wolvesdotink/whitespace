@@ -29,7 +29,7 @@ run "the_defaults_plan" {
 
   assert {
     condition     = keys(hcloud_server.pool) == ["hub-1"]
-    error_message = "The defaults declare one hub, which runs the worker too, and no reviewer."
+    error_message = "The defaults declare one hub, which runs the worker too, no reviewer and no transcoder."
   }
   assert {
     condition     = length(hcloud_firewall.role["hub"].rule) == 1 && length(hcloud_firewall.role["database"].rule) == 0
@@ -72,6 +72,38 @@ run "ssh_opens_only_to_the_named_addresses" {
     condition     = alltrue([for f in hcloud_firewall.role : contains([for r in f.rule : r.port], "22")])
     error_message = "Every role's firewall opens port 22 to the named addresses."
   }
+}
+
+run "a_transcoder_joins_the_private_network_and_opens_nothing" {
+  command = plan
+  variables {
+    transcoder = { size = 1 }
+  }
+
+  assert {
+    condition     = hcloud_server.pool["transcoder-1"].location == "hel1" && length(hcloud_server.pool["transcoder-1"].network) == 1
+    error_message = "The transcoder stands in Helsinki, on the private network."
+  }
+  assert {
+    condition     = length(hcloud_firewall.role["transcoder"].rule) == 0
+    error_message = "The public reaches no port of the transcoder."
+  }
+}
+
+run "a_sixth_transcoder_is_refused" {
+  command = plan
+  variables {
+    transcoder = { size = 6 }
+  }
+  expect_failures = [var.transcoder]
+}
+
+run "a_transcoder_outside_germany_and_finland_is_refused" {
+  command = plan
+  variables {
+    transcoder = { location = "ash" }
+  }
+  expect_failures = [var.transcoder]
 }
 
 run "a_limit_that_is_not_a_whole_number_is_refused" {

@@ -41,6 +41,10 @@ if [ -d /etc/pgbackrest ]; then
   runuser -u postgres -- pgbackrest --stanza=whitespace check >/dev/null || late+=("the database's log does not reach the backups")
   # Such as a step of an account's deletion, see docs/data-export-and-deletion.md.
   dead=$(cd / && runuser -u postgres -- psql -Atc "SELECT count(*) FROM ws_core.deliveries WHERE status = 'dead'" whitespace) || dead="an unknown number of"
+  # One that failed three times is given up. If none was made beside it, the
+  # fault is in the service and not in the video.
+  spoiled=$(cd / && runuser -u postgres -- psql -Atc "SELECT count(*) FILTER (WHERE state = 'stopped' AND tries > 2) > 0 AND count(*) FILTER (WHERE state = 'done') = 0 FROM media.renditions WHERE begun_at > now() - interval '1 day'" whitespace) || spoiled=
+  [ "$spoiled" != t ] || late+=("no video of the last day got its smaller versions, and the hub gave up at least one")
   [ "$dead" = 0 ] || late+=("$dead background steps stopped for good and wait for you")
 fi
 

@@ -6,9 +6,10 @@ resource "hcloud_ssh_key" "admin" {
 
 locals {
   pools = {
-    hub      = var.hub
-    worker   = var.worker
-    reviewer = var.reviewer
+    hub        = var.hub
+    worker     = var.worker
+    reviewer   = var.reviewer
+    transcoder = var.transcoder
   }
 
   # One entry per server, keyed "hub-1", "hub-2", ... Shrinking a pool

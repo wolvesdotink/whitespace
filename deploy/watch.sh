@@ -1,8 +1,9 @@
 #!/bin/bash
 # Tells ALERT_URL once when a fault begins and once when it is over: a
 # service or a background step that failed, a hub that does not answer at its
-# public address, a comment that waits for its review for more than an hour,
-# payments that do not add up.
+# public address, a comment that waits for its review for more than an hour, a
+# video that waits as long for its smaller versions, payments that do not add
+# up.
 # Runs as root from whitespace-watch.timer, on every server. check.sh says
 # once a day what is slow to look at.
 set -uo pipefail
@@ -16,7 +17,7 @@ look() {
     systemctl list-units --failed --plain --no-legend | awk '{ sub(/\.service$/, "", $1); print $1 }'
     # systemd never calls a service failed that it starts again and again. One
     # that fails once in five minutes is one fault, not a new one at each look.
-    for unit in ws@api ws@worker caddy postgresql@19-main nftables ws-fetch.socket whitespace-{files-backup,database-backup,cases,check}.timer; do
+    for unit in ws@api ws@worker caddy postgresql@19-main nftables ws-fetch.socket ws-transcode.socket whitespace-{files-backup,database-backup,cases,check}.timer; do
       systemctl is-enabled -q "$unit" 2>/dev/null || continue
       since=$(date -d "$(systemctl show -P ActiveEnterTimestamp "$unit")" +%s) restarts=$(systemctl show -P NRestarts "$unit")
       systemctl is-active -q "$unit" && { [ "${restarts:-0}" = 0 ] || [ $(($(date +%s) - since)) -ge 300 ]; } || echo "$unit"
@@ -39,6 +40,19 @@ UNION ALL SELECT 'payments: the ledger was not compared with the provider for mo
   WHERE coalesce(read_at, (SELECT min(opened_at) FROM payments.payments)) < extract(epoch FROM now()) - 86400;
 SQL
   ) || { echo "nobody can tell whether the payments add up" && grep '^payments: ' told; }
+  # A job that no server takes is put off for longer each time, for the tenth
+  # time after about an hour (`Progress::Postponed` in the media module).
+  if [ -n "${WS_TRANSCODER_URLS:-}" ]; then
+    waits=$(cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'
+SELECT pg_is_in_recovery() OR to_regclass('media.renditions') IS NULL AS early \gset
+\if :early
+\quit
+\endif
+SELECT EXISTS (SELECT FROM media.renditions WHERE state = 'working' AND postponed >= 10);
+SQL
+    ) || echo "nobody can tell whether videos wait for their smaller versions"
+    [ "$waits" != t ] || echo "a video waits for its smaller versions for more than an hour"
+  fi
   # Without a reviewer every comment waits, and ws-worker says so at its start.
   [ -n "${WS_REVIEWER_URL:-}" ] || return 0
   # The last conditions are those of the comments' queue (`may_publish`): the

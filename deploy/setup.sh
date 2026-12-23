@@ -6,6 +6,7 @@
 #   setup.sh database            Postgres on the volume, its backups
 #   setup.sh hub worker          ws-api behind Caddy, and ws-worker beside it
 #   setup.sh worker              ws-worker on a server of its own
+#   setup.sh transcoder          ws-transcode, always on a server of its own
 #
 # Running it again converges: that is how a setting, a renewed certificate or
 # a new release takes effect. RESTORE=1 with `database` or `hub` fills a new,
@@ -16,9 +17,13 @@ release=$(dirname "$here")
 # shellcheck source=site.example.env
 . /etc/whitespace/site.env
 export DEBIAN_FRONTEND=noninteractive
-[ $# -gt 0 ] || { sed -n '2,15p' "$0" >&2; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,16p' "$0" >&2; exit 2; }
 has() { [[ " $roles " == *" $1 "* ]]; }
 roles=$*
+if has transcoder && [ $# -gt 1 ]; then
+  echo "setup.sh: a transcoder needs a server of its own: it reads strangers' videos and is cut off from the others" >&2
+  exit 1
+fi
 
 # Stops unless the setting $1 matches $2, which $3 says in words.
 whole() {
@@ -93,6 +98,19 @@ EOF
 open="tcp dport 22 accept"
 ! has hub || open+=$'\n    tcp dport 443 accept'
 ! has database || open+=$'\n    ip saddr { '"$APP_IPS"$' } ip daddr '"$DATABASE_IP"$' tcp dport 5432 accept'
+! has transcoder || open+=$'\n    ip saddr { '"$APP_IPS"$' } tcp dport 8090 accept'
+# This server reads strangers' videos. Whoever breaks out of a conversion finds
+# no way to the other servers, unless as root, who can delete this: then their
+# own firewalls and the SSH keys stand. Port 67 renews the private address.
+confined="
+  chain output {
+    type filter hook output priority filter; policy accept;
+    ct state established,related accept
+    oif lo accept
+    udp dport 67 accept
+    ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16 } reject with icmpx admin-prohibited
+  }"
+has transcoder || confined=
 cat >/etc/nftables.conf <<EOF
 table inet host
 delete table inet host
@@ -103,7 +121,7 @@ table inet host {
     iif lo accept
     meta l4proto { icmp, ipv6-icmp } accept
     $open
-  }
+  }$confined
 }
 EOF
 user() { id -u "$1" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$1"; }
@@ -167,7 +185,7 @@ fi
 services=()
 ! has hub || services+=(api)
 ! has worker || services+=(worker)
-if [ ${#services[@]} -gt 0 ]; then
+if [ ${#services[@]} -gt 0 ] || has transcoder; then
   install -d /opt/whitespace/releases
   target=/opt/whitespace/releases/$(cat "$release/VERSION")
   [ "$release" = "$target" ] || { rm -rf "$target.new" && cp -r "$release" "$target.new" && rm -rf "$target" && mv -T "$target.new" "$target"; }
@@ -217,7 +235,21 @@ EOF
   install -m 644 "$here"/files/ws-fetch{.socket,@.service} /etc/systemd/system/
   install -D -m 644 "$here/files/ws-fetch.conf" /etc/systemd/system/ws@api.service.d/fetch.conf # check-allow(email): the name of a unit
 fi
+if has transcoder; then
+  install -m 644 "$here"/files/ws-transcode{.socket,@.service} /etc/systemd/system/
+  # Else each job's own network gets the tunnels whose modules are loaded, and
+  # the program refuses to work with a network.
+  echo 'net.core.fb_tunnels_only_for_init_net = 1' >/etc/sysctl.d/60-whitespace.conf
+  systemctl restart systemd-sysctl
+fi
 systemctl daemon-reload
+if has transcoder; then
+  # A job that runs goes on. If its ffmpeg has not begun yet, it gets the one
+  # of this release.
+  ln -sfn "$target" /opt/whitespace/current
+  systemctl enable -q ws-transcode.socket
+  systemctl restart ws-transcode.socket
+fi
 if [ ${#services[@]} -gt 0 ]; then
   # The new hub migrates the database, so nothing older may run beside it.
   ! has worker || systemctl stop ws@worker

@@ -80,6 +80,28 @@ variable "reviewer" {
   }
 }
 
+variable "transcoder" {
+  description = "The pool of servers that make smaller versions of videos (ws-transcode). Size 0 until the owner rents one."
+  type = object({
+    server_type = optional(string, "cpx22")
+    image       = optional(string, "ubuntu-26.04")
+    location    = optional(string, "hel1")
+    size        = optional(number, 0)
+    min         = optional(number, 0)
+    max         = optional(number, 5)
+  })
+  default = {}
+
+  validation {
+    condition     = contains(local.allowed_locations, var.transcoder.location)
+    error_message = "transcoder.location must be fsn1, nbg1 or hel1: the hosting rule allows Germany and Finland only."
+  }
+  validation {
+    condition     = var.transcoder.min >= 0 && var.transcoder.min <= var.transcoder.size && var.transcoder.size <= var.transcoder.max && floor(var.transcoder.size) == var.transcoder.size && floor(var.transcoder.min) == var.transcoder.min && floor(var.transcoder.max) == var.transcoder.max
+    error_message = "transcoder.min, transcoder.size and transcoder.max must be whole numbers with 0 <= transcoder.min <= transcoder.size <= transcoder.max."
+  }
+}
+
 variable "database" {
   description = "The one Postgres server and the volume that holds its data."
   type = object({
