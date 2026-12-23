@@ -26,7 +26,9 @@ import {
   IMAGE_TEXT,
   REVOKED_POST_ID,
   ROOT_KEY_STATEMENT,
+  rootKeyChange,
   SIGNED_AT,
+  SUCCESSOR_STATEMENT,
   signedPage,
   TEXT,
 } from "../testing/signedPosts";
@@ -104,6 +106,17 @@ describe("posts of other accounts", () => {
     });
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(feed);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
+  });
+
+  it("verify after the author replaced the root key that certified the device", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
+    hub.rootKeyChanges.set(AUTHOR, [rootKeyChange(crypto)]);
+    hub.pages.set("feed", signedPage());
+    expect(await api.readFeed(null)).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "text", author: AUTHOR }] },
+    });
   });
 
   it("take no other post for the one that was asked for", async () => {

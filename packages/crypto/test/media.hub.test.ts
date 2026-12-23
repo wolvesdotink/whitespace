@@ -287,7 +287,7 @@ test("one account publishes an image, a follower verifies the post and downloads
     path: { account: author.session.accountText },
   });
   if (!rootKey.ok) throw new Error(rootKey.error.message);
-  viewer.pinRootKey(author.session.account, fromBase64(rootKey.data.statement));
+  viewer.pinRootKey(author.session.account, fromBase64(rootKey.data.statement), []);
   if (view.manifest == null) throw new Error("the post names no manifest");
   const post = viewer.verifyPost({
     record: fromBase64(view.publication),

@@ -214,12 +214,12 @@ describe("two tabs that do not hear each other", () => {
     const yState = b.getState();
     if (yState.status !== "signed_in") throw new Error("expected signed_in");
     expect(await yState.api.readPosts(null)).toMatchObject({ ok: true });
-    const before = await device.store.get("viewer-state");
+    const before = await device.store.get("viewer-state-2");
     expect(before).not.toBeNull();
 
     // Tab A still shows X and reads X's posts.
     expect(await xState.api.readPosts(null)).toMatchObject({ ok: false });
-    expect(await device.store.get("viewer-state")).toEqual(before);
+    expect(await device.store.get("viewer-state-2")).toEqual(before);
     // A found the record changed and reads it again.
     await stateMatching(a, (state) => state.status === "signed_in" && state.account === y);
   });
@@ -234,13 +234,13 @@ describe("two tabs that do not hear each other", () => {
     const yState = b.getState();
     if (yState.status !== "signed_in") throw new Error("expected signed_in");
     await yState.api.readPosts(null);
-    const before = await device.store.get("viewer-state");
+    const before = await device.store.get("viewer-state-2");
     expect(before).not.toBeNull();
 
     // Tab A still shows the welcome screen, and the person taps Create.
     await a.create();
     expect(a.getState()).toMatchObject({ status: "signed_in", account: yState.account });
-    expect(await device.store.get("viewer-state")).toEqual(before);
+    expect(await device.store.get("viewer-state-2")).toEqual(before);
   });
 
   it("does not discard a creation the person did not see", async () => {

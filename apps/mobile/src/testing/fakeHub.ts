@@ -98,6 +98,8 @@ export function fakeHub(
   const pages = new Map<string, PostPage>();
   /** The root key statement the hub serves for each account, in base64url. */
   const rootKeys = new Map<string, string>();
+  /** The root key changes served with that statement, in base64url. */
+  const rootKeyChanges = new Map<string, string[]>();
   /** The directory entry the hub serves for each provider id, in base64url. */
   const providers = new Map<string, string>();
   const script: Record<string, Scripted[]> = {};
@@ -209,10 +211,11 @@ export function fakeHub(
           : answer(200, { ...found.post, directory: found.directory });
       }
       case "GET /directory/accounts/{account}/root-key": {
-        const statement = rootKeys.get(pathname.split("/")[3] ?? "");
+        const account = pathname.split("/")[3] ?? "";
+        const statement = rootKeys.get(account);
         return statement === undefined
           ? answer(404, problem(404, "unknown_account").body)
-          : answer(200, { statement });
+          : answer(200, { statement, changes: rootKeyChanges.get(account) ?? [] });
       }
       // No post has comments, unless a test queues a page.
       case "GET /comments/by-post/{post_id}":
@@ -378,6 +381,7 @@ export function fakeHub(
     closed,
     pages,
     rootKeys,
+    rootKeyChanges,
     providers,
     created,
     invitations,

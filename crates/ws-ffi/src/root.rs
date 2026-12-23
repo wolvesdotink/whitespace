@@ -2,15 +2,16 @@
 
 use core::fmt;
 
-use ws_crypto::SigningKey;
+use ws_crypto::{ContentHash, SigningKey};
 use ws_protocol::identity::{
-    AccountDeletion, DeviceCertificate, DeviceRevocation, ROOT_KEY_ALGORITHM,
+    AccountDeletion, DeviceCertificate, DeviceRevocation, DeviceState, ROOT_KEY_ALGORITHM,
+    RootKeyChange, RootKeyChangeFields, SignedRootKeyChange,
 };
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{KeyId, StructureType, UnixTime};
 use zeroize::Zeroizing;
 
 use crate::encoding::{self, base64url, hex};
-use crate::error::Result;
+use crate::error::{ErrorCode, Result};
 use crate::phrase::{self, PhraseFault};
 use crate::stored::{self, Kind};
 use crate::{SignedStatement, identity_device_key};
@@ -18,9 +19,9 @@ use crate::{SignedStatement, identity_device_key};
 /// An account's root key: ML-DSA-87 (identity section 6).
 ///
 /// The root key is the account. It signs device certificates, device
-/// revocations and the deletion of the account, and nothing else: it has
-/// no method that signs a request,
-/// a post or a sign-out, so it cannot be used for one by mistake.
+/// revocations, the change to another root key and the deletion of the
+/// account, and nothing else: it has no method that signs a request, a post
+/// or a sign-out, so it cannot be used for one by mistake.
 ///
 /// The secret stays inside this handle. Two methods give it out:
 /// [`export_for_device_storage`](Self::export_for_device_storage), in the
@@ -183,6 +184,75 @@ impl RootKey {
         let envelope = signed.as_bytes().to_vec();
         let body = format!("{{\"revocation\":\"{}\"}}", base64url(&envelope));
         Ok(SignedStatement { envelope, body })
+    }
+
+    /// Signs a root key change (identity section 9.6): this root key and
+    /// `new_root_key` state to the hub whose root key is `hub_root_key` that
+    /// `new_root_key` takes over `account`. Returns the envelope.
+    ///
+    /// `previous_change` is the envelope of the account's change before this
+    /// one, or `None` for its first. `keep` holds the key ids of the devices
+    /// that go on, at least one, and `end` those that end with the change
+    /// but whose earlier posts stay valid. Nothing that a device in neither
+    /// list signed verifies any more. This method checks no device: the
+    /// caller fills the lists and verifies the kept ones as identity section
+    /// 9.6 says. `signed_at` is the device's clock.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account
+    /// that is not 16 bytes, a key id that is not 32 bytes or a hub root key
+    /// that does not decode,
+    /// [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
+    /// a hub root key that is not ML-DSA-87, the envelope errors of
+    /// `previous_change`,
+    /// [`WrongStructureType`](crate::ErrorCode::WrongStructureType) if it
+    /// is another statement,
+    /// [`Malformed`](crate::ErrorCode::Malformed) if the two root keys are
+    /// the same, a device is listed twice or none goes on,
+    /// [`OverLimit`](crate::ErrorCode::OverLimit) for too many devices, and
+    /// the signing errors.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists of byte strings by value"
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the fields of a change")]
+    pub fn change(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        new_root_key: &RootKey,
+        previous_change: Option<Vec<u8>>,
+        keep: Vec<Vec<u8>>,
+        end: Vec<Vec<u8>>,
+        signed_at: u64,
+    ) -> Result<Vec<u8>> {
+        let previous = previous_change
+            .map(|envelope| SignedRootKeyChange::from_bytes(&envelope))
+            .transpose()?;
+        let change = StructureType::RootKeyChange.code();
+        if previous
+            .as_ref()
+            .is_some_and(|p| p.structure_type_code() != change)
+        {
+            return Err(ErrorCode::WrongStructureType.into());
+        }
+        let kept = keep.iter().map(|id| (id, DeviceState::GoesOn));
+        let ended = end.iter().map(|id| (id, DeviceState::Ended));
+        let devices = kept
+            .chain(ended)
+            .map(|(id, state)| Ok((encoding::key_id(id)?, state)))
+            .collect::<Result<_>>()?;
+        let fields = RootKeyChangeFields {
+            account: encoding::account(account)?,
+            audience: encoding::hub_audience(hub_root_key)?,
+            previous_change: previous.map(|change| ContentHash::of(change.as_bytes())),
+            signed_at: UnixTime::from_secs(signed_at),
+            devices,
+            extensions: Vec::new(),
+        };
+        let signed = RootKeyChange::sign(fields, &self.key, &new_root_key.key)?;
+        Ok(signed.as_bytes().to_vec())
     }
 
     /// Signs an account deletion (identity section 9.5): this root key asks

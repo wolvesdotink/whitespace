@@ -713,14 +713,14 @@ describe("signing out", () => {
 
   it("leaves nothing on a device that has no root key", async () => {
     const { device, controller, state } = await signedInDevice();
-    await device.store.set("viewer-state", new Uint8Array([1]));
+    await device.store.set("viewer-state-2", new Uint8Array([1]));
     const record = await readAccountRecord(device.store);
     if (record === null) throw new Error("no record");
     await forgetRootKey(crypto, device.store, record);
     await controller.signOut();
     expect(controller.getState()).toMatchObject({ status: "none", ended: "signed_out" });
     expect(await device.store.get("account")).toBeNull();
-    expect(await device.store.get("viewer-state")).toBeNull();
+    expect(await device.store.get("viewer-state-2")).toBeNull();
     expect(device.progress.get(state.account)).toBeNull();
   });
 
@@ -776,10 +776,10 @@ describe("signing out", () => {
   it("removes the viewer state with the account", async () => {
     const { device, controller, state } = await signedInDevice();
     await state.api.readPosts(null);
-    expect(await device.store.get("viewer-state")).not.toBeNull();
+    expect(await device.store.get("viewer-state-2")).not.toBeNull();
     await controller.signOut();
     await controller.removeSignedOut();
-    expect(await device.store.get("viewer-state")).toBeNull();
+    expect(await device.store.get("viewer-state-2")).toBeNull();
   });
 
   it("removes the signed-out account on request, so a new one can be made", async () => {
