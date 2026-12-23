@@ -5,7 +5,7 @@
 import { type ApiClient, type ApiError, ApiProblem, type components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { VerifiedPost, ViewerState } from "./core.ts";
-import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 
 /** What a read of one post found. */
 export type PostRead =
@@ -79,7 +79,7 @@ export async function verifyGivenPost(options: {
   try {
     const author = options.author ?? claimedAccount(fromBase64(given.post), POST_TYPE);
     if (author === null) return { kind: "unverified" };
-    const error = await pinAccount(client, viewer, author, options.signal);
+    const error = await pinAccounts(client, viewer, [author], options.signal);
     if (error?.kind === "network") return { kind: "failed", error };
     return await checkWithPins(client, viewer, options.signal, (failed): PostRead => {
       try {

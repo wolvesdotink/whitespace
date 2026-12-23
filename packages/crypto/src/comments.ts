@@ -7,7 +7,7 @@
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import { type SignedComment, unixSeconds, type VerifiedComment, type ViewerState } from "./core.ts";
-import { addCertificates, checkWithPins, pinAccount, readableStandings } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccounts, readableStandings } from "./directory.ts";
 
 type Schemas = components["schemas"];
 
@@ -353,16 +353,10 @@ export async function verifyComments(options: {
     }
     if (writer !== null) writers.set(entry, writer);
   }
-  const aborts: ApiError[] = [];
-  await Promise.all(
-    [...new Set(writers.values())].map(async (account) => {
-      const error = await pinAccount(options.client, viewer, account, options.signal);
-      if (error?.kind === "network" && error.aborted) aborts.push(error);
-    }),
-  );
+  const accounts = new Set(writers.values());
+  const error = await pinAccounts(options.client, viewer, accounts, options.signal);
   // An abort is the caller's answer, not a writer's comments that failed.
-  const [abort] = aborts;
-  if (abort !== undefined) return { ok: false, error: abort };
+  if (error?.kind === "network" && error.aborted) return { ok: false, error };
   const requestedPost = fromHex(options.postId);
   let standings: Uint8Array[] | undefined;
   const check = (entry: Schemas["PublishedComment"]): PublishedComment => {

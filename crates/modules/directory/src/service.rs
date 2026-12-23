@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::timeout;
 use ws_core::{
     AnsweredStanding, AppState, HubDirectory, KeyDirectory, LookupError, LookupFuture,
     SignedAnswers,
@@ -36,6 +37,7 @@ pub struct SignedDirectory {
     fingerprint: [u8; 32],
     limits: Limits,
     admission: Semaphore,
+    waiting: Semaphore,
     route_signing: Semaphore,
     post_signing: Semaphore,
     env: Env,
@@ -387,6 +389,7 @@ impl SignedDirectory {
             signer: Arc::new(signer),
             providers,
             admission: Semaphore::new(limits.route_lookups),
+            waiting: Semaphore::new(limits.route_waiting),
             route_signing: Semaphore::new(limits.route_signing),
             post_signing: Semaphore::new(limits.post_signing),
             limits,
@@ -442,17 +445,26 @@ impl SignedDirectory {
     #[cfg(test)]
     pub(crate) fn with_limits(mut self, limits: Limits) -> Self {
         self.admission = Semaphore::new(limits.route_lookups);
+        self.waiting = Semaphore::new(limits.route_waiting);
         self.route_signing = Semaphore::new(limits.route_signing);
         self.post_signing = Semaphore::new(limits.post_signing);
         self.limits = limits;
         self
     }
 
-    /// A place among the route requests that run at once, or 503 `busy`
-    /// at once if every place is taken. A route takes it before it reads
-    /// anything.
-    pub(crate) fn admit(&self) -> Result<SemaphorePermit<'_>, Failure> {
-        self.admission.try_acquire().map_err(|_| Failure::Busy)
+    /// A place among the route requests that run at once. If every place is
+    /// taken, the request waits for one in turn, and gets 503 `busy` once
+    /// its wait is over, or at once if too many wait already. A route takes
+    /// its place before it reads anything.
+    pub(crate) async fn admit(&self) -> Result<SemaphorePermit<'_>, Failure> {
+        if let Ok(place) = self.admission.try_acquire() {
+            return Ok(place);
+        }
+        let _waiting = self.waiting.try_acquire().map_err(|_| Failure::Busy)?;
+        timeout(self.limits.route_wait, self.admission.acquire())
+            .await
+            .map_err(|_| Failure::Busy)?
+            .map_err(|_| Failure::Internal("the route places are closed"))
     }
 
     /// The hub's keys and certificates.

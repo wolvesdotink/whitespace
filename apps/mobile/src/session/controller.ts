@@ -927,8 +927,6 @@ export class SessionController {
   #othersPins: ViewerState | undefined;
   /** The reads of a person without an account, the same object for the controller's lifetime. */
   #visitor: VisitorApi | undefined;
-  /** Root key statements being fetched, by account. */
-  readonly #pinning = new Map<string, Promise<void>>();
   #running = false;
   /** Another tab wrote the record while an action ran here. */
   #stale = false;
@@ -3345,7 +3343,7 @@ export class SessionController {
         }
       }
       authors.delete(own);
-      await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
+      await env.core.pinAccounts(hub, viewer, authors, undefined);
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
         verifyPage(env.core, viewer, lookupOf(viewer), list, page, failed),
@@ -3355,33 +3353,6 @@ export class SessionController {
     } catch {
       return unexpected;
     }
-  }
-
-  /**
-   * Pins the root key of `author` in `viewer` from the hub's signed root
-   * key statement and the changes that led to it, once per author. An
-   * answer that does not verify pins
-   * nothing, and the author's posts then fail to verify on their own.
-   */
-  async #pin(env: Available, viewer: ViewerState, hub: ApiClient, author: string): Promise<void> {
-    const bytes = env.core.fromHex(author);
-    if (this.#othersPins !== viewer || viewer.pinnedRootKey(bytes) !== null) return;
-    let pending = this.#pinning.get(author);
-    if (pending === undefined) {
-      pending = (async () => {
-        const answer = await hub.get("/directory/accounts/{account}/root-key", {
-          path: { account: author },
-        });
-        if (!answer.ok || this.#othersPins !== viewer) return;
-        try {
-          env.core.pinServedRootKey(viewer, bytes, answer.data);
-        } catch {
-          // Nothing pinned: the author's posts show as unverified.
-        }
-      })().finally(() => this.#pinning.delete(author));
-      this.#pinning.set(author, pending);
-    }
-    await pending;
   }
 
   /**
@@ -3424,7 +3395,6 @@ export class SessionController {
     this.#viewer = undefined;
     this.#othersPins?.dispose();
     this.#othersPins = undefined;
-    this.#pinning.clear();
   }
 
   /** Another tab wrote the record. */

@@ -40,7 +40,7 @@ export type CryptoCore = Pick<
   | "blockDevice"
   | "listDevices"
   | "loadViewerState"
-  | "pinServedRootKey"
+  | "pinAccounts"
   | "checkWithPins"
   | "saveViewerState"
   | "unixSecondsFromMillis"

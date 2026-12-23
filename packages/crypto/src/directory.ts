@@ -2,7 +2,7 @@
 // an answer holds: the hub key certificates served beside it and the root
 // key of the account it is about.
 
-import type { ApiClient, ApiError } from "@whitespace/api-client";
+import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
 import { fromBase64, fromHex, toHex } from "./bytes.ts";
 import type { UnixSeconds, ViewerState } from "./core.ts";
 import { CryptoError } from "./errors.ts";
@@ -59,31 +59,93 @@ export function pinServedRootKey(
 }
 
 /**
- * Pins the root key of `account` (hex) in `viewer` from the hub's signed
- * statement (`GET /directory/accounts/{account}/root-key`), unless it is
- * pinned. A statement that does not verify pins nothing, and what the
- * account signed then fails on its own. Answers why the statement could
- * not be read, or `null`.
+ * How many root keys one read asks for at a time: fewer than the hub looks
+ * up at once (`ROUTE_LOOKUPS` in crates/modules/directory), so that one
+ * reader leaves a place for others.
  */
-export async function pinAccount(
+const KEYS_AT_ONCE = 3;
+/**
+ * How often `pinAccounts` asks again for the keys the hub was too busy for, and
+ * the milliseconds before each time: the `Retry-After` of the hub's `busy`.
+ */
+const BUSY_RETRIES = 2;
+const BUSY_PAUSE = 1000;
+
+/** Resolves after `ms` milliseconds, or as soon as `signal` aborts. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+    if (signal?.aborted) done();
+  });
+}
+
+/**
+ * Pins the root keys of `accounts` (hex) in `viewer` from the hub's signed
+ * statements (`GET /directory/accounts/{account}/root-key`), `KEYS_AT_ONCE`
+ * at a time. One that does not verify pins nothing. Asks again, `retries`
+ * times, for those the hub answers `busy`, all after one pause, so a busy hub
+ * holds a page up for no more than that many pauses however many accounts it
+ * names. Answers why statements could not be read.
+ */
+async function readRootKeys(
   client: ApiClient,
   viewer: ViewerState,
-  account: string,
+  accounts: readonly string[],
+  signal: AbortSignal | undefined,
+  retries: number,
+  cache?: "reload",
+): Promise<ApiError[]> {
+  const errors: ApiError[] = [];
+  const request = { ...(cache && { cache }), ...(signal && { signal }) };
+  let left = accounts;
+  for (let again = retries; left.length > 0; again--) {
+    const queue = left.values();
+    const busy: string[] = [];
+    const work = async () => {
+      for (const account of queue) {
+        const answer = await client.get("/directory/accounts/{account}/root-key", {
+          path: { account },
+          ...request,
+        });
+        if (answer.ok) {
+          try {
+            pinServedRootKey(viewer, fromHex(account), answer.data);
+          } catch {
+            // Pins nothing.
+          }
+        } else if (again > 0 && answer.error instanceof ApiProblem && answer.error.is("busy")) {
+          busy.push(account);
+        } else errors.push(answer.error);
+      }
+    };
+    await Promise.all(Array.from({ length: KEYS_AT_ONCE }, work));
+    if (busy.length > 0) await pause(BUSY_PAUSE, signal);
+    left = busy;
+  }
+  return errors;
+}
+
+/**
+ * Pins the root key of each of `accounts` (hex) that `viewer` has not pinned
+ * (`readRootKeys`). What an account without a pin signed then fails on its
+ * own. Answers why statements could not be read: an abort of `signal` if
+ * there was one, else the first reason, or `null`.
+ */
+export async function pinAccounts(
+  client: ApiClient,
+  viewer: ViewerState,
+  accounts: Iterable<string>,
   signal: AbortSignal | undefined,
 ): Promise<ApiError | null> {
-  const id = fromHex(account);
-  if (viewer.pinnedRootKey(id) !== null) return null;
-  const statement = await client.get("/directory/accounts/{account}/root-key", {
-    path: { account },
-    ...(signal !== undefined && { signal }),
-  });
-  if (!statement.ok) return statement.error;
-  try {
-    pinServedRootKey(viewer, id, statement.data);
-  } catch {
-    // Pins nothing.
-  }
-  return null;
+  const missing = [...accounts].filter((id) => viewer.pinnedRootKey(fromHex(id)) === null);
+  const errors = await readRootKeys(client, viewer, missing, signal, BUSY_RETRIES);
+  return errors.find((error) => error.kind === "network" && error.aborted) ?? errors[0] ?? null;
 }
 
 /**
@@ -103,27 +165,15 @@ export async function checkWithPins<T>(
   const first = check((account, error) => {
     if (error instanceof CryptoError && error.code === "wrong_signer") stale.add(account);
   });
-  const moved = await Promise.all(
-    [...stale].map(async (account) => {
-      const id = fromHex(account);
-      const pin = () =>
-        [viewer.pinnedRootKey(id) ?? new Uint8Array(), ...viewer.rootKeyChanges(id)]
-          .map(toHex)
-          .join();
-      const before = pin();
-      const answer = await client.get("/directory/accounts/{account}/root-key", {
-        path: { account },
-        cache: "reload",
-        ...(signal !== undefined && { signal }),
-      });
-      if (!answer.ok) return false;
-      try {
-        pinServedRootKey(viewer, id, answer.data);
-      } catch {
-        // The pin stays as it is.
-      }
-      return pin() !== before;
-    }),
-  );
-  return moved.includes(true) ? check(() => {}) : first;
+  const accounts = [...stale];
+  const pins = () =>
+    accounts
+      .map(fromHex)
+      .flatMap((id) => [viewer.pinnedRootKey(id) ?? new Uint8Array(), ...viewer.rootKeyChanges(id)])
+      .map(toHex)
+      .join();
+  const before = pins();
+  // Once: what failed for want of a pin has waited for a busy hub already.
+  await readRootKeys(client, viewer, accounts, signal, 0, "reload");
+  return pins() === before ? first : check(() => {});
 }

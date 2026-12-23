@@ -15,7 +15,7 @@ import {
 } from "@whitespace/api-client";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import type { DraftImage, SignedStory, UnixSeconds, VerifiedStory, ViewerState } from "./core.ts";
-import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import { headerSize, withinScanLimit } from "./imageHeader.ts";
@@ -137,7 +137,7 @@ export async function readAccountStories(options: {
   const account = fromHex(options.account);
   addCertificates(viewer, list.directory.hub_key_certificates);
   if (list.stories.length > 0) {
-    const error = await pinAccount(client, viewer, options.account, options.signal);
+    const error = await pinAccounts(client, viewer, [options.account], options.signal);
     // An abort is the caller's answer, not stories that failed.
     if (error?.kind === "network" && error.aborted) return { ok: false, error };
   }

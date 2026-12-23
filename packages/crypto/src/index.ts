@@ -94,7 +94,7 @@ export {
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
-export { checkWithPins, pinServedRootKey } from "./directory.ts";
+export { checkWithPins, pinAccounts } from "./directory.ts";
 export {
   type DownloadAttempt,
   type DownloadOptions,

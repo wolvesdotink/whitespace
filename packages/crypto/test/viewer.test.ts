@@ -233,19 +233,21 @@ test("a replaced phrase signs nobody in", async () => {
   expect(result).toEqual({ ok: false, step: "replaced", at: f.now - 60 });
 });
 
+/** The fixture's post as `GET /posts/{post_id}` answers it. */
+const servedPost = () => ({
+  post: toBase64Url(f.active.post),
+  publication: toBase64Url(f.active.record),
+  directory: {
+    key_standings: [toBase64Url(f.active.standing)],
+    hub_key_certificates: f.hubKeyCertificates.map(toBase64Url),
+  },
+});
+
 test("a reader follows the root key changes the hub serves with the statement", async () => {
   const read = (rootKey: object) => {
-    const post = {
-      post: toBase64Url(f.active.post),
-      publication: toBase64Url(f.active.record),
-      directory: {
-        key_standings: [toBase64Url(f.active.standing)],
-        hub_key_certificates: f.hubKeyCertificates.map(toBase64Url),
-      },
-    };
     const client = createApiClient({
       baseUrl: "http://127.0.0.1",
-      fetch: async (url) => Response.json(url.endsWith("/root-key") ? rootKey : post),
+      fetch: async (url) => Response.json(url.endsWith("/root-key") ? rootKey : servedPost()),
     });
     const viewer = crypto.createViewerState(f.hubRootKey, fixed);
     return readPost({ client, viewer, postId: hexOf(f.active.postId) });
@@ -259,6 +261,69 @@ test("a reader follows the root key changes the hub serves with the statement", 
   // The browser still has the answer from before the hub served changes.
   expect(await read({ statement: toBase64Url(f.rootKeyStatement) })).toMatchObject({
     kind: "verified",
+  });
+});
+
+describe("a hub too busy to say a root key", () => {
+  // The transport settles on real ticks; only the pauses are fake.
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] }));
+  afterEach(() => jest.useRealTimers());
+  /** Lets the transport go on, after `each`, until `met`. A read takes far fewer than 1000 turns. */
+  async function until(met: () => boolean, each = () => {}) {
+    for (let turns = 0; !met(); turns++) {
+      if (turns === 1000) throw new Error("the read did not get there");
+      each();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  /** Reads a post from a hub that answers `busy` to the first `busy` reads of the root key. */
+  function reading(busy: number, signal?: AbortSignal) {
+    const asked = { times: 0 };
+    const client = createApiClient({
+      baseUrl: "http://127.0.0.1",
+      fetch: async (url, init) => {
+        init.signal?.throwIfAborted();
+        if (!url.endsWith("/root-key")) return Response.json(servedPost());
+        if (asked.times++ >= busy) {
+          return Response.json({ statement: toBase64Url(f.rootKeyStatement), changes: [] });
+        }
+        const problem = { type: "about:blank", title: "Busy", status: 503, code: "busy" };
+        const headers = { "content-type": "application/problem+json" };
+        return new Response(JSON.stringify(problem), { status: 503, headers });
+      },
+    });
+    const viewer = crypto.createViewerState(f.hubRootKey, fixed);
+    const postId = hexOf(f.active.postId);
+    const read = readPost({ client, viewer, postId, ...(signal && { signal }) });
+    return { asked, read };
+  }
+
+  test.each([
+    ["for a moment", 2, "verified", 3],
+    // Three times, and once by `checkWithPins` for what failed.
+    ["for good", Number.POSITIVE_INFINITY, "unverified", 4],
+  ])("is asked again, but not for ever: busy %s", async (_label, busy, kind, times) => {
+    const { asked, read } = reading(busy);
+    let done = false;
+    void read.finally(() => {
+      done = true;
+    });
+    await until(
+      () => done,
+      () => jest.runOnlyPendingTimers(),
+    );
+    expect(await read).toMatchObject({ kind });
+    expect(asked.times).toBe(times);
+  });
+
+  test("is left at once when the reader aborts", async () => {
+    const stop = new AbortController();
+    const { asked, read } = reading(Number.POSITIVE_INFINITY, stop.signal);
+    await until(() => jest.getTimerCount() > 0);
+    stop.abort();
+    expect(await read).toMatchObject({ kind: "failed", error: { aborted: true } });
+    expect(asked.times).toBe(1);
   });
 });
 

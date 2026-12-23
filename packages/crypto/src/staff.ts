@@ -22,7 +22,7 @@ import {
 import { fromBase64, fromHex } from "./bytes.ts";
 import { type PublishedComment, verifyComments } from "./comments.ts";
 import type { StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
-import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { type PostRead, verifyGivenPost } from "./post.ts";
 
 /** A staff role, as the hub names it. */
@@ -322,7 +322,7 @@ export class StaffClient {
     const unshown = { ok: true, state, story: null, delisted } as const;
     if (story == null || record == null || author === null) return unshown;
     addCertificates(viewer, directory.hub_key_certificates);
-    const error = await pinAccount(options.directory, viewer, author, signal);
+    const error = await pinAccounts(options.directory, viewer, [author], signal);
     if (error?.kind === "network") return { ok: false, error };
     return checkWithPins(options.directory, viewer, signal, (failed): CaseStoryRead => {
       try {
