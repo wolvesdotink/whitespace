@@ -1,7 +1,7 @@
 //! The events of the moderation module that other modules consume.
 //!
 //! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`], [`ProfileRemoved`],
-//! [`OrganisationRemoved`], [`AccountSuspended`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
+//! [`OrganisationRemoved`], [`AccountSuspended`], [`SuspensionEnded`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
 
@@ -237,6 +237,34 @@ impl AccountSuspended {
 
 impl Event for AccountSuspended {
     const TOPIC: &'static str = "moderation.account_suspended";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.suspension_ended`: a moderator ended the suspension that the
+/// decision of the case `case_id` made of `account`, before its time.
+/// A reversal on a complaint publishes [`ComplaintDecided`] instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuspensionEnded {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account that was suspended, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl SuspensionEnded {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for SuspensionEnded {
+    const TOPIC: &'static str = "moderation.suspension_ended";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

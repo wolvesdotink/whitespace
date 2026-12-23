@@ -458,6 +458,15 @@ export function sentOf(error: ApiError): Sent<Field> {
   });
 }
 
+/** What the hub's answer to the end of a suspension means. */
+export function endSentOf(error: ApiError): Sent<"reasons"> {
+  return sentWith(error, (problem) => {
+    if (problem.is("suspension_not_running"))
+      return { kind: "refused", refusal: "suspension.not_running", certain: true };
+    return problem.is("invalid_decision") ? { kind: "field", field: "reasons" } : null;
+  });
+}
+
 /** How many images of `content` this page could show and did not, in this visit of the case. */
 export function unseenImagesOf(content: Shown): number {
   switch (content.kind) {

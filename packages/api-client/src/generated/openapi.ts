@@ -1690,6 +1690,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/suspension-end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a suspension before its time. Requires `moderate`.
+         * @description The author of the case's content gets a notification and reads the reasons
+         *     in the decision's statement. The rest of the decision stands, and so does a
+         *     suspension by another decision. Writes `suspension_end` to the staff log.
+         *     The same moderator sending the same reasons again gets the same answer.
+         */
+        post: operations["end_suspension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/complaints": {
         parameters: {
             query?: never;
@@ -1931,10 +1954,10 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `account_suspended`, `account_closed`,
-         *     `comment_not_published`, `appeal_decided`, `post_commented`, `followed`
-         *     and `organisation_invited`. The last five are left out while the
-         *     comments, the follow or the invitation do not stand, a follow and an
-         *     invitation also while a block stands between the
+         *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
+         *     `post_commented`, `followed` and `organisation_invited`. The last five are
+         *     left out while the comments, the follow or the invitation do not stand, a
+         *     follow and an invitation also while a block stands between the
          *     caller and the other account. Pass `cursor` from the last page for the
          *     next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -3609,6 +3632,11 @@ export interface components {
             /** @enum {string} */
             kind: "account_closed";
         } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
+            kind: "suspension_ended";
+        } | {
             /** @enum {string} */
             kind: "post_commented";
             /** @description The post id, 66 lowercase hex digits. */
@@ -4641,6 +4669,7 @@ export interface components {
              *     Once a complaint reversed the decision, the suspension is over.
              */
             suspended_until?: number | null;
+            suspension_end?: components["schemas"]["SuspensionEnd"] | null;
             /**
              * @description Whether the decision withheld the content: true for a removal of
              *     content the hub still held, false for no action, for a removal of
@@ -5827,6 +5856,11 @@ export interface components {
              *     34 of docs/protocol/stories.md, in base64url without padding.
              */
             story: string;
+        };
+        /** @description The end of a suspension that still runs, before its time. */
+        NewSuspensionEnd: {
+            /** @description Why, for the person who was suspended, by the rules of `explanation`. */
+            reasons: string;
         };
         /** @description The rate after the one in force. */
         NextRate: {
@@ -7108,7 +7142,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete";
         /**
          * @description What started a case.
          * @enum {string}
@@ -7200,6 +7234,7 @@ export interface components {
              *     Once a complaint reversed the decision, the suspension is over.
              */
             suspended_until?: number | null;
+            suspension_end?: components["schemas"]["SuspensionEnd"] | null;
             /**
              * @description For a profile only: the fields whose words the decision removed.
              *     Absent when it removed none, because the profile said other words in
@@ -7407,6 +7442,16 @@ export interface components {
              */
             paid_at?: number | null;
             state: components["schemas"]["SupportState"];
+        };
+        /** @description How a moderator, whom the staff log names, ended a suspension early. */
+        SuspensionEnd: {
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            ended_at: number;
+            /** @description The moderator's reasons. */
+            reasons: string;
         };
         /** @description What the person who creates an account agreed to. */
         TermsAcceptance: {
@@ -11285,6 +11330,78 @@ export interface operations {
             };
             /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
             503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end_suspension: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSuspensionEnd"];
+            };
+        };
+        responses: {
+            /** @description The caller ended it before with these reasons: the case's decision, unchanged. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["DecisionView"];
+                };
+            };
+            /** @description The suspension ended now: the case's decision. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["DecisionView"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse, or the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no decided case has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suspension_not_running`: the decision has no suspension that still runs: it made none, or it is over, was ended or reversed before, or the account is closed or deleted. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_decision` at `/reasons`: the reasons are empty, too long or hold control characters. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

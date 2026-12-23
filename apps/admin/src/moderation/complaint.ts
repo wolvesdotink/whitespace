@@ -67,12 +67,13 @@ export function reversalOf(view: CaseView, party: Party): Reversal {
   }
 }
 
-/** What a decision did to the account of the content's author, which a reversal ends. */
+/** What a decision did to the account of the content's author, which a reversal ends, unless a moderator ended it before. */
 export type Sanction = "suspension" | "closing" | null;
 
 export function sanctionOf(decision: Decision | null): Sanction {
   if (decision?.account_closed != null) return "closing";
-  return decision?.suspended_until == null ? null : "suspension";
+  const ended = decision?.suspension_end != null;
+  return decision?.suspended_until == null || ended ? null : "suspension";
 }
 
 /** A body the question was asked about, with what `reversed` did on the complaint then. */

@@ -141,6 +141,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         reach: decided.reach,
         ends_at: decided.ends_at,
         suspended_until,
+        suspension_end: decided.suspension_end.map(|(end, _)| end),
         counted_removals: decided.counted_removals,
         account_closed,
         decided_at: decided.decided_at,

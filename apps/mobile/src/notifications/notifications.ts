@@ -130,6 +130,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "suspension_ended",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.suspensionEnded",
+      links: [{ label: "statements.link", href: "/decisions" }],
+    },
+  ],
+  [
     "account_closed",
     {
       members: new Set(["kind", "case_id"]),

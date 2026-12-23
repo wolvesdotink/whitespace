@@ -33,6 +33,7 @@
 //! | [`complain`] | 2 the complainant; 7, by inserting it |
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; 9 |
+//! | [`end_suspension`] | 5 with its decision; the suspension, through [`ws_core::AccountSuspension::lift`]; the hub clock; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`], [`read_case_organisation`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7 |
 //! | [`clear_contacts`], one batch | 6 |
@@ -77,6 +78,7 @@ mod earlier;
 mod own;
 mod reports;
 mod reversal;
+mod suspension;
 
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -106,6 +108,7 @@ pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };
 pub(crate) use reports::{Report, Reported, Reporting, report};
+pub(crate) use suspension::end_suspension;
 
 /// A report the hub holds: its id and when the hub received it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

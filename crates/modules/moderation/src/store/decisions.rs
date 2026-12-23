@@ -12,9 +12,10 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
+use super::suspension::ended;
 use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, hex};
+use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, SuspensionEnd, hex};
 
 /// What a removal does to the account of the content's author.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +149,8 @@ pub(crate) struct Decided {
     pub(crate) withheld: Withheld,
     /// How many earlier removals a suspension for repeated breaches rests on.
     pub(crate) counted_removals: Option<i32>,
+    /// How a moderator ended its suspension early, and who, if one did.
+    pub(crate) suspension_end: Option<(SuspensionEnd, StaffId)>,
     pub(crate) started_by: StartedBy,
     pub(crate) automated: bool,
     pub(crate) reach: Reach,
@@ -164,7 +167,8 @@ pub(super) async fn decision_of(
     let row = sqlx::query(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
-                withheld_fields, counted_removals
+                withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
+                suspension_end_staff
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -219,6 +223,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
             owners: Vec::new(),
         },
         counted_removals: row.try_get("counted_removals")?,
+        suspension_end: ended(row)?,
         started_by: started_by(row)?,
         automated: row.try_get("automated")?,
         reach: Reach::parse(row.try_get("reach")?).ok_or_else(inconsistent)?,
@@ -425,6 +430,7 @@ pub(crate) async fn decide(
         decision: decision.clone(),
         withheld,
         counted_removals,
+        suspension_end: None,
         started_by,
         automated: false,
         reach: Reach::Platform,

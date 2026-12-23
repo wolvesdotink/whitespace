@@ -737,6 +737,9 @@ pub struct DecisionView {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// How a moderator ended the suspension before that time, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_end: Option<SuspensionEnd>,
     /// For a suspension that rests on repeated breaches: how many earlier
     /// removals of the author's content counted when it was decided. Absent
     /// for every other decision, also for a suspension that rests on an
@@ -753,6 +756,23 @@ pub struct DecisionView {
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
+}
+
+/// The end of a suspension that still runs, before its time.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewSuspensionEnd {
+    /// Why, for the person who was suspended, by the rules of `explanation`.
+    pub reasons: String,
+}
+
+/// How a moderator, whom the staff log names, ended a suspension early.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SuspensionEnd {
+    /// When, in seconds since the Unix epoch.
+    pub ended_at: i64,
+    /// The moderator's reasons.
+    pub reasons: String,
 }
 
 /// A statement of reasons (article 17(3) of the Digital Services Act)
@@ -790,6 +810,9 @@ pub struct Statement {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// How a moderator ended the suspension before that time, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_end: Option<SuspensionEnd>,
     /// For a suspension that rests on repeated breaches: how many earlier
     /// removals of the author's content counted when it was decided. Absent
     /// for every other decision, also for a suspension that rests on an

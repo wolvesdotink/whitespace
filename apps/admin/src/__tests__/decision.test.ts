@@ -38,6 +38,7 @@ import {
   caseOutcomesFor,
   type Draft,
   EMPTY_DRAFT,
+  endSentOf,
   FIELD_ERRORS,
   type Field,
   type Format,
@@ -73,6 +74,7 @@ import {
   type Shown,
   storySentence,
   storyShown,
+  suspensionRuns,
 } from "../moderation/words";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
@@ -910,6 +912,21 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "story",
   ],
   [
+    "a removal of a story whose suspension a moderator ended before the reversal",
+    decision({
+      outcome: "removed",
+      withheld: true,
+      suspended_until: NOW + 86_400,
+      suspension_end: { ended_at: NOW, reasons: "The warning was wrong." },
+    }),
+    true,
+    [
+      "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists.",
+      "With this decision the hub had suspended the account of the story's author until Friday, January 2, 2026, 12:00 AM. A moderator ended that suspension early, on Thursday, January 1, 2026, 12:00 AM.",
+    ],
+    "story",
+  ],
+  [
     "a removal from a profile that closed its owner's account",
     decision({
       outcome: "removed",
@@ -1347,6 +1364,12 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
 test.each<[ComplaintOutcome, Partial<Decision>, boolean, string]>([
   ["reversed", { suspended_until: NOW }, true, "ends the suspension of the comment's writer"],
   ["upheld", { suspended_until: NOW }, false, "the suspension"],
+  [
+    "reversed",
+    { suspended_until: NOW, suspension_end: { ended_at: NOW, reasons: why } },
+    false,
+    "the suspension",
+  ],
   ["reversed", { account_closed: "grave" }, true, "opens the account of the comment's writer"],
   ["upheld", { account_closed: "grave" }, false, "the account"],
 ])(
@@ -1391,6 +1414,25 @@ test.each<[string, Stage<Asked>, Reversal, boolean]>([
   ],
 ])("whether %s goes back to the fields", (_, stage, reversal, expected) => {
   expect(askedBefore(stage, reversal)).toBe(expected);
+});
+
+test("the page offers to end a suspension only while it runs", () => {
+  const runs = (fields: Partial<Decision>, complaint: string | null = null) =>
+    suspensionRuns({ ...caseOf("removed", [complaint]), decision: decision(fields) }, NOW);
+  const suspended_until = NOW + DAY;
+  expect(runs({ suspended_until }, "upheld")).toBe(true);
+  expect(runs({})).toBe(false);
+  expect(runs({ suspended_until: NOW })).toBe(false);
+  expect(runs({ suspended_until }, "reversed")).toBe(false);
+  expect(runs({ suspended_until, suspension_end: { ended_at: NOW, reasons: why } })).toBe(false);
+});
+
+test("a suspension that no longer runs says so, also on a retry after a lost answer", () => {
+  expect(endSentOf(problem(409, "suspension_not_running"))).toEqual({
+    kind: "refused",
+    refusal: "suspension.not_running",
+    certain: true,
+  });
 });
 
 // The last column, where the page reads the case again, is what `reversed`

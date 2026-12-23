@@ -100,6 +100,12 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator ended a suspension of the caller's account early. The
+    /// statement with this `case_id` gives the reasons.
+    SuspensionEnded {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// Others commented under one of the caller's posts: one notification
     /// for the post, whose `id` and `made_at` are those of the newest
     /// comment. The comments are at `GET /comments/by-post/{post_id}`.
@@ -191,6 +197,9 @@ pub(crate) fn view(stored: Stored, decided: &[DecidedComment]) -> Notification {
         Subject::AccountClosed(case) => About::AccountClosed {
             case_id: hex(&case),
         },
+        Subject::SuspensionEnded(case) => About::SuspensionEnded {
+            case_id: hex(&case),
+        },
         Subject::CommentRemoved(case) => About::CommentRemoved {
             case_id: hex(&case),
         },
@@ -258,10 +267,10 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `account_suspended`, `account_closed`,
-/// `comment_not_published`, `appeal_decided`, `post_commented`, `followed`
-/// and `organisation_invited`. The last five are left out while the
-/// comments, the follow or the invitation do not stand, a follow and an
-/// invitation also while a block stands between the
+/// `suspension_ended`, `comment_not_published`, `appeal_decided`,
+/// `post_commented`, `followed` and `organisation_invited`. The last five are
+/// left out while the comments, the follow or the invitation do not stand, a
+/// follow and an invitation also while a block stands between the
 /// caller and the other account. Pass `cursor` from the last page for the
 /// next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,

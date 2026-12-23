@@ -13,7 +13,7 @@ use ws_core::{
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
     Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ReportDecided,
-    StoryRemoved, Subscription, parse_hex,
+    StoryRemoved, Subscription, SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -110,6 +110,13 @@ impl Notice for AccountSuspended {
             Subject::AccountSuspended
         };
         Some((account, subject(self.case()?)))
+    }
+}
+
+impl Notice for SuspensionEnded {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::SuspensionEnded(self.case()?)))
     }
 }
 

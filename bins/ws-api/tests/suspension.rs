@@ -189,6 +189,13 @@ impl Site {
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
 
+    /// Ends the suspension that the decision of `case_id` made.
+    async fn end(&self, case_id: &str, reasons: &str) -> (StatusCode, Value) {
+        let path = format!("/moderation/cases/{case_id}/suspension-end");
+        self.staff("POST", &path, Some(json!({"reasons": reasons})))
+            .await
+    }
+
     /// Suspends the author for `secs`, or closes the account, without a decision.
     async fn suspend(&self, pool: &PgPool, secs: Option<u64>) {
         let identity = IdentityDirectory::with_clock(self.clock.clone());
@@ -552,6 +559,89 @@ async fn a_suspension_ends_at_its_time_or_with_the_decision(pool: PgPool) {
     assert!(site.follows().await);
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_moderator_ends_one_suspension_early_and_its_author_reads_why(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, first) = site.warned().await;
+    let (_, second) = site.reported("The third call for violence.").await;
+    let open = site.end(&first, "Too early.").await;
+    assert_eq!(open.0, StatusCode::NOT_FOUND);
+    for case_id in [&first, &second] {
+        site.remove(case_id, Some(until)).await;
+    }
+    let (_, refused) = site.end(&first, " ").await;
+    assert_eq!(refused["pointer"], "/reasons", "{refused}");
+
+    let (status, decided) = site.end(&first, "The warning was wrong.").await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    assert!(!site.follows().await, "the other suspension runs on");
+    let again = site.end(&first, "The warning was wrong.").await;
+    assert_eq!(again, (StatusCode::OK, decided.clone()));
+    let (_, other) = site.end(&first, "Another reason.").await;
+    assert_eq!(other["code"], "suspension_not_running", "{other}");
+    assert_eq!(site.end(&second, "Enough.").await.0, StatusCode::CREATED);
+    assert!(site.follows().await);
+
+    // The decision stands, and with it the removal as a warning.
+    let end = &decided["suspension_end"];
+    assert_eq!(end["reasons"], "The warning was wrong.");
+    assert_eq!(&site.stated(&first, "suspension_end").await, end);
+    assert_eq!(site.stated(&first, "suspended_until").await, json!(until));
+    site.pass(1).await;
+    let (_, later) = site.reported("The fourth call for violence.").await;
+    let record = site.record(&later).await;
+    assert_ne!(record["after_illegal"], Value::Null, "{record}");
+    assert_eq!(record["after_suspension"], Value::Null, "{record}");
+
+    // Told once for each, in the list and in the log.
+    let state = ws_app::handler_state(pool.clone());
+    let worker = Dispatcher::new(state, &ok(ws_app::registry()), DispatcherConfig::default());
+    ok(ok(worker).run_until_idle().await);
+    let told = site.own("/notifications/mine").await;
+    let (_, log) = site.staff("GET", "/staff/log", None).await;
+    let cases = |list: &Value, name: &str, of: &str, case: &str| -> BTreeSet<String> {
+        let found = list.as_array().into_iter().flatten();
+        let found = found.filter(|entry| entry.pointer(name) == Some(&json!(of)));
+        found.map(|entry| text_of(&entry[case])).collect()
+    };
+    let both = BTreeSet::from([first.clone(), second.clone()]);
+    let entries = cases(&log["entries"], "/action", "suspension_end", "resource");
+    assert_eq!(entries, both, "{log}");
+    for case_id in &both {
+        let about = json!({"kind": "suspension_ended", "case_id": case_id}).to_string();
+        assert_eq!(told.to_string().matches(&about).count(), 1, "{told}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_suspension_that_does_not_run_and_a_closed_account_stay_as_they_are(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let refused = async |case_id: &str, why: &str| {
+        let (_, refused) = site.end(case_id, "The warning was wrong.").await;
+        assert_eq!(
+            refused["code"], "suspension_not_running",
+            "{why}: {refused}"
+        );
+        assert_eq!(site.stated(case_id, "suspension_end").await, Value::Null);
+    };
+    let (_, first) = site.warned().await;
+    let (_, second) = site.reported("The third call for violence.").await;
+    let (_, third) = site.reported("The fourth call for violence.").await;
+    site.remove(&first, Some(until)).await;
+    site.reverse(&first).await;
+    refused(&first, "reversed").await;
+    site.remove(&second, Some(until)).await;
+    site.close(&third, "grave").await;
+    refused(&second, "of a closed account").await;
+    refused(&third, "a closing").await;
+    assert!(!site.follows().await);
+    site.reverse(&third).await;
+    site.clock.set(until);
+    refused(&second, "over").await;
+}
+
 /// The author is an admin of a group of the reporter and invited to another.
 #[sqlx::test(migrations = false)]
 async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
@@ -686,6 +776,29 @@ async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(poo
     };
     let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), closing, release);
     assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
+}
+
+/// The reversal lifted the suspension and waits for the staff log, which the
+/// test holds, when the moderator ends it.
+#[sqlx::test(migrations = false)]
+async fn a_suspension_whose_reversal_is_under_way_is_not_ended_too(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    site.remove(&second, Some(until)).await;
+    let mut held = ok(pool.begin().await);
+    let log = sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE");
+    ok(log.execute(&mut *held).await);
+    let end = async {
+        waiting(&pool, 1).await;
+        site.end(&second, "The warning was wrong.").await
+    };
+    let release = async {
+        waiting(&pool, 2).await;
+        ok(held.commit().await);
+    };
+    let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), end, release);
+    assert_eq!(refused["code"], "suspension_not_running", "{refused}");
 }
 
 /// Fails also when a new signed route is open to a closed account.

@@ -18,7 +18,7 @@ use super::bodies::{
     CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState, CaseStory,
     CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary,
     ComplaintView, Contact, CountedRemoval, DecisionView, NewComplaintDecision, NewDecision,
-    OtherRead, ReportView,
+    NewSuspensionEnd, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
@@ -50,6 +50,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         reach: decided.reach,
         ends_at: decided.ends_at,
         suspended_until,
+        suspension_end: decided.suspension_end.map(|(end, _)| end),
         counted_removals: decided.counted_removals,
         account_closed,
         staff: hex(decided.staff.as_bytes()),
@@ -620,6 +621,52 @@ pub(super) async fn decide_case(
     Ok(answer(written, decision_view))
 }
 
+/// End a suspension before its time. Requires `moderate`.
+///
+/// The author of the case's content gets a notification and reads the reasons
+/// in the decision's statement. The rest of the decision stands, and so does a
+/// suspension by another decision. Writes `suspension_end` to the staff log.
+/// The same moderator sending the same reasons again gets the same answer.
+#[utoipa::path(
+    post,
+    path = "/cases/{case_id}/suspension-end",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    request_body = NewSuspensionEnd,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The suspension ended now: the case's decision.", body = DecisionView),
+        (status = 200, description = "The caller ended it before with these reasons: the case's decision, unchanged.", body = DecisionView),
+        (status = 400, description = "`malformed`: the case id does not parse, or the body is not JSON of this shape.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no decided case has this id.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`suspension_not_running`: the decision has no suspension that still runs: it made none, or it is over, was ended or reversed before, or the account is closed or deleted.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision` at `/reasons`: the reasons are empty, too long or hold control characters.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn end_suspension(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Response, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let NewSuspensionEnd { reasons } = staff.json()?;
+    check_reasons(&reasons)?;
+    let (with, log) = (restrictions(&state)?, staff_log(&state)?);
+    let written =
+        store::end_suspension(state.pool(), &with, log, staff.caller(), case_id, reasons).await?;
+    Ok(answer(written, decision_view))
+}
+
+/// Refuses reasons that break the rule of an explanation.
+fn check_reasons(reasons: &str) -> Result<(), Failure> {
+    let detail = "The reasons are 1 to 2000 characters of plain text.";
+    bounded(reasons, EXPLANATION_MAX_CHARS)
+        .then_some(())
+        .ok_or_else(|| Failure::invalid_decision("/reasons", detail))
+}
+
 fn complaint_decision_view(decided: store::ComplaintDecided) -> ComplaintDecisionView {
     ComplaintDecisionView {
         outcome: decided.outcome,
@@ -733,12 +780,7 @@ pub(super) async fn decide_complaint(
         .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
         .ok_or_else(|| malformed("A complaint id is 32 lowercase hex digits."))?;
     let body: NewComplaintDecision = staff.json()?;
-    if !bounded(&body.reasons, EXPLANATION_MAX_CHARS) {
-        return Err(Failure::invalid_decision(
-            "/reasons",
-            "The reasons are 1 to 2000 characters of plain text.",
-        ));
-    }
+    check_reasons(&body.reasons)?;
     let ruling = store::ComplaintRuling {
         outcome: body.outcome,
         reasons: body.reasons,

@@ -78,6 +78,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "a suspension that a moderator ended",
+    { kind: "suspension_ended", case_id: CASE },
+    "notifications.suspensionEnded",
+    ["/decisions"],
+  ],
+  [
     "a closed account",
     { kind: "account_closed", case_id: CASE },
     "notifications.accountClosed",

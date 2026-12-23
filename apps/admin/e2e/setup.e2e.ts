@@ -1490,6 +1490,21 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await expect(page.getByText(en["case.prior_warning"])).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
 
+  // The hub ends the suspension once, for reasons the person reads.
+  const end = page.getByRole("button", { name: en["suspension.end"] });
+  await end.click();
+  await expect(page.getByText(en["complaint.error.reasons"])).toBeVisible();
+  const reasons = page.getByRole("textbox", { name: en["suspension.reasons"] });
+  await reasons.fill("The warning was wrong.");
+  await end.click();
+  await expect(page.getByText(en["suspension.question"])).toBeVisible();
+  await checkStep(page, "suspension end question", shoot);
+  await page.getByRole("button", { name: en["suspension.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["suspension.done"]);
+  await expect(page.getByText("The warning was wrong.")).toBeVisible();
+  await expect(end).toBeHidden();
+  await checkStep(page, "ended suspension", shoot);
+
   // Closing the account takes a reason, which nothing chooses, and the hub's word on the first one.
   const sent = requestsTo(page, admin.stack.hubUrl);
   const confirmClosing = page.getByRole("button", { name: en["decide.confirm_close"] });
