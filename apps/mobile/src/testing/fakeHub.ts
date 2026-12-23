@@ -184,17 +184,11 @@ export function fakeHub(
         for (const request of signedKeys.get(account) ?? []) revoked.add(request);
         return json(201, { key_id: "00".repeat(32), kind: "sign_out", recorded_at: now });
       }
-      // The deletion is signed by the root key in its body, not by a device.
-      case "POST /identity/accounts/{account}/deletion": {
-        if (next !== undefined) return answer(0, null);
-        if (!created.has(named)) return json(404, problem(404, "unknown_account").body);
-        const before = deleted.get(named);
-        deleted.set(named, before ?? now);
-        return json(before === undefined ? 202 : 200, {
-          account: named,
-          deleted_at: before ?? now,
-          complete: false,
-        });
+      case "GET /identity/accounts/{account}/deletion": {
+        const deleted_at = deleted.get(named);
+        return deleted_at === undefined
+          ? answer(404, problem(404, "not_deleted").body)
+          : answer(200, { account: named, deleted_at, complete: false });
       }
       // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/explore":
@@ -359,6 +353,10 @@ export function fakeHub(
           accounts: [],
           next_cursor: null,
         });
+      case "POST /identity/accounts/{account}/deletion":
+        if (next !== undefined) return answer(0, null);
+        deleted.set(named, now);
+        return json(202, { account: named, deleted_at: now, complete: false });
       case "POST /identity/accounts/{account}/export":
         if (next !== undefined) return answer(0, null);
         return new Response(sealed.slice(), {
@@ -367,12 +365,22 @@ export function fakeHub(
         });
       case "GET /notifications/push":
         return answer(200, { kinds: [], application_server_key: "key" });
+      case "GET /identity/accounts/{account}/keys":
+        return answer(200, {
+          devices: [
+            // Another device of the account, signed in earlier and new.
+            { key_id: "0".repeat(64), recorded_at: now - 1, new_until: now, revoked_at: null },
+            { key_id: signer.key, recorded_at: now, new_until: newUntil, revoked_at: null },
+          ],
+          next_cursor: null,
+        });
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });
     }
     throw new Error(`the fake hub has no route ${route}`);
   };
   const signedKeys = new Map<string, Set<string>>();
+  let newUntil: number | null = null;
 
   return {
     fetch,
@@ -386,6 +394,10 @@ export function fakeHub(
     created,
     invitations,
     deleted,
+    /** Lists the device that asks as new until `at`. */
+    countAsNewUntil(at: number) {
+      newUntil = at;
+    },
     /** Sets what the export route answers. */
     answerExportsWith(bytes: Uint8Array) {
       sealed = bytes;

@@ -68,7 +68,9 @@ use tracing::error;
 use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-use crate::{AccountLimit, AppState, OpenToClosed, OpenToSuspended, Problem, RateLimited};
+use crate::{
+    AccountLimit, AppState, OpenToClosed, OpenToPaused, OpenToSuspended, Problem, RateLimited,
+};
 
 /// The authentication scheme named in the `WWW-Authenticate` header of a
 /// 401 response to a request that needed a signature.
@@ -183,6 +185,8 @@ pub struct UnverifiedRequest<'a> {
     pub body: &'a [u8],
     /// Whether the route takes the request from a suspended account too.
     pub open_to_suspended: bool,
+    /// Whether the route takes the request from a paused device key too.
+    pub open_to_paused: bool,
     /// Whether the route takes the request from a closed account too.
     pub open_to_closed: bool,
 }
@@ -238,22 +242,23 @@ pub struct SignableRequest {
     /// limits accounts for it.
     account_limit: Option<AccountLimit>,
     open_to_suspended: bool,
+    open_to_paused: bool,
     open_to_closed: bool,
 }
 
 impl SignableRequest {
     /// Spends one request of `account`'s rate limit budget for this
     /// route, or refuses. Call it only once the signature verified for
-    /// `account`, so that nobody can spend the budget of an account they
-    /// cannot sign for. [`SignedRequest`] does this by itself. Without an
+    /// `account` with its key `device`, so that nobody can spend the budget of
+    /// an account they cannot sign for. [`SignedRequest`] does this by itself. Without an
     /// account limit for the route, it admits every request.
     ///
     /// # Errors
     ///
     /// [`RateLimited`] when the account has no budget left.
-    pub fn admit_account(&self, account: AccountId) -> Result<(), RateLimited> {
+    pub fn admit_account(&self, account: AccountId, device: KeyId) -> Result<(), RateLimited> {
         match &self.account_limit {
-            Some(limit) => limit.admit(account),
+            Some(limit) => limit.admit(account, device),
             None => Ok(()),
         }
     }
@@ -267,6 +272,7 @@ impl SignableRequest {
             headers: &self.headers,
             body: &self.body,
             open_to_suspended: self.open_to_suspended,
+            open_to_paused: self.open_to_paused,
             open_to_closed: self.open_to_closed,
         }
     }
@@ -334,6 +340,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
         let headers = request.headers().clone();
         let account_limit = request.extensions().get::<AccountLimit>().cloned();
         let open_to_suspended = request.extensions().get::<OpenToSuspended>().is_some();
+        let open_to_paused = request.extensions().get::<OpenToPaused>().is_some();
         let open_to_closed = request.extensions().get::<OpenToClosed>().is_some();
         // Reads the whole body under the server's body limit, and answers
         // 413 above it.
@@ -348,6 +355,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             body,
             account_limit,
             open_to_suspended,
+            open_to_paused,
             open_to_closed,
         })
     }
@@ -530,7 +538,7 @@ impl UnspentSignedRequest {
     /// [`RateLimited`] when the account has no budget left.
     pub fn admit_account(&self) -> Result<(), RateLimited> {
         match &self.account_limit {
-            Some(limit) => limit.admit(self.request.caller.account()),
+            Some(limit) => limit.admit(self.request.caller.account(), self.request.caller.key_id()),
             None => Ok(()),
         }
     }
@@ -546,7 +554,7 @@ impl UnspentSignedRequest {
     /// [`RateLimited`] when the account has no budget left.
     pub fn check_account(&self) -> Result<(), RateLimited> {
         match &self.account_limit {
-            Some(limit) => limit.check(self.request.caller.account()),
+            Some(limit) => limit.check(self.request.caller.account(), self.request.caller.key_id()),
             None => Ok(()),
         }
     }

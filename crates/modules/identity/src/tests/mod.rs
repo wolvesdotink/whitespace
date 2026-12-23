@@ -10,6 +10,7 @@ mod deletion;
 mod export;
 mod proxy;
 mod root_key;
+mod waiting;
 
 use std::collections::HashMap;
 use std::future::Future;

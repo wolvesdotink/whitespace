@@ -11,6 +11,8 @@ const WORDS: DecisionsWords = {
   intro: "devices.intro",
   note: "devices.limits",
   loading: "devices.loading",
+  loadingMore: "devices.loadingMore",
+  more: "devices.more",
   empty: "devices.empty",
 };
 
@@ -24,7 +26,7 @@ export function DevicesScreen({ api }: { api: AccountApi }) {
 }
 
 /** One device, with only what the hub recorded of it. */
-function DevicePanel({ device: { own, signedInAt, ended } }: { device: Device }) {
+function DevicePanel({ device: { own, signedInAt, endedAt } }: { device: Device }) {
   const intl = useIntl();
   return (
     <Panel gap="md" testID="device">
@@ -32,13 +34,8 @@ function DevicePanel({ device: { own, signedInAt, ended } }: { device: Device })
         {intl.formatMessage({ id: own ? "account.deviceTitle" : "devices.other" })}
       </Text>
       <Text>{intl.formatMessage({ id: "devices.signedIn" }, { date: dateOf(signedInAt) })}</Text>
-      {ended !== null && (
-        <Text>
-          {intl.formatMessage(
-            { id: ended.signedOut ? "devices.signedOut" : "devices.ended" },
-            { date: dateOf(ended.at) },
-          )}
-        </Text>
+      {endedAt !== null && (
+        <Text>{intl.formatMessage({ id: "devices.ended" }, { date: dateOf(endedAt) })}</Text>
       )}
     </Panel>
   );

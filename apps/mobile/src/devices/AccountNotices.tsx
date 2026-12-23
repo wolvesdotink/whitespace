@@ -32,14 +32,14 @@ export function AccountNotices({
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { devices, push } = storesFor(api);
-  const { items } = useSnapshot(devices);
+  const { meta: all } = useSnapshot(devices);
   const { offered } = useSnapshot(push);
   const { title, body } = usePushWords();
   const storage = api.dismissedStorage();
   // Kept here too, for a storage that keeps nothing.
   const [here, setHere] = useState<readonly string[]>([]);
   const dismissed = [...here, ...(storage.read() ?? [])];
-  const notice = noticeOf(items, dismissed);
+  const notice = noticeOf(all ?? [], dismissed);
   useEffect(() => {
     const look = () => void devices.refresh();
     const check = () => void push.check({ title, body });

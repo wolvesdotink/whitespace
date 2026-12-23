@@ -129,10 +129,10 @@ fn spawn_deletion_signed_at(
     account: &Account,
     at: u64,
 ) -> tokio::task::JoinHandle<Reply> {
+    let envelope = deletion(&account.root, account.id, &hub.audience, at);
+    let request = hub.deletion_request(account, &envelope, &account.device);
     let hub = hub.clone();
-    let id = account.id;
-    let envelope = deletion(&account.root, id, &hub.audience, at);
-    tokio::spawn(async move { hub.delete(id, &envelope).await })
+    tokio::spawn(async move { hub.send(request).await })
 }
 
 async fn deleted_rows(pool: &PgPool) -> i64 {
@@ -185,8 +185,8 @@ async fn an_export_whose_rows_changed_after_its_snapshot_tries_again(pool: PgPoo
     let snapshot = gates.arm(Point::ExportSnapshot);
     let (recipient, export) = spawn_export(&hub, &account);
     snapshot.reached().await;
-    // A change of the account row that is not a deletion.
-    sqlx::query("UPDATE identity.accounts SET recorded_at = recorded_at WHERE account = $1")
+    // A change of a row the export locks that is not a deletion.
+    sqlx::query("UPDATE identity.account_ids SET issued_at = issued_at WHERE account = $1")
         .bind(&account.id.as_bytes()[..])
         .execute(&hub.pool)
         .await
@@ -953,7 +953,7 @@ async fn a_deletion_that_does_not_verify_takes_no_lock(pool: PgPool) {
     // holds the account, without waiting for its lock.
     let stranger = root_key();
     let forged = deletion(&stranger, account.id, &hub.audience, hub.now());
-    let refused = hub.delete(account.id, &forged).await;
+    let refused = hub.delete(&account, &forged).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{:?}", refused.body);
     lock_waiters(&hub.pool, 0).await;
 
@@ -968,20 +968,24 @@ async fn a_deletion_that_does_not_verify_takes_no_lock(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn an_expired_deletion_stays_expired_after_the_clock_goes_back(pool: PgPool) {
-    let (hub, _gates) = gated_hub_with(pool, |identity| identity).await;
+    let (hub, gates) = gated_hub_with(pool, |identity| identity).await;
     let account = hub.create_account().await;
     let envelope = deletion(&account.root, account.id, &hub.audience, T0);
-    hub.clock.set(T0 + 400);
-    hub.delete(account.id, &envelope)
+    let accepted = gates.arm(Point::RequestAccepted);
+    let late = spawn_deletion_signed_at(&hub, &account, T0);
+    accepted.reached().await;
+    hub.clock.set(T0 + 301);
+    accepted.release();
+    joined(late)
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
     // The refusal stored the reading it acted on.
-    assert_eq!(stored_clock(&hub.pool).await, T0 + 400);
+    assert_eq!(stored_clock(&hub.pool).await, T0 + 301);
 
     // The system clock goes back into the deletion's window. The hub clock
     // does not, and the copy is still refused.
-    hub.clock.set(T0);
-    hub.delete(account.id, &envelope)
+    hub.clock.set(T0 + 150);
+    hub.delete(&account, &envelope)
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
     assert_eq!(deleted_rows(&hub.pool).await, 0);
@@ -999,6 +1003,9 @@ async fn a_deletion_that_waits_too_long_for_the_clock_row_is_busy(pool: PgPool) 
     })
     .await;
     let account = hub.create_account().await;
+    let verified = gates.arm(Point::DeletionVerified);
+    let deletion = spawn_deletion_signed_at(&hub, &account, hub.now());
+    verified.reached().await;
     // The deletion must raise the stored clock, so it needs the clock row.
     hub.clock.set(T0 + 10);
     let mut holder = connection(&hub.pool).await;
@@ -1007,10 +1014,7 @@ async fn a_deletion_that_waits_too_long_for_the_clock_row_is_busy(pool: PgPool) 
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let locked = gates.arm(Point::DeletionLocked);
-    let deletion = spawn_deletion_signed_at(&hub, &account, hub.now());
-    locked.reached().await;
-    locked.release();
+    verified.release();
     joined(deletion)
         .await
         .assert_refused(StatusCode::CONFLICT, "account_busy");

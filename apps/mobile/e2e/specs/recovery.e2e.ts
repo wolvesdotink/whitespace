@@ -75,16 +75,9 @@ test("the words written down in one browser open the same account in another @de
   await expect(other.getByText(text("account.phraseKept"))).toBeVisible();
   await shoot(other, "account with the phrase kept");
   await other.getByRole("button", { name: text("account.delete") }).click();
-  await other
-    .getByTestId("delete-account")
-    .getByRole("button", { name: text("deleteAccount.delete") })
-    .click();
-  await expect(other.getByTestId("phrase")).toBeVisible();
-  await check(other, "delete asks for the phrase");
-  await other.getByTestId("phrase").fill("not the words");
-  await other.getByRole("button", { name: text("deleteAccount.confirmDelete") }).click();
-  await expect(other.getByTestId("confirm")).toContainText(
-    text("signIn.error.wrong_word", { number: 1 }),
-  );
-  await expect(other.getByTestId("phrase")).toBeFocused();
+  // It signed in just now, so it may not delete the account yet.
+  const [newHere] = text("deleteAccount.tooNew", { date: new Date(0) }).split(",");
+  await expect(other.getByTestId("delete-account")).toContainText(newHere ?? "");
+  await expect(other.getByRole("button", { name: text("deleteAccount.delete") })).toHaveCount(0);
+  await check(other, "delete on a new device");
 });

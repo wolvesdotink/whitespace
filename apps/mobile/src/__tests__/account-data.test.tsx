@@ -132,6 +132,17 @@ describe("deleting the account", () => {
     expect((await readAccountRecord(device.store))?.state).toBe("signed_out");
   });
 
+  it.each([
+    ["en-US", en, "January 5, 2027"],
+    ["de-DE", de, "5. Januar 2027"],
+  ])("says from which day a new device can, and offers no button (%s)", async (tag, m, day) => {
+    const { hub } = await accountScreen("quill", { tag });
+    hub.countAsNewUntil(1_799_150_400);
+    await fireEvent.press(await button(m["account.delete"]));
+    expect(await screen.findByText(new RegExp(day))).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: m["deleteAccount.delete"] })).toBeNull();
+  });
+
   it("asks for the word when the account has no profile", async () => {
     const { hub } = await accountScreen(null);
     await openDeletion();

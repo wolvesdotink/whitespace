@@ -7,13 +7,14 @@ use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
-use crate::store::{self, Device, RevocationKind};
+use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
-/// its root key, its suspensions, the terms the person accepted, each device
-/// key with its certificate and revocation, and the replay records of its
-/// keys. The format is in the crate README.
+/// its root key, its suspensions, its root key changes, the terms the person
+/// accepted, each device key with its certificate, its revocation and the one
+/// that waits, and the replay records of its keys. The format is in the crate
+/// README.
 pub(crate) struct IdentityExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -33,12 +34,14 @@ fn device_record(device: &Device) -> serde_json::Value {
         "certificate": text::base64(&device.certificate),
         "recorded_at": device.recorded_at,
         "revocation": device.revocation.as_ref().map(|r| json!({
-            "kind": match r.kind {
-                RevocationKind::DeviceRevocation => "device_revocation",
-                RevocationKind::SignOut => "sign_out",
-            },
-            "envelope": text::base64(&r.envelope),
+            "kind": r.kind.as_str(),
+            "envelope": r.envelope.as_deref().map(text::base64),
+            "change": r.change_number,
             "recorded_at": r.recorded_at,
+        })),
+        "waiting_revocation": device.waiting.as_ref().map(|(envelope, due_at)| json!({
+            "envelope": text::base64(envelope),
+            "due_at": due_at,
         })),
     })
 }
@@ -75,6 +78,15 @@ async fn write(
     for (case_id, ends_at) in suspensions {
         let record = json!({"case_id": text::hex(&case_id), "ends_at": ends_at});
         sink.record("suspension", &record).await?;
+    }
+
+    let changes = store::root_key_changes(conn, account)
+        .await
+        .map_err(export_error)?;
+    for (number, envelope, recorded_at) in changes {
+        let envelope = text::base64(&envelope);
+        let record = json!({"number": number, "envelope": envelope, "recorded_at": recorded_at});
+        sink.record("root_key_change", &record).await?;
     }
 
     if let Some((version, body, minimum_age, accepted_at, request_body, signature)) =

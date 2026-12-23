@@ -89,7 +89,10 @@ async function remove({ account, record }) {
   await store.set("account", core.fromBase64(record));
   const root = await core.loadRootKey(crypto, store);
   const { body } = root.deleteAccount(core.fromHex(account), hubRootKey, core.systemClock());
-  const answer = await unsigned.post("/identity/accounts/{account}/deletion", {
+  const session = await core.loadSession(crypto, store, hubRootKey);
+  assert(session);
+  const client = createApiClient({ baseUrl, signer: session.signer(core.systemClock) });
+  const answer = await client.post("/identity/accounts/{account}/deletion", {
     path: { account },
     body,
   });
