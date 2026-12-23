@@ -4558,6 +4558,72 @@ private constructor(pointer: UniffiHandle) {
     }
     }
     
+/**
+ * Builds and signs a video story (stories protocol, section 7.4), as
+ * [`sign_image_story`](Self::sign_image_story) does for an image.
+ * `manifest` is the envelope
+ * [`sign_video_story_manifest`](Self::sign_video_story_manifest)
+ * returned for the same video.
+ *
+ * # Errors
+ *
+ * Those of [`sign_image_story`](Self::sign_image_story), with
+ * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
+ * may show either.
+ */
+    signVideoStory(video: DraftVideo, manifest: Uint8Array, language: string | undefined, paidPartnership: boolean, createdAt: bigint): SignedStory /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_video_story(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(language, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(paidPartnership, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedStory.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs the media manifest of a video and its poster for a video story,
+ * as [`sign_story_manifest`](Self::sign_story_manifest) does for an
+ * image. Pass it to [`sign_video_story`](Self::sign_video_story).
+ *
+ * # Errors
+ *
+ * Those of [`sign_story_manifest`](Self::sign_story_manifest), with
+ * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
+ * may show either.
+ */
+    signVideoStoryManifest(video: DraftVideo, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_video_story_manifest(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedManifest.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
 
     uniffiDestroy(): void {
         const ptr = (this as any)[destructorGuardSymbol];
@@ -5723,6 +5789,12 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_story_manifest() !== 59856) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_story_manifest");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story() !== 13229) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_video_story");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest() !== 41600) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_viewerstate_new() !== 18165) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_viewerstate_new");

@@ -8,7 +8,7 @@
 
 import type { ApiError } from "@whitespace/api-client";
 import {
-  type ImageStoryResumable,
+  type MediaStoryResumable,
   MemoryPendingStore,
   type PendingPost,
   type ProviderAddresses,
@@ -852,10 +852,10 @@ export function memoryApi(
       const step = await imageStorySteps.shift();
       if (run.signal.aborted) return { kind: "aborted" };
       const { photo: copy, altText, language, paidPartnership, resumable: before } = run;
-      const held: ImageStoryResumable = {
+      const held: MediaStoryResumable = {
         contentId: copy.contentId,
         signer: "",
-        upload: { step: "held" },
+        uploads: {},
         provider: null,
         manifest: null,
         story: null,

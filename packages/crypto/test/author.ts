@@ -27,7 +27,7 @@ export interface Film {
 }
 
 /** The clean copy of `film` in memory, by the client core that loaded, and its block. */
-function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Film) {
+export function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Film) {
   const pieces: Uint8Array[] = [];
   const made = glue.cleanVideo(
     {

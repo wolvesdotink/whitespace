@@ -1484,6 +1484,44 @@ export class Session {
         }
         return SignedStory.__wrap(ret[0]);
     }
+    /**
+     * Signs the media manifest of a video story. The draft holds the video
+     * alone.
+     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} provider
+     * @param {number} created_at
+     * @returns {SignedManifest}
+     */
+    signVideoStoryManifest(draft, provider, created_at) {
+        _assertClass(draft, PostDraft);
+        const val2 = +created_at;
+        const ptr0 = passArray8ToWasm0(provider, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signVideoStoryManifest(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedManifest.__wrap(ret[0]);
+    }
+    /**
+     * Signs a video story that names the manifest. The draft holds the video
+     * alone.
+     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} manifest
+     * @param {number} created_at
+     * @returns {SignedStory}
+     */
+    signVideoStory(draft, manifest, created_at) {
+        _assertClass(draft, PostDraft);
+        const val2 = +created_at;
+        const ptr0 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signVideoStory(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedStory.__wrap(ret[0]);
+    }
 }
 if (Symbol.dispose) Session.prototype[Symbol.dispose] = Session.prototype.free;
 

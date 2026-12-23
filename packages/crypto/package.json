@@ -30,7 +30,7 @@
     "test": "jest",
     "test:hub": "jest --config jest.hub.config.cjs",
     "test:node": "test/storage-node.sh",
-    "test:native": "cargo build --locked -p ws-native --example node_library && jest --config jest.native.config.cjs --testNamePattern '^(?!a moderator)'"
+    "test:native": "cargo build --locked -p ws-native --example node_library && jest --config jest.native.config.cjs --testNamePattern '^(?!a moderator|a video story)'"
   },
   "dependencies": {
     "@ubjs/core": "0.31.0-8",

@@ -2,10 +2,13 @@
 // by a viewer, refused when the answer was tampered with, shown once when
 // served twice, left out once it ended by the viewer's clock, and gone
 // once deleted; an image story published once though its answers were lost,
-// read back and downloaded; one held past the window signed anew; and the
+// read back and downloaded; one held past the window signed anew; a video
+// story read back with what a player may load, and withheld without it; and the
 // story row, which names a followed account with a live story and not one
 // without.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   createAccount,
@@ -15,16 +18,20 @@ import {
   fromBase64,
   type ImageStoryOptions,
   loadCrypto,
+  type MediaStoryResumable,
   MemorySecretStore,
   publishImageStory,
   publishStory,
+  publishVideoStory,
   readAccountStories,
   readFollowedStories,
+  readPlayback,
   systemClock,
   toBase64Url,
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { imageAuthor, videoOf } from "./author.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
 
@@ -39,7 +46,7 @@ afterAll(async () => {
 });
 
 interface Listed {
-  stories: { story: string; story_id: string }[];
+  stories: { story: string; story_id: string; derivations?: { derivation: string }[] }[];
 }
 
 /** A transport whose answers pass through `edit` on their way. */
@@ -258,6 +265,70 @@ test("a story held past the window is signed anew once, without a second upload"
   expect((await held.publish({ clock })).kind).toBe("published");
   expect(held.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER, PUBLISH]);
   expect(await held.read()).toHaveLength(1);
+});
+
+test("a video story is read back with what a player may load, and withheld without it", async () => {
+  const hub = await startHub(withHandlers);
+  const { session, client, account } = await imageAuthor(crypto, hub, {
+    handle: "lagoon",
+    name: "Lagoon",
+  });
+  const fixture = (name: string) =>
+    new Uint8Array(readFileSync(join(__dirname, "../../../crates/ws-video/tests/fixtures", name)));
+  const poster = fixture("portrait.jpg");
+  const { bytes, block } = videoOf(crypto, {
+    file: fixture("portrait.mp4"),
+    poster,
+    altText: "The tide comes in.",
+  });
+  const send = (resumable?: MediaStoryResumable) =>
+    publishVideoStory({
+      ...{ crypto, session, client, fetch: globalThis.fetch, clock: systemClock },
+      video: block.video,
+      bytes: async (id) => (id === crypto.contentIdText(poster) ? poster : bytes),
+      ...(resumable !== undefined && { resumable }),
+    });
+  let sent = await send();
+  // The time limit of the test ends this for a hub that never checks the video.
+  while (sent.kind === "retry" && sent.reason === "scan_pending") {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    sent = await send(sent.resumable);
+  }
+  if (sent.kind !== "published") throw new Error(JSON.stringify(sent));
+
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const reader = createApiClient({ baseUrl: hub.url });
+  const read = await readAccountStories({ client: reader, viewer, account });
+  if (!read.ok) throw new Error(read.error.message);
+  const [shown] = read.stories;
+  expect(shown?.story).toMatchObject({
+    storyIdText: sent.storyId,
+    content: { kind: "video", width: 180, height: 320, altText: "The tide comes in." },
+  });
+  expect(shown?.displayHints).toMatchObject({ width: 180, height: 320 });
+  const { objects, locations } = shown?.playback ?? { objects: [], locations: [] };
+  const addresses = directoryAddresses(reader, viewer);
+  const playback = await readPlayback(objects, ({ contentId: original, size }) =>
+    downloadImage({ crypto, image: { original, size, mediaType: null, locations }, addresses }),
+  );
+  expect(playback).toMatchObject({ kind: "ready", playback: { segments: [{ start: 0 }] } });
+
+  for (const edit of [
+    (list: Listed) => {
+      for (const story of list.stories) story.derivations = [];
+    },
+    (list: Listed) => {
+      for (const one of list.stories.flatMap((story) => story.derivations ?? [])) {
+        const signed = fromBase64(one.derivation);
+        signed[signed.length - 1] = (signed[signed.length - 1] ?? 0) ^ 1;
+        one.derivation = toBase64Url(signed);
+      }
+    },
+  ]) {
+    const through = createApiClient({ baseUrl: hub.url, fetch: editing(edit) });
+    const list = await readAccountStories({ client: through, viewer, account });
+    expect(list).toMatchObject({ ok: true, stories: [], failed: 1 });
+  }
 });
 
 test("the story row names a followed account with a live story, and not a followed one without", async () => {

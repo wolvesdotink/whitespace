@@ -1,16 +1,20 @@
-// `publishImageStory` against a fake hub and provider: what is refused
+// `publishImageStory`, and `publishVideoStory` where it differs, against a fake hub and provider: what is refused
 // before any request, what each answer comes to, an abort inside a request,
 // what a retry sends again, and the time window. The answers to the upload
 // itself are the shared `OriginalUpload`, which `publish.test.ts` covers.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createApiClient } from "@whitespace/api-client";
 import {
   type ImageStoryOptions,
-  type ImageStoryResult,
   loadCrypto,
+  type MediaStoryResult,
   publishImageStory,
+  publishVideoStory,
   type Session,
   unixSeconds,
+  type VideoStoryOptions,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { loadFixture } from "./helpers.ts";
@@ -45,6 +49,9 @@ class StoryWorld extends World {
 }
 
 const image = png(9, 16, 1);
+const poster = new Uint8Array(
+  readFileSync(join(__dirname, "../../../crates/ws-video/tests/fixtures/portrait.jpg")),
+);
 
 function draft(bytes = image) {
   return {
@@ -57,7 +64,7 @@ function draft(bytes = image) {
   };
 }
 
-function publish(world: World, over: Partial<ImageStoryOptions> = {}): Promise<ImageStoryResult> {
+function publish(world: World, over: Partial<ImageStoryOptions> = {}): Promise<MediaStoryResult> {
   return publishImageStory({
     crypto,
     session,
@@ -71,13 +78,13 @@ function publish(world: World, over: Partial<ImageStoryOptions> = {}): Promise<I
 }
 
 /** The value a next call continues from. */
-function resumable(result: ImageStoryResult) {
+function resumable(result: MediaStoryResult) {
   if (result.kind === "published") throw new Error("published");
   return result.resumable;
 }
 
 /** What a result comes to, in one word. */
-function outcome(result: ImageStoryResult): string {
+function outcome(result: MediaStoryResult): string {
   switch (result.kind) {
     case "refused":
       return result.refusal.code;
@@ -114,6 +121,66 @@ test("a draft the hub would refuse is refused before any request", async () => {
       0,
     ]);
   }
+});
+
+describe("a video story", () => {
+  const file = png(1, 1, 9);
+  const send = (world: World, size = [180, 320], over: Partial<VideoStoryOptions> = {}) => {
+    const [width = 0, height = 0] = size;
+    return publishVideoStory({
+      crypto,
+      session,
+      client: createApiClient({ baseUrl: hubUrl, signer: session.signer(), fetch: world.fetch }),
+      fetch: world.fetch,
+      clock: () => unixSeconds(world.now),
+      video: {
+        ...{ contentId: crypto.contentId(file), size: file.length, durationMillis: 1500 },
+        ...{ width, height },
+        ...{ poster: crypto.contentId(poster), posterSize: poster.length },
+      },
+      bytes: async (id) => (id === crypto.contentIdText(poster) ? poster : file),
+      ...over,
+    });
+  };
+
+  test("of another shape than the frame, or with a poster of another size, is refused before any request", async () => {
+    const world = new StoryWorld(START);
+    const unread = { bytes: () => Promise.reject(new Error("read")) };
+    for (const size of [
+      [320, 180],
+      [180, 322],
+    ]) {
+      expect(outcome(await send(world, size, unread))).toBe("aspect_mismatch");
+    }
+    expect(outcome(await send(world, [360, 640]))).toBe("aspect_mismatch");
+    expect(world.requests).toEqual([]);
+  });
+
+  test("goes on after a broken line and the hub's check with what the provider does not hold yet", async () => {
+    const world = new StoryWorld(START);
+    world.once(UPLOAD, (request) => world.answer(request));
+    world.once(UPLOAD, () => Promise.reject(new TypeError("broken")));
+    const broken = await send(world);
+    expect(outcome(broken)).toBe("retry network null");
+    world.once(REGISTER, () => problem(409, "scan_pending", {}, { "Retry-After": "4" }));
+    const checked = await send(world, undefined, { resumable: resumable(broken) });
+    expect(outcome(checked)).toBe("retry scan_pending 4");
+    expect((await send(world, undefined, { resumable: resumable(checked) })).kind).toBe(
+      "published",
+    );
+    expect(world.sent(UPLOAD)).toHaveLength(3);
+    expect(world.objects.size).toBe(2);
+    expect(world.sent(PUBLISH)).toHaveLength(1);
+  });
+
+  test("sends only its picture again when the provider lost that alone", async () => {
+    const world = new StoryWorld(START);
+    const objects = [crypto.contentIdText(poster)];
+    world.once(REGISTER, () => problem(409, "objects_missing", { objects }));
+    expect((await send(world)).kind).toBe("published");
+    const sizes = world.sent(UPLOAD).map(({ body }) => body?.length);
+    expect(sizes).toEqual([file.length, poster.length, poster.length]);
+  });
 });
 
 // The last column: whether the signed story stays, because the hub may hold it.

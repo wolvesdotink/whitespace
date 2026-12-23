@@ -177,7 +177,7 @@ These are the choices of the first version. The project owner may change any of 
 ## Not here yet
 
 - Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
-- The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story; no app calls it yet.
-- The composer and the viewer for video stories: no app writes or plays one yet, so each app counts one as a story it cannot show. The admin app says of one in a case that it does not verify as the author's story, which is false: it needs a sentence of its own, or the video, before `WS_API_VIDEO_STORIES` goes on.
+- The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story.
+- The composer and the viewer for video stories: `packages/crypto` publishes and verifies one, but no app writes or plays one yet, so each app counts one as a story it cannot show. The admin app says of one in a case that it does not verify as the author's story, which is false: it needs a sentence of its own, or the video, before `WS_API_VIDEO_STORIES` goes on.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
 - Stories of organisations and projects. The app writes, shows and deletes text stories (`apps/mobile/README.md`).

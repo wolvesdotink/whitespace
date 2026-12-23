@@ -75,6 +75,8 @@ ffmpeg -y -f lavfi -i testsrc=duration=1:size=180x320:rate=30 \
   -f lavfi -i sine=duration=1:frequency=440:sample_rate=44100 \
   -c:v libx264 -profile:v high -level 3.1 -pix_fmt yuv420p \
   -c:a aac -b:a 64k -shortest portrait.mp4
+# Its first picture, as its poster.
+ffmpeg -y -i portrait.mp4 -frames:v 1 -q:v 12 -map_metadata -1 -bitexact portrait.jpg
 
 # rendition.mp4 stands for what the service that converts videos returns for a
 # video of ten seconds with a segment that starts after six: Main profile,

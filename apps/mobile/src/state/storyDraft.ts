@@ -4,7 +4,7 @@
 // owner of the text, the photo's copy and its address, the description, the
 // language, the advertising label, what a retry needs, and the requests that publish the story.
 
-import type { ImageStoryResumable, SignedStory } from "@whitespace/crypto";
+import type { MediaStoryResumable, SignedStory } from "@whitespace/crypto";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { AccountApi } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
@@ -64,8 +64,8 @@ export type PhotoStory = Shared & {
   readonly photo: PreparedPhoto;
   /** As typed; the session constructs it before it signs. */
   readonly altText: string;
-  /** What the last run returned, which the next one needs (`ImageStoryResumable`). */
-  readonly resumable: ImageStoryResumable | null;
+  /** What the last run returned, which the next one needs (`MediaStoryResumable`). */
+  readonly resumable: MediaStoryResumable | null;
 };
 
 export type StoryDraft = TextStory | PhotoStory;
@@ -156,7 +156,7 @@ function lostAnswer(reason: Waiting["reason"]): boolean {
  */
 function afterRun(
   draft: PhotoStory,
-  resumable: ImageStoryResumable | null,
+  resumable: MediaStoryResumable | null,
   lost: boolean,
 ): PhotoStory {
   const next = { ...draft, resumable };

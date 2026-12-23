@@ -3,7 +3,7 @@
 // and the hub name the block at fault, counted from 0, or the originals by
 // content id; the composer's blocks are its recording, its photos in order, then the text.
 
-import type { ImageStoryRefusalCode } from "@whitespace/crypto";
+import type { MediaStoryRefusalCode } from "@whitespace/crypto";
 import type { RecordingRefusal } from "../recordings/prepare";
 import type { PostTextCode, Problem } from "../session/problems";
 
@@ -131,7 +131,7 @@ export function placeOf(
  * photo it is, in the words of a story. `held` says that the core still
  * holds the signed story, which `expired` then ends for good.
  */
-export function problemOfImageStory(code: ImageStoryRefusalCode, held: boolean): Problem {
+export function problemOfImageStory(code: MediaStoryRefusalCode, held: boolean): Problem {
   if (code === "expired") return { kind: held ? "story_over" : "story_stale" };
   if (code === "story_deleted") return { kind: "story_over" };
   if (code === "storage_full") return { kind: "story_photo", fault: "no_room" };
