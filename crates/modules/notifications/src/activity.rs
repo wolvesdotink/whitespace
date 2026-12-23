@@ -31,12 +31,13 @@ pub(crate) struct Known {
 /// is asked about for a comment: the comments module hides it when `account`
 /// blocks its writer, and it stays public under the writer's own block,
 /// which leaving it out would tell. Without `projects_too` it leaves out every
-/// project: those of an organisation are for whoever acts for it there.
+/// project: those of an organisation are for whoever acts for it there. Of a
+/// post in a private project it tells only if `person`, who asks, is in it.
 pub(crate) async fn ended(
     state: &AppState,
     conn: &mut PgConnection,
     account: &AccountId,
-    projects_too: bool,
+    (person, projects_too): (&AccountId, bool),
     rows: &[Stored],
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
@@ -68,7 +69,7 @@ pub(crate) async fn ended(
     }
     if !posts.is_empty() {
         let served = state.published_posts().ok_or(UNWIRED)?;
-        let served = served.post_accounts(conn, &posts).await?;
+        let served = served.post_accounts(conn, &posts, Some(person)).await?;
         let served: Vec<ContentId> = served.into_iter().map(|(post, _)| post).collect();
         let comments = state.published_comments().ok_or(UNWIRED)?;
         let writers = comments.recent_writers(conn, account, &served).await?;

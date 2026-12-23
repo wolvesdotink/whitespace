@@ -182,7 +182,7 @@ extern crate self as ws_social;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+use ws_core::{AccountExport, AppState, Migration, Module, PublishedPosts, Subscription};
 
 use crate::env::Env;
 
@@ -196,15 +196,18 @@ pub use routes::{
 pub use store::{BLOCK_LIMIT, FOLLOWING_LIMIT};
 
 /// The social module.
-#[derive(Default)]
 pub struct Social {
     env: Env,
+    posts: Arc<dyn PublishedPosts>,
 }
 
 impl Social {
-    /// The module.
-    pub fn new() -> Self {
-        Self::default()
+    /// The module. `posts` answers its export, which has no [`AppState`].
+    pub fn new(posts: impl PublishedPosts) -> Self {
+        Self {
+            env: Env::default(),
+            posts: Arc::new(posts),
+        }
     }
 
     /// The same module, pausing at the points `hooks` asks for. Only in
@@ -260,6 +263,6 @@ impl Module for Social {
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
-        Some(Arc::new(export::SocialExport))
+        Some(Arc::new(export::SocialExport(self.posts.clone())))
     }
 }

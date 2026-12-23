@@ -1,13 +1,16 @@
 //! The social section of the account export, the handler of an account
 //! deletion, and the handler of a post deletion.
 
+use std::sync::Arc;
+
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostDeleted, ProjectDeleted, Subscription,
+    ExportFuture, ExportSink, HandlerError, PostDeleted, ProjectDeleted, PublishedPosts,
+    Subscription,
 };
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::Failure;
@@ -27,12 +30,15 @@ fn export_error(failure: Failure) -> ExportError {
 /// Writes the accounts the account follows, the accounts that follow it,
 /// and the accounts it blocks, each list newest first, without deleted
 /// accounts, then the posts it likes and the likes of its posts. The
-/// format is in the crate README.
-pub(crate) struct SocialExport;
+/// format is in the crate README. Leaves out the likes of a post in a project
+/// that is not public once the account left it: who is in it, they no longer
+/// read.
+pub(crate) struct SocialExport(pub(crate) Arc<dyn PublishedPosts>);
 
 async fn write(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
+    posts: &dyn PublishedPosts,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
@@ -79,7 +85,10 @@ async fn write(
         let (likes, next) = store::export_likes_received(conn, standing, account, after)
             .await
             .map_err(export_error)?;
-        for (post, liker) in &likes {
+        let ids: Vec<ContentId> = likes.iter().map(|(post, _)| *post).collect();
+        let closed = posts.closed_to(conn, account, &ids).await;
+        let closed = closed.map_err(|err| export_error(store::lookup_failure(err)))?;
+        for (post, liker) in likes.iter().filter(|(post, _)| !closed.contains(post)) {
             let data = json!({ "post_id": post.to_text(), "account": text::hex(liker.as_bytes()) });
             sink.record("like_received", &data).await?;
         }
@@ -104,7 +113,7 @@ impl AccountExport for SocialExport {
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, standing, account, sink))
+        Box::pin(write(conn, standing, &*self.0, account, sink))
     }
 }
 

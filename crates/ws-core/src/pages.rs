@@ -72,6 +72,19 @@ pub trait Pages: Any + Send + Sync + 'static {
         page: &'a AccountId,
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool>;
+
+    /// Those of `ids` that not everyone reads and whose posts `person` reads as
+    /// a member: the projects they are in, and those of an organisation they act
+    /// for. Nobody reads the page of an organisation so. Locks
+    /// nothing.
+    fn read_by<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _ids: &'a [AccountId],
+        _person: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// `projects.deleted`: the project is gone for good. The projects module

@@ -223,12 +223,12 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let locked = PostsRecords::default()
-            .lock_post(&mut tx, &post)
+            .lock_post(&mut tx, &post, None)
             .await
             .ok()
             .flatten();
         let listed = PostsRecords::default()
-            .post_accounts(&mut tx, &[post])
+            .post_accounts(&mut tx, &[post], None)
             .await
             .unwrap_or_default();
         tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));

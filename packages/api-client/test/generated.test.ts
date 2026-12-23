@@ -15,6 +15,8 @@ describe("generated files", () => {
     const output = execFileSync(process.execPath, ["scripts/generate.ts", "--print"], {
       cwd: packageDir,
       encoding: "utf8",
+      // The default of 1 MiB is less than the files hold.
+      maxBuffer: 16 * 1024 * 1024,
     });
     const rendered: Record<string, string> = JSON.parse(output);
 

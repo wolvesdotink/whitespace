@@ -1303,9 +1303,10 @@ async fn list_likers(
         query(&signed, [b"organisation"])?;
         let author = reading_account(&state, &signed, ActingRole::Member).await?;
         let (standing, posts) = (standing(&state)?, published_posts(&state)?);
+        let asks = (&author, &signed.caller().account());
         return Ok(Json(LikersPage {
             post_id: post_id.to_text(),
-            total: store::likes_total(state.pool(), standing, posts, &author, &post_id).await?,
+            total: store::likes_total(state.pool(), standing, posts, asks, &post_id).await?,
             accounts: Vec::new(),
             next_cursor: None,
         }));

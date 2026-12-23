@@ -189,11 +189,13 @@ async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
         not_acting(&setup.call(&owner, method, &path).await);
     }
     let own = post_of(&setup, &owner, &owner).await;
+    let new = post_by(&setup, &owner, &owner, "Lichen.");
     let page = id(&org);
     let detach = format!("/posts/{own}/pages/{page}");
     for reply in [
         attach(&setup, &owner, &own, [Some(&page), None], true).await,
         attach(&setup, &owner, &own, [None, None], false).await,
+        put(&setup, &owner, &at(&new, [None, None])).await,
         setup.call(&owner, "DELETE", &detach).await,
         setup.call(&owner, "GET", "/posts/own").await,
     ] {
@@ -1562,7 +1564,7 @@ async fn commented(setup: &Setup, by: &Device, post: &str) -> String {
 }
 
 /// The ids of the comments in the list at `path`, as `by` reads it.
-async fn comments(site: &Site, by: &Device, path: &str) -> Vec<String> {
+async fn comments_of(site: &Site, by: &Device, path: &str) -> Vec<String> {
     let list = site.own(by, path).await["comments"].clone();
     let list = list.as_array().unwrap().iter();
     let text = |entry: &Value| entry["comment_id"].as_str().unwrap().to_owned();
@@ -1601,7 +1603,10 @@ async fn editors_keep_the_comments_under_a_post_of_the_organisation(pool: PgPool
     let public = format!("/comments/by-post/{post}");
     let hide = setup.call(&editor, "PUT", &of_org(&hidden)).await;
     assert_eq!(hide.status, StatusCode::NO_CONTENT, "{:?}", hide.body);
-    assert_eq!(comments(&site, owner, &of_org(&list)).await, [&written[..]]);
+    assert_eq!(
+        comments_of(&site, owner, &of_org(&list)).await,
+        [&written[..]]
+    );
     let read = setup.send(common::get(&public)).await.json();
     assert_eq!(read["comments"], json!([]));
     let show = setup.call(owner, "DELETE", &of_org(&hidden)).await;
@@ -1705,7 +1710,7 @@ async fn admins_block_for_the_organisation(pool: PgPool) {
     );
     assert_eq!(site.own(&admin, &block).await["blocked"], false);
     let hidden = of_org(&format!("/comments/by-post/{post}/hidden"));
-    assert_eq!(comments(&site, &editor, &hidden).await, [written]);
+    assert_eq!(comments_of(&site, &editor, &hidden).await, [written]);
     let likers = of_org(&format!("{like}/likers"));
     // The number does not say whether the blocked account likes the post.
     assert_eq!(site.own(&editor, &likers).await["total"], 1);
@@ -2183,8 +2188,7 @@ const PRIVATE: &str = "UPDATE projects.projects SET public_at = NULL";
 
 /// The operations that name a post and show nobody one of somebody else. A new
 /// operation belongs here only if one of the reasons holds for it, and otherwise
-/// in the test below. Step 14 of `docs/decisions/0007-organisation-voice.md`
-/// opens a private project to its members.
+/// in the test below.
 const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     // For its author, or the members of the organisation that is.
     "DELETE /comments/by-post/{post_id}/closed",
@@ -2238,14 +2242,25 @@ fn names_a_post(doc: &Value, part: &Value, seen: &mut Vec<String>) -> bool {
 /// Fails also for a new operation that names a post and is neither asked here
 /// nor in the list above.
 #[sqlx::test(migrations = false)]
-async fn nobody_but_its_author_finds_a_post_in_a_private_project(pool: PgPool) {
+async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     let site = moderated(pool).await;
     let (setup, owner, follower) = (&site.setup, &site.owner, &site.reporter);
     let (author, stranger) = (setup.device().await, setup.device().await);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let (member, former) = (setup.device().await, setup.device().await);
     let (org, project) = (with_account(&site).await, project(&site, "02").await);
-    join(setup, owner, &author, &path(&org), "member").await;
+    for (who, role) in [(&author, "member"), (&admin, "admin"), (&editor, "editor")] {
+        join(setup, owner, who, &path(&org), role).await;
+    }
     let project_path = format!("/projects/{project}");
-    join(setup, owner, &author, &project_path, "contributor").await;
+    for who in [&author, &member, &former] {
+        join(setup, owner, who, &project_path, "contributor").await;
+    }
+    let place_of_org = invited(setup, owner, &org, &project_path, "contributor").await;
+    let accept = as_org(&format!("{place_of_org}/accept"), &org);
+    worked(&setup.call(&admin, "POST", &accept).await);
+    let leave = format!("{project_path}/leave");
+    worked(&setup.call(&former, "POST", &leave).await);
     let post = post_of(setup, &author, &author).await;
     let written = commented(setup, &author, &post).await;
     run(&site, PUBLIC).await;
@@ -2272,6 +2287,8 @@ async fn nobody_but_its_author_finds_a_post_in_a_private_project(pool: PgPool) {
 
     let report = json!({"category": "hate", "ground": "guideline", "post_id": post,
                         "explanation": "It mocks."});
+    let mut about_comment = report.clone();
+    about_comment["comment_id"] = json!(written);
     let mut open_report = report.clone();
     let page = |page: &str| get(&format!("/posts/by-account/{page}"));
     let [single, like, liked, comments] = [
@@ -2280,15 +2297,26 @@ async fn nobody_but_its_author_finds_a_post_in_a_private_project(pool: PgPool) {
         format!("/social/post-likes?post_ids={post}"),
         format!("/comments/by-post/{post}"),
     ];
-    // Of the private project, its owner asks, and somebody who follows all
-    // three pages.
-    for (sql, by) in [(PUBLIC, &stranger), (PRIVATE, owner), (PRIVATE, follower)] {
+    // Who liked it while they read it finds not even that.
+    for by in [&editor, &former, follower] {
+        worked(&setup.call(by, "PUT", &like).await);
+    }
+    let in_project = format!("{comments}/in-project");
+    // The members of the project, and those who act for one. Not somebody who
+    // follows all three pages.
+    for (sql, by, reads) in [
+        (PUBLIC, &stranger, true),
+        (PRIVATE, &member, true),
+        (PRIVATE, &admin, true),
+        (PRIVATE, &editor, false),
+        (PRIVATE, &former, false),
+        (PRIVATE, follower, false),
+    ] {
         run(&site, sql).await;
         let comment = comment(by, &post, "And mine.");
         let sent = json!({"comment": b64(&comment)}).to_string();
         let comment = format!("/comments/{}", comment_id(&comment));
         let feed = setup.signed(follower, "GET", "/posts/feed", "");
-        let my_likes = setup.signed(&stranger, "GET", &liked, "");
         let as_by = |method: &str, path: &str, body: &str| setup.signed(by, method, path, body);
         let reported = as_by("POST", "/moderation/reports", &report.to_string());
         open_report["request_id"] = json!(id(by).repeat(2));
@@ -2302,30 +2330,87 @@ async fn nobody_but_its_author_finds_a_post_in_a_private_project(pool: PgPool) {
             ("GET /posts/explore", get("/posts/explore")),
             ("GET /posts/feed", feed),
             ("GET /comments/by-post/{post_id}", get(&comments)),
+            (
+                "GET /posts/by-project/{project}",
+                as_by("GET", &format!("/posts/by-project/{project}"), ""),
+            ),
+            (
+                "GET /comments/by-post/{post_id}/in-project",
+                as_by("GET", &in_project, ""),
+            ),
             ("PUT /comments/{comment_id}", as_by("PUT", &comment, &sent)),
             ("PUT /social/post-likes/{post_id}", as_by("PUT", &like, "")),
-            ("GET /social/post-likes", my_likes),
+            ("GET /social/post-likes", as_by("GET", &liked, "")),
             ("POST /moderation/reports", reported),
+            (
+                "POST /moderation/reports",
+                as_by("POST", "/moderation/reports", &about_comment.to_string()),
+            ),
             ("POST /moderation/open-reports", opened),
         ];
         let mut known: BTreeSet<String> = asked.iter().map(|asked| asked.0.to_owned()).collect();
         known.extend(NO_READ_OF_ANOTHERS_POST.iter().map(|&o| o.to_owned()));
         assert_eq!(naming, known);
         for (operation, request) in asked {
+            // The others do not know who asks.
+            let signed = request.headers().contains_key("whitespace-signature");
+            let expected = sql == PUBLIC || (reads && signed && !operation.ends_with("/feed"));
             let reply = setup.send(request).await;
             // What an answer that finds the post holds.
             let needle = match operation {
                 "GET /social/post-likes" => "\"liked\":true",
-                "GET /comments/by-post/{post_id}" => &written,
+                _ if operation.starts_with("GET /comments") => &written,
                 _ if operation.starts_with("POST") => "",
                 _ => &post,
             };
             let body = String::from_utf8_lossy(&reply.body);
             let found = reply.status.is_success() && body.contains(needle);
-            assert_eq!(found, sql == PUBLIC, "{operation} {}: {body}", reply.status);
+            assert_eq!(found, expected, "{operation} {}: {body}", reply.status);
         }
+        // What a member writes there is published for the others.
+        review(setup).await;
+        let written = comments_of(&site, &member, &in_project).await;
+        let last = comment.replace("/comments/", "");
+        assert_eq!(
+            sql == PRIVATE && written.contains(&last),
+            sql == PRIVATE && reads
+        );
     }
     assert!(!site.export(owner).await.contains(&post));
+
+    // Its author reads who likes it and who wrote under it until they leave.
+    let likers = format!("{like}/likers");
+    let hidden = format!("{comments}/hidden");
+    let closed = format!("{comments}/closed");
+    let commented = json!({"kind": "post_commented", "post_id": post}).to_string();
+    site.run_outbox().await;
+    for status in [StatusCode::OK, StatusCode::NOT_FOUND] {
+        let there = status == StatusCode::OK;
+        for list in [&likers, &hidden, &in_project] {
+            assert_eq!(
+                setup.call(&author, "GET", list).await.status,
+                status,
+                "{list}"
+            );
+        }
+        let told = told(&site, &author, NOTIFICATIONS).await;
+        assert_eq!(told.contains(&commented), there, "{told:?}");
+        let bundle = site.export(&author).await;
+        assert_eq!(bundle.contains("like_received"), there);
+        assert!(bundle.contains(&post));
+        let own = placed(&site, &author, "/posts/own?").await;
+        assert_eq!(own[0].0, post);
+        let close = setup.call(&author, "PUT", &closed).await;
+        assert_eq!(close.status.is_success(), there, "{:?}", close.body);
+        if there {
+            worked(&setup.call(&author, "POST", &leave).await);
+        }
+    }
+    // It stays in the project, and shows there alone.
+    for (page, posts) in [(&project, 1), (&id(&author), 0)] {
+        let list = format!("/posts/by-project/{page}?");
+        assert_eq!(placed(&site, &member, &list).await.len(), posts);
+    }
     // A sample drawn now does not hold it later either.
     run(&site, "DELETE FROM posts.explore_draws").await;
     for sql in [PRIVATE, PUBLIC] {
@@ -3066,6 +3151,131 @@ async fn join_project(setup: &Setup, by: &Device, org: &Device, who: &Device, pa
     assert_eq!(reply.json()["invited_by"], json!(id(org)));
     let accept = format!("{}/accept", reply.header("location"));
     worked(&setup.call(who, "POST", &accept).await);
+}
+
+/// `post`, a path and a body that publish it, to show on `pages` alone.
+fn at(post: &(String, String), pages: [Option<&str>; 2]) -> (String, String) {
+    let mut body: Value = serde_json::from_str(&post.1).unwrap();
+    let [organisation, project] = pages;
+    body["pages"] = json!({"organisation": organisation, "project": project,
+                           "on_timeline": false});
+    (post.0.clone(), body.to_string())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_shows_where_its_publication_says_and_nowhere_before(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let org_id = id(&org);
+    let both = [Some(&*org_id), Some(&*project)];
+    for pages in [[Some(&*org_id), None], [None, Some(&*project)]] {
+        let post = post_by(setup, stranger, stranger, "Moss.");
+        let reply = put(setup, stranger, &at(&post, pages)).await;
+        refused(&reply, 404, "page_not_found");
+    }
+    let post = post_by(setup, owner, owner, "Moss.");
+    let created = put(setup, owner, &at(&post, both)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    // A retry moves nothing.
+    let again = put(setup, owner, &at(&post, [None, None])).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+    let shows = [json!(org_id), json!(project), json!(false)];
+    let own = placed(&site, owner, "/posts/own?").await;
+    assert_eq!(own, [(post.0.replace("/posts/", ""), shows)]);
+    let read = setup.send(get(&post.0)).await;
+    refused(&read, 404, "post_not_found");
+    let bundle = site.export(owner).await;
+    let mut entries = bundle.lines().filter(|line| line.contains("\"places\""));
+    let entry: Value = serde_json::from_str(entries.next().unwrap()).unwrap();
+    assert_eq!(entry["data"]["places"]["project"], json!(project));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_posts_in_the_projects_it_is_in(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, creator, owner) = (&site.setup, &site.reporter, &site.owner);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let new = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let made = tell(setup, creator, "POST", "/projects", &new).await.json();
+    let project = made["id"].as_str().unwrap();
+    let project_path = format!("/projects/{project}");
+    let (org_id, there) = (id(&org), [None, Some(project)]);
+    let post = post_by(setup, &org, &org, "Moss.");
+    refused(
+        &put(setup, &admin, &at(&post, there)).await,
+        404,
+        "page_not_found",
+    );
+    let place_of_org = invited(setup, creator, &org, &project_path, "contributor").await;
+    let accept = as_org(&format!("{place_of_org}/accept"), &org);
+    worked(&setup.call(&admin, "POST", &accept).await);
+
+    // Its owners and admins act for it there, and its editors do not.
+    refused(
+        &put(setup, &editor, &at(&post, there)).await,
+        404,
+        "page_not_found",
+    );
+    let created = put(setup, &admin, &at(&post, there)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let later = post_of(setup, &editor, &org).await;
+    let moves = as_org(&format!("/posts/{later}/pages"), &org);
+    let to = |page: Option<&str>| json!({"organisation": page, "project": project, "on_timeline": false});
+    not_acting(&tell(setup, &editor, "PUT", &moves, &to(None)).await);
+    let own_page = tell(setup, &admin, "PUT", &moves, &to(Some(&org_id))).await;
+    refused(&own_page, 404, "page_not_found");
+    worked(&tell(setup, &admin, "PUT", &moves, &to(None)).await);
+    // The hub keeps nothing of the person who moved it.
+    let kept = "SELECT count(*) FROM posts.posts WHERE placed_with IS NOT NULL";
+    let kept: i64 = sqlx::query_scalar(kept).fetch_one(&pool).await.unwrap();
+    assert_eq!(kept, 0);
+
+    let post = post.0.replace("/posts/", "");
+    let list = format!("/posts/by-project/{project}?");
+    let ids = async |by: &Device, path: &str| -> Vec<String> {
+        let posts = placed(&site, by, path).await.into_iter();
+        posts.map(|(post, _)| post).collect()
+    };
+    let both = [later.clone(), post.clone()];
+    assert_eq!(ids(creator, &list).await, both);
+    assert_eq!(ids(&admin, &list).await, both);
+
+    // An editor who is not in the project learns of it nowhere, also not from a
+    // decision about the post they published.
+    let removed = as_org(&format!("/posts/withheld/{later}"), &org);
+    run(&site, "UPDATE posts.posts SET withheld_by = account").await;
+    for (by, named) in [(&admin, json!(project)), (&editor, Value::Null)] {
+        let found = site.own(by, &removed).await;
+        assert_eq!(
+            [&found["post_id"], &found["project"]],
+            [&json!(later), &named]
+        );
+    }
+    run(&site, "UPDATE posts.posts SET withheld_by = NULL").await;
+    commented(setup, creator, &post).await;
+    site.run_outbox().await;
+    let own = format!("/posts/own?organisation={org_id}&");
+    let about = json!({"kind": "post_commented", "post_id": post}).to_string();
+    let likers = as_org(&format!("/social/post-likes/{post}/likers"), &org);
+    let finds = async |by: &Device| {
+        let told = told(&site, by, &as_org(NOTIFICATIONS, &org)).await;
+        let total = setup.call(by, "GET", &likers).await.status;
+        let posts = ids(by, &own).await;
+        [
+            posts == both,
+            told.contains(&about),
+            total == StatusCode::OK,
+        ]
+    };
+    assert_eq!(finds(&admin).await, [true; 3]);
+    assert_eq!(finds(&editor).await, [false; 3]);
+    assert_eq!(ids(&editor, &own).await, [""; 0]);
+    join(setup, creator, &editor, &project_path, "contributor").await;
+    assert_eq!(finds(&editor).await, [true; 3]);
 }
 
 /// The projects an organisation owned pass to an admin who can act, and it

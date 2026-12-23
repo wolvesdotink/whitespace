@@ -223,6 +223,7 @@ impl PublishedPosts for Posts {
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
+        _reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
             let account: Option<Vec<u8>> = sqlx::query_scalar(
@@ -242,6 +243,7 @@ impl PublishedPosts for Posts {
         &'a self,
         _conn: &'a mut PgConnection,
         _post_ids: &'a [ContentId],
+        _reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async { Ok(Vec::new()) })
     }

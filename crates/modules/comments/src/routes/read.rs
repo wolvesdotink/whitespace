@@ -5,7 +5,7 @@ use axum::extract::{RawQuery, State};
 use ws_core::{
     ActingRole, AnsweredStanding, AppState, Problem, Reader, SignedRequest, reading_account,
 };
-use ws_protocol::{ContentId, KeyId};
+use ws_protocol::{AccountId, ContentId, KeyId};
 
 use super::bodies::{
     CommentDirectory, CommentPage, MyComments, OwnComment, WithheldComment, own_view,
@@ -410,14 +410,15 @@ pub(super) async fn list_post_comments(
     let post_id = path_id(post_id, POST_ID)?;
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
-    post_page(&state, &reader, &post_id, Listed::Published, cursor, limit).await
+    let reader = (&reader, None);
+    post_page(&state, reader, &post_id, Listed::Published, cursor, limit).await
 }
 
 /// One page of the comments of `post_id` that `listed` names, with a
 /// cursor and a limit as the query gave them.
 async fn post_page(
     state: &AppState,
-    reader: &Reader,
+    (reader, member): (&Reader, Option<&AccountId>),
     post_id: &ContentId,
     listed: Listed,
     cursor: Option<&[u8]>,
@@ -432,6 +433,7 @@ async fn post_page(
             posts: posts(state)?,
             standing: standing(state)?,
             reader,
+            member,
         };
         let page = store::page(state.pool(), &readers, post_id, listed, after, limit)
             .await?
@@ -454,6 +456,45 @@ async fn post_page(
         }
     }
     Err(Failure::Busy)
+}
+
+/// The published comments of a post in a project, for its members.
+///
+/// The same page as `GET /comments/by-post/{post_id}`, also while the project
+/// is not public, for a member of it and for an owner or admin of an
+/// organisation that is one. Everybody else gets what everyone does.
+#[utoipa::path(
+    get,
+    path = "/by-post/{post_id}/in-project",
+    tag = "comments",
+    params(
+        ("post_id" = String, Path, description = "The post, 66 lowercase hex digits."),
+        ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many comments a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page of the post's published comments, oldest first.", body = CommentPage),
+        (status = 400, description = "`malformed`, `invalid_cursor`, `invalid_limit`: as for `GET /comments/by-post/{post_id}`, or the request has a body.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`post_not_found`: the hub serves the caller no post with this id.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hub_key_unusable` or `busy`, as for `GET /comments/by-post/{post_id}`.", body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
+    ),
+)]
+pub(super) async fn list_project_comments(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<CommentPage>, Failure> {
+    let post_id = path_id(post_id, POST_ID)?;
+    let [cursor, limit] = pick(signed.query_pairs(), [b"cursor", b"limit"])?;
+    no_body(signed.body())?;
+    let member = signed.caller().account();
+    let listed = Listed::Published;
+    let reader = (&Reader::signed_in(), Some(&member));
+    post_page(&state, reader, &post_id, listed, cursor, limit).await
 }
 
 /// The comments the caller hid under one of its posts.
@@ -543,13 +584,7 @@ pub(super) async fn list_hidden(
     no_body(signed.body())?;
     let author = reading_account(&state, &signed, ActingRole::Editor).await?;
     let listed = Listed::HiddenFor(author);
-    post_page(
-        &state,
-        &Reader::signed_in(),
-        &post_id,
-        listed,
-        cursor,
-        limit,
-    )
-    .await
+    let member = signed.caller().account();
+    let reader = (&Reader::signed_in(), Some(&member));
+    post_page(&state, reader, &post_id, listed, cursor, limit).await
 }

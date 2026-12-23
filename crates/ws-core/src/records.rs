@@ -834,8 +834,11 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
 
     /// The account of `post_id`, if the hub published it, did not delete
     /// it, does not withhold it for a moderation decision and shows it where
-    /// everyone reads, or `None`: nobody likes, comments on or reports a post
-    /// that its author alone reads.
+    /// everyone reads, or `reader` as a member of its project, or `None`:
+    /// nobody likes, comments on or reports a post that its author alone reads.
+    /// `reader` is the person who asks, also where they act for an
+    /// organisation, and `None` for somebody the hub does not know. The author
+    /// of a post in a private project they left reads it here no more.
     ///
     /// Locks the post id against its publication and its deletion until
     /// the caller's transaction ends, and waits for one that is in
@@ -851,17 +854,30 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
+        reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Option<AccountId>>;
 
-    /// The accounts of the posts of `post_ids` that the hub published, did
-    /// not delete, does not withhold and shows where everyone reads, in no
+    /// The accounts of the posts of `post_ids` that
+    /// [`lock_post`](Self::lock_post) finds for `reader`, in no
     /// particular order, without locking anything.
     /// Any other post id is left out.
     fn post_accounts<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         post_ids: &'a [ContentId],
+        reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
+
+    /// Those of `post_ids` that stand in a project that is not public and that
+    /// `person` does not read as a member, also as their author. Locks nothing.
+    fn closed_to<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _person: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// Withholds `post_id` for the moderation decision of the case
     /// `case_id`, on the caller's transaction: once it commits, the post

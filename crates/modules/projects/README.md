@@ -65,12 +65,12 @@ An organisation owns and joins projects as a person does. It has no key that sig
 - It creates and joins a project, and gets one handed over, while its page is public (409 `page_not_public`, and 422 `cannot_invite_account` for who invites it). One whose page goes down later stays, and keeps its role.
 - A block between the organisation and the other account counts, and not one of the person who acts.
 - What asks for a device that is not new asks it of the person who acts.
-- It reads its project through the same parameter. Without it, its owners and admins are no members of the project.
+- It reads its project through the same parameter. Without it, its owners and admins are no members of the project, except that they [read its posts and answer them in their own name](../posts/README.md#where-a-post-shows).
 - The hub does not record who acted. `invited_by` names the organisation.
 
 ## Going public
 
-The owner announces it, and 7 days later the project is public, for good, archived or not. From then on everyone with an account reads its page and who its members are, with their roles, and can follow it. No member of a public project can be left out of the list, so whoever does not want to be named there leaves before. Their posts stay in the project and name them until they take them out, which step 14 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md) changes. The announcement publishes `projects.announced` for each member, and for whoever joins later, and the notifications module tells them. The owner is told as well, whose stolen phone may have announced it. The owner may call it off until the project is public, also while their account is suspended. Archiving calls it off too.
+The owner announces it, and 7 days later the project is public, for good, archived or not. From then on everyone with an account reads its page and who its members are, with their roles, and can follow it. No member of a public project can be left out of the list, so whoever does not want to be named there leaves before. Their posts stay in the project and name them until they take them out, which the second part of step 14 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md) changes. The announcement publishes `projects.announced` for each member, and for whoever joins later, and the notifications module tells them. The owner is told as well, whose stolen phone may have announced it. The owner may call it off until the project is public, also while their account is suspended. Archiving calls it off too.
 
 A moderator's decision can remove the page of a public project. Until every such decision is reversed, only members read the page and the list of members, nobody new follows the project, and to everyone else it answers as an unknown id. As `ws_core::PublishedPages`, `PlaceRecords` withholds and restores the page for the moderation module, and names its owner. Who followed it still does once it is back. A member reads the case ids in `removed_by_cases` meanwhile, and `is_private` is true. The owner and admins can still invite, and the invitation shows the name a moderator removed; the app opens projects only once that is decided (step 16 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md)).
 
@@ -146,4 +146,4 @@ The `projects` section of the account export lists the account's memberships: th
 
 ## Not here yet
 
-Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal; a picture and links; posts and stories in a project; taking a public project's page off as a moderator; support and a project's money; the phone app.
+Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal; a picture and links; stories in a project; taking a public project's page off as a moderator; support and a project's money; the phone app.

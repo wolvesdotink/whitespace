@@ -135,6 +135,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 pub use error::Code;
 pub use invitations::PlaceRecords;
 pub use money::MemberRecords;
+pub use pages::ProjectPages;
 pub use routes::{
     CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
     ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectReplacedWords,

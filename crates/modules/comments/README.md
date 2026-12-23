@@ -18,6 +18,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state | 204, 400, 401, 404, 410, 413 |
 | `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /comments/by-post/{post_id}` | no | The post's published comments, oldest first, in pages, with the directory answers to verify them | 200, 400, 401, 404, 500, 503 |
+| `GET /comments/by-post/{post_id}/in-project` | yes | The same for the members of the project the post is in, also while it is not public ([who they are](../posts/README.md#where-a-post-shows)) | 200, 400, 401, 404, 413, 500, 503 |
 | `PUT /comments/{comment_id}/hidden` | yes | The post's author hides a published comment under the post | 204, 400, 401, 404, 410, 413 |
 | `DELETE /comments/{comment_id}/hidden` | yes | The post's author shows a hidden comment again, in its place | 204, 400, 401, 404, 410, 413 |
 | `PUT /comments/{comment_id}/pinned` | yes | The post's author pins a published comment under the post, in place of the one pinned before | 204, 400, 401, 404, 410, 413 |
