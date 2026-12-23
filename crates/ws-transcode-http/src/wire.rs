@@ -80,7 +80,7 @@ impl GivenUp {
     ];
 
     /// What a log says.
-    pub(crate) const fn text(self) -> &'static str {
+    pub const fn text(self) -> &'static str {
         match self {
             Self::Unreadable => "the service cannot read the original",
             Self::Unclean => "the service made no clean copy",

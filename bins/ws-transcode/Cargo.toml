@@ -1,0 +1,25 @@
+[package]
+name = "ws-transcode"
+description = "Converts one video for the Whitespace hub: a job from standard input, its renditions to standard output."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Files without a name, the limit on what ffmpeg writes, and the end of all
+# the processes it started, without unsafe code.
+rustix = { workspace = true, features = ["process"] }
+thiserror.workspace = true
+ws-transcode-http = { path = "../../crates/ws-transcode-http" }
+ws-video.workspace = true
+
+[dev-dependencies]
+# The hub's half of the connection.
+futures-util.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
