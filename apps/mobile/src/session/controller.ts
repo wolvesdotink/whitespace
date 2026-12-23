@@ -82,6 +82,7 @@ import {
   searchProblemOf,
 } from "./problems";
 import type { Ended, GoneReason, OnboardingStep } from "./progress";
+import { uncached } from "./transport";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
@@ -501,6 +502,11 @@ export interface AccountApi {
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One post, verified as the feed's posts are. An id that is not a post id
+   * gets the answer of a post that is gone without a request. Unsigned.
+   */
+  readPost(postId: string, signal: AbortSignal): Promise<Outcome<Post>>;
   /** One page of the explore sample, the same for everyone. Unsigned. */
   readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -742,6 +748,25 @@ export interface AccountApi {
   readImage(image: PostImage, signal: AbortSignal, gate: ProviderGate): Promise<ImageRead>;
 }
 
+/**
+ * What a person without an account can read: an account's page and a post
+ * with its comments, verified by the same code as for an account and pinned
+ * in memory only. Nothing here signs, and nothing is written to the device.
+ */
+export type VisitorApi = Pick<
+  AccountApi,
+  | "readProfileByHandle"
+  | "readProfileOf"
+  | "readDeleted"
+  | "readPostsOf"
+  | "readPost"
+  | "readComments"
+  | "readImage"
+> & { readonly account: null };
+
+/** Whoever reads a public page. */
+export type ReaderApi = AccountApi | VisitorApi;
+
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
 
 /**
@@ -855,6 +880,8 @@ export class SessionController {
    * root key first hand. In memory only: see `#verifyOthers`.
    */
   #othersPins: ViewerState | undefined;
+  /** The reads of a person without an account, the same object for the controller's lifetime. */
+  #visitor: VisitorApi | undefined;
   /** Root key statements being fetched, by account. */
   readonly #pinning = new Map<string, Promise<void>>();
   #running = false;
@@ -1005,6 +1032,30 @@ export class SessionController {
     if (state.status !== "unavailable" || state.reason !== "core_slow") return;
     // The load has ended, so this start does not wait.
     this.#started = this.#start();
+  }
+
+  /**
+   * The reads of a person without an account, or `null` before the client
+   * core is there. They answer only while the state is `none`.
+   */
+  visitorApi(): VisitorApi | null {
+    const env = this.#ready;
+    if (env === undefined || this.#crypto === undefined) return null;
+    if (this.#visitor === undefined) {
+      // No signer and no reading passes: the hub answers as it does anybody.
+      const client = createApiClient({ baseUrl: env.hub.baseUrl, fetch: uncached(env.fetch) });
+      const api = this.#accountApi(env, this.#crypto, client, null);
+      this.#visitor = {
+        ...api,
+        account: null,
+        readProfileByHandle: forVisitor(api.readProfileByHandle),
+        readProfileOf: forVisitor(api.readProfileOf),
+        readPostsOf: forVisitor(api.readPostsOf),
+        readPost: forVisitor(api.readPost),
+        readComments: forVisitor(api.readComments),
+      };
+    }
+    return this.#visitor;
   }
 
   /**
@@ -1728,7 +1779,9 @@ export class SessionController {
     const env = this.#ready;
     const crypto = this.#crypto;
     if (env === undefined || crypto === undefined) return;
-    this.#releaseKeys();
+    // A visitor's page stays open under a creation that failed, and the
+    // images it shows need the keys they were verified with.
+    if (this.#state.status !== "none") this.#releaseKeys();
     let record: AccountRecord | null;
     try {
       record = await env.core.readAccountRecord(env.store);
@@ -1754,6 +1807,7 @@ export class SessionController {
       });
       return;
     }
+    this.#releaseKeys();
     switch (record.state) {
       case "pending":
         if (resumePending) {
@@ -1939,25 +1993,30 @@ export class SessionController {
     }
   }
 
+  /** The API of the account of `record`, or with `null` the one whose reads `visitorApi` hands out. */
   #accountApi(
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    record: AccountRecord,
+    record: AccountRecord | null,
   ): AccountApi {
-    const account = record.account;
+    // No account id is empty, so nothing a visitor reads counts as their own.
+    const account = record?.account ?? "";
     const live = () => {
       const state = this.#state;
+      if (record === null) return state.status === "none";
       return state.status === "signed_in" && state.record === record.id;
     };
     /**
-     * Whether the store still holds the record this API belongs to. Another
+     * Whether the store still holds the record this API belongs to, or none
+     * for a visitor. Another
      * tab can replace it at any time, and this tab hears of it only later.
      * The viewer state's slot then belongs to the new account.
      */
     const stored = async () => {
       try {
         const current = await env.core.readAccountRecord(env.store);
+        if (record === null) return current === null;
         return current?.id === record.id && current.state === "finalized";
       } catch {
         return false;
@@ -2018,7 +2077,7 @@ export class SessionController {
       return this.#newOthersPins(env, crypto, account, live, stored).catch(() => null);
     };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
-    const verifyOthers = (page: PostPage, list: string | null) =>
+    const verifyOthers = (page: PostsToVerify, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
     /**
      * A value of this device that a session which ended no longer writes,
@@ -2225,6 +2284,17 @@ export class SessionController {
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         return verifyOthers(answer.data, other);
+      },
+      readPost: async (postId, signal) => {
+        if (!isPostId(postId)) return { ok: false, problem: { kind: "post_gone" } };
+        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        const { directory } = answer.data;
+        const page = await verifyOthers({ posts: [answer.data], directory }, null);
+        if (!page.ok) return page;
+        // Only the post asked for stands for it.
+        const post = page.value.posts.find((shown) => shown.id === postId);
+        return { ok: true, value: post ?? { id: postId, kind: "unverified" } };
       },
       readExplore: async (cursor) => {
         const answer = await hub.get("/posts/explore", {
@@ -3006,7 +3076,8 @@ export class SessionController {
    * before any read uses it, so a post or comment that claims the own
    * account never takes its key from the hub, whatever was read first.
    * `null` once the session ended, or the store holds no record or another
-   * account's, whose root key is not this account's.
+   * account's, whose root key is not this account's. A visitor's state holds no
+   * own key.
    */
   async #newOthersPins(
     env: Available,
@@ -3017,10 +3088,12 @@ export class SessionController {
   ): Promise<ViewerState | null> {
     const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
     // Asked after the key was read: another tab can replace the record at any time.
-    if (rootKey === null || !(await stored()) || !live()) return null;
+    if (!(await stored()) || !live()) return null;
+    // Only a visitor, whose account id is empty, has no root key of their own to pin.
+    if (rootKey === null && account !== "") return null;
     const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
     try {
-      made.pinOwnRootKey(env.core.fromHex(account), rootKey);
+      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey);
     } catch (error: unknown) {
       made.dispose();
       throw error;
@@ -3053,7 +3126,7 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    page: PostPage,
+    page: PostsToVerify,
     { own, list }: { own: string; list: string | null },
     live: () => boolean,
     stored: () => Promise<boolean>,
@@ -3319,7 +3392,7 @@ function isWrongHub(error: unknown): boolean {
 
 type PostPage = components["schemas"]["PostPage"];
 /** Posts and the directory answers that verify them: a page, or one post as a page of one. */
-type PostsToVerify = Pick<PostPage, "posts" | "directory">;
+type PostsToVerify = Pick<PostPage, "posts" | "directory"> & Partial<Pick<PostPage, "next_cursor">>;
 
 /** Adds the page's hub key certificates to `viewer`. */
 function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVerify): void {
@@ -3589,6 +3662,17 @@ export function constructText(text: string): string {
 }
 
 export type { HubConfig };
+
+/** `read` for a visitor: what they cannot read, they can once they have an account. */
+function forVisitor<A extends readonly unknown[], T>(
+  read: (...args: A) => Promise<Outcome<T>>,
+): (...args: A) => Promise<Outcome<T>> {
+  return async (...args) => {
+    const answer = await read(...args);
+    if (answer.ok || answer.problem.kind !== "sign_in_required") return answer;
+    return { ok: false, problem: { kind: "signed_in_only" } };
+  };
+}
 
 /** What `#readComments` reads: a page of the comments under `postId`, for `account`. */
 type CommentsRead = {

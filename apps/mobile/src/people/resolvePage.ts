@@ -8,7 +8,7 @@
 // the link chose that id.
 
 import { checkHandle, normalizeHandle } from "../profile/rules";
-import type { AccountApi, PublicProfile } from "../session/controller";
+import type { PublicProfile, ReaderApi } from "../session/controller";
 import { isAccountId } from "../session/controller";
 import type { Problem } from "../session/problems";
 
@@ -30,7 +30,7 @@ export function handleOf(value: string): string {
 }
 
 export async function resolvePage(
-  api: AccountApi,
+  api: ReaderApi,
   rawHandle: string,
   rawAccount: string | undefined,
 ): Promise<PageTarget> {
@@ -47,11 +47,7 @@ export async function resolvePage(
   return linkedAccount(api, account, handle);
 }
 
-async function linkedAccount(
-  api: AccountApi,
-  account: string,
-  handle: string,
-): Promise<PageTarget> {
+async function linkedAccount(api: ReaderApi, account: string, handle: string): Promise<PageTarget> {
   const current = await api.readProfileOf(account);
   if (!current.ok) return { kind: "error", problem: current.problem };
   if (current.value !== null) return { kind: "linked", handle, linked: current.value };

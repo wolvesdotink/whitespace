@@ -21,7 +21,6 @@ test("a person shows what they publish only to people who are signed in: somebod
 }) => {
   const own = await signedInAccount(page);
   const reader = await secondAccount(newContext);
-  // Without an account the app shows only the welcome screen, so ask the hub itself.
   const stranger = await (await newContext()).newPage();
   await openApp(stranger);
   await expectWelcome(stranger);
@@ -51,6 +50,10 @@ test("a person shows what they publish only to people who are signed in: somebod
   await walkScreen(page, "who can see");
 
   expect(await finds()).toEqual([false, 401]);
+  // The page says why it is empty, and leads to no form that refuses its address.
+  await openApp(stranger, `/u/${own.handle}`);
+  await expect(stranger.getByText(text("visitor.signedInOnly"))).toBeVisible();
+  await expect(stranger.getByRole("link", { name: text("visitor.report") })).toHaveCount(0);
   await findByHandle(reader.page, own.handle);
   await expect(
     reader.page.getByTestId("account-header").getByText(`@${own.handle}`, { exact: true }),

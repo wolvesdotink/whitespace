@@ -5,7 +5,7 @@ use sqlx::{PgConnection, PgPool};
 use ws_protocol::AccountId;
 
 use super::cases::{CaseReport, case_report};
-use super::{Content, content};
+use super::{Content, content, content_columns};
 use crate::error::Failure;
 
 /// Reports a page of the export holds.
@@ -18,14 +18,15 @@ pub(crate) async fn export_page(
     account: &AccountId,
     after: &[u8],
 ) -> Result<Vec<(CaseReport, Content)>, Failure> {
-    let rows = sqlx::query(
-        "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
-                    r.email, false AS without_account, c.kind, c.author, c.content_id, c.post_id, c.handle,
-                    c.display_name, c.bio
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
+                    r.email, false AS without_account
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
              WHERE r.reporter = $1 AND r.report_id > $2
              ORDER BY r.report_id LIMIT $3",
-    )
+    ))
     .bind(&account.as_bytes()[..])
     .bind(after)
     .bind(BATCH)
