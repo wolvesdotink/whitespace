@@ -49,6 +49,9 @@ import type { ContentRef, ProfileWords } from "../src/moderation/words";
 
 const appDir = join(__dirname, "..");
 
+/** What the owner of a reported profile saves. */
+type SavedWords = Omit<ProfileWords, "links">;
+
 export interface Admin {
   /** The first owner, signing in the test's process as an owner's own device would. */
   readonly owner: StaffClient;
@@ -116,10 +119,10 @@ export interface Admin {
    * the owner saves other words, and complains once the case is decided,
    * which answers the complaint's id.
    */
-  reportProfile(words: ProfileWords): Promise<{
+  reportProfile(words: SavedWords): Promise<{
     readonly caseId: string;
     readonly account: string;
-    save(words: ProfileWords): Promise<void>;
+    save(words: SavedWords): Promise<void>;
     complain(explanation: string): Promise<string>;
   }>;
   /**
@@ -446,7 +449,7 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
           const reportProfile: Admin["reportProfile"] = async (words) => {
             const owned = await account(crypto, hub);
             const { accountText } = owned.session;
-            const save = async (body: ProfileWords) => {
+            const save = async (body: SavedWords) => {
               const saved = await owned.client.put("/profiles/me", { body });
               if (!saved.ok) throw new Error(saved.error.message);
             };

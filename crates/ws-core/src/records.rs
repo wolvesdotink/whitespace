@@ -1373,6 +1373,8 @@ pub enum ProfileField {
     Bio,
     /// What the person collects money for.
     Goal,
+    /// The links, all together.
+    Links,
 }
 
 impl ProfileField {
@@ -1383,14 +1385,21 @@ impl ProfileField {
             Self::DisplayName => "display_name",
             Self::Bio => "bio",
             Self::Goal => "goal",
+            Self::Links => "links",
         }
     }
 
     /// The field with the name `name`, or `None`.
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Handle, Self::DisplayName, Self::Bio, Self::Goal]
-            .into_iter()
-            .find(|field| field.as_str() == name)
+        [
+            Self::Handle,
+            Self::DisplayName,
+            Self::Bio,
+            Self::Goal,
+            Self::Links,
+        ]
+        .into_iter()
+        .find(|field| field.as_str() == name)
     }
 }
 
@@ -1406,16 +1415,19 @@ pub struct ProfileWords {
     pub bio: Option<String>,
     /// What the person collects money for, if others may see it.
     pub goal: Option<String>,
+    /// The links, one to a line, if there are any.
+    pub links: Option<String>,
 }
 
 impl ProfileWords {
-    /// What `field` says, or `None` for a missing bio or goal.
+    /// What `field` says, or `None` for a missing bio, goal or links.
     pub fn of(&self, field: ProfileField) -> Option<&str> {
         match field {
             ProfileField::Handle => Some(&self.handle),
             ProfileField::DisplayName => Some(&self.display_name),
             ProfileField::Bio => self.bio.as_deref(),
             ProfileField::Goal => self.goal.as_deref(),
+            ProfileField::Links => self.links.as_deref(),
         }
     }
 }
@@ -1844,6 +1856,10 @@ pub struct PageWords {
     pub name: String,
     /// The description, empty when there is none.
     pub description: String,
+    /// The links, as [`crate::text::parse_links`] makes them. Absent when
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     /// The website, an https origin, or null.
     pub website: Option<String>,
     /// Who answers for the organisation, or null.

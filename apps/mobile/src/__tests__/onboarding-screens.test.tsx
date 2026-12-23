@@ -427,7 +427,9 @@ describe("the profile form", () => {
     const onSaved = jest.fn();
     await renderForm(accountApi, { onSaved });
     await fill("Quill.Fern", LONG_NAME, RTL_NAME);
-    expect(sent).toEqual([{ handle: "quill.fern", display_name: LONG_NAME, bio: RTL_NAME }]);
+    expect(sent).toEqual([
+      { handle: "quill.fern", display_name: LONG_NAME, bio: RTL_NAME, links: [] },
+    ]);
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
@@ -457,11 +459,28 @@ describe("the profile form", () => {
     [{ field: "display_name", code: "value_removed" }, "profileForm.error.nameRemoved"],
     [{ field: "bio", code: "too_long" }, "profileForm.error.bioTooLong"],
     [{ field: "bio", code: "value_removed" }, "profileForm.error.bioRemoved"],
+    [{ field: "links", code: "invalid_format" }, "links.error"],
+    [{ field: "links", code: "value_removed" }, "links.removed"],
   ] as const)("puts the hub's refusal %j under its field", async (refusal, id) => {
     const { api: accountApi } = api([{ ok: false, problem: { kind: "field", ...refusal } }]);
     await renderForm(accountApi);
     await fill("quill", "Quill", "");
     expect(await screen.findByText(en[id])).toBeOnTheScreen();
+  });
+
+  it("sends the links, one to a line, and those a decision removed only once they changed", async () => {
+    const { api: accountApi, sent } = api([]);
+    const { value: initial } = saved({
+      links: ["https://example.org/a", "https://example.org/b"],
+      removed_fields: [{ field: "links", case_id: "1d".repeat(16) }],
+    });
+    await renderForm(accountApi, { initial });
+    expect(screen.getByText(en["links.removed"])).toBeOnTheScreen();
+    await fill("quill", "Quill");
+    const field = screen.getByLabelText(en["links.label"]);
+    await fireEvent.changeText(field, "example.org/b\n");
+    await fill("quill", "Quill");
+    expect(sent.map(({ links }) => links)).toEqual([undefined, ["https://example.org/b"]]);
   });
 
   it("says which value was removed and sends it only once it changed", async () => {
@@ -475,7 +494,7 @@ describe("the profile form", () => {
     await fill("quill", "Quill Fern");
     await fill("quill", "Quill Fern", "Grows moss.");
     expect(screen.queryByText(en["profileForm.error.bioRemoved"])).toBeNull();
-    const kept = { handle: "quill", display_name: "Quill Fern" };
+    const kept = { handle: "quill", display_name: "Quill Fern", links: [] };
     expect(sent).toEqual([kept, { ...kept, bio: "Grows moss." }]);
   });
 

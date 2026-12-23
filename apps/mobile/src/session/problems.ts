@@ -18,7 +18,7 @@ import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
 
 /** A profile field the hub can refuse, by its name in the request body. */
-export type ProfileField = "handle" | "display_name" | "bio";
+export type ProfileField = "handle" | "display_name" | "bio" | "links";
 
 /** The rules of a profile field that the hub reports by code. */
 export const FIELD_CODES = [
@@ -96,6 +96,7 @@ const MEMBER_MESSAGES = {
   description_too_long: "organisations.error.descriptionTooLong",
   description_bad_characters: "organisations.error.descriptionCharacters",
   too_many_line_breaks: "organisations.error.descriptionLineBreaks",
+  invalid_links: "links.error",
   forbidden: "organisations.error.role",
   invalid_role: "organisations.error.role",
   cannot_invite_account: "organisations.error.cannotInvite",
@@ -526,6 +527,7 @@ const FIELDS: Record<string, ProfileField> = {
   "/handle": "handle",
   "/display_name": "display_name",
   "/bio": "bio",
+  "/links": "links",
 };
 
 const CLOCK_CODES = new Set(["expired", "not_yet_valid"]);
@@ -1055,7 +1057,12 @@ function fieldMessage(
       return { id: "profileForm.error.handleRemoved" };
     case "value_removed":
       return {
-        id: field === "bio" ? "profileForm.error.bioRemoved" : "profileForm.error.nameRemoved",
+        id:
+          field === "links"
+            ? "links.removed"
+            : field === "bio"
+              ? "profileForm.error.bioRemoved"
+              : "profileForm.error.nameRemoved",
       };
     case "handle_change_too_soon":
       return retryAt === undefined
@@ -1065,7 +1072,7 @@ function fieldMessage(
             values: { date: new Date(retryAt * 1000) },
           };
     case "invalid_format":
-      return { id: "profileForm.error.handleFormat" };
+      return { id: field === "links" ? "links.error" : "profileForm.error.handleFormat" };
     case "too_short":
       return {
         id:

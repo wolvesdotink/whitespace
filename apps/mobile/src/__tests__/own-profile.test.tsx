@@ -172,11 +172,15 @@ describe("the header", () => {
     const removed_fields: OwnProfile["removed_fields"] = [
       { field: "display_name", case_id },
       { field: "bio", case_id },
+      { field: "links", case_id },
     ];
-    const { api } = fakeApi({ profile: [{ ok: true, value: profile({ removed_fields }) }] });
+    const links = ["https://example.org/"];
+    const { api } = fakeApi({ profile: [{ ok: true, value: profile({ removed_fields, links }) }] });
     await renderProfile(api);
     expect(await screen.findByText(/^Whitespace removed your name/)).toBeOnTheScreen();
     expect(screen.getByText(/^Whitespace removed your bio/)).toBeOnTheScreen();
+    expect(screen.getByText(/^Whitespace removed your links/)).toBeOnTheScreen();
+    expect(screen.getByRole("link", { name: "example.org" })).toBeOnTheScreen();
     expect(screen.queryByText(/^Whitespace removed your handle/)).toBeNull();
     expect(screen.getByRole("link", { name: en["ownProfile.removedAction"] })).toBeOnTheScreen();
   });

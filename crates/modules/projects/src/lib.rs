@@ -24,7 +24,7 @@
 //! |---|---|
 //! | `POST /projects` | The caller creates a project and becomes its owner |
 //! | `GET /projects/{id}` | One project the caller is a member of, or one that is public |
-//! | `PUT /projects/{id}` | The owner or an admin changes the name and the description |
+//! | `PUT /projects/{id}` | The owner or an admin changes the name, the description and the links |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
 //! | `GET /projects/{id}/members` | The members, for every member, and for everyone while the page is public, in pages |
 //! | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a role, a member steps down, or the owner hands the project over |
@@ -194,6 +194,11 @@ impl Module for Projects {
                 7,
                 "organisations as members",
                 include_str!("../migrations/0007_organisations.sql"),
+            ),
+            Migration::new(
+                8,
+                "the links of a page",
+                include_str!("../migrations/0008_links.sql"),
             ),
         ]
     }

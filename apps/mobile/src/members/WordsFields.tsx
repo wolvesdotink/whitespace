@@ -1,7 +1,7 @@
 import { TextField } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import type { PageKind } from "../session/problems";
-import type { Words } from "./api";
+import type { NameWords } from "./api";
 import { type Change, DESCRIPTION_REFUSALS, NAME_REFUSALS, useRefusedField } from "./useChange";
 
 /**
@@ -16,8 +16,8 @@ export function WordsFields({
   locked = false,
 }: {
   kind: PageKind;
-  words: Words;
-  setWords: (words: Words) => void;
+  words: NameWords;
+  setWords: (words: NameWords) => void;
   change: Change;
   /** Whether the fields stay closed, also between two requests. */
   locked?: boolean;

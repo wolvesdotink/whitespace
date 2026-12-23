@@ -41,7 +41,7 @@ crates/       Rust library crates
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
-    profiles  The public face of an account: handle, display name and bio
+    profiles  The public face of an account: handle, display name, bio and links
     social    The follow graph, blocks and likes of posts: who follows whom, who blocks whom, who likes what, and each account's own counts
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
@@ -586,7 +586,7 @@ The other routes need certificates and signatures made with ML-DSA, which no com
 
 ## Profiles
 
-The profiles module in `crates/modules/profiles` keeps the public face of an account in the Postgres schema `profiles`: a unique handle, a display name and an optional bio. An account has at most one profile. The module knows an account only by the id a signed request hands it.
+The profiles module in `crates/modules/profiles` keeps the public face of an account in the Postgres schema `profiles`: a unique handle, a display name, an optional bio and optional links. An account has at most one profile. The module knows an account only by the id a signed request hands it.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -781,7 +781,7 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 |---|---|---|
 | `POST /organisations` | yes | The caller creates an organisation with a name and description, and becomes its owner. A retry with the same creation key returns the existing one |
 | `GET /organisations/{id}` | yes | One organisation the caller is a member of, or the public page of a verified one |
-| `PUT /organisations/{id}` | yes | An owner changes the name and the description |
+| `PUT /organisations/{id}` | yes | An owner changes the name, the description and the links |
 | `DELETE /organisations/{id}` | yes | An owner closes the organisation, and every record of the module about it goes. A device that signed in less than 14 days ago cannot |
 | `GET /organisations/search` | with a reading pass | The public pages of organisations whose name matches |
 | `GET /organisations` | yes | The organisations the caller is a member of, newest membership first, in pages |
@@ -800,7 +800,7 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `PUT /organisations/{id}/voice-key/approval` | yes | An owner says which key speaks for the organisation next. Refused for everybody until organisations have a voice |
 | `POST /organisations/{id}/voice-key/revocations` | yes | An owner revokes a voice key that another one replaced. Refused as above |
 
-A member sees the organisations it belongs to, and every signed-in person the page of a verified one: its name, description, website and legal notice. For anyone else before that, and for an id that does not exist, the same 404, so the route tells nobody whether an unverified organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers. When an account is deleted, its memberships and received invitations go, and `invited_by` is set to null on the invitations it sent; if the last owner leaves and no admin exists, the organisation closes. The caller's invitation list leaves out invitations whose inviter blocks the caller or vice versa. `crates/modules/organisations/README.md` lists each decision and why.
+A member sees the organisations it belongs to, and every signed-in person the page of a verified one: its name, description, links, website and legal notice. For anyone else before that, and for an id that does not exist, the same 404, so the route tells nobody whether an unverified organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers. When an account is deleted, its memberships and received invitations go, and `invited_by` is set to null on the invitations it sent; if the last owner leaves and no admin exists, the organisation closes. The caller's invitation list leaves out invitations whose inviter blocks the caller or vice versa. `crates/modules/organisations/README.md` lists each decision and why.
 
 ## Projects
 
@@ -810,7 +810,7 @@ The projects module in `crates/modules/projects` keeps projects and their member
 |---|---|---|
 | `POST /projects` | yes | The caller creates a project with a name and description, and becomes its owner. A retry with the same creation key returns the existing one |
 | `GET /projects/{id}` | yes | One project the caller is a member of, or one that is public |
-| `PUT /projects/{id}` | yes | The owner or an admin changes the name and the description |
+| `PUT /projects/{id}` | yes | The owner or an admin changes the name, the description and the links |
 | `GET /projects` | yes | The projects the caller is a member of, newest membership first, in pages |
 | `GET /projects/{id}/members` | yes | The members (any member, and everyone once the project is public) |
 | `POST /projects/{id}/invitations` | yes | The owner or an admin invites a person or an organisation as contributor or admin |

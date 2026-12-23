@@ -20,7 +20,7 @@ pub enum Code {
     /// `invalid_characters`: a field holds a character it does not allow.
     InvalidCharacters,
     /// `invalid_format`: a handle starts or ends with `_` or `.`, or has
-    /// two full stops in a row.
+    /// two full stops in a row, or a link breaks a rule.
     InvalidFormat,
     /// `too_many_line_breaks`: a bio has more line breaks than allowed.
     TooManyLineBreaks,
@@ -41,7 +41,7 @@ pub enum Code {
     /// with this handle.
     HandleRemoved,
     /// `value_removed`: a moderation decision removed this display name or
-    /// bio from the caller's profile.
+    /// bio, or these links, from the caller's profile.
     ValueRemoved,
     /// `profile_not_found`: no profile matches.
     ProfileNotFound,

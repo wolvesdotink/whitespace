@@ -288,13 +288,16 @@ pub(crate) async fn lock_to_change(
     }
 }
 
-/// The owner or an admin sets the name and the description, in this order in
-/// `new` and `replaced`, unless others than `replaced` stand.
+/// The name, the description and, unless they stay as they are, the links.
+pub(crate) type Words<'a> = (&'a str, &'a str, Option<&'a [String]>);
+
+/// The owner or an admin sets the words of the page to `new`, unless others
+/// than `replaced` stand.
 pub(crate) async fn set_words(
     acting: &Acting<'_>,
     project: &[u8; 16],
-    new: (&str, &str),
-    replaced: (&str, &str),
+    new: Words<'_>,
+    replaced: Words<'_>,
 ) -> Result<Project, Failure> {
     let (mut tx, ref caller) = acting.begin_write().await?;
     let (_, role) = lock_to_change(&mut tx, project, caller)
@@ -307,22 +310,32 @@ pub(crate) async fn set_words(
         .await?
         .ok_or_else(not_a_member)?;
     // The new words may stand already, after an answer that was lost.
-    if ![replaced, new].contains(&(&old.name, &old.description)) {
+    let stands = |(name, description, links): Words<'_>| {
+        (name, description) == (&*old.name, &*old.description)
+            && links.is_none_or(|links| links == old.links)
+    };
+    if !stands(replaced) && !stands(new) {
         return Err(Failure::refuse(
             Code::WordsChanged,
-            "The name or the description changed since the caller read them.",
+            "The name, the description or the links changed since the caller read them.",
         ));
     }
-    sqlx::query("UPDATE projects.projects SET name = $2, description = $3 WHERE id = $1")
-        .bind(&project[..])
-        .bind(new.0)
-        .bind(new.1)
-        .execute(&mut *tx)
-        .await?;
+    let links = new.2.unwrap_or(&old.links).to_vec();
+    sqlx::query(
+        "UPDATE projects.projects
+         SET name = $2, description = $3, links = $4 WHERE id = $1",
+    )
+    .bind(&project[..])
+    .bind(new.0)
+    .bind(new.1)
+    .bind(&links)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Project {
         name: new.0.to_owned(),
         description: new.1.to_owned(),
+        links,
         ..old
     })
 }
@@ -439,6 +452,7 @@ pub(crate) struct Project {
     pub(crate) id: [u8; 16],
     pub(crate) name: String,
     pub(crate) description: String,
+    pub(crate) links: Vec<String>,
     pub(crate) created_at: OffsetDateTime,
     /// Whether only its members may read it now.
     pub(crate) is_private: bool,
@@ -526,6 +540,7 @@ pub(crate) async fn create(
         id: project,
         name: name.to_owned(),
         description: description.to_owned(),
+        links: Vec::new(),
         created_at,
         is_private: true,
         public_at: None,
@@ -597,6 +612,7 @@ impl ProjectFounding for PlaceRecords {
 type Row = (
     String,
     String,
+    Vec<String>,
     OffsetDateTime,
     bool,
     Option<OffsetDateTime>,
@@ -613,7 +629,7 @@ pub(crate) async fn read(
     project: &[u8; 16],
 ) -> Result<Option<Project>, Failure> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT p.name, p.description, p.created_at,
+        "SELECT p.name, p.description, p.links, p.created_at,
                 coalesce(p.public_at > now(), TRUE) OR p.removed_by <> '{}',
                 p.public_at, p.removed_by, p.archived_at, m.role
          FROM projects.projects p
@@ -626,11 +642,22 @@ pub(crate) async fn read(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(name, description, created_at, is_private, public_at, removed_by, archived_at, role)| {
+        |(
+            name,
+            description,
+            links,
+            created_at,
+            is_private,
+            public_at,
+            removed_by,
+            archived_at,
+            role,
+        )| {
             Project {
                 id: *project,
                 name,
                 description,
+                links,
                 created_at,
                 is_private,
                 public_at,

@@ -1954,7 +1954,7 @@ export interface paths {
          *     after, also when the author's account is deleted in between. A comment and a
          *     profile have no media, and `delist_media` on their cases is refused. A
          *     removal of a profile names in `fields` what is at fault. A removed display
-         *     name, bio or goal is shown to its owner alone, with the handle in place of the
+         *     name, bio or goal and removed links are shown to their owner alone, with the handle in place of the
          *     name, and with a removed handle the whole profile is, until its owner saves
          *     another value. A removal of content its author or the account deletion
          *     removed before, of a story that ended, or of fields that say other words
@@ -1973,7 +1973,8 @@ export interface paths {
          *     `case_decide` to the staff log, one that delists the media of content it
          *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
          *     `account_close` or, as grave, `account_close_grave`, and one
-         *     of a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each
+         *     of a profile `handle_remove`, `display_name_remove`, `bio_remove`,
+         *     `goal_remove` or `links_remove` for each
          *     field it withheld. A decision of no action can call reports manifestly
          *     unfounded, with what follows for their reporters, and one that sets their
          *     reports aside writes `reports_set_aside`. The same moderator sending the same decision again
@@ -2689,10 +2690,11 @@ export interface paths {
          */
         get: operations["get_one"];
         /**
-         * Change the name and the description.
-         * @description An owner replaces both, by the rules of a new organisation. A verified
-         *     one stays verified, and its page shows the new words at once. If neither
-         *     the words named in `replaces` nor the new ones stand, nothing changes.
+         * Change the name, the description and the links.
+         * @description An owner replaces them. Without `links` in the body, the links stay as they
+         *     are. A verified organisation stays verified, and its page shows the new
+         *     words at once. If neither the words named in `replaces` nor the new ones
+         *     stand, nothing changes.
          */
         put: operations["set_words"];
         post?: never;
@@ -3962,10 +3964,10 @@ export interface paths {
          */
         get: operations["get_project"];
         /**
-         * Change the name and the description.
-         * @description The owner or an admin replaces both, by the rules of a new project. If
-         *     neither the words named in `replaces` nor the new ones stand, nothing
-         *     changes.
+         * Change the name, the description and the links.
+         * @description The owner or an admin replaces them. Without `links` in the body, the links
+         *     stay as they are. If neither the words named in `replaces` nor the new ones
+         *     stand, nothing changes.
          */
         put: operations["set_project_words"];
         post?: never;
@@ -5321,6 +5323,8 @@ export interface components {
             goal?: string | null;
             /** @description The handle, in lowercase. */
             handle: string;
+            /** @description The links, one to a line. Absent when there are none. */
+            links?: string | null;
         };
         /**
          * @description The project a case names, as [`CaseOrganisation`] an organisation. Its
@@ -6287,7 +6291,7 @@ export interface components {
             explanation: string;
             /**
              * @description For the removal of a profile only: the fields it names, in the order
-             *     `handle`, `display_name`, `bio`, `goal`. Absent for every other decision.
+             *     `handle`, `display_name`, `bio`, `goal`, `links`. Absent for every other decision.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -7381,8 +7385,8 @@ export interface components {
             /**
              * @description For the removal of a profile only, and then required: the fields at
              *     fault. The hub withholds each that still says what the case is about,
-             *     and with the handle the whole profile. A profile without a bio or a
-             *     goal has none to name.
+             *     and with the handle the whole profile. A profile without a bio, a goal
+             *     or links has none to name.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -8070,6 +8074,11 @@ export interface components {
              */
             id: string;
             legal_notice?: components["schemas"]["LegalNotice"] | null;
+            /**
+             * @description The links. Absent when there are none. Show each address itself, so
+             *     that a reader knows where it leads.
+             */
+            links?: string[];
             /** @description The name. */
             name: string;
             /**
@@ -8248,6 +8257,8 @@ export interface components {
              *     end of their hold.
              */
             held_handles: components["schemas"]["HeldHandleView"][];
+            /** @description The links, in the order of their owner. Absent when there are none. */
+            links?: string[];
             /**
              * Format: int64
              * @description When the handle can change again, in seconds since the Unix epoch,
@@ -8256,10 +8267,10 @@ export interface components {
             next_handle_change_at?: number | null;
             /**
              * @description The fields whose value a moderation decision removed, in the order
-             *     `handle`, `display_name`, `bio`, `goal`. Only this account reads such
-             *     a value, and with a removed handle the whole profile. Another value
-             *     saved in its place is shown at once. The words of a goal are no member
-             *     here: `/payments/goal` answers and replaces them.
+             *     `handle`, `display_name`, `bio`, `goal`, `links`. Only this account
+             *     reads such a value, and with a removed handle the whole profile. Another
+             *     value saved in its place is shown at once. The words of a goal are no
+             *     member here: `/payments/goal` answers and replaces them.
              */
             removed_fields: components["schemas"]["RemovedFieldView"][];
             /**
@@ -8412,6 +8423,11 @@ export interface components {
             /** @description The description, empty when there is none. */
             description: string;
             legal_notice?: components["schemas"]["LegalNotice"] | null;
+            /**
+             * @description The links, as [`crate::text::parse_links`] makes them. Absent when
+             *     there are none.
+             */
+            links?: string[];
             /** @description The name. */
             name: string;
             /** @description The website, an https origin, or null. */
@@ -8722,13 +8738,13 @@ export interface components {
          *     takes away. The order is the one in which lists of fields name them.
          * @enum {string}
          */
-        ProfileField: "handle" | "display_name" | "bio" | "goal";
+        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links";
         /**
          * @description A profile, as the caller wants it to be.
          *
          *     `PUT /profiles/me` changes the members it holds and keeps the others as
-         *     they are. A first profile needs a handle and a display name. Members
-         *     other than these three are refused.
+         *     they are. A first profile needs a handle and a display name. Other
+         *     members are refused.
          */
         ProfileInput: {
             /**
@@ -8758,6 +8774,16 @@ export interface components {
              * @example quill.fern
              */
             handle?: string;
+            /**
+             * @description The links: at most 5, each an https address of at most 200 characters
+             *     with a host name and no user name or password. The hub stores the ASCII
+             *     form of each and never asks for what it names. An empty list means no
+             *     links.
+             * @example [
+             *       "https://example.org/"
+             *     ]
+             */
+            links?: string[];
         };
         /**
          * @description A profile as anyone sees it.
@@ -8798,6 +8824,11 @@ export interface components {
              * @example quill.fern
              */
             handle: string;
+            /**
+             * @description The links, in the order of their owner. Absent when there are none.
+             *     Show each address itself, so that a reader knows where it leads.
+             */
+            links?: string[];
         };
         /** @description The membership of a person who accepted an invitation. */
         ProjectAcceptView: {
@@ -8903,10 +8934,12 @@ export interface components {
             /** @description The projects of this page, newest membership first. */
             projects: components["schemas"]["ProjectEntry"][];
         };
-        /** @description The name and the description as the caller last read them. */
+        /** @description The words as the caller last read them. */
         ProjectReplacedWords: {
             /** @description The description. */
             description: string;
+            /** @description The links. Without them, they may have changed. */
+            links?: string[];
             /** @description The name. */
             name: string;
         };
@@ -8941,6 +8974,11 @@ export interface components {
             id: string;
             /** @description Whether only the members may read the project now. */
             is_private: boolean;
+            /**
+             * @description The links. Absent when there are none. Show each address itself, so
+             *     that a reader knows where it leads.
+             */
+            links?: string[];
             /** @description The name. */
             name: string;
             /**
@@ -8969,6 +9007,13 @@ export interface components {
              *     but not missing.
              */
             description: string;
+            /**
+             * @description The new links, in the order the page shows them: at most 5, each an
+             *     https address of at most 200 characters with a host name and no user
+             *     name or password. The hub stores the ASCII form of each and never asks
+             *     for what it names.
+             */
+            links?: string[];
             /** @description The new name, by the rules of a new project. */
             name: string;
             /** @description The words that the new ones replace. */
@@ -9307,10 +9352,12 @@ export interface components {
             /** @description The field. */
             field: components["schemas"]["ProfileField"];
         };
-        /** @description The name and the description as the caller last read them. */
+        /** @description The words as the caller last read them. */
         ReplacedWords: {
             /** @description The description. */
             description: string;
+            /** @description The links. Without them, they may have changed. */
+            links?: string[];
             /** @description The name. */
             name: string;
         };
@@ -9667,7 +9714,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -9865,6 +9912,8 @@ export interface components {
         StatementOrganisation: {
             /** @description The description, empty when there was none. */
             description: string;
+            /** @description The links. Absent when there were none. */
+            links?: string[];
             /** @description The name. */
             name: string;
             /** @description The website, an https origin. */
@@ -9874,6 +9923,8 @@ export interface components {
         StatementProject: {
             /** @description The description, empty when there was none. */
             description: string;
+            /** @description The links. Absent when there were none. */
+            links?: string[];
             /** @description The name. */
             name: string;
         };
@@ -10518,6 +10569,13 @@ export interface components {
              *     empty but not missing.
              */
             description: string;
+            /**
+             * @description The new links, in the order the page shows them: at most 5, each an
+             *     https address of at most 200 characters with a host name and no user
+             *     name or password. The hub stores the ASCII form of each and never asks
+             *     for what it names.
+             */
+            links?: string[];
             /** @description The new name, by the rules of a new organisation. */
             name: string;
             /** @description The words that the new ones replace. */
@@ -17137,7 +17195,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -20670,7 +20728,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name or bio from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name` or `/bio`. */
+            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name or bio, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio` or `/links`. */
             409: {
                 headers: {
                     /** @description With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date. */
@@ -20693,7 +20751,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name` or `/bio`. */
+            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio` or `/links`. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21143,7 +21201,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectViewResponse"];
                 };
             };
-            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

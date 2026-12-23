@@ -216,6 +216,12 @@ async fn every_field_refusal_names_its_code_and_field(pool: PgPool) {
             "invalid_characters",
             "/bio",
         ),
+        (
+            json!({"handle": "quill", "display_name": "Q", "links": ["http://example.org"]}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_format",
+            "/links",
+        ),
         // The first field at fault decides.
         (
             body("ab", "", Some("a\tb")),

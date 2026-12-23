@@ -39,6 +39,7 @@ export type OrganisationEntry = Entry<Role> & {
 };
 export type Organisation = OrganisationEntry & {
   readonly description: string;
+  readonly links: readonly string[];
   readonly legalNotice: LegalNotice | null;
   readonly website: string | null;
   /** When its website was verified, in seconds since the Unix epoch. The page is public since then, unless a moderator removed it. */
@@ -101,6 +102,7 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   name: sent.name,
   role,
   description: sent.description,
+  links: sent.links ?? [],
   legalNotice: sent.legal_notice ?? null,
   website: sent.website ?? null,
   verifiedAt: sent.verified_at ?? null,
@@ -117,13 +119,14 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       if (!isPageId(id)) return gone;
       const answer = await hub.get("/organisations/{id}", { path: { id } });
       if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
-      const { name, description, website, verified_at, legal_notice } = answer.data;
+      const { name, description, links = [], website, verified_at, legal_notice } = answer.data;
       if (typeof verified_at !== "number" || isRemoved(answer.data)) return gone;
       if (!legal_notice || !website || !WEBSITE.test(website))
         return failed({ kind: "unexpected" });
       const page = {
         name,
         description,
+        links,
         website,
         verifiedAt: verified_at,
         legalNotice: legal_notice,

@@ -188,6 +188,8 @@ pub enum Field {
     DisplayName,
     /// `bio`
     Bio,
+    /// `links`, whose rules are in [`ws_core::text::parse_links`]
+    Links,
 }
 
 impl Field {
@@ -197,6 +199,7 @@ impl Field {
             Self::Handle => "handle",
             Self::DisplayName => "display_name",
             Self::Bio => "bio",
+            Self::Links => "links",
         }
     }
 
@@ -206,6 +209,7 @@ impl Field {
             Self::Handle => "/handle",
             Self::DisplayName => "/display_name",
             Self::Bio => "/bio",
+            Self::Links => "/links",
         }
     }
 }

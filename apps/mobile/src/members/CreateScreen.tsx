@@ -10,7 +10,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { PageKind } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import type { Entry, PagesApi, Words } from "./api";
+import type { Entry, NameWords, PagesApi } from "./api";
 import { LIST_PATHS } from "./routes";
 import { ChangeNotice, useChange } from "./useChange";
 import { WordsFields } from "./WordsFields";
@@ -48,7 +48,7 @@ export function CreateScreen({
   const leave = useLeave(LIST_PATHS[kind]);
   const { announcer } = storesFor(api);
   const [creationKey] = useState(newCreationKey);
-  const [typed, setTyped] = useState<Words>({ name: "", description: "" });
+  const [typed, setTyped] = useState<NameWords>({ name: "", description: "" });
   useUnloadGuard(typed.name !== "" || typed.description !== "");
   // The answer can arrive after the person went back, or after another
   // account took this one's place. Then it opens nothing.

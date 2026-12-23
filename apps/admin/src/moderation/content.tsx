@@ -629,6 +629,7 @@ function Words({ words }: { words: ProfileWords }) {
         <Quoted label={t("case.profile_bio")} text={words.bio} />
       )}
       {words.goal != null && <Quoted label={t("case.profile_goal")} text={words.goal} />}
+      {words.links != null && <Quoted label={t("case.profile_links")} text={words.links} />}
     </>
   );
 }

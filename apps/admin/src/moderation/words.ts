@@ -294,6 +294,7 @@ export const PROFILE_FIELDS = [
   "display_name",
   "bio",
   "goal",
+  "links",
 ] as const satisfies readonly ProfileField[];
 
 /** The label of each part of a profile. */
@@ -302,6 +303,7 @@ export const FIELD_LABELS = {
   display_name: "case.profile_name",
   bio: "case.profile_bio",
   goal: "case.profile_goal",
+  links: "case.profile_links",
 } as const satisfies Record<ProfileField, AdminMessageId>;
 
 /** What the messages about `fields` of a profile take: their labels, and whether the handle is one. */
@@ -415,11 +417,13 @@ export function pageRows(
   words: PageWords,
 ): readonly (readonly [AdminMessageId, string | null])[] {
   const { name, description, website, legal_notice: notice } = words;
+  const links = words.links ?? [];
   const both: readonly (readonly [AdminMessageId, string | null])[] = [
     ["case.organisation_name", name],
     description === ""
       ? ["case.organisation_no_description", null]
       : ["case.organisation_description", description],
+    ...(links.length === 0 ? [] : ([["case.profile_links", links.join("\n")]] as const)),
   ];
   // A project has neither a website nor a legal notice.
   if (kind === "project") return both;

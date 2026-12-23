@@ -139,6 +139,7 @@ function RemovedProfile({
       {shows("handle") && <Text tone="muted" {...UNKNOWN_LANGUAGE}>{`@${words.handle}`}</Text>}
       {shows("bio") && words.bio != null && <Text {...UNKNOWN_LANGUAGE}>{words.bio}</Text>}
       {shows("goal") && words.goal != null && <Text {...UNKNOWN_LANGUAGE}>{words.goal}</Text>}
+      {shows("links") && words.links != null && <Text>{words.links}</Text>}
     </>
   );
 }
@@ -159,6 +160,7 @@ function RemovedPage({
       </Text>
       <Text {...UNKNOWN_LANGUAGE}>{words.name}</Text>
       {words.description !== "" && <Text {...UNKNOWN_LANGUAGE}>{words.description}</Text>}
+      {words.links !== undefined && <Text>{words.links.join("\n")}</Text>}
       {words.website != null && <Text>{words.website}</Text>}
       {notice && (
         <Text tone="muted">{intl.formatMessage({ id: "statements.organisationNotice" })}</Text>

@@ -18,7 +18,7 @@ import { type PageKind, pageRefusal } from "../session/problems";
 import { bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type ListSnapshot, type Page, PagedList } from "../state/pagedList";
 import { type AskedAction, AskedActions } from "./AskedActions";
-import type { Entry, Membership, PagesApi } from "./api";
+import type { Entry, Membership, PagesApi, Words } from "./api";
 import { InvitationsPart, type Named } from "./InvitationsPart";
 import { type HandOver, MemberPanel } from "./MemberPanel";
 import type { Offers, RoleWords } from "./roles";
@@ -53,8 +53,6 @@ export async function withNames<R extends string>(
   return { ok: true, value: { items: named, nextCursor } };
 }
 
-type Described = { readonly description: string };
-
 /** What an action of the bar can do to the screen. */
 export type Tools<E, P> = {
   readonly change: Change;
@@ -76,7 +74,7 @@ export type Tools<E, P> = {
  * account's own role, the members, and what that role may do. Everything
  * is read when the page opens and again after a change that failed.
  */
-export function MemberScreen<R extends string, E extends Entry<R>, P extends E & Described>({
+export function MemberScreen<R extends string, E extends Entry<R>, P extends E & Words>({
   api,
   id,
   kind,
@@ -111,7 +109,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   handOver?: HandOver<R>;
   /** Who sees the page, or null where there is nothing to say. */
   note: (page: P, intl: IntlShape) => string | null;
-  /** Who will see a new name and description, for whoever may change them, otherwise null. */
+  /** Who will see new words, for whoever may change them, otherwise null. */
   editable: (page: P) => MessageId | null;
   /** What only this kind of page has, between the note and the members. `edit` shows what a change made of the page. */
   part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
@@ -269,6 +267,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
           { role: roles.name(shown.role, intl) },
         )}
         description={shown.description}
+        links={shown.links}
       />
       {said !== null && (
         <View ref={noteStart} tabIndex={-1} testID={`${kind}-note`}>

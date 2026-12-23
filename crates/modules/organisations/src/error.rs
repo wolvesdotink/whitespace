@@ -32,6 +32,8 @@ pub enum Code {
     DescriptionBadCharacters,
     /// `too_many_line_breaks`: the description has more than 5 line breaks.
     TooManyLineBreaks,
+    /// `invalid_links`: there are more than 5 links, or one breaks a rule.
+    InvalidLinks,
     /// `organisation_limit_reached`: the account owns as many organisations
     /// as it may.
     OrganisationLimitReached,
@@ -117,6 +119,7 @@ impl RefusalCode for Code {
             Self::DescriptionTooLong => "description_too_long",
             Self::DescriptionBadCharacters => "description_bad_characters",
             Self::TooManyLineBreaks => "too_many_line_breaks",
+            Self::InvalidLinks => "invalid_links",
             Self::OrganisationLimitReached => "organisation_limit_reached",
             Self::NotFound => "not_found",
             Self::AccountDeleted => "account_deleted",
@@ -158,6 +161,7 @@ impl RefusalCode for Code {
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
             | Self::TooManyLineBreaks
+            | Self::InvalidLinks
             | Self::InvalidLegalEntity
             | Self::InvalidLegalAddress
             | Self::InvalidLegalContact

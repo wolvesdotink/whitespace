@@ -366,7 +366,8 @@ async fn every_kind_of_content_is_kept_and_longer_when_a_court_asks(pool: PgPool
         assert!(reply.status.is_success(), "{path}: {:?}", reply.body);
         text(&reply.json()["id"])
     };
-    let profile = json!({"handle": "moss", "display_name": "Moss", "bio": "Join us."});
+    let mut profile = json!({"handle": "moss", "display_name": "Moss", "bio": "Join us."});
+    profile["links"] = json!(["https://example.org/join"]);
     made("PUT", "/profiles/me", profile).await;
     sqlx::query("UPDATE profiles.profiles SET goal = 'A van.', goal_public = true")
         .execute(&pool)
@@ -464,7 +465,8 @@ async fn every_kind_of_content_is_kept_and_longer_when_a_court_asks(pool: PgPool
         let (removal, _) = handed_out(&site, None, case).await.unwrap();
         let words = match kind.as_str() {
             "profile" => {
-                json!({"handle": "moss", "name": "Moss", "bio": "Join us.", "goal": "A van."})
+                json!({"handle": "moss", "name": "Moss", "bio": "Join us.", "goal": "A van.",
+                       "links": "https://example.org/join"})
             }
             "organisation" => page(Some("https://example.org")),
             "project" => page(None),

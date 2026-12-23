@@ -27,17 +27,28 @@ pub struct ProjectWordsInput {
     /// The new description, by the rules of a new project. It may be empty
     /// but not missing.
     pub description: String,
+    /// The new links, in the order the page shows them: at most 5, each an
+    /// https address of at most 200 characters with a host name and no user
+    /// name or password. The hub stores the ASCII form of each and never asks
+    /// for what it names.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub links: Option<Vec<String>>,
     /// The words that the new ones replace.
     pub replaces: ProjectReplacedWords,
 }
 
-/// The name and the description as the caller last read them.
+/// The words as the caller last read them.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct ProjectReplacedWords {
     /// The name.
     pub name: String,
     /// The description.
     pub description: String,
+    /// The links. Without them, they may have changed.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub links: Option<Vec<String>>,
 }
 
 /// One project as the caller sees it.
@@ -50,6 +61,10 @@ pub struct ProjectViewResponse {
     pub name: String,
     /// The description.
     pub description: String,
+    /// The links. Absent when there are none. Show each address itself, so
+    /// that a reader knows where it leads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     /// Seconds since the Unix epoch.
     pub created_at: i64,
     /// Whether only the members may read the project now.

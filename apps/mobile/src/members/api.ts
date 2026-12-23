@@ -2,7 +2,7 @@
 // the same ones, each with roles of its own: one signed request a call
 // (crates/modules/organisations/README.md, crates/modules/projects/README.md).
 
-import type { ApiClient } from "@whitespace/api-client";
+import type { ApiClient, components } from "@whitespace/api-client";
 import type { Outcome } from "../session/controller";
 import { type PageKind, problemOf } from "../session/problems";
 import type { Page } from "../state/pagedList";
@@ -26,11 +26,12 @@ export type Membership<R extends string> = { readonly account: string; readonly 
 /** An open invitation as those who may withdraw it see it. */
 export type SentInvitation<R extends string> = Membership<R> & { readonly id: string };
 
-export type Words = { readonly name: string; readonly description: string };
+/** What a form asks for to make a new one, and later changes. */
+export type NameWords = { readonly name: string; readonly description: string };
+export type Words = NameWords & { readonly links: readonly string[] };
 /** `manages`: whether the account may take the posts of others off this page. */
 export type PublicWords = Words & { readonly manages: boolean };
-/** What a form asks for to make a new one. */
-export type Draft = Words & {
+export type Draft = NameWords & {
   /** 32 hex digits, drawn once per form: a repeat with the same key makes no second one. */
   readonly creationKey: string;
 };
@@ -41,7 +42,7 @@ export interface PagesApi<R extends string, E, P> {
   create(draft: Draft): Promise<Outcome<P>>;
   /** Reads one. An id the hub cannot have gets the answer of one that is gone, without a request. */
   read(id: string): Promise<Outcome<P>>;
-  /** Sets the name and the description, unless others than `replaced` stand. Doing it twice is safe. */
+  /** Sets the words, unless others than `replaced` stand. Doing it twice is safe. */
   setWords(id: string, words: Words, replaced: Words): Promise<Outcome<P>>;
   /** One page of those the account is a member of, newest membership first. */
   list(cursor: string | null): Promise<Outcome<Page<E>>>;
@@ -79,6 +80,8 @@ export type SentEntry = {
 };
 export type SentPage = Omit<SentEntry, "role"> & {
   readonly description: string;
+  /** Missing when there are none. */
+  readonly links?: readonly string[];
   readonly verified_at?: number | null;
   readonly website?: string | null;
   readonly legal_notice?: {
@@ -106,7 +109,15 @@ export const managesPage = ({ role }: Pick<SentPage, "role">) =>
 /** Whether the hub can have a page with this id. */
 export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
 
-const wordsOf = ({ name, description }: Words): Words => ({ name, description });
+const wordsOf = ({
+  name,
+  description,
+  links,
+}: Words): Required<components["schemas"]["ReplacedWords"]> => ({
+  name,
+  description,
+  links: [...links],
+});
 
 const UNEXPECTED = { ok: false, problem: { kind: "unexpected" } } as const;
 

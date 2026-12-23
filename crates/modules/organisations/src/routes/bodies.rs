@@ -26,17 +26,28 @@ pub struct WordsInput {
     /// The new description, by the rules of a new organisation. It may be
     /// empty but not missing.
     pub description: String,
+    /// The new links, in the order the page shows them: at most 5, each an
+    /// https address of at most 200 characters with a host name and no user
+    /// name or password. The hub stores the ASCII form of each and never asks
+    /// for what it names.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub links: Option<Vec<String>>,
     /// The words that the new ones replace.
     pub replaces: ReplacedWords,
 }
 
-/// The name and the description as the caller last read them.
+/// The words as the caller last read them.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct ReplacedWords {
     /// The name.
     pub name: String,
     /// The description.
     pub description: String,
+    /// The links. Without them, they may have changed.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub links: Option<Vec<String>>,
 }
 
 /// One organisation: as a member sees it, or its public page, which leaves
@@ -50,6 +61,10 @@ pub struct OrganisationView {
     pub name: String,
     /// The description.
     pub description: String,
+    /// The links. Absent when there are none. Show each address itself, so
+    /// that a reader knows where it leads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     /// Whether the organisation is verified: it has a legal notice and
     /// proved that it controls its website.
     pub verified: bool,

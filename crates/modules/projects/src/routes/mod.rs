@@ -28,9 +28,9 @@ use crate::error::{Code, Failure};
 use crate::{store, text};
 
 /// The largest body a route that takes one reads: above two names of 60 and
-/// two descriptions of 300 grapheme clusters of 16 characters of 4 bytes, the
-/// new ones and those they replace.
-const BODY_LIMIT: usize = 48_000;
+/// two descriptions of 300 grapheme clusters of 16 characters of 4 bytes and
+/// ten links of 200 characters, the new ones and those they replace.
+const BODY_LIMIT: usize = 50_000;
 
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
@@ -122,6 +122,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
         id: hex(&project.id),
         name: project.name,
         description: project.description,
+        links: project.links,
         created_at: project.created_at.unix_timestamp(),
         is_private: project.is_private,
         public_at: project.public_at.map(OffsetDateTime::unix_timestamp),
@@ -294,11 +295,11 @@ async fn get_project(
     Ok(Json(view(found)))
 }
 
-/// Change the name and the description.
+/// Change the name, the description and the links.
 ///
-/// The owner or an admin replaces both, by the rules of a new project. If
-/// neither the words named in `replaces` nor the new ones stand, nothing
-/// changes.
+/// The owner or an admin replaces them. Without `links` in the body, the links
+/// stay as they are. If neither the words named in `replaces` nor the new ones
+/// stand, nothing changes.
 #[utoipa::path(
     put,
     path = "/{id}",
@@ -311,7 +312,7 @@ async fn get_project(
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The project after the change.", body = ProjectViewResponse),
-        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
@@ -332,11 +333,13 @@ async fn set_project_words(
     })?;
     let name = text::name(&input.name)?;
     let description = text::description(&input.description)?;
+    let links = input.links.as_deref().map(text::links).transpose()?;
+    let old = input.replaces;
     let changed = store::set_words(
         &Acting::new(&state, &signed)?,
         &id,
-        (&name, &description),
-        (&input.replaces.name, &input.replaces.description),
+        (&name, &description, links.as_deref()),
+        (&old.name, &old.description, old.links.as_deref()),
     )
     .await?;
     Ok(Json(view(changed)))

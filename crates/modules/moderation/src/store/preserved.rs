@@ -122,6 +122,7 @@ async fn copy(
                     "name": words.display_name,
                     "bio": words.bio,
                     "goal": words.goal,
+                    "links": words.links,
                 }})
             })
         }

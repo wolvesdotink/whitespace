@@ -163,6 +163,7 @@ fn view(org: store::Organisation) -> OrganisationView {
         id: hex(&org.id),
         name: org.name,
         description: org.description,
+        links: org.links,
         verified: org.verified_at.is_some(),
         verified_at: org.verified_at.map(|at| at.unix_timestamp()),
         website: org.website,
@@ -267,11 +268,12 @@ async fn get_one(
     Ok(Json(view(found)))
 }
 
-/// Change the name and the description.
+/// Change the name, the description and the links.
 ///
-/// An owner replaces both, by the rules of a new organisation. A verified
-/// one stays verified, and its page shows the new words at once. If neither
-/// the words named in `replaces` nor the new ones stand, nothing changes.
+/// An owner replaces them. Without `links` in the body, the links stay as they
+/// are. A verified organisation stays verified, and its page shows the new
+/// words at once. If neither the words named in `replaces` nor the new ones
+/// stand, nothing changes.
 #[utoipa::path(
     put, path = "/{id}", tag = "organisations",
     params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
@@ -281,7 +283,7 @@ async fn get_one(
         (status = 200, description = "The organisation after the change.", body = OrganisationView),
         (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, \
             `name_bad_characters`, `description_too_long`, `description_bad_characters`, \
-            `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
+            `too_many_line_breaks`, `invalid_links`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`.",
@@ -308,14 +310,16 @@ async fn set_words(
     })?;
     let name = text::name(&input.name)?;
     let description = text::description(&input.description)?;
+    let links = input.links.as_deref().map(text::links).transpose()?;
+    let old = input.replaces;
     let caller = signed.caller().account();
     let changed = store::set_words(
         state.pool(),
         standing(&state)?,
         &caller,
         &org,
-        (&name, &description),
-        (&input.replaces.name, &input.replaces.description),
+        (&name, &description, links.as_deref()),
+        (&old.name, &old.description, old.links.as_deref()),
     )
     .await?;
     Ok(Json(view(changed)))

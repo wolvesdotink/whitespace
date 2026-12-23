@@ -89,8 +89,9 @@ const ABOUT_PROFILE = {
   profile: {
     ...{ handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
     goal: "A moss bed.",
+    links: "https://moss.example/",
   },
-  withheld_fields: ["display_name", "bio", "goal"],
+  withheld_fields: ["display_name", "bio", "goal", "links"],
   media_delisted: false,
 };
 const ABOUT_PAGE = {
@@ -98,6 +99,7 @@ const ABOUT_PAGE = {
   organisation: {
     name: "Fern Works",
     description: "Sells ferns.",
+    links: ["https://fern.example/shop"],
     website: "https://fern.example",
   },
   media_delisted: false,
@@ -464,10 +466,11 @@ describe("the page", () => {
     expect(says("Moss Eater")).toEqual([1, 1, 1]);
     expect(says("Eats moss.")).toEqual([1, 1, 1]);
     expect(says("A moss bed.")).toEqual([1, 1, 1]);
+    expect(says("https://moss.example/")).toEqual([1, 1, 1]);
     // A decision that removed nothing shows all the words it was about.
     expect(says("@moss.eater")).toEqual([0, 1, 0]);
     expect(says(/^Whitespace removed the (name|bio) in your profile on/)).toEqual([2, 0, 2]);
-    expect(says(/^Whitespace removed the description of your goal/)).toEqual([1, 0, 1]);
+    expect(says(/^Whitespace removed the (description of your goal|links)/)).toEqual([2, 0, 2]);
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);
     expect(says(/The rest of your profile still shows/)).toEqual([1, 0, 0]);
@@ -482,7 +485,8 @@ describe("the page", () => {
     const panels = await screen.findAllByTestId("statement");
     const says = (words: string | RegExp) =>
       panels.map((panel) => within(panel).queryAllByText(words).length);
-    for (const words of Object.values(ABOUT_PAGE.organisation)) expect(says(words)).toEqual([1, 1]);
+    for (const words of Object.values(ABOUT_PAGE.organisation).flat())
+      expect(says(words)).toEqual([1, 1]);
     expect(says(en["statements.organisationNotice"])).toEqual([1, 1]);
     expect(says(/^Whitespace removed your organisation's public page on/)).toEqual([1, 1]);
     expect(says(en["statements.organisationWayBack"])).toEqual([1, 0]);

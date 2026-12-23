@@ -96,7 +96,7 @@ function Found({
   api,
   id,
   kind,
-  page: { name, description, manages },
+  page: { name, description, links, manages },
   followable,
   children,
 }: {
@@ -154,6 +154,7 @@ function Found({
             <PageHeader
               name={name}
               description={description}
+              links={links}
               actions={
                 <>
                   <ShareButton {...(kind === "project" ? { project: id } : { organisation: id })} />

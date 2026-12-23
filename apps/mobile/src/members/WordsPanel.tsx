@@ -4,14 +4,23 @@ import { useState } from "react";
 import { useIntl } from "react-intl";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { useConfirmation } from "../onboarding/Confirm";
+import { LinksField, linesOf, linksFrom } from "../page/links";
 import type { Outcome } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
-import type { Words } from "./api";
+import type { NameWords, Words } from "./api";
 import { FormButtons, Warning } from "./form";
-import { type Change, useEntered } from "./useChange";
+import { type Change, LINKS_REFUSALS, useEntered, useRefusedField } from "./useChange";
 import { WordsFields } from "./WordsFields";
 
-/** Where the name and the description that stand above it are changed. */
+/** The words in the form: the links as they stand in their field. */
+type Typed = NameWords & { readonly links: string };
+const typedOf = ({ name, description, links }: Words): Typed => ({
+  name,
+  description,
+  links: linesOf(links),
+});
+
+/** Where the name, the description and the links that stand above it are changed. */
 export function WordsPanel<P extends Words>({
   kind,
   page,
@@ -32,14 +41,19 @@ export function WordsPanel<P extends Words>({
   const intl = useIntl();
   // The form takes the place of its button, as a question does.
   const { confirming: editing, ask, cancel, trigger } = useConfirmation();
-  const [words, setWords] = useEntered<Words>(change, page);
+  const [typed, setTyped] = useEntered(change, typedOf(page));
   const [replaced, setReplaced] = useState<Words>(page);
+  const links = useRefusedField(change, LINKS_REFUSALS);
+  const before = typedOf(replaced);
   useUnloadGuard(
-    editing && (words.name !== replaced.name || words.description !== replaced.description),
+    editing &&
+      (typed.name !== before.name ||
+        typed.description !== before.description ||
+        typed.links !== before.links),
   );
   if (!editing) {
     const open = () => {
-      setWords(page);
+      setTyped(typedOf(page));
       setReplaced(page);
       ask();
     };
@@ -53,24 +67,27 @@ export function WordsPanel<P extends Words>({
   const save = () => {
     setReplaced(old);
     return change.run(
-      () => send(words, old),
+      () => send({ ...typed, links: linksFrom(typed.links) }, old),
       (now) => {
         saved(now);
         cancel();
       },
     );
   };
+  const enter = (next: Partial<Typed>) => {
+    setReplaced(old);
+    setTyped({ ...typed, ...next });
+  };
   return (
     <Panel gap="lg" testID={`${kind}-words`}>
       <Warning testID="words-warning" id={warning} />
-      <WordsFields
-        kind={kind}
-        words={words}
-        setWords={(next) => {
-          setReplaced(old);
-          setWords(next);
-        }}
-        change={change}
+      <WordsFields kind={kind} words={typed} setWords={enter} change={change} />
+      <LinksField
+        {...links}
+        testID={`${kind}-links`}
+        value={typed.links}
+        onChangeText={(lines) => enter({ links: lines })}
+        disabled={change.busy}
       />
       <FormButtons
         label={intl.formatMessage({ id: "organisation.saveWords" })}
