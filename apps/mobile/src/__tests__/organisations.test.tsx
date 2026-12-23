@@ -190,6 +190,54 @@ describe("after a lost answer, the page shows what the hub holds and sends nothi
   });
 });
 
+it.each([
+  [
+    "words",
+    "setWords",
+    async () => {
+      await press(en["organisation.changeWords"]);
+      await press(en["organisation.saveWords"]);
+    },
+    () => fireEvent.changeText(screen.getByTestId("organisation-description"), "Films."),
+  ],
+  [
+    "legal notice",
+    "setLegalNotice",
+    setNotice,
+    () => fireEvent.changeText(screen.getByTestId("notice-contact"), "+49 421 556"),
+  ],
+  [
+    "website",
+    "setWebsite",
+    () => nameWebsite(SITE),
+    // The hub has the first one, so the form closed when the page was read again.
+    async () => {
+      await fireEvent.press(
+        await screen.findByRole("button", { name: en["organisation.changeWebsite"] }),
+      );
+      await fireEvent.changeText(screen.getByTestId("website-address"), "https://south.example");
+    },
+  ],
+  [
+    "handle of an invitation",
+    "invite",
+    inviteNoa,
+    () => fireEvent.changeText(screen.getByTestId("invite-handle"), "@noah"),
+  ],
+  ["role of an invitation", "invite", inviteNoa, () => press(en["organisations.role.admin"])],
+] as const)(
+  "offers no repeat that would send the %s from before an edit",
+  async (_name, method, send, edit) => {
+    const memory = hubWith("owner");
+    memory.queue(method, LOST);
+    await openOrganisation(memory);
+    await send();
+    expect(await screen.findByRole("button", { name: en["common.tryAgain"] })).toBeEnabled();
+    await edit();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  },
+);
+
 it("deletes only after its name was typed, and then says so", async () => {
   const memory = hubWith("owner");
   await openOrganisation(memory);
@@ -217,21 +265,26 @@ describe("a refusal", () => {
     expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
   });
 
-  it("of a name that would replace another owner's shows theirs before it does", async () => {
-    const memory = hubWith("owner");
-    await openOrganisation(memory);
-    await press(en["organisation.changeWords"]);
-    await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
-    stored(memory).name = "Studio West";
-    // The screen reads the page again when another change fails, and the person may miss it.
-    memory.queue("invite", LOST);
-    await inviteNoa();
-    expect(await screen.findByRole("heading", { name: "Studio West" })).toBeOnTheScreen();
-    await press(en["organisation.saveWords"]);
-    expect(await screen.findByText(en["organisations.error.wordsChanged"])).toBeOnTheScreen();
-    await press(en["organisation.saveWords"]);
-    expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
-  });
+  it.each(["Studio South", "Studio East"])(
+    "of a name that would replace another owner's shows theirs before %s does",
+    async (name) => {
+      const memory = hubWith("owner");
+      await openOrganisation(memory);
+      await press(en["organisation.changeWords"]);
+      await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+      stored(memory).name = "Studio West";
+      // The screen reads the page again when another change fails, and the person may miss it.
+      memory.queue("invite", LOST);
+      await inviteNoa();
+      expect(await screen.findByRole("heading", { name: "Studio West" })).toBeOnTheScreen();
+      await press(en["organisation.saveWords"]);
+      expect(await screen.findByText(en["organisations.error.wordsChanged"])).toBeOnTheScreen();
+      if (name !== "Studio South")
+        await fireEvent.changeText(screen.getByTestId("organisation-name"), name);
+      await press(en["organisation.saveWords"]);
+      expect(await screen.findByRole("heading", { name })).toBeOnTheScreen();
+    },
+  );
 
   it("tells the last owner why they cannot leave, and they stay", async () => {
     const memory = hubWith("owner");

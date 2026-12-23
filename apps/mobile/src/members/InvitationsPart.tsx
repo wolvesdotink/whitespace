@@ -1,5 +1,5 @@
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { Choices } from "../components/Choices";
@@ -19,7 +19,7 @@ import type { PagedList } from "../state/pagedList";
 import type { PagesApi, SentInvitation } from "./api";
 import type { RoleWords } from "./roles";
 import { Section } from "./Section";
-import { type Change, HANDLE_REFUSALS, useRefusedField } from "./useChange";
+import { type Change, HANDLE_REFUSALS, useEntered, useRefusedField } from "./useChange";
 
 /** An invited account, or a member under its account id, with what names it. */
 export type Named<R extends string> = SentInvitation<R> & { readonly byline: Byline };
@@ -161,8 +161,8 @@ function InviteForm<R extends string>({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const [handle, setHandle] = useState("");
-  const [chosen, setChosen] = useState(offered[0]);
+  const [handle, setHandle] = useEntered(change, "");
+  const [chosen, setChosen] = useEntered(change, offered[0]);
   const { ref, ...field } = useRefusedField(change, HANDLE_REFUSALS);
   useEffect(() => focus(ref.current), [ref]);
   // What the own role may offer can shrink while the form is open.
