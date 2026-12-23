@@ -1011,9 +1011,12 @@ export class SessionController {
       this.#forget(before.account);
     }
     // However the account left, no push to this device has a reader any
-    // more. The hub ends its own part with the sign-out or the deletion.
+    // more, and nobody the key of its conversations. The hub ends its own
+    // part with the sign-out or the deletion. A start without a session
+    // comes here too, and erases what an interrupted erasing left.
     if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
       this.#ready?.push?.end().catch(() => {});
+      this.#eraseMessages().catch(() => {});
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
@@ -1032,6 +1035,18 @@ export class SessionController {
     this.#ready?.pushChoice.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
     this.#ready?.payment.clear(account);
+  }
+
+  /**
+   * Erases the conversations of every account that left. A tab can come to
+   * this late, when another one has signed in again: they are that
+   * account's then, and nobody could bring them back.
+   */
+  async #eraseMessages(): Promise<void> {
+    if (this.#ready === undefined) return;
+    const { core, store, messages } = this.#ready;
+    const record = await core.readAccountRecord(store);
+    if (record?.state !== "finalized") await messages.erase();
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */

@@ -622,11 +622,11 @@ A `MessageStore` keeps rows of bytes under names and writes several of them in o
 | | Key | Rows |
 |---|---|---|
 | Phone | Comes from the device key, which is sealed under the storage key of the phone. It never reaches JavaScript. | A file for each, in the folder that no backup takes (see "Storage on a phone"). |
-| Web | Comes from the device key, which is in the account record. It stays in WebAssembly memory. | Not built: `MemoryMessageStore` ends with the page. A store in IndexedDB comes with the screens, as a database of its own beside the account record. |
+| Web | Comes from the device key, which is in the account record. It stays in WebAssembly memory. | `IndexedDbMessageStore` of `apps/mobile`, a database of its own beside the one of the account record. |
 
 - **A device away for 30 days.** The hub drops what waited for it, and the conversation is `behind`: over for this device, which starts a new one. Known limit: the other account is not told. A message to a device that is behind shows as `sent`, which says that the hub took it, not that a device got it.
 - **Two tabs.** Every tab can read and send. A write counts only if `head` is still the one the tab last saw, so of two operations on one state the first counts, and the other tab reads again and repeats its own. No key is used for two messages.
-- **Sign-out and account deletion.** The app calls `erase()` of the store beside deleting the session. A tab that is still open then fails with `signed_out` and writes nothing. If the erasing was interrupted, the rows that are left open for nobody, since their key went with the device key, and the next `erase()` removes them. At a sign-out the hub deletes the device's queue and hands out none of its key packages any more; it deletes those at the account's next publish. With an account it deletes both.
+- **Sign-out and account deletion.** The app calls `erase()` of the store once the session is gone, and at each start without one. A tab that is still open then fails with `signed_out` and writes nothing. If the erasing was interrupted, the next `erase()` removes the rows that are left. Erased is what the store no longer hands out: a browser can keep the deleted bytes in its files for a while, those of the device key in the account record too, so until it writes over them somebody who reads the disk could open the rows. At a sign-out the hub deletes the device's queue and hands out none of its key packages any more; it deletes those at the account's next publish. With an account it deletes both.
 
 Decisions:
 

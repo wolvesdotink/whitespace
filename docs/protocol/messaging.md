@@ -878,8 +878,8 @@ Each step is small enough for one change and states what it needs from the ones 
 
 7. **The app's messaging core.** Needs: step 6. In two halves:
 
-   1. **The client.** Done, apart from the store of the web build. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. For a device that fell behind the conversation is over, and the person starts a new one; the other account is not told, and what it writes in the old one shows as sent. A leave (section 7.8) and the block check when a device joins are not in it.
-   2. **The screens.** Not built: the conversation list, the message view and the composer, with the store of the web build in IndexedDB.
+   1. **The client.** Done. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. For a device that fell behind the conversation is over, and the person starts a new one; the other account is not told, and what it writes in the old one shows as sent. A leave (section 7.8) and the block check when a device joins are not in it.
+   2. **The screens.** Not built: the conversation list, the message view and the composer. The app has the stores for both builds and erases them at a sign-out and an account deletion, but opens `Messages` nowhere.
 
 8. **Groups.** Groups of three or more, up to 100 leaves. Adding and removing members, the group size limit, and the way out of a broken group (section 17, question 11). Needs: step 6.
 

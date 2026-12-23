@@ -54,12 +54,13 @@ function emptyCaches(): void {
 export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
-  const { secrets, values } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
+  const { secrets, values, messages } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
   clearImages();
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
     store: secrets,
+    messages,
     progress: localStorageProgress(values),
     opened: storedOpened(values),
     seen: storedSeen(values),

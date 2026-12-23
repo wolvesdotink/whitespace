@@ -13,7 +13,7 @@ import {
 import { NO_PUSH } from "../push/push";
 import { readHubConfig } from "../session/config";
 import { CORE_LOAD_LIMIT_MS, SessionController, type SessionState } from "../session/controller";
-import { StorageError } from "../session/indexedDbStore";
+import { StorageError } from "../session/indexedDb";
 import { messageOf } from "../session/problems";
 import { memoryProgress } from "../session/progress";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";

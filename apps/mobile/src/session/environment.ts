@@ -15,6 +15,7 @@ import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
+import { IndexedDbMessageStore } from "./indexedDbMessages";
 import { IndexedDbSecretStore } from "./indexedDbStore";
 import { isReason, localStorageProgress, memoryProgress } from "./progress";
 import { timedFetch } from "./transport";
@@ -36,6 +37,7 @@ export function defaultEnvironment(): SessionEnvironment {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
     store: new IndexedDbSecretStore(indexedDB),
+    messages: new IndexedDbMessageStore(indexedDB),
     progress: storage === undefined ? memoryProgress() : localStorageProgress(storage),
     opened: storedOpened(storage),
     seen: storedSeen(storage),

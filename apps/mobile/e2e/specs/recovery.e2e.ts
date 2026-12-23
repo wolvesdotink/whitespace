@@ -68,7 +68,9 @@ test("the words written down in one browser open the same account in another @de
   await expectProfileHeader(other, profile);
 
   // No word reached the address, and none stays where the site can read it.
-  expect(other.url()).not.toContain(words[0]);
+  // The whole address: a word alone can stand in it by chance, as "file" does in "profile".
+  const { pathname, search, hash } = new URL(other.url());
+  expect(pathname + search + hash).toBe("/profile");
   expect(JSON.stringify(await stored(other))).not.toContain(phrase);
 
   await openAccount(other);

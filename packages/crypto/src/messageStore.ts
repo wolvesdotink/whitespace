@@ -1,6 +1,5 @@
-// Where a device keeps its conversations.
-
-import { sameBytes } from "./store.ts";
+// Where a device keeps its conversations. It imports nothing, so the app can
+// use it before the client core is there.
 
 /** The rows to write, by name: the new bytes, or `null` to delete the row. */
 export type RowChanges = ReadonlyMap<string, Uint8Array | null>;
@@ -15,8 +14,8 @@ export const MESSAGE = "message-";
  * The rows of a device's conversations. All but `head` are sealed under a
  * key that comes from the device key. `device` is the id of that key in hex:
  * each has rows of its own, so a tab that still holds an old session reaches
- * nothing of the next one. An implementation keeps one value for a name, with
- * no history and out of every backup.
+ * nothing of the next one. An implementation keeps one value for a name and
+ * hands out no older one, and it keeps the rows out of every backup.
  */
 export interface MessageStore {
   /** Every row but the messages. */
@@ -39,7 +38,8 @@ export interface MessageStore {
 
 /** @internal */
 export function sameHead(a: Uint8Array | null, b: Uint8Array | null): boolean {
-  return a === null || b === null ? a === b : sameBytes(a, b);
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 /** A `MessageStore` in JavaScript memory, for tests and for sessions that end with the page. */

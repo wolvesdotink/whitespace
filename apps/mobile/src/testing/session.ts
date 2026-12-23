@@ -18,13 +18,22 @@ type Environment = Extract<SessionEnvironment, { kind: "available" }>;
 
 export type TestDevice = Pick<
   Environment,
-  "store" | "progress" | "opened" | "seen" | "nodes" | "dismissed" | "pushChoice" | "payment"
+  | "store"
+  | "messages"
+  | "progress"
+  | "opened"
+  | "seen"
+  | "nodes"
+  | "dismissed"
+  | "pushChoice"
+  | "payment"
 >;
 
 /** A device: its key store and what it remembers, which outlive one controller. */
 export function newDevice(): TestDevice {
   return {
     store: new core.MemorySecretStore(),
+    messages: new core.MemoryMessageStore(),
     progress: memoryProgress(),
     opened: storedOpened(memoryStorage()),
     seen: storedSeen(memoryStorage()),
