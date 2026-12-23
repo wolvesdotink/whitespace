@@ -580,6 +580,7 @@ impl<'a> Story<'a> {
             support_page: String::new(),
             giver_cap: 0,
             recipient_cap: 0,
+            platform_reserve: 0,
         }
     }
 
