@@ -15,6 +15,7 @@ import { deferred } from "../testing/memoryApi";
 import { nodePhotoEncoder } from "../testing/nodePhotos";
 import { confirmSignOut, typePhrase } from "../testing/phrase";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
+import { systemBack } from "../testing/systemBack";
 
 let mockLanguageTags: string[] = ["en-US"];
 
@@ -111,6 +112,19 @@ it("comes back to the recovery step after a restart", async () => {
   await first.unmount();
   await renderApp(device, hub);
   expect(await heading(en["recovery.title"])).toBeOnTheScreen();
+});
+
+it("goes back from the check to the words on Android's button, and asks before it goes on without them", async () => {
+  const back = systemBack();
+  await renderApp(newDevice(), fakeHub(crypto));
+  await fireEvent.press(await button(en["welcome.create"]));
+  await typePhrase(en);
+  await back.button();
+  expect(await button(en["recovery.written"])).toBeOnTheScreen();
+  await back.button();
+  expect(screen.getByText(en["recovery.confirmLater"])).toBeOnTheScreen();
+  await back.button();
+  expect(await button(en["recovery.later"])).toBeOnTheScreen();
 });
 
 it("shows a creation whose answer was lost and finishes it on request", async () => {

@@ -4,7 +4,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
-import type { ReactElement } from "react";
+import { renderRouter } from "expo-router/testing-library";
+import type { ReactElement, ReactNode } from "react";
 import { createIntl, IntlProvider } from "react-intl";
 import { AccessibilityInfo, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -32,15 +33,18 @@ const PHONE = {
 type Locale = "en" | "de";
 type Scheme = "light" | "dark";
 
-function renderIn(ui: ReactElement, locale: Locale = "en", scheme: Scheme = "light") {
-  return render(
-    <SafeAreaProvider initialMetrics={PHONE}>
-      <IntlProvider locale={locale} messages={MESSAGES[locale]}>
-        <ThemeProvider scheme={scheme}>{ui}</ThemeProvider>
-      </IntlProvider>
-    </SafeAreaProvider>,
-  );
-}
+const provide = (ui: ReactNode, locale: Locale, scheme: Scheme) => (
+  <SafeAreaProvider initialMetrics={PHONE}>
+    <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+      <ThemeProvider scheme={scheme}>{ui}</ThemeProvider>
+    </IntlProvider>
+  </SafeAreaProvider>
+);
+const renderIn = (ui: ReactElement, locale: Locale = "en", scheme: Scheme = "light") =>
+  render(provide(ui, locale, scheme));
+/** For a step that holds the phone's way back, which only a page can. */
+const renderPage = (ui: ReactElement, locale: Locale, scheme: Scheme) =>
+  renderRouter({ index: () => provide(ui, locale, scheme) });
 
 const COMBINATIONS = [
   ["en", "light"],
@@ -215,7 +219,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
   it("shows the words on a press only, and takes nothing but the whole phrase back", async () => {
     const read = jest.fn(async () => ({ ok: true as const, value: WORDS }));
     const onKept = jest.fn(async () => null);
-    await renderIn(
+    await renderPage(
       <KeepPhrase read={read} onKept={onKept} onLater={noop} askLater />,
       locale,
       scheme,
@@ -264,7 +268,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     try {
       const asked = storageKept !== undefined && { storageKept };
       const props = { read: jest.fn(), onKept: jest.fn(), onLater: noop, askLater: true };
-      await renderIn(<KeepPhrase {...props} {...asked} />, locale, scheme);
+      await renderPage(<KeepPhrase {...props} {...asked} />, locale, scheme);
       expect(screen.queryByText(m["recovery.notKept"]) !== null).toBe(says);
     } finally {
       platform.restore();
@@ -273,7 +277,7 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
 
   it("says what is at risk before it goes on without the words", async () => {
     const onLater = jest.fn();
-    await renderIn(
+    await renderPage(
       <KeepPhrase read={jest.fn()} onKept={jest.fn()} onLater={onLater} askLater />,
       locale,
       scheme,

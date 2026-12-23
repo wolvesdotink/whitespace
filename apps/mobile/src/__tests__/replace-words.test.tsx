@@ -8,7 +8,8 @@ import {
 } from "@whitespace/api-client";
 import type { ReplacePhraseResult } from "@whitespace/crypto";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Device, noticesOf, replacedId } from "../devices/devices";
@@ -20,6 +21,7 @@ import { memoryApi } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { typePhrase } from "../testing/phrase";
 import { renderScreens } from "../testing/screens";
+import { systemBack } from "../testing/systemBack";
 
 const en = MESSAGES.en;
 const AT = 1_800_000_000;
@@ -75,7 +77,7 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
 const routes = (api: AccountApi) => ({
   index: () => <AccountNotices api={api} onShown={() => {}} onStopped={() => {}} />,
   "signed-in-devices": () => <Text>devices</Text>,
-  "new-recovery-words": () => <ReplaceWords api={api} leave={() => {}} />,
+  "new-recovery-words": () => <ReplaceWords api={api} leave={() => router.back()} />,
 });
 const open = (api: AccountApi) => renderScreens(api, routes(api), "/new-recovery-words");
 const press = async (id: MessageId) =>
@@ -124,6 +126,36 @@ it("sends the change once the new words are typed back, and keeps only the devic
   await press("replace.finish");
   expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
   expect(changes).toMatchObject([{ old: "old", fresh: words("newer"), keep: [{ id: "tablet" }] }]);
+});
+
+it("holds a swipe while the new words are at stake, and leaves once the person agrees", async () => {
+  const back = systemBack();
+  const { api } = account();
+  await renderScreens(api, routes(api));
+  await act(() => router.push("/new-recovery-words"));
+  await typeOld();
+  await press("replace.next");
+  await typePhrase(en);
+  await back.swipe();
+  await back.swipe();
+  await press("replace.stop");
+  await waitFor(() => expect(screen).toHavePathname("/"));
+});
+
+it("asks on every way back while words on paper were not sent", async () => {
+  const back = systemBack();
+  const { api } = account([{ ok: false, step: "read", error: new ApiNetworkError(false) }]);
+  await renderScreens(api, routes(api));
+  await act(() => router.push("/new-recovery-words"));
+  await walk();
+  await screen.findByText(en["problem.unreachable"]);
+  for (const leave of [() => press("common.back"), back.button, back.swipe]) {
+    await leave();
+    expect(screen.getByText(en["replace.confirmStop"])).toBeOnTheScreen();
+    await press("common.cancel");
+  }
+  await press("common.tryAgain");
+  expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
 });
 
 const offline: HubError = new ApiNetworkError(false);

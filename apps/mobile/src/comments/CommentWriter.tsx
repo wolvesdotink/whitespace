@@ -72,8 +72,12 @@ export function useCommentMode(
   const [text, setText] = useState("");
   // The words `replace` put in the field, which a reload does not lose.
   const [given, setGiven] = useState("");
-  useUnloadGuard(text.trim() !== "" && text !== given);
+  /** Whether leaving would lose words the person wrote. */
+  const unsent = text.trim() !== "" && text !== given;
+  useUnloadGuard(unsent);
   const [sending, setSending] = useState<Sending>(OPEN);
+  /** The hub may take these words, or have them, without an answer here. */
+  const mayArrive = sending.kind === "sending" || sending.kept !== null;
   const [replacing, setReplacing] = useState<string | null>(null);
   const [faults, setFaults] = useState(0);
   const field = useRef<FocusTarget>(null);
@@ -171,6 +175,8 @@ export function useCommentMode(
 
   return {
     text,
+    unsent,
+    mayArrive,
     changeText,
     sending,
     faults,
@@ -190,11 +196,11 @@ export type CommentMode = ReturnType<typeof useCommentMode>;
 /**
  * The field and the send control of the comments screen. The text lives
  * in `useCommentMode`, which the screen owns, for as long as the screen
- * is open. Sending signs the comment on this device and sends it; while
- * it runs, the field and the control are off and the control says so.
- * Afterwards focus goes back to the field, or to the control after a
- * failure, if it fell to the page, and the announcements say what
- * happened.
+ * is open; leaving it asks first while words would be lost. Sending signs
+ * the comment on this device and sends it; while it runs, the field and the
+ * control are off and the control says so. Afterwards focus goes back to
+ * the field, or to the control after a failure, if it fell to the page, and
+ * the announcements say what happened.
  *
  * With `replacing`, the next send names that comment in `replaces`, and a
  * sentence at the field says so. "Cancel" leaves the mode and puts focus

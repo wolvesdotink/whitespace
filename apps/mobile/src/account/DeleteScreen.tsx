@@ -139,6 +139,17 @@ export function DeleteScreen({
               cancel();
             }}
             busy={busy}
+            refused={
+              problem !== null &&
+              phraseProblem === null && (
+                <>
+                  <ProblemNotice problem={problem} />
+                  {(problem.kind === "unreachable" || problem.kind === "server") && (
+                    <Text role="alert">{intl.formatMessage({ id: "deleteAccount.unknown" })}</Text>
+                  )}
+                </>
+              )
+            }
             gate={{
               ready,
               field: !state.phraseDue ? (
@@ -228,10 +239,6 @@ export function DeleteScreen({
               id: state.phraseDue ? "deleteAccount.key" : "deleteAccount.phrase",
             })}
           </Text>
-        )}
-        {problem !== null && phraseProblem === null && <ProblemNotice problem={problem} />}
-        {problem !== null && (problem.kind === "unreachable" || problem.kind === "server") && (
-          <Text role="alert">{intl.formatMessage({ id: "deleteAccount.unknown" })}</Text>
         )}
       </Panel>
       <Panel gap="md">

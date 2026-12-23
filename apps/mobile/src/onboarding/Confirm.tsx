@@ -11,6 +11,8 @@ export type ConfirmProps = {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /** Why the last answer did not do it, above the question that stays open. */
+  refused?: ReactNode;
   /**
    * What the person must do before the action is offered, such as typing
    * a word, between the question and the buttons. `ready` says whether
@@ -36,6 +38,7 @@ export function Confirm({
   onConfirm,
   onCancel,
   busy = false,
+  refused,
   gate,
 }: ConfirmProps) {
   const theme = useTheme();
@@ -57,6 +60,7 @@ export function Confirm({
   }, [busy]);
   return (
     <View ref={box} style={{ gap: theme.space.md }} testID="confirm">
+      {refused}
       <ScrollView style={{ flexGrow: 0, maxHeight: height / 3 }} persistentScrollbar>
         <View ref={asked} tabIndex={-1} testID="confirm-question">
           <Text role="alert">{question}</Text>

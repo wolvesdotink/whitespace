@@ -1,26 +1,31 @@
 import { SurfaceProvider, useTheme } from "@whitespace/ui";
+import { useIsFocused } from "expo-router";
 import type { ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useKeyboardCover } from "./keyboard";
 
 /**
  * The actions of a screen pushed over the tabs, at the bottom within thumb
  * reach, on the frame and above the home indicator. The primary action
- * goes last, nearest the thumb.
+ * goes last, nearest the thumb. While the keyboard covers the bar of
+ * the screen in front, the actions are away and leave their room to what the
+ * person types. A bar behind that screen keeps them, with what is open in them.
  */
 export function BottomBar({ children, testID }: { children: ReactNode; testID?: string }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { covered, box, onLayout } = useKeyboardCover();
+  const away = useIsFocused() && covered > 0;
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   return (
     <SurfaceProvider surface="frame">
-      <KeyboardAvoidingView
+      <View
+        ref={box}
+        onLayout={onLayout}
         testID={testID}
-        // Both phones lay the keyboard over the screen.
-        behavior={Platform.OS === "web" ? undefined : "padding"}
-        style={{ backgroundColor: theme.colors.frame }}
+        style={{ paddingBottom: covered, backgroundColor: theme.colors.frame }}
       >
-        {/* The view above sets its own padding at the bottom, so the bar's is here. */}
         <View
           style={{
             paddingHorizontal: side,
@@ -39,10 +44,10 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
               gap: theme.space.sm,
             }}
           >
-            {children}
+            {!away && children}
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </SurfaceProvider>
   );
 }

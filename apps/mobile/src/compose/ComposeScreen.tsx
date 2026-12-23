@@ -624,6 +624,28 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
+        {(state.refused.length > 0 || state.leftOut > 0) && (
+          // Above what the post holds, where a person looks after a pick,
+          // however many photos there are. One calm alert for the whole pick,
+          // at the size of help text, however many files it names. Each file's
+          // sentences start a paragraph of their own, with an empty line
+          // between them.
+          <Notice
+            testID="compose-refused"
+            size="caption"
+            text={[
+              ...state.refused.map((refused) => refusalText(intl, refused)),
+              ...(state.leftOut > 0
+                ? [
+                    intl.formatMessage(
+                      { id: "compose.leftOut" },
+                      { photos: state.leftOut, max: maxPhotos },
+                    ),
+                  ]
+                : []),
+            ].join("\n\n")}
+          />
+        )}
         {recording !== null && (
           <RecordingDraft
             key={recording.key}
@@ -718,26 +740,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
               )}
             </Text>
           </View>
-        )}
-        {(state.refused.length > 0 || state.leftOut > 0) && (
-          // One calm alert for the whole pick, at the size of the help text
-          // around it, however many files it names. Each file's sentences
-          // start a paragraph of their own, with an empty line between them.
-          <Notice
-            testID="compose-refused"
-            size="caption"
-            text={[
-              ...state.refused.map((refused) => refusalText(intl, refused)),
-              ...(state.leftOut > 0
-                ? [
-                    intl.formatMessage(
-                      { id: "compose.leftOut" },
-                      { photos: state.leftOut, max: maxPhotos },
-                    ),
-                  ]
-                : []),
-            ].join("\n\n")}
-          />
         )}
       </Panel>
     </ActionScreen>

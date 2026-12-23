@@ -1,11 +1,13 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, List, Panel, PillButton, Text } from "@whitespace/ui";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
+import { useSystemBack } from "../components/systemBack";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { PhraseField } from "../onboarding/PhraseField";
 import type { AccountApi } from "../session/controller";
@@ -109,7 +111,31 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
     else change({ step: "devices" });
   };
 
-  const back = { back: leave, backDisabled: busy };
+  // The words on the person's paper that a next visit would not know. `KeepPhrase` asks by itself.
+  const keeping = step === "new" && (notSent === null || notSent.kind === "words");
+  const written =
+    fresh !== "" && !again && said === null && !keeping && notSent?.kind !== "words_used";
+  const { confirming, ask, cancel, trigger } = useConfirmation(written ? notSent : undefined);
+  const stop = written ? ask : leave;
+  // On a blocked device the steps are no page of their own.
+  const leaveAnyway = useSystemBack(() => {
+    if (!busy) (confirming ? cancel : stop)();
+  }, busy || written);
+  const back = {
+    back: stop,
+    backDisabled: busy,
+    heading: trigger,
+    question: confirming && (
+      <Confirm
+        question={say("replace.confirmStop")}
+        confirmLabel={say("replace.stop")}
+        cancelLabel={say("common.cancel")}
+        onConfirm={() => leaveAnyway(leave)}
+        onCancel={cancel}
+        busy={busy}
+      />
+    ),
+  };
   if (said !== null && !(again && said.kind === "refused")) {
     return (
       <Step key="said" title={say("replace.title")} moved {...back}>
@@ -269,27 +295,34 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
   }
 }
 
-/** One step. With `moved`, focus goes to its heading: the button that led there is gone. */
+/**
+ * One step. With `moved`, focus goes to its heading: the button that led there is gone. An open
+ * `question` takes the place of the actions.
+ */
 function Step({
   title,
   moved = false,
+  heading,
+  question,
   actions,
   children,
   ...back
 }: {
   title: string;
   moved?: boolean;
+  heading: RefObject<FocusTarget | null>;
+  question: ReactNode;
   back: () => void;
   backDisabled: boolean;
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const heading = useRef<FocusTarget>(null);
   useEffect(() => {
     if (moved) focus(heading.current);
-  }, [moved]);
+  }, [moved, heading]);
+  const bar = question || actions;
   return (
-    <ActionScreen testID="replace-words" {...back} {...(actions !== undefined && { actions })}>
+    <ActionScreen testID="replace-words" {...back} {...(bar !== undefined && { actions: bar })}>
       <View ref={heading} tabIndex={-1}>
         <Text variant="title" level={1}>
           {title}

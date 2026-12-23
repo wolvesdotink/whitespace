@@ -5,7 +5,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { graphemes, palettes, storyRing } from "@whitespace/ui";
 import { Stack, useRouter } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
-import { Pressable, Text } from "react-native";
+import { AppState, Pressable, Text } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { AccountApi, Story } from "../session/controller";
@@ -199,6 +199,23 @@ it("says why the feed did not load and tries again", async () => {
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
   expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
+});
+
+it("reads a feed that failed again when the person comes back to the app, and no other", async () => {
+  const listen = jest.spyOn(AppState, "addEventListener");
+  const memory = memoryApi(world());
+  memory.queue("readFeed", refused({ kind: "unreachable" }));
+  await renderFeed(memory.api);
+  await screen.findByText(en["problem.unreachable"]);
+  const back = () =>
+    act(() => {
+      for (const [, changed] of listen.mock.calls) changed("active");
+    });
+  await back();
+  expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
+  const reads = memory.count("GET /posts/feed");
+  await back();
+  expect(memory.count("GET /posts/feed")).toBe(reads);
 });
 
 it("leads a closed and a suspended account to the decision, where trying again changes nothing", async () => {

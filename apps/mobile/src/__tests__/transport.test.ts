@@ -4,10 +4,12 @@
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
+import { Platform } from "react-native";
 import { messageOf, problemOf } from "../session/problems";
 import {
   EXPORT_TIMEOUT_MS,
   PUBLISH_TIMEOUT_MS,
+  platformFetch,
   REQUEST_TIMEOUT_MS,
   timedFetch,
   uploadTimeout,
@@ -143,6 +145,34 @@ describe("timedFetch", () => {
     );
   });
 });
+
+it.each([
+  ["reload", "no-cache"],
+  ["no-cache", "no-cache"],
+  ["no-store", "no-store"],
+] as const)(
+  "asks past a copy with `cache: %s` in the header a phone's cache follows, and in a browser by the option alone",
+  async (cache, header) => {
+    const seen: RequestInit[] = [];
+    const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      seen.push(init ?? {});
+      return new Response("{}");
+    });
+    const headers = { Accept: "application/json" };
+    await platformFetch("https://hub.example/x", { headers, cache });
+    await platformFetch("https://hub.example/x", { headers });
+    const platform = jest.replaceProperty(Platform, "OS", "web");
+    await platformFetch("https://hub.example/x", { headers, cache });
+    platform.restore();
+    fetch.mockRestore();
+    expect(seen.map((init) => init.cache)).toEqual([undefined, undefined, cache]);
+    expect(seen.map((init) => new Headers(init.headers).get("cache-control"))).toEqual([
+      header,
+      null,
+      null,
+    ]);
+  },
+);
 
 it("reports a call the caller's signal stopped as aborted, through the API client", async () => {
   const { fetch } = hanging();

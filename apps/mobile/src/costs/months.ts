@@ -7,7 +7,6 @@ import { type components, createApiClient, type FetchFunction } from "@whitespac
 import type { MessageId } from "@whitespace/i18n";
 import type { Outcome } from "../session/controller";
 import { problemOf } from "../session/problems";
-import { pastCache } from "../session/transport";
 
 type Wire = components["schemas"]["CostMonths"];
 
@@ -184,7 +183,10 @@ export type CostReader = (before: string | null, fresh?: boolean) => Promise<Out
  */
 export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
   const cached = createApiClient({ baseUrl, fetch });
-  const fresh = createApiClient({ baseUrl, fetch: (input, init) => fetch(input, pastCache(init)) });
+  const fresh = createApiClient({
+    baseUrl,
+    fetch: (input, init) => fetch(input, { ...init, cache: "no-cache" }),
+  });
   return async (before, past = false) => {
     const answer = await (past ? fresh : cached).get("/costs/months", {
       ...(before !== null && { query: { before } }),

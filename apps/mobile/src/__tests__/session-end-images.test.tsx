@@ -1,8 +1,8 @@
 // The images of a session are memory and addresses of the page alone; they
 // end with the session that showed them: on a sign-out, on a deletion, and
 // when another tab puts another account in its place without a sign-out
-// this tab saw. Ended means every shown image's address is released and
-// every download still running is stopped.
+// this tab saw. Ended means every shown image's address is released,
+// every download still running is stopped and the platform's caches are emptied.
 
 import { act, render } from "@testing-library/react-native";
 import * as core from "@whitespace/crypto";
@@ -55,6 +55,7 @@ async function twoTabs() {
   const channels = memoryChannels();
   const released: string[] = [];
   const stopped: string[] = [];
+  const emptyCaches = jest.fn();
   const downloadImage: typeof core.downloadImage = async ({ image, signal }) => {
     if (image.original !== "held") return { ok: true, bytes: JPEG, mediaType: "image/jpeg" };
     return new Promise<DownloadResult>((resolve) => {
@@ -75,7 +76,7 @@ async function twoTabs() {
       { channel: channels.open(), loadCore: async () => ({ ...core, downloadImage }) },
     );
     if (made.kind !== "available") throw new Error("the environment is unavailable");
-    return { ...made, decodeImage };
+    return { ...made, decodeImage, emptyCaches };
   };
   const other = await startedController(environment());
   controllers.push(other);
@@ -103,7 +104,7 @@ async function twoTabs() {
   );
   if (signedIn.status !== "signed_in") throw new Error("the tab is not signed in");
   controllers.push(current().actions);
-  return { other, tab: current, api: signedIn.api, released, stopped };
+  return { other, tab: current, api: signedIn.api, released, stopped, emptyCaches };
 }
 
 /** Shows one image whose bytes arrived and one still on its way. */
@@ -127,26 +128,29 @@ async function showImages(api: AccountApi) {
 
 describe("the images of a session that ended", () => {
   it("are released and stopped on a sign-out", async () => {
-    const { tab, api, released, stopped } = await twoTabs();
+    const { tab, api, released, stopped, emptyCaches } = await twoTabs();
     const uri = await showImages(api);
     expect(released).toEqual([]);
+    expect(emptyCaches).not.toHaveBeenCalled();
     await act(() => tab().actions.signOut());
     expect(tab().state.status).toBe("signed_out");
     expect(released).toEqual([uri]);
     expect(stopped).toEqual(["held"]);
+    expect(emptyCaches).toHaveBeenCalledTimes(1);
   });
 
   it("are released and stopped on a deletion", async () => {
-    const { tab, api, released, stopped } = await twoTabs();
+    const { tab, api, released, stopped, emptyCaches } = await twoTabs();
     const uri = await showImages(api);
     await act(() => tab().actions.deleteAccount());
     expect(tab().state.status).toBe("signed_out");
     expect(released).toEqual([uri]);
     expect(stopped).toEqual(["held"]);
+    expect(emptyCaches).toHaveBeenCalledTimes(1);
   });
 
   it("are released and stopped when another tab puts another account in place, with no sign-out between", async () => {
-    const { other, tab, api, released, stopped } = await twoTabs();
+    const { other, tab, api, released, stopped, emptyCaches } = await twoTabs();
     const uri = await showImages(api);
     const seen: string[] = [];
     const listen = tab().actions.subscribe(() => seen.push(tab().actions.getState().status));
@@ -168,5 +172,6 @@ describe("the images of a session that ended", () => {
     expect(seen).not.toContain("none");
     expect(released).toEqual([uri]);
     expect(stopped).toEqual(["held"]);
+    expect(emptyCaches).toHaveBeenCalledTimes(1);
   });
 });

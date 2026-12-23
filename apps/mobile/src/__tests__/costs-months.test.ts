@@ -1,7 +1,6 @@
 // The read of the platform's costs: what the request carries, and what the
 // app makes of each answer of the hub.
 
-import { Platform } from "react-native";
 import { CATEGORY_NAMES, costReader, KIND_NAMES, parseCostPage } from "../costs/months";
 import { costFetch, EMPTY_LEDGER, november, page, plainMonth } from "../testing/costs";
 
@@ -39,36 +38,17 @@ describe("the request for the platform's costs", () => {
 describe("a fresh read of the platform's costs", () => {
   const serve = () => costFetch(() => ({ status: 200, body: page([november()]) }));
 
-  it("asks a browser to revalidate with the hub, with the same address and headers", async () => {
-    const platform = jest.replaceProperty(Platform, "OS", "web");
-    try {
-      const { fetch, seen } = serve();
-      const read = costReader(HUB, fetch);
-      expect((await read(null)).ok).toBe(true);
-      expect((await read(null, true)).ok).toBe(true);
-      expect(seen.map(({ init }) => init.cache)).toEqual([undefined, "no-cache"]);
-      expect(seen.map(({ url }) => url)).toEqual([`${HUB}/costs/months`, `${HUB}/costs/months`]);
-      for (const { init } of seen) {
-        expect([...new Headers(init.headers).keys()]).toEqual(["accept"]);
-        expect(init.credentials).toBe("omit");
-      }
-    } finally {
-      platform.restore();
-    }
-  });
-
-  it("on iOS and Android, sends Cache-Control: no-cache and keeps the address the hub accepts", async () => {
+  it("goes past the caches on the way, with the same address and headers", async () => {
     const { fetch, seen } = serve();
     const read = costReader(HUB, fetch);
     expect((await read(null)).ok).toBe(true);
     expect((await read(null, true)).ok).toBe(true);
-    // React Native's fetch would add a `_` parameter for a `cache` option.
-    expect(seen.map(({ init }) => init.cache)).toEqual([undefined, undefined]);
+    expect(seen.map(({ init }) => init.cache)).toEqual([undefined, "no-cache"]);
     expect(seen.map(({ url }) => url)).toEqual([`${HUB}/costs/months`, `${HUB}/costs/months`]);
-    expect(seen.map(({ init }) => new Headers(init.headers).get("cache-control"))).toEqual([
-      null,
-      "no-cache",
-    ]);
+    for (const { init } of seen) {
+      expect([...new Headers(init.headers).keys()]).toEqual(["accept"]);
+      expect(init.credentials).toBe("omit");
+    }
   });
 });
 

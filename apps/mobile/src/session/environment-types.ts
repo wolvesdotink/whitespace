@@ -181,6 +181,11 @@ export type SessionEnvironment =
       readonly recordings?: (crypto: Core.WhitespaceCrypto) => RecordingKit;
       /** Deletes the copies of videos and sound that this device still holds. */
       readonly removeRecordings?: () => Promise<void>;
+      /**
+       * Empties what the platform keeps of answers and images by itself. Called
+       * when a session ends. A browser lets no page do that.
+       */
+      readonly emptyCaches?: () => void;
       /** The device clock in milliseconds. Defaults to `Date.now`. */
       readonly now?: () => number;
     };

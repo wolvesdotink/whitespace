@@ -28,14 +28,14 @@ import { StoryFrame } from "./StoryFrame";
  * "Try again" needs live in the account's story draft
  * (`storesFor(api).storyDraft`), so leaving the writer keeps them and
  * coming back shows them; a reload drops them. The preview is the frame
- * the viewer shows, on the frame below the panel, as the viewer shows it,
- * once there is a text or a photo to show.
+ * the viewer shows, once there is something to show: a photo above the
+ * panel, a text below it.
  * "Add a photo" shows where the platform can pick one: the photo then takes
  * the text's place, with a field for its description, until "Remove photo"
  * brings the text back.
- * Before the first story this device publishes, the screen says above
- * "Publish story" what expiry cannot promise; afterwards one line says it
- * short, with a way to read it again. While a request is out the button
+ * Before the first story this device publishes, the screen says above the
+ * field what expiry cannot promise; afterwards one line says it short, with
+ * a way to read it again. While a request is out the button
  * says so and is off, also after leaving and coming back; while a photo
  * story waits for its next run, the screen says why and until when. After a
  * lost answer the screen says above "Try again" that the story may already
@@ -157,31 +157,52 @@ export function StoryWriter({
     </View>
   );
 
+  const promises = before ? (
+    <View style={{ gap: theme.space.sm }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "storyWriter.expiry.short" })}
+          </Text>
+        </View>
+        <PillButton
+          label={intl.formatMessage({ id: "storyWriter.expiry.read" })}
+          expanded={reading}
+          onPress={() => setReading((shown) => !shown)}
+        />
+      </View>
+      {reading && expiry}
+    </View>
+  ) : (
+    expiry
+  );
+
+  const frame = (
+    <View style={{ height: PREVIEW_HEIGHT }}>
+      <StoryFrame
+        store={preview?.store ?? images}
+        content={
+          preview === null || draft.kind === "text"
+            ? { kind: "text", text: constructText(draft.text) }
+            : {
+                kind: "image",
+                image: { ...preview.image, altText: constructText(draft.altText) },
+              }
+        }
+        paidPartnership={draft.paidPartnership}
+        caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
+        label={intl.formatMessage({ id: "storyWriter.preview" })}
+        testID="story-preview"
+      />
+    </View>
+  );
+
   return (
     <ActionScreen
       testID="story-writer"
       back={leave}
       actions={
         <View style={{ flexGrow: 1, gap: theme.space.sm }}>
-          {before ? (
-            <View style={{ gap: theme.space.sm }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-                  <Text variant="caption" tone="muted">
-                    {intl.formatMessage({ id: "storyWriter.expiry.short" })}
-                  </Text>
-                </View>
-                <PillButton
-                  label={intl.formatMessage({ id: "storyWriter.expiry.read" })}
-                  expanded={reading}
-                  onPress={() => setReading((shown) => !shown)}
-                />
-              </View>
-              {reading && expiry}
-            </View>
-          ) : (
-            expiry
-          )}
           {status.kind === "waiting" && <WaitingStatus {...status} />}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
           {draft.unanswered && (
@@ -212,10 +233,13 @@ export function StoryWriter({
         </View>
       }
     >
+      {/* A picked photo shows at once. Under a text the field would move at the first letter. */}
+      {draft.kind === "photo" && frame}
       <Panel gap="lg">
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "storyWriter.title" })}
         </Text>
+        {promises}
         <TextField
           key={draft.kind}
           ref={field}
@@ -271,29 +295,11 @@ export function StoryWriter({
           </View>
         )}
       </Panel>
-      {unfinishedStory(draft) && (
+      {draft.kind === "text" && unfinishedStory(draft) && (
         <View style={{ gap: theme.space.sm }}>
-          {/* Only the frame's empty top may be in view. A photo's caption stands above it anyway. */}
-          {draft.kind === "text" && (
-            <Text variant="label">{intl.formatMessage({ id: "storyWriter.preview" })}</Text>
-          )}
-          <View style={{ height: PREVIEW_HEIGHT }}>
-            <StoryFrame
-              store={preview?.store ?? images}
-              content={
-                preview === null || draft.kind === "text"
-                  ? { kind: "text", text: constructText(draft.text) }
-                  : {
-                      kind: "image",
-                      image: { ...preview.image, altText: constructText(draft.altText) },
-                    }
-              }
-              paidPartnership={draft.paidPartnership}
-              caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
-              label={intl.formatMessage({ id: "storyWriter.preview" })}
-              testID="story-preview"
-            />
-          </View>
+          {/* Only the frame's empty top may be in view. */}
+          <Text variant="label">{intl.formatMessage({ id: "storyWriter.preview" })}</Text>
+          {frame}
         </View>
       )}
     </ActionScreen>

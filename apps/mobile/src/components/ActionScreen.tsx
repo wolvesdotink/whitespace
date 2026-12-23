@@ -1,14 +1,9 @@
 import { IconButton, SurfaceProvider, useTheme } from "@whitespace/ui";
 import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  type ScrollViewProps,
-  View,
-} from "react-native";
+import { type ScrollViewProps, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FieldScroll, useKeyboardCover } from "./keyboard";
 
 export type ActionScreenProps = {
   children: ReactNode;
@@ -42,7 +37,8 @@ export type ActionScreenProps = {
 /**
  * A screen with content that scrolls and actions that stay at the bottom,
  * for onboarding and forms. It sits on the frame, keeps inside the safe
- * area, and moves the actions above the keyboard on iOS and Android.
+ * area, and moves the actions above the keyboard on iOS and Android. Actions
+ * with no room left there, such as a question with a field, scroll too.
  */
 export function ActionScreen({
   children,
@@ -56,6 +52,7 @@ export function ActionScreen({
   const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { covered, box, onLayout } = useKeyboardCover();
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const column = {
     width: "100%",
@@ -64,16 +61,16 @@ export function ActionScreen({
   } as const;
   return (
     <SurfaceProvider surface="frame">
-      <KeyboardAvoidingView
+      <View
+        ref={box}
+        onLayout={onLayout}
         testID={testID}
-        // Android does not shrink an app that draws behind its system bars.
-        behavior={Platform.OS === "web" ? undefined : "padding"}
-        style={{ flex: 1, backgroundColor: theme.colors.frame }}
+        style={{ flex: 1, paddingBottom: covered, backgroundColor: theme.colors.frame }}
       >
-        <ScrollView
+        <FieldScroll
           {...scroll}
-          contentInsetAdjustmentBehavior="never"
-          keyboardShouldPersistTaps="handled"
+          // It takes what the actions leave, so they shrink only when nothing is left.
+          style={{ flexBasis: 0 }}
           contentContainerStyle={{
             flexGrow: 1,
             paddingTop: insets.top + theme.layout.gutter,
@@ -97,19 +94,23 @@ export function ActionScreen({
             )}
             {children}
           </View>
-        </ScrollView>
+        </FieldScroll>
         {actions !== undefined && (
-          <View
-            style={{
+          <FieldScroll
+            alwaysBounceVertical={false}
+            // A tap on the status bar goes to the content above.
+            scrollsToTop={false}
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{
               paddingHorizontal: side,
               paddingTop: theme.space.sm,
               paddingBottom: Math.max(insets.bottom, endSpace) + theme.space.lg,
             }}
           >
             <View style={{ ...column, gap: theme.space.sm }}>{actions}</View>
-          </View>
+          </FieldScroll>
         )}
-      </KeyboardAvoidingView>
+      </View>
     </SurfaceProvider>
   );
 }

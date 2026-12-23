@@ -23,6 +23,7 @@ import {
   OWN_POST,
   own,
   P,
+  press,
   renderComments,
   renderOwn,
   world,
@@ -31,6 +32,7 @@ import {
 import { inSentence, LONG_NAME, RTL_NAME } from "../testing/fixtures";
 import { deferred, imagePost, memoryApi, OWN, photo, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+import { systemBack } from "../testing/systemBack";
 
 const en = MESSAGES.en;
 
@@ -191,6 +193,37 @@ it("stops its read when the person leaves", async () => {
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
   expect(await screen.findByText(HOME)).toBeOnTheScreen();
   expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true, true]);
+});
+
+it("asks on every way back before a comment is lost", async () => {
+  const back = systemBack();
+  await renderComments(memoryApi(world()));
+  // From the screen that led here, so there is a page to swipe back to.
+  await act(() => router.replace("/"));
+  await act(() => router.push(`/post-comments/${P}`));
+  await screen.findByText("The light is lovely.");
+  await write("A start");
+  for (const leave of [() => press(en["common.back"]), back.button, back.swipe]) {
+    await leave();
+    expect(screen.getByText(en["comments.leaveConfirm"])).toBeOnTheScreen();
+    await press(en["comments.stay"]);
+    expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "A start");
+  }
+  await back.swipe();
+  await press(en["comments.leave"]);
+  expect(await screen.findByText(HOME)).toBeOnTheScreen();
+});
+
+it("does not say that a comment on its way is not sent", async () => {
+  const memory = memoryApi(world());
+  await renderComments(memory);
+  await screen.findByText("The light is lovely.");
+  await write("On its way");
+  memory.queue("sendComment", new Promise(() => {}));
+  await press(en["comments.send"]);
+  await press(en["common.back"]);
+  expect(screen.getByText(en["comments.leaveOpen"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["comments.leave"])).toBeNull();
 });
 
 it("holds the comment field until the post stands above it, under its own heading", async () => {
