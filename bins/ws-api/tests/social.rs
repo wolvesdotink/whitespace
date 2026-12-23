@@ -56,14 +56,12 @@ async fn signed_follows_build_the_callers_own_graph(pool: PgPool) {
     );
     assert_eq!(reply.header("cache-control"), "no-store");
 
-    // An id that no account has can be followed, and the answer is the
-    // same as for an account that exists.
+    // An id that no account has cannot be followed.
     let nobody = "77".repeat(16);
     let reply = setup
         .call(&quill, "PUT", &format!("/social/following/{nobody}"))
         .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-    assert_eq!(reply.json(), json!({"account": nobody, "following": true}));
+    assert_refused(&reply, StatusCode::NOT_FOUND, "page_not_found");
 
     let reply = setup
         .call(&moss, "DELETE", &format!("/social/followers/{quill_id}"))
@@ -71,29 +69,31 @@ async fn signed_follows_build_the_callers_own_graph(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
     assert_eq!(reply.header("cache-control"), "no-store");
     let reply = setup.call(&quill, "GET", "/social/following?limit=1").await;
-    assert_eq!(accounts(&reply), [nobody]);
+    assert!(accounts(&reply).is_empty());
 }
 
 #[sqlx::test(migrations = false)]
 async fn the_query_of_a_page_is_signed(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let quill = setup.device().await;
-    for n in 0..3u8 {
-        let other = format!("{n:02x}").repeat(16);
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        let other = hex(setup.device().await.account.as_bytes());
         let reply = setup
             .call(&quill, "PUT", &format!("/social/following/{other}"))
             .await;
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        others.insert(0, other);
     }
     let reply = setup.call(&quill, "GET", "/social/following?limit=2").await;
-    assert_eq!(accounts(&reply), ["02".repeat(16), "01".repeat(16)]);
+    assert_eq!(accounts(&reply), others[..2]);
     let cursor = reply.json()["next_cursor"]
         .as_str()
         .unwrap_or_else(|| panic!("no cursor"))
         .to_owned();
     let target = format!("/social/following?cursor={cursor}&limit=2");
     let reply = setup.call(&quill, "GET", &target).await;
-    assert_eq!(accounts(&reply), ["00".repeat(16)]);
+    assert_eq!(accounts(&reply), others[2..]);
 
     // A signature over one query does not cover another.
     let signature = setup.sign(

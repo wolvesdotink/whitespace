@@ -25,7 +25,8 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AppState, Caller, ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+    AppState, Caller, ModuleRegistry, PageKind, Problem, RequestVerifier, UnverifiedRequest,
+    VerifyFuture,
 };
 use ws_protocol::{AccountId, ContentId, KeyId};
 use ws_social::Social;
@@ -234,10 +235,14 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"));
         TestStanding::install(&pool).await;
         TestPosts::install(&pool).await;
+        TestPages::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
             .with_published_posts(TestPosts)
+            .with_extension(ws_core::VoicesOpen)
+            .with_pages(TestPages(PageKind::Organisation))
+            .with_pages(TestPages(PageKind::Project))
             .with_account_exports(registry.account_exports());
         let (router, openapi) = registry.router().split_for_parts();
         Self {
@@ -400,6 +405,12 @@ impl Site {
             Some(account),
         )
         .await
+    }
+
+    /// `GET /social/pages/{page}` as `caller`.
+    pub async fn page(&self, caller: AccountId, page: AccountId) -> Reply {
+        let path = format!("/social/pages/{}", id(page));
+        self.call("GET", &path, Some(caller)).await
     }
 
     /// `GET /social/me` as `account`.
@@ -800,8 +811,9 @@ pub fn request(method: &str, path: &str, caller: Option<AccountId>, body: Body) 
 
 /// A stand-in for the identity module's account standing, in the test
 /// schema `test_identity`, which only these tests create. An account is
-/// active once [`TestStanding::add`] recorded it, and deleted once
-/// [`TestStanding::delete`] did. Every other account is unknown.
+/// deleted once [`TestStanding::delete`] recorded it. [`PROJECT`] and
+/// [`NOTHING`] are no accounts, and every other id is a person's.
+/// [`TestStanding::add`] gives an account a row to lock.
 ///
 /// The locks are the ones the identity module takes: a writer locks the
 /// account row `FOR SHARE`, and a deletion locks it `FOR UPDATE` before it
@@ -865,6 +877,10 @@ impl TestStanding {
 
 /// The one account of [`TestStanding`] that is an organisation's.
 pub const ORGANISATION: AccountId = AccountId::from_bytes([0x5a; 16]);
+/// The id of the one project.
+pub const PROJECT: AccountId = AccountId::from_bytes([0x5b; 16]);
+/// An id that nothing has.
+pub const NOTHING: AccountId = AccountId::from_bytes([0x5c; 16]);
 
 impl ws_core::AccountStanding for TestStanding {
     fn lock_standing<'a>(
@@ -874,12 +890,12 @@ impl ws_core::AccountStanding for TestStanding {
     ) -> ws_core::LookupFuture<'a, Vec<ws_core::Standing>> {
         Box::pin(async move {
             let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
-            let active: Vec<Vec<u8>> = sqlx::query_scalar(
+            sqlx::query(
                 "SELECT account FROM test_identity.accounts WHERE account = ANY($1)
                  ORDER BY account FOR SHARE",
             )
             .bind(&ids)
-            .fetch_all(&mut *conn)
+            .execute(&mut *conn)
             .await?;
             let deleted: Vec<Vec<u8>> = sqlx::query_scalar(
                 "SELECT account FROM test_identity.deleted WHERE account = ANY($1)",
@@ -890,14 +906,14 @@ impl ws_core::AccountStanding for TestStanding {
             Ok(ids
                 .iter()
                 .map(|id| {
-                    if active.contains(id) && id == ORGANISATION.as_bytes() {
-                        ws_core::Standing::Organisation
-                    } else if active.contains(id) {
-                        ws_core::Standing::Active
-                    } else if deleted.contains(id) {
+                    if deleted.contains(id) {
                         ws_core::Standing::Deleted
-                    } else {
+                    } else if id == ORGANISATION.as_bytes() {
+                        ws_core::Standing::Organisation
+                    } else if [PROJECT, NOTHING].iter().any(|none| id == none.as_bytes()) {
                         ws_core::Standing::Unknown
+                    } else {
+                        ws_core::Standing::Active
                     }
                 })
                 .collect())
@@ -922,6 +938,98 @@ impl ws_core::AccountStanding for TestStanding {
                 .filter_map(|b| <[u8; 16]>::try_from(b).ok())
                 .map(AccountId::from_bytes)
                 .collect())
+        })
+    }
+}
+
+/// A stand-in for the pages of one kind, [`ORGANISATION`] or [`PROJECT`], in
+/// the test schema `test_pages`. A follow locks a public page `FOR SHARE`, as
+/// the real ones do.
+pub struct TestPages(pub PageKind);
+
+impl TestPages {
+    /// Creates the stand-in's table with both pages, neither public.
+    pub async fn install(pool: &PgPool) {
+        Self::run(
+            pool,
+            "CREATE SCHEMA test_pages;
+             CREATE TABLE test_pages.pages (page bytea, public boolean, members bytea[]);
+             INSERT INTO test_pages.pages VALUES
+                 (decode(repeat('5a', 16), 'hex'), false), (decode(repeat('5b', 16), 'hex'), false)",
+        )
+        .await;
+    }
+
+    /// Changes the table.
+    pub async fn run(pool: &PgPool, sql: &'static str) {
+        let done = sqlx::raw_sql(sql).execute(pool).await;
+        done.unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Makes both pages public, or takes both from the public.
+    pub async fn publish(pool: &PgPool, public: bool) {
+        let sql = if public {
+            "UPDATE test_pages.pages SET public = true"
+        } else {
+            "UPDATE test_pages.pages SET public = false"
+        };
+        Self::run(pool, sql).await;
+    }
+
+    fn page(&self) -> AccountId {
+        if self.0 == PageKind::Project {
+            PROJECT
+        } else {
+            ORGANISATION
+        }
+    }
+}
+
+impl ws_core::Pages for TestPages {
+    fn kind(&self) -> PageKind {
+        self.0
+    }
+
+    fn lock_public<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        page: &'a AccountId,
+    ) -> ws_core::LookupFuture<'a, bool> {
+        let sql = "SELECT 1 FROM test_pages.pages WHERE page = $1 AND public FOR SHARE";
+        Box::pin(async move {
+            let locked = sqlx::query(sql).bind(&page.as_bytes()[..]).execute(conn);
+            Ok(*page == self.page() && locked.await?.rows_affected() == 1)
+        })
+    }
+
+    fn known<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        ids: &'a [AccountId],
+    ) -> ws_core::LookupFuture<'a, Vec<(AccountId, bool)>> {
+        let (page, sql) = (
+            self.page(),
+            "SELECT public FROM test_pages.pages WHERE page = $1",
+        );
+        Box::pin(async move {
+            let public = sqlx::query_scalar(sql).bind(&page.as_bytes()[..]);
+            let public: Option<bool> = public.fetch_optional(conn).await?;
+            let known = public.filter(|_| ids.contains(&page));
+            Ok(known.map(|public| (page, public)).into_iter().collect())
+        })
+    }
+
+    fn has_member<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        page: &'a AccountId,
+        person: &'a AccountId,
+    ) -> ws_core::LookupFuture<'a, bool> {
+        let sql = "SELECT 1 FROM test_pages.pages WHERE page = $1 AND $2 = ANY(members)";
+        Box::pin(async move {
+            let member = sqlx::query(sql).bind(&page.as_bytes()[..]);
+            let member = member.bind(&person.as_bytes()[..]).execute(conn).await?;
+            Ok(*page == self.page() && member.rows_affected() == 1)
         })
     }
 }

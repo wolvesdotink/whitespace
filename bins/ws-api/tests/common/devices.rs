@@ -313,6 +313,9 @@ impl Setup {
             .with_block_check(ws_social::SocialBlockCheck::new())
             .with_acts_for(ws_organisations::Roles)
             .with_organisation_accounts(ws_identity::IdentityDirectory::with_clock(clock.clone()))
+            .with_pages(ws_organisations::OrganisationRecords(Box::new(
+                ws_identity::IdentityDirectory::with_clock(clock.clone()),
+            )))
             .with_open_invitations(ws_organisations::InvitationRecords)
             .with_project_places(ws_projects::PlaceRecords)
             .with_account_exports(registry.account_exports())

@@ -3,7 +3,8 @@
 //! Every route is signed, and the account that acts or reads is always
 //! the one that signed. A route answers only about the caller's own graph:
 //! whom it follows, who follows it, and how many. An account id in a path
-//! names the other end of one of the caller's own follows. The routes of
+//! names the other end of one of the caller's own follows, or a page whose
+//! members ask how many follow it. The routes of
 //! likes answer only about the caller's own likes, and about the likes of
 //! the caller's own posts.
 
@@ -18,7 +19,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, Problem, PublishedPosts, SignedRequest, limited,
+    AccountStanding, AppState, LimitClass, PageKind, Problem, PublishedPosts, SignedRequest,
+    limited,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -62,6 +64,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_followers)))
         .routes(limited(LimitClass::Follow, routes!(delete_follower)))
         .routes(limited(LimitClass::AccountRead, routes!(get_me)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_page)))
         .routes(limited(LimitClass::AccountRead, routes!(blocks::get_block)))
         .routes(limited(
             LimitClass::Block,
@@ -120,6 +123,9 @@ pub struct AccountEntry {
     /// The account, 32 lowercase hex digits.
     #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
     pub account: String,
+    /// What the id is of, in the list of what the caller follows only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PageKind>,
 }
 
 /// One page of a list of accounts.
@@ -143,6 +149,16 @@ pub struct CountsView {
     pub follower_count: u64,
     /// How many accounts the caller may follow at most: 5,000.
     pub following_limit: u32,
+}
+
+/// How many follow an organisation or a project, for its members.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PageView {
+    /// The id of the organisation or project, 32 lowercase hex digits.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub page: String,
+    /// How many accounts follow it.
+    pub follower_count: u64,
 }
 
 /// Whether the caller blocks an account.
@@ -397,6 +413,7 @@ async fn list(
     let page = store::page(
         state.pool(),
         standing(state)?,
+        &state.pages(),
         &account,
         list,
         before,
@@ -404,32 +421,37 @@ async fn list(
     )
     .await?;
     Ok(AccountPage {
-        accounts: entries(&page),
+        accounts: entries(&page, list == List::Following),
         next_cursor: page
             .next
             .map(|position| encode_cursor(Cursor::OfAccount(list), position)),
     })
 }
 
-fn entries(page: &Page) -> Vec<AccountEntry> {
+fn entries(page: &Page, followed: bool) -> Vec<AccountEntry> {
     page.accounts
         .iter()
-        .map(|account| AccountEntry {
+        .map(|(account, kind)| AccountEntry {
             account: text::hex(account.as_bytes()),
+            kind: followed.then_some(*kind),
         })
         .collect()
 }
 
 // Handlers.
 
-/// Follow an account.
+/// Follow a person, an organisation or a project.
 ///
-/// The caller follows the account in the path. Idempotent: 201 when the
-/// follow began, 200 when the caller already followed it. Any well-formed
-/// account id can be followed, whether or not an account has it: this
-/// module cannot tell, and the answer is the same either way. A follow of
-/// an id that no account has does nothing until an account has it.
-/// An account the hub deleted cannot be followed and gets 410
+/// The caller follows the id in the path. Idempotent: 201 when the follow
+/// began, 200 when the caller already followed it. An organisation or a
+/// project can be followed while its page is public. Otherwise it gets the
+/// same 404 as an id that nothing has, also from its own members and from
+/// those who followed it before. While voices are not open on the hub, no
+/// organisation can be followed.
+///
+/// A follow stays when its page stops being public, is left out of every
+/// answer, and shows again with the page. It ends with the organisation or
+/// project. An account the hub deleted cannot be followed and gets 410
 /// `account_deleted`, which tells nothing that the hub's public deletion
 /// status does not. One a moderator's decision closed gets the same.
 ///
@@ -439,7 +461,7 @@ fn entries(page: &Page) -> Vec<AccountEntry> {
     put,
     path = "/following/{account}",
     tag = "social",
-    params(("account" = String, Path, description = "The account to follow, 32 lowercase hex digits.")),
+    params(("account" = String, Path, description = "The account, organisation or project to follow, 32 lowercase hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
         (
@@ -463,11 +485,18 @@ fn entries(page: &Page) -> Vec<AccountEntry> {
             content_type = "application/problem+json",
         ),
         (
+            status = 404,
+            description = "`page_not_found`: no person, public organisation or public \
+                           project has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 409,
             description = "`following_limit_reached`: the caller already follows 5,000 \
                            accounts. \
                            `follow_not_allowed`: a block between the two accounts prevents \
-                           the follow, or the account is an organisation's.",
+                           the follow.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -512,6 +541,7 @@ async fn put_following(
         match store::follow(
             state.pool(),
             standing(&state)?,
+            &state.pages(),
             &follower,
             &followee,
             &shared.env,
@@ -595,7 +625,8 @@ async fn delete_following(
 /// Whether you follow an account.
 ///
 /// The answer says only whether the caller follows the account, never
-/// whether the account follows anyone, or whether an account has the id.
+/// whether the account follows anyone, or whether an account has the id. It
+/// is false for a page that is not public.
 #[utoipa::path(
     get,
     path = "/following/{account}",
@@ -639,11 +670,20 @@ async fn get_following(
     let followee = path_account(account)?;
     no_query(&signed)?;
     let follower = signed.caller().account();
-    let following = store::follows(state.pool(), standing(&state)?, &follower, &followee).await?;
+    let following = store::follows(
+        state.pool(),
+        standing(&state)?,
+        &state.pages(),
+        &follower,
+        &followee,
+    )
+    .await?;
     Ok(Json(follow_view(&followee, following)))
 }
 
-/// The accounts you follow.
+/// The accounts, organisations and projects you follow.
+///
+/// Each with its kind. A page that is not public is left out.
 ///
 /// Only the caller's own list: nobody can read whom another account
 /// follows. The order: newest follow first. A follow that ends and begins
@@ -836,7 +876,8 @@ async fn delete_follower(
 /// Your counts.
 ///
 /// How many accounts the caller follows and how many follow it. Only the
-/// account itself can read its counts. They are exact.
+/// account itself can read its counts. They are exact, and count no page that
+/// is not public.
 #[utoipa::path(
     get,
     path = "/me",
@@ -876,11 +917,85 @@ async fn get_me(
     signed: SignedRequest,
 ) -> Result<Json<CountsView>, Failure> {
     no_query(&signed)?;
-    let counts = store::counts(state.pool(), standing(&state)?, &signed.caller().account()).await?;
+    let counts = store::counts(
+        state.pool(),
+        standing(&state)?,
+        &state.pages(),
+        &signed.caller().account(),
+    )
+    .await?;
     Ok(Json(CountsView {
         following_count: counts.following,
         follower_count: counts.followers,
         following_limit: FOLLOWING_LIMIT,
+    }))
+}
+
+/// How many follow an organisation or a project of yours.
+///
+/// Every member reads the number, in any role, also while the page is not
+/// public, and nobody reads who follows. For anyone else the answer is the
+/// same 404 as for an id that nothing has.
+#[utoipa::path(
+    get,
+    path = "/pages/{page}",
+    tag = "social",
+    params(("page" = String, Path, description = "The id of the organisation or project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "How many follow the page.", body = PageView),
+        (
+            status = 400,
+            description = "`malformed`: the id is not 32 lowercase hex digits, or the request \
+                           has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`page_not_found`: the caller belongs to no organisation or project \
+                           with this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_page(
+    State(state): State<AppState>,
+    page: AccountPath,
+    signed: SignedRequest,
+) -> Result<Json<PageView>, Failure> {
+    let page = path_account(page)?;
+    no_query(&signed)?;
+    let follower_count = store::page_followers(
+        state.pool(),
+        standing(&state)?,
+        &state.pages(),
+        &signed.caller().account(),
+        &page,
+    )
+    .await?;
+    Ok(Json(PageView {
+        page: text::hex(page.as_bytes()),
+        follower_count,
     }))
 }
 
@@ -1186,7 +1301,7 @@ async fn list_likers(
     Ok(Json(LikersPage {
         post_id: post_id.to_text(),
         total: likes.total,
-        accounts: entries(&likes.page),
+        accounts: entries(&likes.page, false),
         next_cursor: likes
             .page
             .next

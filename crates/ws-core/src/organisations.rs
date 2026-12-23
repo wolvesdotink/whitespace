@@ -42,7 +42,8 @@ pub trait ActsFor: Any + Send + Sync + 'static {
 /// In the [`AppState`](crate::AppState) of a hub whose organisations have a
 /// voice ([`with_extension`](crate::AppState::with_extension)). No hub
 /// installs it before step 18 of `docs/decisions/0007-organisation-voice.md`.
-/// Without it, no route lets an organisation get or change a voice key.
+/// Without it, no route lets an organisation get or change a voice key, and
+/// nobody can follow an organisation.
 #[derive(Debug, Clone, Copy)]
 pub struct VoicesOpen;
 

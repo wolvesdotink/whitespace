@@ -249,7 +249,7 @@ Rejected: an extension in the signed post, which cannot be undone. Rejected: a s
 
 ### Whom one can follow
 
-People, verified organisations and public projects share one follow table and one limit of 5000. An organisation's id is its account id, and a project's id is also 16 random bytes **[code]**. Today `follow` checks standing, blocks and the limit, and does not check that the page exists **[code]**. It must ask a `ws-core` trait whether the page is public and of which kind it is, and record the kind with the follow. A page never changes its kind, so this copy cannot drift.
+People, verified organisations and public projects share one follow table and one limit of 5000. An organisation's id is its account id, and a project's id is also 16 random bytes **[code]**. `follow` asks the `ws-core` trait `Pages` whether the page is public and of which kind it is, and records the kind with the follow **[code]**. A page never changes its kind, so this copy cannot drift. A page that is not public answers a follow as an id that nothing has, and its follows stay hidden until it is public again. They end with the organisation or the project.
 
 ### Reading the feed
 
@@ -294,13 +294,13 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 7 | Comments and likes: who acts as the post's author, who sees counts | 3 | 350 |
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export | 5, 6, 7 | 600 |
 | 9 | Stories in the voice | 8 | 450 |
-| 10 | Social: follow public pages only, the kind of page, follower count for members | 3 | 350 |
+| 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, attach and detach, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included | 8 | 600 |
 | 12 | Posts: the feed's new reads and the measurement | 10, 11 | 400 |
 | 13 | Projects: publishing a project, its public page, who may post, following it, organisations as members and their erasure | 10 | 600 |
 | 14 | Posts and stories in a project, for a private one to its members only. Blocks also hold in the row of stories | 9, 12, 13 | 500 |
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation | 4 | 600 |
-| 16 | App: project pages, attach, detach, follow. **Opens projects to users** | 14 | 600 |
+| 16 | App: project pages, attach, detach, follow, and words for `page_not_found`, for which the app has none yet. **Opens projects to users** | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
 | 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 15, 16, 17 | 600 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
@@ -318,7 +318,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Sign-in with a recovery phrase | The lookup does not find an organisation's root key | |
 | Count of people, for costs and the operator | Left out | |
 | Shares of the costs of storage and usage | Left out. An organisation can store nothing yet | 5 |
-| Follow | Refused with `follow_not_allowed`. A follow of an id from before it had an account stays and brings nothing | 10, which removes such a follow or counts it |
+| Follow | Until the switch opens, refused as an id that nothing has. A follow of its id from before the kind was recorded then counts as one of the organisation | 18 |
 | Block | Allowed. A person may block an organisation | |
 | Notifications | None is stored | 6 |
 | Suspension and closing by a moderator | Refused. A case can take the organisation's page off, and not its account | 6 |

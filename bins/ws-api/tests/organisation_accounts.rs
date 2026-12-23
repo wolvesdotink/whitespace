@@ -83,6 +83,26 @@ async fn join(setup: &Setup, by: &Device, who: &Device, path: &str, role: &str) 
     format!("{path}/members/{who_id}")
 }
 
+/// Verifies the website of `org`, which opens its page.
+async fn verify(setup: &Setup, org: &Device) {
+    sqlx::query("INSERT INTO organisations.verified_websites VALUES ('https://example.org', $1)")
+        .bind(&org.account.as_bytes()[..])
+        .execute(setup.state.pool())
+        .await
+        .unwrap();
+}
+
+/// What following `org`, reading whether `by` does, and reading how many do
+/// answer `by`.
+async fn follow(setup: &Setup, by: &Device, org: &Device) -> (StatusCode, Value, Value) {
+    let id = hex(org.account.as_bytes());
+    let path = format!("/social/following/{id}");
+    let followed = setup.call(by, "PUT", &path).await.status;
+    let following = setup.call(by, "GET", &path).await.json()["following"].clone();
+    let count = setup.call(by, "GET", &format!("/social/pages/{id}")).await;
+    (followed, following, count.json()["follower_count"].clone())
+}
+
 /// Whether the hub ended the account of `org`.
 async fn ended(setup: &Setup, org: &Device) -> bool {
     let path = format!(
@@ -107,7 +127,7 @@ async fn with_voices(pool: PgPool) -> Setup {
 }
 
 #[sqlx::test(migrations = false)]
-async fn no_organisation_of_a_hub_gets_a_voice_yet(pool: PgPool) {
+async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let owner = setup.device().await;
     let (org, _) = organisation(&setup, &owner).await;
@@ -118,6 +138,41 @@ async fn no_organisation_of_a_hub_gets_a_voice_yet(pool: PgPool) {
         let problem = reply.assert_problem(StatusCode::FORBIDDEN);
         assert_eq!(problem["code"], "voices_closed");
     }
+    verify(&setup, &org).await;
+    let refused = (StatusCode::NOT_FOUND, json!(false), Value::Null);
+    assert_eq!(follow(&setup, &owner, &org).await, refused);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_is_followed_while_its_page_is_public(pool: PgPool) {
+    let setup = with_voices(pool.clone()).await;
+    let (owner, stranger) = (setup.device().await, setup.device().await);
+    let (org, _) = organisation(&setup, &owner).await;
+    let (yes, no, none) = (json!(true), json!(false), Value::Null);
+    let hidden = (StatusCode::NOT_FOUND, no.clone(), none.clone());
+    assert_eq!(follow(&setup, &stranger, &org).await, hidden);
+    verify(&setup, &org).await;
+    let began = (StatusCode::CREATED, yes, none.clone());
+    assert_eq!(follow(&setup, &stranger, &org).await, began);
+    // A moderator removes the page.
+    sqlx::query("UPDATE organisations.organisations SET removed_by = '{x}'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(follow(&setup, &stranger, &org).await, hidden);
+    let counted = (StatusCode::NOT_FOUND, no.clone(), json!(1));
+    assert_eq!(follow(&setup, &owner, &org).await, counted);
+
+    let closed = setup.call(&owner, "DELETE", &path(&org)).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    run_outbox(&pool).await;
+    assert_eq!(
+        follow(&setup, &stranger, &org).await,
+        (StatusCode::GONE, no, none)
+    );
+    let left = "SELECT count(*) FROM social.follows";
+    let left: i64 = sqlx::query_scalar(left).fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 0);
 }
 
 #[sqlx::test(migrations = false)]

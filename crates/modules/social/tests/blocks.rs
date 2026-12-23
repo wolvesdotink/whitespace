@@ -37,11 +37,8 @@ async fn a_block_ends_both_follows_and_moves_the_counts(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_person_can_block_an_organisation_and_not_follow_it(pool: PgPool) {
+async fn a_person_can_block_an_organisation(pool: PgPool) {
     let site = Site::start(pool).await;
-    TestStanding::add(&site.pool, ORGANISATION).await;
-    let followed = site.follow(account(1), ORGANISATION).await;
-    followed.assert_refused(StatusCode::CONFLICT, "follow_not_allowed");
     let blocked = site.block(account(1), ORGANISATION).await;
     blocked.assert_status(StatusCode::CREATED);
 }

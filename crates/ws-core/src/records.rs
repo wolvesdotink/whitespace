@@ -208,7 +208,9 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
 /// The social module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, and locks nothing.
 pub trait FollowGraph: Any + Send + Sync + 'static {
-    /// Every account that `account` follows, in no particular order.
+    /// Every person and page that `account` follows, in no particular order,
+    /// also a page that is not public now. Whether the account may read what
+    /// one shows is for the caller to ask.
     fn following<'a>(
         &'a self,
         conn: &'a mut PgConnection,

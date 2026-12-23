@@ -14799,8 +14799,8 @@
         "tags": [
           "social"
         ],
-        "summary": "The accounts you follow.",
-        "description": "Only the caller's own list: nobody can read whom another account\nfollows. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.\n\nA cursor is a position in the caller's own list of this kind. Any\nwell-formed cursor of this list is accepted, also one the caller made\nup, and it leads only through the caller's own list. A cursor of the\nother list, or a malformed one, gets `invalid_cursor`. Clients treat a\ncursor as opaque: its format may change.",
+        "summary": "The accounts, organisations and projects you follow.",
+        "description": "Each with its kind. A page that is not public is left out.\n\nOnly the caller's own list: nobody can read whom another account\nfollows. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.\n\nA cursor is a position in the caller's own list of this kind. Any\nwell-formed cursor of this list is accepted, also one the caller made\nup, and it leads only through the caller's own list. A cursor of the\nother list, or a malformed one, gets `invalid_cursor`. Clients treat a\ncursor as opaque: its format may change.",
         "operationId": "list_following",
         "parameters": [
           {
@@ -14901,7 +14901,7 @@
           "social"
         ],
         "summary": "Whether you follow an account.",
-        "description": "The answer says only whether the caller follows the account, never\nwhether the account follows anyone, or whether an account has the id.",
+        "description": "The answer says only whether the caller follows the account, never\nwhether the account follows anyone, or whether an account has the id. It\nis false for a page that is not public.",
         "operationId": "get_following",
         "parameters": [
           {
@@ -14987,14 +14987,14 @@
         "tags": [
           "social"
         ],
-        "summary": "Follow an account.",
-        "description": "The caller follows the account in the path. Idempotent: 201 when the\nfollow began, 200 when the caller already followed it. Any well-formed\naccount id can be followed, whether or not an account has it: this\nmodule cannot tell, and the answer is the same either way. A follow of\nan id that no account has does nothing until an account has it.\nAn account the hub deleted cannot be followed and gets 410\n`account_deleted`, which tells nothing that the hub's public deletion\nstatus does not. One a moderator's decision closed gets the same.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
+        "summary": "Follow a person, an organisation or a project.",
+        "description": "The caller follows the id in the path. Idempotent: 201 when the follow\nbegan, 200 when the caller already followed it. An organisation or a\nproject can be followed while its page is public. Otherwise it gets the\nsame 404 as an id that nothing has, also from its own members and from\nthose who followed it before. While voices are not open on the hub, no\norganisation can be followed.\n\nA follow stays when its page stops being public, is left out of every\nanswer, and shows again with the page. It ends with the organisation or\nproject. An account the hub deleted cannot be followed and gets 410\n`account_deleted`, which tells nothing that the hub's public deletion\nstatus does not. One a moderator's decision closed gets the same.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
         "operationId": "put_following",
         "parameters": [
           {
             "name": "account",
             "in": "path",
-            "description": "The account to follow, 32 lowercase hex digits.",
+            "description": "The account, organisation or project to follow, 32 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -15050,8 +15050,18 @@
               }
             }
           },
+          "404": {
+            "description": "`page_not_found`: no person, public organisation or public project has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow, or the account is an organisation's.",
+            "description": "`following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15195,7 +15205,7 @@
           "social"
         ],
         "summary": "Your counts.",
-        "description": "How many accounts the caller follows and how many follow it. Only the\naccount itself can read its counts. They are exact.",
+        "description": "How many accounts the caller follows and how many follow it. Only the\naccount itself can read its counts. They are exact, and count no page that\nis not public.",
         "operationId": "get_me",
         "responses": {
           "200": {
@@ -15220,6 +15230,105 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/social/pages/{page}": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "How many follow an organisation or a project of yours.",
+        "description": "Every member reads the number, in any role, also while the page is not\npublic, and nobody reads who follows. For anyone else the answer is the\nsame 404 as for an id that nothing has.",
+        "operationId": "get_page",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "The id of the organisation or project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How many follow the page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`page_not_found`: the caller belongs to no organisation or project with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17333,6 +17442,17 @@
             "type": "string",
             "description": "The account, 32 lowercase hex digits.",
             "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageKind",
+                "description": "What the id is of, in the list of what the caller follows only."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -22143,6 +22263,36 @@
           "story_id": {
             "type": "string",
             "description": "The story id the report named, 66 lowercase hex digits."
+          }
+        }
+      },
+      "PageKind": {
+        "type": "string",
+        "description": "What a page is of. It never changes.",
+        "enum": [
+          "person",
+          "organisation",
+          "project"
+        ]
+      },
+      "PageView": {
+        "type": "object",
+        "description": "How many follow an organisation or a project, for its members.",
+        "required": [
+          "page",
+          "follower_count"
+        ],
+        "properties": {
+          "follower_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts follow it.",
+            "minimum": 0
+          },
+          "page": {
+            "type": "string",
+            "description": "The id of the organisation or project, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
           }
         }
       },

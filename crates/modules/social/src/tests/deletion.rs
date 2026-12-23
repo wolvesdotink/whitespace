@@ -56,6 +56,53 @@ async fn a_follow_in_flight_commits_before_the_deletion_and_is_erased(pool: PgPo
     site.assert_counts_match_rows().await;
 }
 
+/// A follow in flight commits before its project can end, and goes with it,
+/// as does a block of the project's id. Nobody follows it afterwards.
+#[sqlx::test(migrations = false)]
+async fn no_follow_outlives_its_project(pool: PgPool) {
+    let (site, gates) = gated_site(pool.clone()).await;
+    let (follower, blocker) = (account(1), account(2));
+    TestPages::publish(&pool, true).await;
+    let blocked = site.block(blocker, PROJECT).await;
+    blocked.assert_status(StatusCode::CREATED);
+    let gate = gates.arm(Point::AccountsLocked);
+    let follow = {
+        let site = site.clone();
+        tokio::spawn(async move { site.follow(follower, PROJECT).await })
+    };
+    gate.reached().await;
+    let end = {
+        let pool = pool.clone();
+        // As the projects module deletes one.
+        tokio::spawn(async move {
+            let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+            sqlx::query("DELETE FROM test_pages.pages WHERE page = $1")
+                .bind(&PROJECT.as_bytes()[..])
+                .execute(&mut *tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+            let project = id(PROJECT);
+            ws_core::publish(&mut tx, &ws_core::ProjectDeleted { project })
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+            tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        })
+    };
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    let followed = follow.await.unwrap_or_else(|err| panic!("{err}"));
+    followed.assert_status(StatusCode::CREATED);
+    end.await.unwrap_or_else(|err| panic!("{err}"));
+
+    // The hub shows it to nobody, also before its handler ran.
+    assert_eq!(site.counts(follower).await, (0, 0));
+    let refused = site.follow(follower, PROJECT).await;
+    refused.assert_refused(StatusCode::NOT_FOUND, "page_not_found");
+    site.run_outbox().await;
+    assert_eq!(site.rows_naming(PROJECT).await, (0, 0));
+    site.assert_counts_match_rows().await;
+}
+
 /// Writes that ask for the standing while the deletion holds it wait, and
 /// once it commits, a follow of the deleted account is refused and an
 /// unfollow changes nothing: no edge lands after the deletion.

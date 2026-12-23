@@ -1,0 +1,89 @@
+//! The pages of organisations and projects, for the module that keeps who
+//! follows them. Each of the two modules answers for its own.
+
+use std::any::Any;
+
+use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
+use utoipa::ToSchema;
+use ws_protocol::AccountId;
+
+use crate::{Event, LookupFuture, parse_hex};
+
+/// What a page is of. It never changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PageKind {
+    /// A person.
+    Person,
+    /// An organisation. Its id is the id of its account.
+    Organisation,
+    /// A project.
+    Project,
+}
+
+/// The pages of one kind other than people's.
+///
+/// The modules of organisations and of projects each implement it, on the
+/// caller's connection, inside the caller's transaction. An id is written as
+/// an [`AccountId`] because follows hold ids of people beside those of pages.
+/// A page that ends for good is announced, so that its follows go: an
+/// organisation with [`AccountDeleted`](crate::AccountDeleted), a project with
+/// [`ProjectDeleted`].
+pub trait Pages: Any + Send + Sync + 'static {
+    /// The kind of all of them.
+    fn kind(&self) -> PageKind;
+
+    /// Whether everyone may read `page` now. If so, it does not end before the
+    /// caller's transaction ends, so whatever hears of its end finds what the
+    /// caller wrote. It may stop being public meanwhile. If not, the call
+    /// never waits for a lock, so its time tells nobody that the page exists.
+    /// Call it at `READ COMMITTED`, after
+    /// [`AccountStanding::lock_standing`](crate::AccountStanding::lock_standing)
+    /// and before any lock of the caller's own schema.
+    fn lock_public<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Those of `ids` that are pages of this kind, each with whether everyone
+    /// may read it. Locks nothing.
+    fn known<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ids: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, bool)>>;
+
+    /// Whether `person` belongs to `page`, in any role. False for a page that
+    /// is not of this kind. Locks nothing.
+    fn has_member<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
+}
+
+/// `projects.deleted`: the project is gone for good. The projects module
+/// publishes it in the transaction that deletes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectDeleted {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+}
+
+impl ProjectDeleted {
+    /// The project's id, unless the payload names none.
+    pub fn page(&self) -> Option<AccountId> {
+        parse_hex(self.project.as_bytes()).map(AccountId::from_bytes)
+    }
+}
+
+impl Event for ProjectDeleted {
+    const TOPIC: &'static str = "projects.deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        Vec::new()
+    }
+}

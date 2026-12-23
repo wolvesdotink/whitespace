@@ -594,13 +594,14 @@ The social module in `crates/modules/social` keeps the follow graph, blocks and 
 
 | Route | Does |
 |---|---|
-| `PUT /social/following/{account}` | The caller follows the account. Idempotent |
+| `PUT /social/following/{account}` | The caller follows a person, or an organisation or project whose page is public. Idempotent |
 | `DELETE /social/following/{account}` | The caller stops following. Idempotent |
 | `GET /social/following/{account}` | Whether the caller follows the account |
 | `GET /social/following` | The accounts the caller follows, newest follow first, in pages |
 | `GET /social/followers` | The accounts that follow the caller, newest follow first, in pages |
 | `DELETE /social/followers/{account}` | The caller removes one of its followers. Idempotent |
 | `GET /social/me` | The caller's following and follower counts |
+| `GET /social/pages/{page}` | For the members of an organisation or project: how many follow it |
 | `PUT /social/blocks/{account}` | The caller blocks the account. Ends both follows. Idempotent |
 | `DELETE /social/blocks/{account}` | The caller lifts the block. Idempotent |
 | `GET /social/blocks/{account}` | Whether the caller blocks the account |
@@ -610,7 +611,7 @@ The social module in `crates/modules/social` keeps the follow graph, blocks and 
 | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author only: the total and the accounts that like it, newest like first, in pages |
 
-Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. A block ends both follows between the two accounts and prevents either from following the other; a follow that a block forbids is refused with `follow_not_allowed` (409) in both directions, which names no reason and not who blocked whom. It also removes the likes between the two, refuses new ones with `like_not_allowed` and comments with `comment_not_allowed`, and hides the blocked account's comments under the blocker's posts. Only the blocker reads their blocks. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed or blocked account exists, so a follow or block of an id that no account has is inert. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
+Counts and lists are visible to their own account and to nobody else, and the number of an organisation's or a project's followers to its members. An account follows at most 5,000 accounts and cannot follow itself. A block ends both follows between the two accounts and prevents either from following the other; a follow that a block forbids is refused with `follow_not_allowed` (409) in both directions, which names no reason and not who blocked whom. It also removes the likes between the two, refuses new ones with `like_not_allowed` and comments with `comment_not_allowed`, and hides the blocked account's comments under the blocker's posts. Only the blocker reads their blocks. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. One follows a person, or an organisation or a project while its page is public. A deleted or closed account and a closed organisation get 410, `account_deleted`, and every other id gets one 404, `page_not_found`. A block takes any id. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
 
 ## Posts
 

@@ -1168,6 +1168,14 @@ export const operationTable = {
       }
     }
   },
+  "/social/pages/{page}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/social/post-likes": {
     "get": {
       "signed": true,

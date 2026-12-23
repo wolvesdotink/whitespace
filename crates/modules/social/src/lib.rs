@@ -24,6 +24,7 @@
 //! | `GET /social/followers` | The accounts that follow the caller, in pages |
 //! | `DELETE /social/followers/{account}` | The caller removes a follower |
 //! | `GET /social/me` | The caller's two counts |
+//! | `GET /social/pages/{page}` | For the members of an organisation or project: how many follow it |
 //! | `PUT /social/blocks/{account}` | The caller blocks the account |
 //! | `DELETE /social/blocks/{account}` | The caller lifts the block |
 //! | `GET /social/blocks/{account}` | Whether the caller blocks the account |
@@ -38,11 +39,12 @@
 //! Follower and following counts are visible to the account they belong
 //! to and to nobody else, and so are the two lists: an account that could
 //! page through another's list could count it. So every route answers
-//! about the caller's own graph only. About another account X the caller
+//! about the caller's own graph only. The one exception is the number of
+//! followers of an organisation or a project, for its members. About another account X the caller
 //! learns exactly three facts: whether the caller follows X, whether the
 //! caller blocks X, and, through its own followers list, whether X follows
-//! the caller. Every answer is the same whether or not an account has the
-//! id X, apart from timing.
+//! the caller. Only a follow also tells whether a person or a public page has
+//! the id X.
 //!
 //! A like is a statement the liker makes to the post's author. The liker
 //! sees its own like, and the author sees the total and who liked. For any
@@ -76,18 +78,27 @@
 //! | Code | Status |
 //! |---|---|
 //! | `malformed`, `invalid_cursor`, `invalid_limit` | 400 |
-//! | `post_not_found` | 404 |
+//! | `post_not_found`, `page_not_found` | 404 |
 //! | `cannot_follow_self`, `cannot_block_self` | 422 |
 //! | `following_limit_reached`, `follow_not_allowed`, `like_not_allowed`, `block_limit_reached` | 409 |
 //! | `account_deleted` | 410 |
 //!
 //! Every answer carries `Cache-Control: no-store`.
 //!
-//! # Accounts that do not exist
+//! # Pages
 //!
-//! The module cannot check that a followed account exists: it reads no
-//! other module's data. So any well-formed account id can be followed,
-//! and a follow of an id that no account has is inert.
+//! One follows people, organisations and projects. Whether an id is of an
+//! organisation or a project, and whether its page is public, the module asks
+//! [`ws_core::Pages`], and it records the kind with the follow. A deleted or
+//! closed account and a closed organisation get `account_deleted`, and every
+//! other id that is neither a person's nor a public page's gets
+//! `page_not_found`. A follow whose page
+//! stops being public stays and is left out of every answer until the page is
+//! public again. It ends with the organisation, through
+//! `identity.account_deleted`, or the project, through `projects.deleted`. A
+//! follow from before the kind was recorded counts as one of the page that has
+//! its id, or of a person while the hub has no [`ws_core::Pages`] of that
+//! page's kind. Any well-formed id can be blocked.
 //!
 //! # Deleted accounts
 //!
@@ -178,6 +189,7 @@ pub use graph::{SocialBlockCheck, SocialGraph};
 pub use routes::{
     AccountEntry, AccountPage, BODY_LIMIT_BYTES, BlockView, CountsView, DEFAULT_PAGE_LIMIT,
     FollowView, LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
+    PageView,
 };
 pub use store::{BLOCK_LIMIT, FOLLOWING_LIMIT};
 
@@ -225,6 +237,11 @@ impl Module for Social {
                 include_str!("../migrations/0003_post_likes.sql"),
             ),
             Migration::new(4, "blocks", include_str!("../migrations/0004_blocks.sql")),
+            Migration::new(
+                5,
+                "the kind of page a follow is of",
+                include_str!("../migrations/0005_page_kinds.sql"),
+            ),
         ]
     }
 
@@ -235,6 +252,7 @@ impl Module for Social {
     fn subscriptions(&self) -> Vec<Subscription> {
         vec![
             export::erase_on_deletion(self.env.clone()),
+            export::erase_on_project_end(self.env.clone()),
             export::remove_likes_on_post_deletion(self.env.clone()),
         ]
     }

@@ -12,8 +12,8 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::store::{
-    ROLE_ADMIN, ROLE_OWNER, below_admin, id, lock_for_member, lock_to_change, membership,
-    not_a_member, require_member, tell,
+    ROLE_ADMIN, ROLE_OWNER, below_admin, delete_without_members, id, lock_for_member,
+    lock_to_change, membership, not_a_member, require_member, tell,
 };
 
 /// The cursor prefix of a project's members.
@@ -196,14 +196,7 @@ pub(crate) async fn leave(
         return Err(owner_stays());
     }
     delete(&mut tx, project, caller).await?;
-    sqlx::query(
-        "DELETE FROM projects.projects p
-         WHERE p.id = $1 AND NOT EXISTS (
-             SELECT 1 FROM projects.members m WHERE m.project = p.id)",
-    )
-    .bind(&project[..])
-    .execute(&mut *tx)
-    .await?;
+    delete_without_members(&mut tx, &[project]).await?;
     tx.commit().await?;
     Ok(())
 }

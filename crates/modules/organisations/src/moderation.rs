@@ -1,16 +1,18 @@
-//! What a moderation case reads of an organisation, and what its decision does.
+//! What other modules read of an organisation: a moderation case, whose
+//! decision also changes it, and the follows of its page.
 
 use sqlx::PgConnection;
 use ws_core::{
     AccountStanding, HeldOrganisation, LookupError, LookupFuture, OrganisationStanding,
-    OrganisationWords, PublishedOrganisations,
+    OrganisationWords, PageKind, Pages, PublishedOrganisations,
 };
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
-use crate::store::{Organisation, ROLE_OWNER, id, load, with_open_owner};
+use crate::store::{Organisation, ROLE_OWNER, id, load, membership, with_open_owner};
 
-/// The module's [`PublishedOrganisations`], with the standing of the owners.
+/// The module's [`PublishedOrganisations`] and [`Pages`], with the standing of
+/// the owners.
 pub struct OrganisationRecords(pub Box<dyn AccountStanding>);
 
 fn lookup_error(failure: Failure) -> LookupError {
@@ -172,6 +174,57 @@ impl PublishedOrganisations for OrganisationRecords {
             .bind(ROLE_OWNER)
             .fetch_all(conn)
             .await?)
+        })
+    }
+}
+
+impl Pages for OrganisationRecords {
+    fn kind(&self) -> PageKind {
+        PageKind::Organisation
+    }
+
+    fn lock_public<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move { Ok(self.lock_shown(conn, page.as_bytes()).await?.is_some()) })
+    }
+
+    fn known<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ids: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, bool)>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = ids.iter().map(id).collect();
+            let found: Vec<([u8; 16], bool)> = sqlx::query_as(
+                "SELECT o.id, o.removed_by = '{}' AND v.organisation IS NOT NULL
+                 FROM organisations.organisations o
+                 LEFT JOIN organisations.verified_websites v ON v.organisation = o.id
+                 WHERE o.id = ANY($1)",
+            )
+            .bind(ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            let shown: Vec<_> = found.iter().filter(|o| o.1).map(|o| o.0).collect();
+            let open = with_open_owner(conn, &*self.0, &shown).await?;
+            Ok(found
+                .iter()
+                .map(|(org, _)| (AccountId::from_bytes(*org), open.contains(org)))
+                .collect())
+        })
+    }
+
+    fn has_member<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let member = membership(conn, page.as_bytes(), person).await;
+            Ok(member.map_err(lookup_error)?.is_some())
         })
     }
 }
