@@ -666,6 +666,16 @@ describe("the provider's upload answers", () => {
     expect(await again()).toMatchObject({ kind: "retry", reason });
   });
 
+  test("the person's own node that does not serve the account is named", async () => {
+    const { world, run } = harness([first]);
+    world.ownNode = true;
+    world.once("POST provider:/v1/uploads", () => problem(403, "account_not_served"));
+    expect(await run(prepared(draftWith([first])))).toMatchObject({
+      kind: "refused",
+      refusal: { code: "node_refused", objects: [crypto.contentIdText(first)] },
+    });
+  });
+
   test("a delisted object needs the person", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () => problem(403, "delisted"));

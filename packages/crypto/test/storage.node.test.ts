@@ -149,15 +149,24 @@ async function person(): Promise<Person> {
   return { rootKey, ...authorOf(crypto, hub.url, created.session) };
 }
 
-/** Connects the computer with the code its own command prints, once `ready` resolves. */
-async function connect({ session, client }: Person, ready: Promise<void>): Promise<void> {
-  const hubId = toHex(crypto.hubAudience(hub.rootKey));
-  const args = ["--connect", hubId, session.accountText, ADDRESS];
+/** What a command of the computer prints. */
+function command(...args: string[]): string {
   const env = { ...process.env, ...nodeDatabase };
+  return execFileSync("/built/ws-node", args, { env, encoding: "utf8" });
+}
+
+/** The connect code for `account`, whom the computer serves from then on. */
+function serve({ session }: Person): string {
+  const hubId = toHex(crypto.hubAudience(hub.rootKey));
+  return command("--connect", hubId, session.accountText, ADDRESS);
+}
+
+/** Connects the computer with the code its own command prints, once `ready` resolves. */
+async function connect(owner: Person, ready: Promise<void>): Promise<void> {
   for (;;) {
-    const code = execFileSync("/built/ws-node", args, { env, encoding: "utf8" });
+    const code = serve(owner);
     await ready;
-    const connected = await client.post("/media/nodes", { body: { code } });
+    const connected = await owner.client.post("/media/nodes", { body: { code } });
     if (connected.ok) return;
     const { error } = connected;
     // The hub takes one code of a node in each second. A fresh one is newer.
@@ -263,4 +272,23 @@ test("a person's photos live on their computer, from connecting it to deleting t
   if (!ended.ok) throw new Error(ended.error.message);
   await computer.forgotten(second, other);
   expect(await read(reader, author, secondId)).toBe("gone");
+});
+
+test("a computer that stops serving a person refuses new photos and keeps the old ones", async () => {
+  const author = await person();
+  await connect(author, Promise.resolve());
+  const [old, refused] = [png(16, 16, 5), png(16, 16, 6)];
+  await publish(author, old);
+
+  command("--disconnect", author.session.accountText);
+  await expect(publish(author, refused)).rejects.toThrow("node_refused");
+  expect(await held(old)).toBe(true);
+  // The hub's record stays, and it is true: the computer answers.
+  const record = await author.client.get("/media/nodes");
+  expect(record).toMatchObject({ ok: true, data: { node: { answering: true } } });
+
+  // The hub needs no new code.
+  serve(author);
+  await publish(author, refused);
+  expect(await held(refused)).toBe(true);
 });

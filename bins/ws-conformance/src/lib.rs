@@ -52,6 +52,33 @@ pub async fn run(
     grant_key: &SigningKey,
     now: UnixTime,
 ) -> Result<Vec<CheckResult>, String> {
+    Ok(check::run_all(&suite(base_url, grant_key, now).await?).await)
+}
+
+/// Runs the checks of what ends with time, and returns their results.
+/// `set_clock` moves the provider clock (storage section 10.3) forward to
+/// the time it gets, and returns once the provider reads it. The checks
+/// move it from `now` by less than a day, so the provider takes no grant
+/// signed at the real time afterwards.
+///
+/// # Errors
+///
+/// As for [`run`].
+pub async fn run_with_clock(
+    base_url: &str,
+    grant_key: &SigningKey,
+    now: UnixTime,
+    set_clock: impl AsyncFn(UnixTime) -> Result<(), String>,
+) -> Result<Vec<CheckResult>, String> {
+    let suite = suite(base_url, grant_key, now).await?;
+    Ok(check::run_with_clock(suite, set_clock).await)
+}
+
+async fn suite<'a>(
+    base_url: &str,
+    grant_key: &'a SigningKey,
+    now: UnixTime,
+) -> Result<check::Suite<'a>, String> {
     let client = client::Client::new(base_url)?;
     let r = client.get("/provider").await?;
     if r.status != hyper::StatusCode::OK {
@@ -59,13 +86,12 @@ pub async fn run(
     }
     let description = ws_protocol::http::ProviderDescription::from_bytes(&r.body)
         .map_err(|e| format!("invalid provider description: {e}"))?;
-    let suite = check::Suite {
+    Ok(check::Suite {
         client,
         grant_key,
         provider: description.provider(),
         now,
-    };
-    Ok(check::run_all(&suite).await)
+    })
 }
 
 /// A summary line for one check result.

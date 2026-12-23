@@ -18,7 +18,8 @@ cargo run -p ws-node
 | `ws-node` | Serves until SIGINT or SIGTERM. Binds an empty database to an empty directory at the first start |
 | `ws-node --print-provider-id` | Prints the provider id, 64 lowercase hex digits, for the hub's configuration. Needs only `DATABASE_URL`, and makes the identity key if there is none |
 | `ws-node --connect <hub root key id> <account id> <https base URL>` | Records that the node serves this account, and prints the connect code. See "Serving an account". Needs only `DATABASE_URL` |
-| `ws-node --adopt-storage` | Binds a database and a directory that hold objects but record no owner. Refuses unless each has a match of the right size in the other. The node then serves the accounts the database names |
+| `ws-node --disconnect <account id>` | Ends that for this account. See "Ending the service of an account". Needs only `DATABASE_URL` |
+| `ws-node --adopt-storage` | Binds a database and a directory that hold objects but record no owner. Refuses unless each has a match of the right size in the other. The node then serves the accounts the database names. On storage that a node already owns it changes nothing |
 
 The node serves the endpoints of the binding and nothing else: no route reads settings, health or metrics. [Section 11](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists what its operator sees of the people who load media. A proxy in front terminates TLS. The node reaches its hub over HTTPS itself; delist pages and key certificates are signed, so no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)). The hub answers the delist polls of a node it has not connected with `404 not_found`, which the node logs.
 
@@ -54,6 +55,17 @@ ws-node --connect <hub root key id> <account id> https://node.example.org
 - The first run fixes the hub root key id for good. A node serves one hub, so a later run with another id is refused. Copy the id, do not type it.
 - After an upgrade from a version without this command, restart the node before you run it. The first start or command of the new version records every account the node holds objects, leases or uploads for at that moment. Their renewals go on once the command has run: until then the node knows no hub key and refuses them, so run it at once. Unset `WS_NODE_HUB_GRANT_KEY`, `WS_NODE_RETIRED_GRANT_KEY` and `WS_NODE_GRANT_KEY_ROTATED_AT` first: they stop the start.
 
+### Ending the service of an account
+
+```sh
+ws-node --disconnect <account id>
+```
+
+- Run it beside the serving node. From the next request on, the node refuses the account's uploads and new leases with `account_not_served`. A repeat says that nothing changed.
+- What the node holds for the account stays readable until the leases on it end, and the node then deletes it. The hub renews a lease at half its term, so the first photos can end three and a half days after the command, and the last end after about seven. An object that another account also keeps stays.
+- The hub is not told. The account's owner reads at the next photo that their own storage refuses it, and disconnects in the app, or asks you to run `--connect` again.
+- `--connect` takes the account back at once. The hub still knows the node, so the owner needs the new code only for a new address, or after they disconnected in the app. Do it within three days. The hub tries a refused renewal again within about 70 minutes, and photos whose leases end before that are lost.
+
 ## The hub's keys
 
 Before the first `--connect`, the node knows no hub key. It serves nobody and refuses every grant and lease with `wrong_signer`. Within seconds of the command it does the rest by itself:
@@ -82,5 +94,6 @@ The first start makes an ML-DSA-65 key and stores its seed in the table `node.id
 - **No setting trusts a further key.** `ws-conformance` plays a hub for a node of its own ([its README](../ws-conformance/README.md)). Rejected: a setting for the suite's key, which a real node could be left with.
 - **The identity key's table belongs to this binary.** Rejected: `ws-storage`, where the hosted provider, whose id comes from settings, would carry a table it ignores.
 - **The served accounts too, and the node asks on every request.** `ws-storage` asks through a trait, and the hub's own provider, which serves every account, sets none. Rejected: a table in `ws-storage`, which the hub would carry and ignore, and a set read at start, which needs a restart for each account.
+- **Ending the service of an account lets its leases run out.** The person has some days to disconnect in the app or to be connected again. Rejected: deleting at once, which takes the photos from published posts without notice.
 - **An upgraded node keeps serving the accounts it holds something for.** Rejected: an empty table, with which the node would refuse their renewals and delete their media.
 - **The rule for the address comes from `ws-fetch`,** where the hub applies it. Rejected: a second copy, which could accept an address the hub refuses.

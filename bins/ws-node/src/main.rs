@@ -5,6 +5,7 @@
 //! `ws-node --print-provider-id` prints the provider id and exits.
 //! `ws-node --connect` records an account the node serves, prints the
 //! connect code and exits.
+//! `ws-node --disconnect` ends that for an account and exits.
 
 #![expect(
     clippy::print_stdout,
@@ -26,7 +27,8 @@ use ws_protocol::UnixTime;
 use ws_protocol::limits::MAX_CONNECTION_AGE_SECS;
 
 const USAGE: &str = "usage: ws-node [--adopt-storage | --print-provider-id | \
-                     --connect <hub root key id> <account id> <https base URL>]";
+                     --connect <hub root key id> <account id> <https base URL> | \
+                     --disconnect <account id>]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
             .map_err(Into::into)
             .and_then(|common| block_on(print_provider_id(common))),
         ["--connect", hub, account, url] => connect(hub, account, url),
+        ["--disconnect", account] => disconnect(account),
         ["--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())
@@ -123,4 +126,26 @@ fn connect(hub: &str, account: &str, url: &str) -> Result<(), Box<dyn Error>> {
          app. It is good until {until}."
     );
     Ok(())
+}
+
+fn disconnect(account: &str) -> Result<(), Box<dyn Error>> {
+    let id = ws_node::connect::account_id(account)?;
+    let common = CommonConfig::from_vars(&Vars::from_process())?;
+    block_on(async {
+        let pool = ws_process::connect(&common, "ws-node-disconnect").await?;
+        let served = ws_node::connect::disconnect(&pool, id).await?;
+        pool.close().await;
+        if served {
+            println!(
+                "ws-node: this node no longer serves the account {account}. It refuses new \
+                 uploads and leases of the account from now on. What it holds for the account \
+                 stays readable until the leases on it end, and the running node then deletes \
+                 it. The first photos can end in three and a half days. To keep the media, run \
+                 --connect again within three days."
+            );
+        } else {
+            println!("ws-node: this node does not serve the account {account}. Nothing changed.");
+        }
+        Ok(())
+    })
 }

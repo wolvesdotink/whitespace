@@ -1332,8 +1332,10 @@ export class OriginalUpload {
         await this.#o.setState({ ...state, sent: true, altered });
         return retry("unexpected");
       }
-      case "delisted":
       case "account_not_served":
+        // As the hub says it when its fetch or lease meets the same refusal.
+        return refused(this.#own ? "node_refused" : code, [id]);
+      case "delisted":
       case "too_large":
       case "unknown_media_type":
         return refused(code, [id]);

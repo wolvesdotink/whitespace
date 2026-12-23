@@ -2,7 +2,8 @@
 
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_fetch::{Trial, lease_result};
-use ws_protocol::http::{LeaseResult, ProviderDescription};
+use ws_protocol::http::{LeaseBatch, LeaseResult, ProviderDescription};
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{AccountId, ContentId, ObjectState, ProviderId, UnixTime};
 
 use crate::client::{Client, Response};
@@ -13,7 +14,8 @@ use crate::expect::{self, Checked, differs};
 pub struct CheckResult {
     /// A short name for the check.
     pub name: &'static str,
-    /// The section of the HTTP binding it holds to.
+    /// The section it holds to, of the HTTP binding unless it names the
+    /// storage protocol.
     pub section: &'static str,
     /// Whether it passed and, if not, what differed.
     pub outcome: Outcome,
@@ -53,20 +55,25 @@ fn object_path(id: ContentId) -> String {
     format!("/v1/objects/{}", id.to_text())
 }
 
+fn result(name: &'static str, section: &'static str, checked: Checked) -> CheckResult {
+    let outcome = match checked {
+        Ok(()) => Outcome::Passed,
+        Err(reason) => Outcome::Failed { reason },
+    };
+    CheckResult {
+        name,
+        section,
+        outcome,
+    }
+}
+
 pub(crate) async fn run_all(suite: &Suite<'_>) -> Vec<CheckResult> {
     let mut out = Vec::new();
     // Each check runs in place, with `?` for the first thing that differs.
     macro_rules! check {
         ($name:expr, $section:expr, $check:block) => {{
             let checked: Checked = async { $check }.await;
-            out.push(CheckResult {
-                name: $name,
-                section: $section,
-                outcome: match checked {
-                    Ok(()) => Outcome::Passed,
-                    Err(reason) => Outcome::Failed { reason },
-                },
-            });
+            out.push(result($name, $section, checked));
         }};
     }
     let c = &suite.client;
@@ -338,6 +345,87 @@ pub(crate) async fn run_all(suite: &Suite<'_>) -> Vec<CheckResult> {
     out
 }
 
+/// How long after its grant an upload is held at most, in seconds.
+const HELD_SECS: u64 = MAX_GRANT_LIFETIME_SECS + UPLOAD_HOLD_SECS;
+
+/// How long the story of a check lasts, in seconds: longer than
+/// [`HELD_SECS`] and the skew, so that its lease alone keeps it in the end.
+const STORY_SECS: u64 = 8 * 3600;
+
+/// The checks that move the provider clock. Each first sets the time it
+/// begins at, so it runs whole after one that stopped early. If the provider
+/// refuses the first upload, the clock stays as it is: the provider may be
+/// one in use, which does not trust the suite's key.
+pub(crate) async fn run_with_clock(
+    mut suite: Suite<'_>,
+    set_clock: impl AsyncFn(UnixTime) -> Result<(), String>,
+) -> Vec<CheckResult> {
+    let results = |[unleased, story, late]: [Checked; 3]| {
+        vec![
+            result(
+                "an upload nobody leases ends with its hold",
+                "storage 10.3, 10.4",
+                unleased,
+            ),
+            result(
+                "a story is served until its expiry and not after",
+                "storage 10.4, 17.1",
+                story,
+            ),
+            result(
+                "a lease brings back nothing that ended",
+                "storage 10.4",
+                late,
+            ),
+        ]
+    };
+    let object = [1; 1000];
+    if let Err(reason) = suite.upload(&object).await {
+        let not_run = || Err("not run: the first upload failed".into());
+        return results([Err(reason), not_run(), not_run()]);
+    }
+    let over = suite
+        .now
+        .saturating_add(HELD_SECS)
+        .saturating_add(MAX_CLOCK_SKEW_SECS);
+    let unleased = async {
+        suite.served(&object).await?;
+        set_clock(over).await?;
+        suite.ended(&object).await
+    }
+    .await;
+
+    suite.now = over;
+    let object = [2; 3000];
+    let expiry = suite.now.saturating_add(STORY_SECS);
+    let gone = expiry.saturating_add(MAX_CLOCK_SKEW_SECS);
+    let story = async {
+        set_clock(over).await?;
+        suite.upload(&object).await?;
+        let lease = suite.trial().lease_until(ContentId::of(&object), expiry);
+        let lease = lease.map_err(text)?;
+        suite.deliver(&lease, ObjectState::Present).await?;
+        // The upload's own hold is over.
+        set_clock(suite.now.saturating_add(HELD_SECS + MAX_CLOCK_SKEW_SECS)).await?;
+        suite.served(&object).await?;
+        set_clock(expiry).await?;
+        suite.served(&object).await?;
+        set_clock(gone).await?;
+        suite.ended(&object).await
+    }
+    .await;
+
+    suite.now = gone;
+    let late = async {
+        set_clock(gone).await?;
+        let id = ContentId::of(&object);
+        suite.lease(id, ObjectState::Absent).await?;
+        suite.ended(&object).await
+    }
+    .await;
+    results([unleased, story, late])
+}
+
 /// An upload and its grant, which differ in one point from what the
 /// provider takes.
 #[derive(Clone, Copy)]
@@ -401,15 +489,30 @@ impl Suite<'_> {
         expect::upload_cors(&r)
     }
 
+    async fn served(&self, bytes: &[u8]) -> Checked {
+        let r = self.client.get(&object_path(ContentId::of(bytes))).await?;
+        expect::status(&r, 200)
+    }
+
+    async fn ended(&self, bytes: &[u8]) -> Checked {
+        let r = self.client.get(&object_path(ContentId::of(bytes))).await?;
+        expect::object_problem(&r, 404, "not_found")
+    }
+
     /// A batch of one lease on `object`, acknowledged with `expected`.
     async fn lease(&self, object: ContentId, expected: ObjectState) -> Checked {
         let batch = self.trial().lease(object).map_err(text)?;
+        self.deliver(&batch, expected).await
+    }
+
+    /// The same for `batch`, which holds one lease.
+    async fn deliver(&self, batch: &LeaseBatch, expected: ObjectState) -> Checked {
         let headers = [("Content-Type", "application/vnd.whitespace.lease-batch")];
         let body = batch.to_bytes().map_err(text)?;
         let r = self.client.post("/v1/leases", body, &headers).await?;
         expect::status(&r, 200)?;
         expect::media_type(&r, "application/vnd.whitespace.lease-batch-answer")?;
-        match lease_result(&r.body, &batch).map_err(text)? {
+        match lease_result(&r.body, batch).map_err(text)? {
             LeaseResult::Acknowledged(ack) if ack.states() == [expected] => Ok(()),
             LeaseResult::Acknowledged(ack) => Err(differs(
                 format!("{expected:?}"),

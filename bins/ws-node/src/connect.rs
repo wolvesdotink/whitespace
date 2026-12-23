@@ -8,7 +8,7 @@ use ws_storage::{ServedAccounts, ServesFuture};
 
 use crate::{NodeError, identity};
 
-/// Why `--connect` refused an argument. Nothing was recorded.
+/// Why `--connect` or `--disconnect` refused an argument. Nothing was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ArgumentError {
     /// The hub root key id is not 64 lowercase hex digits.
@@ -41,19 +41,25 @@ pub fn statement(
     now: UnixTime,
 ) -> Result<ConnectionStatement, ArgumentError> {
     let hub = parse_hex(hub_root_key_id).ok_or(ArgumentError::HubRootKeyId)?;
-    let account = parse_hex(account).ok_or(ArgumentError::Account)?;
+    let account = account_id(account)?;
     check_address(base_url).map_err(|err| match err {
         AddressError::Length => ArgumentError::AddressLength,
         err => ArgumentError::Address(err),
     })?;
-    ConnectionStatement::new(
-        KeyId::from_bytes(hub),
-        AccountId::from_bytes(account),
-        base_url.as_bytes(),
-        now,
-    )
-    // The address check above covers every other rule of the URL.
-    .map_err(|_| ArgumentError::AddressLength)
+    ConnectionStatement::new(KeyId::from_bytes(hub), account, base_url.as_bytes(), now)
+        // The address check above covers every other rule of the URL.
+        .map_err(|_| ArgumentError::AddressLength)
+}
+
+/// Reads an account id.
+///
+/// # Errors
+///
+/// [`ArgumentError::Account`] unless it is 32 lowercase hex digits.
+pub fn account_id(text: &str) -> Result<AccountId, ArgumentError> {
+    parse_hex(text)
+        .map(AccountId::from_bytes)
+        .ok_or(ArgumentError::Account)
 }
 
 /// Records the statement's hub and account in the node's database, signs
@@ -92,14 +98,37 @@ pub async fn connect(pool: &PgPool, statement: &ConnectionStatement) -> Result<S
     Ok(code)
 }
 
-/// Serves every account the provider state names, as migration 2 does for a
-/// node from before the table. Adopted state can come after that migration.
-pub(crate) async fn serve_stored_accounts(pool: &PgPool) -> Result<(), sqlx::Error> {
+/// Ends the service of `account`: the node refuses its uploads and leases
+/// from the next request on. Holds that exist stay until they end. Returns
+/// whether the node served it. Like [`connect`], it runs beside a node that
+/// serves.
+///
+/// # Errors
+///
+/// A [`NodeError`] of the database.
+pub async fn disconnect(pool: &PgPool, account: AccountId) -> Result<bool, NodeError> {
+    // First, so that a later upgrade does not take the account back from
+    // the holds it still has.
+    identity::migrate(pool).await?;
+    let ended = sqlx::query("DELETE FROM node.served_accounts WHERE account = $1")
+        .bind(account.as_bytes().as_slice())
+        .execute(pool)
+        .await?;
+    Ok(ended.rows_affected() > 0)
+}
+
+/// Serves every account the provider state names, if no node owns that state
+/// yet, as migration 2 does for a node from before the table. Adopted state
+/// can come after that migration.
+pub(crate) async fn serve_unbound_accounts(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO node.served_accounts (account)
-         SELECT account FROM storage.account_holds
-         UNION SELECT account FROM storage.objects WHERE account IS NOT NULL
-         UNION SELECT account FROM storage.grant_records WHERE account IS NOT NULL
+         SELECT account FROM (
+             SELECT account FROM storage.account_holds
+             UNION SELECT account FROM storage.objects
+             UNION SELECT account FROM storage.grant_records) AS named
+         WHERE account IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM storage.provider_owner WHERE state = 'bound')
          ON CONFLICT DO NOTHING",
     )
     .execute(pool)

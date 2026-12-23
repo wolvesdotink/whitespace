@@ -28,7 +28,7 @@ The node knows neither its public address nor the hub's root key id, so the comm
 
 The person pastes the code in the app, which sends it in the signed request `POST /media/nodes`. A person without a shell on the node is out of version 1. A node may serve several accounts, each by its own statement.
 
-**The node serves only the accounts it recorded.** The `--connect` command writes to a served-accounts table in the node's database, outside the state the running node claims, and the node reads it on each upload and each lease, so no restart is needed. Rejected: a set fixed at start, which would refuse the hub's upload check until the operator restarts the node. Question 5 asks how an operator stops serving an account.
+**The node serves only the accounts it recorded.** The `--connect` command writes to a served-accounts table in the node's database, outside the state the running node claims, and the node reads it on each upload and each lease, so no restart is needed. Rejected: a set fixed at start, which would refuse the hub's upload check until the operator restarts the node. `--disconnect <account id>` takes the account off it (question 5).
 
 **The hub's checks**, in order:
 
@@ -78,7 +78,7 @@ One photo post, bytes on the person's node:
 
 A node can lie in every answer it gives. It can say it stores what it dropped, and the viewer sees the placeholder. It cannot show other bytes than those the hub scanned.
 
-**Stories.** The same flow holds; the lease ends at the story's expiry time. The plan asks that the conformance suite check story expiry on a self-hosted node, which needs control of the provider's clock.
+**Stories.** The same flow holds; the lease ends at the story's expiry time. The conformance suite checks story expiry on a self-hosted node, whose clock its operator sets for the run (`bins/ws-conformance/README.md`, "What ends with time").
 
 **What assumed the hosted provider:**
 
@@ -170,7 +170,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
     - The connect screen must say, in English and German, that videos and sound cannot be posted while a node is connected, and that photos cannot be posted while the node does not answer.
 12. **The app's connect screen.** Done, hidden until step 11 (`/photo-computer`).
 13. **The node on the footprint screen.** Done for what the hub knows today, hidden like step 12.
-14. **Conformance checks that need the provider's clock**, story expiry first.
+14. **Conformance checks that need the provider's clock.** Done: the end of an upload nobody leased, of a story, and that a lease brings back nothing that ended. The suite asks the operator's own program to set the clock, and `ws-node` has no setting for it. A grant that is over needs no clock: the suite signs an old one.
 15. **The proxy.**
 16. **The node reads the hub's key certificates.** Done. A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on `GET /directory/hub-root-key`; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it (`bins/ws-node/README.md`, "The hub's keys"). A rotation of the hub grant key asks nothing of an operator. Rejected: a setting for the root key, a text of about 3,500 characters to copy by hand; and a setting for the grant key, with which a node whose operator did nothing after a rotation would refuse every lease and lose all its media within seven days.
 
@@ -218,7 +218,7 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 2. **What the terms say about an operator's duty**, for legal review: apply delist pages, delete when leases end, cooperate with removal orders.
 3. **A deletion signal to a node.** A later version could add a hub-signed statement that an account ended, polled like delist pages.
 4. **Egress of the fetcher.** Hetzner's firewall cannot do it. Recommended, and built for the owner to confirm: a system user of its own for a small fetch process, with a local rule that refuses the private network. Alternative: a proxy on a host outside that network, which costs a server.
-5. **How an operator stops serving an account.** Nothing removes an account from the node's table. Recommended: `ws-node --disconnect <account id>`, after which the node refuses its uploads and leases, and the bytes go when their leases end. Alternative: the operator ends it at once, which deletes the person's media without notice.
+5. **How an operator stops serving an account.** Built until the owner decides, as recommended: `ws-node --disconnect <account id>`, after which the node refuses its uploads and leases, and the bytes go when their leases end. The person reads it at the next photo (`problem.nodeRefused`). `GET /media/nodes` says only that the node answers, which stays true, so no screen warns a person who posts nothing that their photos end, the first three and a half days later and the last after about seven. An operator who changes their mind within three days loses none: the hub tries a refused renewal again within about 70 minutes. Alternative: the operator ends it at once, which deletes the person's media without notice.
 6. **The older of two codes on one node.** Recommended: accept a statement when it is newer than the last one of this account at this node, and take its address only when it is newer than the record's. The account's row keeps that time, also after a disconnect, and goes with the account. Storage section 6.7 and the parameter `last_accepted` of `Signed<ConnectionStatement>::verify` then change their meaning. Alternative: keep the rule, and the person runs the command again.
 7. **The lease term at a node.** Answered: seven days, see "Deletion and the lease term".
 8. **The stored preview.** Whether viewers see it when a node is slow, and whether the hub also stores one for hosted media. Built until the owner decides: moderators alone see it, and the hub stores one only for media on nodes. Both can change without moving what is stored. Without hosted storage it has no place yet.

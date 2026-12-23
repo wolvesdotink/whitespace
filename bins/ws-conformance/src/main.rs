@@ -36,7 +36,8 @@
     )
 )]
 
-use std::process::ExitCode;
+use std::ffi::OsStr;
+use std::process::{Command, ExitCode, Stdio};
 
 use ws_conformance::Outcome;
 use ws_conformance::hub::Hub;
@@ -86,6 +87,20 @@ fn now() -> UnixTime {
     UnixTime::from_secs(now.as_secs())
 }
 
+/// Runs `program`, the operator's own, which sets the provider clock.
+fn set_clock(program: &OsStr, to: UnixTime) -> Result<(), String> {
+    let ended = Command::new(program)
+        .arg(to.as_secs().to_string())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot run WS_CONFORMANCE_CLOCK: {e}"))?;
+    if ended.success() {
+        Ok(())
+    } else {
+        Err(format!("WS_CONFORMANCE_CLOCK failed: {ended}"))
+    }
+}
+
 /// Serves the suite's hub until the process ends.
 async fn serve_hub(port: &str) -> Result<(), String> {
     let port: u16 = port.parse().map_err(|_| USAGE)?;
@@ -127,7 +142,12 @@ async fn run() -> Result<bool, String> {
         println!("{public}");
         return Ok(true);
     };
-    let results = ws_conformance::run(base_url, &key, now()).await?;
+    let mut results = ws_conformance::run(base_url, &key, now()).await?;
+    let clock = std::env::var_os("WS_CONFORMANCE_CLOCK");
+    if let Some(program) = &clock {
+        let set_clock = async |to| set_clock(program, to);
+        results.extend(ws_conformance::run_with_clock(base_url, &key, now(), set_clock).await?);
+    }
 
     // After the run, so a refused address leaves standard output empty.
     if random {
@@ -147,6 +167,9 @@ async fn run() -> Result<bool, String> {
         failed.len(),
         results.len()
     );
+    if clock.is_none() {
+        println!("not run: the checks of what ends with time, without WS_CONFORMANCE_CLOCK");
+    }
     Ok(failed.is_empty())
 }
 
