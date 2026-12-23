@@ -4,7 +4,7 @@
 // decoder, turned by the file's orientation, and writes a new JPEG from the
 // pixels, so the copy carries no byte of the picked file.
 
-import { PUBLISH_QUALITY, PUBLISH_TYPE } from "./plan";
+import { PUBLISH_QUALITY, PUBLISH_TYPE, withoutMetadata } from "./plan";
 import type { EncodedPhoto, PhotoEncoder, PickedPhoto } from "./prepare";
 
 /**
@@ -49,9 +49,10 @@ export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> 
  * draws the crop on a canvas of the copy's size over white, so a
  * transparent part shows as on a light page, and encodes it with the
  * browser's JPEG encoder at `PUBLISH_QUALITY`. A canvas holds pixels only,
- * so the copy carries nothing of the picked file's metadata; Chromium's
- * encoder adds its own sRGB profile. Animated PNG and WebP files give
- * their first frame.
+ * so the copy carries nothing of the picked file's metadata, and what the
+ * encoder adds goes too, apart from the header and the colour profile. The
+ * pixels are upright already, so the copy needs no orientation. Animated
+ * PNG and WebP files give their first frame.
  */
 export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
   let bitmap: ImageBitmap;
@@ -83,14 +84,16 @@ export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => 
       plan.outWidth,
       plan.outHeight,
     );
-    const blob = await new Promise<Blob | null>((resolve) =>
+    const written = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, PUBLISH_TYPE, PUBLISH_QUALITY),
     );
     // A canvas of no size gives its pixels back at once rather than at
     // the next collection.
     canvas.width = 0;
     canvas.height = 0;
-    if (blob === null) return null;
+    const bytes = written && withoutMetadata(new Uint8Array(await written.arrayBuffer()));
+    if (bytes === null) return null;
+    const blob = new Blob([bytes], { type: PUBLISH_TYPE });
     const uri = URL.createObjectURL(blob);
     let released = false;
     const encoded: EncodedPhoto = {

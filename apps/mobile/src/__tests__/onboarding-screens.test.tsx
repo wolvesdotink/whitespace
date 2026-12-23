@@ -6,7 +6,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { createIntl, IntlProvider } from "react-intl";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { Damaged, Pending, SignedOut, StoreFailed, Welcome } from "../onboarding/OnboardingScreens";
@@ -216,11 +216,10 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     const read = jest.fn(async () => ({ ok: true as const, value: WORDS }));
     const onKept = jest.fn(async () => null);
     await renderIn(
-      <KeepPhrase read={read} storageKept={false} onKept={onKept} onLater={noop} askLater />,
+      <KeepPhrase read={read} onKept={onKept} onLater={noop} askLater />,
       locale,
       scheme,
     );
-    expect(screen.getByText(m["recovery.notKept"])).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: m["recovery.written"] })).toBeDisabled();
     expect(read).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: m["recovery.show"] }));
@@ -250,16 +249,29 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     expect(onKept).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["web", "refused", false, true],
+    ["web", "has not answered", null, true],
+    ["web", "agreed", true, false],
+    ["web", "is not known here", undefined, false],
+    ["ios", "is no browser", null, false],
+  ] as const)("on %s, where the storage %s, says so only if it is at risk", async (...given) => {
+    const [os, , storageKept, says] = given;
+    const platform = jest.replaceProperty(Platform, "OS", os);
+    try {
+      const asked = storageKept !== undefined && { storageKept };
+      const props = { read: jest.fn(), onKept: jest.fn(), onLater: noop, askLater: true };
+      await renderIn(<KeepPhrase {...props} {...asked} />, locale, scheme);
+      expect(screen.queryByText(m["recovery.notKept"]) !== null).toBe(says);
+    } finally {
+      platform.restore();
+    }
+  });
+
   it("says what is at risk before it goes on without the words", async () => {
     const onLater = jest.fn();
     await renderIn(
-      <KeepPhrase
-        read={jest.fn()}
-        storageKept={null}
-        onKept={jest.fn()}
-        onLater={onLater}
-        askLater
-      />,
+      <KeepPhrase read={jest.fn()} onKept={jest.fn()} onLater={onLater} askLater />,
       locale,
       scheme,
     );

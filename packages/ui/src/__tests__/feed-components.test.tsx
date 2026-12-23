@@ -88,6 +88,11 @@ describe("Avatar", () => {
       <Avatar name="Mira Tolvane" size={size as keyof typeof avatarSize} testID="avatar" />,
     );
     expect(byID("avatar")).toHaveStyle({ width: points, height: points });
+    // The capitals, 0.697 of the font size high, stand around the middle by
+    // the place of their baseline alone, which every browser reads the same.
+    const props = findAll(byID("avatar"), "RNSVGText")[0]?.props;
+    expect(Number(props?.["y"])).toBeCloseTo(points / 2 + (points * 0.4 * 0.697) / 2);
+    expect(props?.["alignmentBaseline"]).toBeUndefined();
   });
 
   it("is hidden from screen readers unless it has a label", async () => {

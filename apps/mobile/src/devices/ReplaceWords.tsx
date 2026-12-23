@@ -258,7 +258,6 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         <KeepPhrase
           replaces
           read={async () => ({ ok: true, value: fresh.split(" ") })}
-          storageKept={null}
           onKept={async (): Promise<Problem | null> => {
             await send();
             return null;

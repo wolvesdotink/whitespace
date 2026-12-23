@@ -253,13 +253,14 @@ export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
 /**
  * `jpeg` without what an encoder wrote beside the picture, or `null` for
  * bytes that are no JPEG, also when a segment is cut off. iOS adds an Exif
- * and a Photoshop segment to every JPEG, and the hub takes no file with the
- * second one. Of the application segments and comments only what a viewer
- * needs stays: the JFIF header, the colour profile and the colour
- * transform, so also a platform that copied a photo's place, camera or
- * thumbnail into the new file would not get it out of the app.
+ * and a Photoshop segment to every JPEG, probably also to the ones Safari
+ * writes, and the hub takes no file with the second one. Of the application
+ * segments and comments only what a viewer needs stays: the JFIF header, the
+ * colour profile and the colour transform, so also a platform that copied a
+ * photo's place, camera or thumbnail into the new file would not get it out
+ * of the app.
  */
-export function withoutMetadata(jpeg: Uint8Array): Uint8Array | null {
+export function withoutMetadata(jpeg: Uint8Array): Uint8Array<ArrayBuffer> | null {
   if (!startsWith(jpeg, 0, [0xff, 0xd8])) return null;
   const kept = [jpeg.subarray(0, 2)];
   let at = 2;

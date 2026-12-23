@@ -584,13 +584,7 @@ export function SignedOut({
   const [writing, setWriting] = useState(false);
   if (writing) {
     return (
-      <KeepPhrase
-        read={read}
-        storageKept={null}
-        onKept={onKept}
-        onLater={() => setWriting(false)}
-        askLater={false}
-      />
+      <KeepPhrase read={read} onKept={onKept} onLater={() => setWriting(false)} askLater={false} />
     );
   }
   // Of no use for an account that Whitespace says is deleted.

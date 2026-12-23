@@ -124,7 +124,9 @@ it("opens the form for a post shown to signed-in people only, from the address a
   const address = `${AT}/post-comments/${POST}`;
   const sent = hub(problem(401, "sign_in_required"));
   await open(`/report-content?address=${encodeURIComponent(address)}`);
-  expect(screen.getByLabelText(en["openReport.address"])).toHaveDisplayValue(address);
+  const field = screen.getByLabelText(en["openReport.address"]);
+  expect(field).toHaveDisplayValue(address);
+  expect(field).toHaveProp("inputMode", "url");
   await press(en["openReport.addressSend"]);
   expect(await screen.findByRole("button", { name: en["report.category.spam"] })).toBeOnTheScreen();
   expect(sent.map(({ url }) => url)).toEqual([`https://hub.example/posts/${POST}`]);
