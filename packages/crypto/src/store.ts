@@ -15,8 +15,10 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  * - `viewer-state` holds one of version 1, until the first save after an
  *   update. A page of the app from before the update replaces a state it
  *   cannot read, so a new version of the form gets a new name.
+ * - `organisation-keys` holds the keys of organisations, sealed to the device
+ *   key of the session (`OrganisationKeys`).
  */
-export type StoreName = "account" | "viewer-state" | "viewer-state-2";
+export type StoreName = "account" | "viewer-state" | "viewer-state-2" | "organisation-keys";
 
 /**
  * Storage for secret bytes on this device. The app implements it over the

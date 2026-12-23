@@ -1168,3 +1168,18 @@ What a dishonest hub can still do:
 - See which devices hold which key of an organisation, and since when.
 
 Deleting a share takes no key back from a device that has opened it. Only the replacement of the voice key does.
+
+### 20.5 Comparing a root key
+
+The confirmation of section 20.4 holds only if the root key that the hub shows for the recipient is the recipient's. So both people compare a code, best face to face, and in no case through the hub. The code comes from the root key of the recipient's account alone: BLAKE3 over the encoded key, its first 24 bytes as six `u32`, each modulo 100,000, written as six groups of five decimal digits with leading zeros. These are about 99 bits. The recipient's own device shows the code of its account, and the sharing device the one of the root key it got from the directory.
+
+A device MUST remember which code a person confirmed for which organisation and account, and for which of the two keys: a confirmation for the root key, which says that the person is an owner, covers the voice key as well, and never the other way round. It MUST ask again when the account's root key gives another code, also after a root key change that verifies. Rejected alternative: following such a change without a question. Whoever has the recovery phrase can sign one.
+
+A device MUST forget a confirmation once the hub no longer lists the account. A dishonest hub can leave out that somebody was gone in between. Their devices then get the next voice key without a question, and only the list of devices shows it.
+
+What the code does not show:
+
+- Who holds the recovery phrase. Whoever has a member's 24 words has the same root key, and so the same code.
+- Whether the organisation's own root key is the right one. A device that gets its first key of an organisation has no root key of it pinned and takes the one that the directory shows. A dishonest hub can give it keys of its own making there. What the device then publishes does not verify for a reader who pinned the real root key.
+
+Rejected alternative: a code of both root keys, as messengers show one for each conversation. The recipient would have to know which owner or admin shares, and pick theirs.

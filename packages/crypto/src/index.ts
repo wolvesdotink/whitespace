@@ -132,6 +132,15 @@ export {
   type StartResult,
 } from "./messages.ts";
 export {
+  compareCode,
+  type HeldKeys,
+  type KeyDevice,
+  type KeyKind,
+  type KeyMember,
+  OrganisationKeys,
+  type OrganisationKeysOptions,
+} from "./organisationKeys.ts";
+export {
   type BlockDeviceOptions,
   type BlockDeviceResult,
   blockDevice,
