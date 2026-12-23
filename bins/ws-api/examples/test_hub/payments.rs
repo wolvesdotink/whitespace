@@ -30,7 +30,8 @@ use ws_core::{
     ConnectedAccountId, Currency, DisputeStatus, Money, PaymentProvider, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, closing_step, reconcile_step, refund_step, share_step, transfer_step,
+    PaymentService, closing_step, payout_step, reconcile_step, refund_step, share_step,
+    transfer_step,
 };
 use ws_protocol::UnixTime;
 
@@ -93,6 +94,7 @@ impl Provider {
                 giver_cap: 25_000,
                 recipient_cap: 100_000,
                 platform_reserve: FLOAT,
+                payout_from: 2_500,
             },
             double,
             pool,
@@ -140,6 +142,7 @@ impl Provider {
                 || refund_step(pool, service, now).await?
                 || closing_step(pool, service, now).await?
                 || share_step(pool, service, now).await?
+                || payout_step(pool, service, now).await?
                 || reconcile_step(pool, service, now).await?;
             if !did {
                 return Ok(());

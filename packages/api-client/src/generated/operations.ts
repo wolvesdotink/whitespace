@@ -931,6 +931,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/payouts": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/projects/{id}/split": {
     "get": {
       "signed": true,

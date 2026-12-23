@@ -28,6 +28,7 @@ import type { ImageRead, PostImage } from "../images/read";
 import {
   type GivenPayment,
   type MoneyApi,
+  type Payouts,
   type ReceivedPayment,
   type Receiving,
   storedPayment,
@@ -472,6 +473,11 @@ export function memoryApi(
         (await queued<Receiving>("readReceiving")) ?? {
           ok: true,
           value: { state: "closed", countries: [] },
+        },
+      readPayouts: async () =>
+        (await queued<Payouts>("readPayouts")) ?? {
+          ok: true,
+          value: { next: null, enough: 2500, payouts: [] },
         },
       startReceiving: async (country) => {
         requests.push(`POST /payments/onboarding ${country}`);

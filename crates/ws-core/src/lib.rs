@@ -189,8 +189,8 @@ mod usage;
 
 pub use activity::{
     AccountInvited, CommentDecided, CommentPublished, Followed, MonthlyChange,
-    MonthlySupportChanged, OpenInvitations, ProjectAnnounced, ProjectPlace, ProjectPlaceOffered,
-    ProjectPlaces, SupportReceived,
+    MonthlySupportChanged, OpenInvitations, PayoutFailed, ProjectAnnounced, ProjectPlace,
+    ProjectPlaceOffered, ProjectPlaces, SupportReceived,
 };
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,

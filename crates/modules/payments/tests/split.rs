@@ -17,7 +17,7 @@ use ws_core::{
     AccountStatus, BalanceOwner, ChargeId, ConnectedAccountId, DisputeStatus, PaymentProvider,
     ProjectMember, hex,
 };
-use ws_payments::{Payments, Recipient, Seen, needs_staff};
+use ws_payments::{Payments, Recipient, Seen, needs_staff, payout_step};
 
 const PROJECT: [u8; 16] = [9; 16];
 const DAY: u64 = 24 * 60 * 60;
@@ -155,6 +155,35 @@ impl Hub {
         let (payment, charge) = self.pay().await;
         self.money.see(charge, 0).await;
         payment
+    }
+
+    /// What the worker does on `day`: transfers, reversals and payouts.
+    async fn leave(&self, day: u64) {
+        self.money.work(day * DAY).await;
+        let (pool, service, now) = (
+            &self.site.pool,
+            &self.money.service,
+            self.money.at(day * DAY),
+        );
+        for _ in 0..9 {
+            payout_step(pool, service, now).await.unwrap();
+        }
+        self.money.work(day * DAY).await;
+    }
+
+    /// What left for the bank of each of the four, and on which day.
+    async fn banks(&self) -> [Value; 4] {
+        let mut banks = [1, 2, 3, 4].map(|_| Value::Null);
+        for (seed, bank) in (1..).zip(&mut banks) {
+            let list = self.site.ask("GET", account(seed), "/payouts").await;
+            let list = list.assert_status(StatusCode::OK)["payouts"].clone();
+            let left = list.as_array().unwrap().iter().map(|payout| {
+                let day = (payout["made_at"].as_u64().unwrap() - START) / DAY;
+                json!([payout["amount"], day])
+            });
+            *bank = left.collect();
+        }
+        banks
     }
 
     /// What the four accounts got of a payment.
@@ -413,4 +442,44 @@ async fn a_charge_waits_for_nobody_who_holds_its_payee(pool: PgPool) {
     let see = hub.money.see(charge, 0);
     let seen = tokio::time::timeout(std::time::Duration::from_secs(20), see).await;
     seen.expect("the charge waits for the payee");
+}
+
+/// A dispute is open when the money would have to leave for the banks. The
+/// part of the account 2 left before, with a gift to that person.
+#[sqlx::test(migrations = false)]
+async fn each_recipient_of_a_project_is_paid_out_from_their_own_account(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let paid = hub.money.pay_to(Recipient::Project(PROJECT), eur(1000));
+    let paid = paid.await;
+    hub.money.see(hub.settle(&paid.charge).await, 0).await;
+    let gift = hub.money.pay_to(Recipient::Account(account(2)), eur(3000));
+    let gift = hub.settle(&gift.await.charge).await;
+    hub.money.see(gift, 0).await;
+    let left = [json!([]), json!([[2898, 7]]), json!([]), json!([])];
+    hub.leave(7).await;
+    assert_eq!(hub.banks().await, left);
+
+    let provider = &hub.money.provider;
+    let dispute = provider.open_dispute(&paid.charge, 1000, 2000).unwrap();
+    let seen = provider.read_dispute(&dispute).await.unwrap();
+    hub.money.see(Seen::Dispute(seen), 8 * DAY).await;
+    for day in 74..=76 {
+        hub.leave(day).await;
+    }
+    assert_eq!(hub.banks().await, left);
+    assert_eq!(hub.got(paid.id).await, [423, 253, 169, 0]);
+    let back = hub.money.transfers(paid.id).await;
+    let back = back.iter().flat_map(|t| &t.reversals);
+    assert_eq!(back.map(|r| r.amount.amount()).sum::<u64>(), 423 + 169);
+
+    provider.end_dispute(&dispute, DisputeStatus::Won).unwrap();
+    let seen = provider.read_dispute(&dispute).await.unwrap();
+    hub.money.see(Seen::Dispute(seen), 80 * DAY).await;
+    hub.leave(80).await;
+    let paid = [json!([[423, 80]]), json!([[2898, 7]]), json!([[169, 80]])];
+    assert_eq!(hub.banks().await[..3], paid);
+    let losses = "SELECT count(*) FROM payments.entries WHERE 'losses' IN \
+                  (debit_account, credit_account)";
+    assert_eq!(hub.site.count(losses).await, 0);
 }

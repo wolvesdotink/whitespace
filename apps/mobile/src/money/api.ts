@@ -47,6 +47,9 @@ export type Payment = {
 export type GivenPayment = components["schemas"]["SupportView"];
 export type ReceivedPayment = components["schemas"]["SupportReceivedView"];
 
+/** What goes from this account's money at the provider to its bank. */
+export type Payouts = components["schemas"]["PayoutList"];
+
 /** What this device does for a payment. */
 type Device = {
   /** The version of a legal text, by which the hub knows what a person agreed to. */
@@ -64,6 +67,7 @@ export interface MoneyApi extends Device {
   startReceiving(country: string): Promise<Outcome<string>>;
   /** A new page of the provider, for somebody who made the statement. */
   continueReceiving(): Promise<Outcome<string>>;
+  readPayouts(): Promise<Outcome<Payouts>>;
   /** The terms on which this account can support `account`, or `null` if it cannot. */
   readTerms(account: string): Promise<Outcome<Terms | null>>;
   /**
@@ -140,6 +144,12 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
     continueReceiving: async () => {
       const answer = await hub.post("/payments/onboarding/link");
       return answer.ok ? pageOf(answer.data.url) : failed(problemOf(answer.error, "payment"));
+    },
+    readPayouts: async () => {
+      const answer = await hub.get("/payments/payouts");
+      return answer.ok
+        ? { ok: true, value: answer.data }
+        : failed(problemOf(answer.error, "payment"));
     },
     readTerms: async (account) => {
       const answer = await hub.get("/payments/recipients/{account}", { path: { account } });

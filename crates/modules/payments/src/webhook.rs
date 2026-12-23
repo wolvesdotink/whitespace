@@ -20,7 +20,7 @@ use ws_protocol::UnixTime;
 
 use crate::store::{self, Error, Outcome, Seen, apply_platform_payout, enter};
 use crate::transfers::ask;
-use crate::{PaymentService, log_word, monthly, payees, support};
+use crate::{PaymentService, log_word, monthly, payees, payouts, support};
 
 /// The largest event the hub reads. An event names one object and takes a
 /// few kilobytes.
@@ -208,9 +208,14 @@ pub(crate) async fn hear(
         WebhookEvent::DisputeChanged(id) => Seen::Dispute(ask(provider.read_dispute(id)).await?),
         WebhookEvent::PayoutChanged { owner, payout_id } => {
             // The ledger holds the platform's balance, not a recipient's.
-            if *owner == BalanceOwner::Platform {
-                let payout = ask(provider.read_payout(owner, payout_id)).await?;
-                apply_platform_payout(pool, event, &payout, now).await?;
+            match owner {
+                BalanceOwner::Platform => {
+                    let payout = ask(provider.read_payout(owner, payout_id)).await?;
+                    apply_platform_payout(pool, event, &payout, now).await?;
+                }
+                BalanceOwner::Connected(id) => {
+                    payouts::look_at(&mut *pool.acquire().await?, id).await?
+                }
             }
             return Ok(true);
         }
@@ -222,6 +227,7 @@ pub(crate) async fn hear(
                     read => read?.status,
                 };
                 payees::end_read(pool, id, number, state).await?;
+                payouts::look_at(&mut *pool.acquire().await?, id).await?;
             }
             return Ok(true);
         }

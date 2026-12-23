@@ -24,7 +24,7 @@ const DAY = 24 * HOUR;
 
 test.use({ people: true, viewport: { width: 360, height: 780 } });
 
-test("what a person gives reaches the other after seven days, or goes back through staff or the bank, and giver, recipient, staff and the provider agree at each step", async ({
+test("what a person gives reaches the other after seven days and their bank in time, or goes back through staff or the bank, and giver, recipient, staff and the provider agree at each step", async ({
   page: giver,
   admin,
   newContext,
@@ -183,15 +183,15 @@ test("what a person gives reaches the other after seven days, or goes back throu
   });
 
   await test.step("a payment that the bank takes back after it arrived", async () => {
-    await give("30", "recipient");
+    await give("10", "recipient");
     await pay();
     const id = await lookUp();
-    expect(await provider(`later/${7 * DAY}`)).toEqual({ balances: [905 + 2630], faults: [] });
+    expect(await provider(`later/${7 * DAY}`)).toEqual({ balances: [905 + 860], faults: [] });
     await provider(`disputes/${id}/open`);
     await provider("events");
     let { given, received } = await newest();
     await expect(given).toContainText(text("money.payment.disputed"));
-    await expect(received).toContainText("Your share: €26.30.");
+    await expect(received).toContainText("Your share: €8.60.");
     await expect(received).toContainText(text("money.received.disputed"));
     await readAgain();
     await expect(now).toContainText(en["payments.supporter.disputed"]);
@@ -214,5 +214,20 @@ test("what a person gives reaches the other after seven days, or goes back throu
     await staff.getByRole("link", { name: en["payments.back"] }).click();
     await press(staff, en["payments.read"]);
     await expect(staff.getByTestId("payments-empty")).toBeVisible();
+  });
+
+  await test.step("a payout to the bank before the provider's time is up", async () => {
+    const payouts = recipient.getByTestId("payouts");
+    await openApp(recipient, "/receive-money");
+    await expect(payouts).toContainText(text("money.payouts.sum", { enough: "€25.00" }));
+    await shoot(recipient, "waits for more");
+    expect(await provider(`later/${59 * DAY}`)).toEqual({ balances: [905], faults: [] });
+    expect(await provider(`later/${2 * DAY}`)).toEqual({ balances: [0], faults: [] });
+    await openApp(recipient, "/receive-money");
+    await expect(payouts).toContainText(text("money.payouts.none"));
+    await expect(payouts).toContainText("€9.05");
+    await expect(payouts).toContainText(text("money.payouts.in_transit"));
+    await shoot(recipient, "paid out");
+    expect(await compare()).toEqual({ balances: [0], faults: [] });
   });
 });

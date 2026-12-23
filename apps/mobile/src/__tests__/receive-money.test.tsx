@@ -107,6 +107,33 @@ it.each(["in_review", "enabled", "disabled", "closed"] as const)(
   },
 );
 
+const NEXT_YEAR = Date.UTC(2027, 3, 1) / 1000;
+it.each([
+  ["sum", "money.payouts.sum", NEXT_YEAR],
+  ["month", "money.payouts.month", NEXT_YEAR],
+  ["disputed", "money.payouts.disputed", null],
+  ["bank", "money.payouts.bank", null],
+] as const)("says why money waits as %s, and what left before", async (wait, sentence, at) => {
+  const memory = memoryApi();
+  memory.queue("readReceiving", receiving("enabled"), receiving("enabled"));
+  const payouts = [
+    { id: "a", amount: 1234, made_at: Date.UTC(2027, 1, 2) / 1000, status: "failed" },
+    { id: "b", amount: 2600, made_at: Date.UTC(2027, 0, 5) / 1000, status: "paid" },
+  ];
+  memory.queue("readPayouts", answer({ next: { wait, at }, enough: 2500, payouts }));
+  await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
+  const panel = await screen.findByTestId("payouts");
+  expect(panel).toHaveTextContent(en[sentence].replace("{enough}", "€25.00"), { exact: false });
+  const latest = "It goes to your bank on April 1, 2027 at the latest.";
+  expect(screen.queryAllByText(latest)).toHaveLength(at === null ? 0 : 1);
+  expect(panel).toHaveTextContent(/€12\.34 on February 2, 2027.*€26\.00 on January 5, 2027/);
+  const correct = screen.queryByRole("button", { name: en["money.toProvider"] });
+  if (wait !== "bank") return expect(correct).toBeNull();
+  memory.queue("continueReceiving", answer(PAGE));
+  await fireEvent.press(await button(en["money.toProvider"]));
+  await waitFor(() => expect(opened.mock.calls).toEqual([[PAGE]]));
+});
+
 it("shows no way to money on the account screen of a hub that takes no payments", async () => {
   const [closed, open] = [memoryApi(), memoryApi()];
   closed.queue("readReceiving", receiving("closed"));

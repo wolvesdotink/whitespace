@@ -23,6 +23,7 @@ use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{Book, Entry, GIVE_UP, REVERSE_FOR};
 use crate::payees::payees_of;
+use crate::payouts::{self, TELL_STAFF};
 use crate::split::in_force;
 use crate::words::{Account, Kind, State};
 use crate::{PaymentService, log_word};
@@ -157,8 +158,9 @@ pub async fn open_payment(
 
 /// The 100 oldest payments staff must look at, or `only` one, each with a
 /// reason: what [`apply`] could not decide, a transfer the provider refused,
-/// one it refused to reverse until the hub stopped asking, and money the
-/// payee cannot receive although they keep a part of it.
+/// one it refused to reverse until the hub stopped asking, money the payee
+/// cannot receive although they keep a part of it, and money that is still in
+/// their account at the provider shortly before it must have left.
 pub async fn needs_staff(
     conn: &mut PgConnection,
     only: Option<Uuid>,
@@ -172,12 +174,16 @@ pub async fn needs_staff(
              UNION SELECT payment_id, 'reversal_refused' \
                  FROM payments.transfer_intents WHERE reverse_from <= $1 \
              UNION SELECT payment_id, 'waits_for_payee' FROM payments.transfer_intents \
-                 WHERE state = 'scheduled' AND due_at <= $3) told USING (id) \
+                 WHERE state = 'scheduled' AND due_at <= $3 \
+             UNION SELECT id, 'waits_for_payout' FROM payments.payments \
+                 WHERE id IN (SELECT payout_oldest FROM payments.payees) \
+                     AND opened_at <= $4) told USING (id) \
          WHERE $2 IS NULL OR id = $2 ORDER BY opened_at, id, why LIMIT 100",
     )
     .bind(seconds(now).saturating_sub(REVERSE_FOR))
     .bind(only)
     .bind(seconds(now).saturating_sub(GIVE_UP))
+    .bind(seconds(now).saturating_sub(TELL_STAFF))
     .fetch_all(conn)
     .await?;
     Ok(cases)
@@ -216,6 +222,10 @@ pub(crate) async fn enter(
     let mut tx = begin(pool).await?;
     if !is_new(&mut tx, event, now).await? {
         return Ok(Outcome::Repeated);
+    }
+    if let Seen::Transfer(transfer) = seen {
+        // Before the payment's lock, as support and staff lock the two.
+        payouts::look_at(&mut tx, &transfer.destination).await?;
     }
     let is_charge = matches!(seen, Seen::Charge(_));
     let Some((id, mut book)) = lock(&mut tx, seen.payment()).await? else {
@@ -559,13 +569,13 @@ pub(crate) async fn save(
     sqlx::query(
         "INSERT INTO payments.transfer_intents \
              (id, payment_id, amount, state, attempt, sent_at, due_at, next_try, transfer_id, \
-              reverse_from, let_go, payee, fund) \
+              reverse_from, let_go, payee, fund, recalled) \
          SELECT id, $2, amount, state, attempt, sent_at, due_at, due_at, transfer_id, \
-              reverse_from, let_go, payee, fund \
+              reverse_from, let_go, payee, fund, recalled \
          FROM jsonb_populate_recordset(NULL::payments.transfer_intents, $1) \
-         ON CONFLICT (id) DO UPDATE SET (state, attempt, sent_at, transfer_id, reverse_from, let_go) = \
+         ON CONFLICT (id) DO UPDATE SET (state, attempt, sent_at, transfer_id, reverse_from, let_go, recalled) = \
              (EXCLUDED.state, EXCLUDED.attempt, EXCLUDED.sent_at, EXCLUDED.transfer_id, \
-              EXCLUDED.reverse_from, EXCLUDED.let_go)",
+              EXCLUDED.reverse_from, EXCLUDED.let_go, EXCLUDED.recalled)",
     )
     .bind(Json(&book.intents))
     .bind(id)

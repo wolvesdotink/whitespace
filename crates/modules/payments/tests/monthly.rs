@@ -73,6 +73,7 @@ impl Hub {
             giver_cap: 1_000_000,
             recipient_cap: 1_000_000,
             platform_reserve: 0,
+            payout_from: 2500,
         };
         let state = service.clone();
         let terms = SupportTerms::new([TERMS, NEW_TERMS].map(str::to_owned));
@@ -221,7 +222,10 @@ async fn each_month_is_a_payment_like_the_first(pool: PgPool) {
     // The fee comes later than the provider's event.
     hub.hear(&WebhookEvent::SubscriptionChanged(id.clone()))
         .await;
-    hub.work(MONTH).await;
+    hub.work(MONTH + 60).await;
+    let given = hub.site.ask("GET", account(1), "/support").await;
+    let charged_at = &given.assert_status(OK)["payments"][0]["opened_at"];
+    assert_eq!(*charged_at, json!(hub.now + MONTH));
     hub.provider.settle_charge(&charge, eur(55)).unwrap();
     hub.work(MONTH + HOUR).await;
     let view = hub.view(1).await;

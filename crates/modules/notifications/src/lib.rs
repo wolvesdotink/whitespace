@@ -38,7 +38,8 @@
 //! [`ws_core::Followed`], [`ws_core::AccountInvited`],
 //! [`ws_core::ProjectPlaceOffered`] and [`ws_core::ProjectAnnounced`].
 //! [`About::SupportReceived`] says that somebody gave the account money, from
-//! [`ws_core::SupportReceived`].
+//! [`ws_core::SupportReceived`]. [`About::PayoutFailed`] says that a bank
+//! returned a payout of the account's money, from [`ws_core::PayoutFailed`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
 //! leaves out one whose comment, follow, invitation, ownership or
@@ -95,9 +96,9 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
     CommentRemoved, ComplaintDecided, Followed, Migration, Module, MonthlySupportChanged,
-    OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
-    ProjectRemoved, ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded,
-    Task,
+    OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced,
+    ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved, Subscription,
+    SupportReceived, SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -212,6 +213,11 @@ impl Module for Notifications {
                 "monthly_support",
                 include_str!("../migrations/0018_monthly_support.sql"),
             ),
+            Migration::new(
+                19,
+                "payout_failed",
+                include_str!("../migrations/0019_payout_failed.sql"),
+            ),
         ]
     }
 
@@ -239,6 +245,7 @@ impl Module for Notifications {
             events::notify::<ProjectAnnounced>("notify_project_announced"),
             events::notify::<SupportReceived>("notify_support_received"),
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),
+            events::notify::<PayoutFailed>("notify_payout_failed"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

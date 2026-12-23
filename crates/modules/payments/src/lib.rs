@@ -8,7 +8,7 @@
 //! `POST /payments/webhook` hears from the provider what changed, and a task
 //! of the worker sends the transfers, makes the refunds, closes what the
 //! deletion or the closing of an account left open, pays the platform's share
-//! to its bank, and compares the ledger with the provider.
+//! and what recipients got to their banks, and compares the ledger with the provider.
 //! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -41,6 +41,7 @@ mod lists;
 mod monthly;
 mod onboarding;
 mod payees;
+mod payouts;
 mod reconcile;
 mod refunds;
 mod share;
@@ -64,6 +65,7 @@ use ws_core::{
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
 pub use monthly::monthly_step;
+pub use payouts::payout_step;
 pub use reconcile::reconcile_step;
 pub use refunds::refund_step;
 pub use share::share_step;
@@ -103,6 +105,9 @@ pub struct PaymentService {
     /// How many euro cents of the platform's share stay on its balance at the
     /// provider, for disputes and refunds to come.
     pub platform_reserve: u32,
+    /// From how many euro cents on a recipient's balance at the provider goes
+    /// to their bank within the month.
+    pub payout_from: u32,
 }
 
 /// The payments module.
@@ -142,6 +147,11 @@ impl Module for Payments {
                 12,
                 "monthly",
                 include_str!("../migrations/0012_monthly.sql"),
+            ),
+            Migration::new(
+                13,
+                "payouts",
+                include_str!("../migrations/0013_payouts.sql"),
             ),
         ]
     }

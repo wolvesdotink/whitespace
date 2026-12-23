@@ -15,6 +15,7 @@ use ws_core::{
 
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
+use crate::payouts::{__path_list_payouts, list_payouts};
 use crate::store;
 use crate::support::{Support, SupportView, list};
 use crate::words::{BackReason, Kind, ReceivedState, Visibility};
@@ -23,6 +24,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::AccountRead, routes!(list_given)))
         .routes(limited(LimitClass::AccountRead, routes!(list_received)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_payouts)))
 }
 
 #[derive(Serialize, ToSchema)]

@@ -596,7 +596,9 @@ async fn why_over(
 }
 
 /// Stores the month of a charge as a payment like the first one, and enters
-/// the charge. Answers whether it is entered: it waits for its fee.
+/// the charge. The month begins when it was charged, also if the hub hears of it
+/// days later, since the provider counts from there how long money may stay with
+/// it. Answers whether the charge is entered: it waits for its fee.
 async fn enter_month(
     pool: &PgPool,
     service: &PaymentService,
@@ -623,7 +625,7 @@ async fn enter_month(
     )
     .bind(monthly.id)
     .bind(payment)
-    .bind(seconds(now))
+    .bind(charge.created_at)
     .execute(pool)
     .await?;
     enter(pool, service, None, &seen, now, true).await?;

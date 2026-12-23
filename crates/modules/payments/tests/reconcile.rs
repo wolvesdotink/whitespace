@@ -128,6 +128,7 @@ async fn what_has_no_other_half_is_told_after_an_hour(pool: PgPool) {
     let unknown = || BalanceTransactionKind::Other("adjustment".to_owned());
     move_balance(&site, unknown(), -1234);
     let payout = Payout {
+        created_at: 0,
         id: PayoutId::new("po_lost".to_owned()),
         amount: eur(500),
         status: PayoutStatus::Paid,

@@ -623,6 +623,7 @@
   "payments.reason.transfer_refused": "The payment provider refused to send the recipient their money. Send it again, or refund the supporter.",
   "payments.reason.reversal_refused": "The recipient has money that should go back. The payment provider refused that for 90 days, and the hub stopped asking. Ask for 90 days more, or close the case and let the recipient keep it.",
   "payments.reason.waits_for_payee": "The recipient has not received this money 60 days after the payment. The hub does not refund it by itself, because they have a part of the payment already, or because staff chose to send it after a refund was refused. Wait, or refund the payment.",
+  "payments.reason.waits_for_payout": "80 days after the payment, its money is still in the recipient's account at the payment provider, which wants it paid out within 90. Their bank returned a payout, or the provider pays nothing out of the account, or it is less than the provider pays out, or a payment is disputed and the provider refuses to give its money back to the hub. The hub tries again by itself. A refund gives this payment back, but not while its dispute is open.",
   "payments.reason_unknown": "The hub names a reason this page has no words for: {code}. Load the page again. If that does not help, ask somebody who runs the hub.",
   "payments.act_title": "What you can do",
   "payments.act_label": "Choose one. Nothing happens before you confirm it.",

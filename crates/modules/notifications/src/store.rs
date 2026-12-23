@@ -103,6 +103,8 @@ pub(crate) enum Subject {
     /// The commission changed that the platform takes from the account's
     /// monthly support with this id.
     MonthlyCommissionChanged([u8; 16]),
+    /// The bank returned the payout with this id.
+    PayoutFailed([u8; 16]),
 }
 
 impl Subject {
@@ -131,6 +133,7 @@ impl Subject {
             Self::MonthlyEnded(_) => "monthly_ended",
             Self::MonthlyTermsChanged(_) => "monthly_terms_changed",
             Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
+            Self::PayoutFailed(_) => "payout_failed",
         }
     }
 
@@ -156,7 +159,8 @@ impl Subject {
             | Self::MonthlyChargeFailed(id)
             | Self::MonthlyEnded(id)
             | Self::MonthlyTermsChanged(id)
-            | Self::MonthlyCommissionChanged(id) => id,
+            | Self::MonthlyCommissionChanged(id)
+            | Self::PayoutFailed(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -192,6 +196,7 @@ impl Subject {
             "monthly_ended" => Self::MonthlyEnded,
             "monthly_terms_changed" => Self::MonthlyTermsChanged,
             "monthly_commission_changed" => Self::MonthlyCommissionChanged,
+            "payout_failed" => Self::PayoutFailed,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,

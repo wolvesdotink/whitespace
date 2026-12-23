@@ -195,6 +195,24 @@ impl Event for MonthlySupportChanged {
     }
 }
 
+/// The bank returned a payout of a person's money. Only they learn of it,
+/// and they alone can correct the bank details, at the payment provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayoutFailed {
+    /// The payout's id at the hub, as 32 lowercase hex digits.
+    pub payout: String,
+    /// The account whose money it is, as 32 lowercase hex digits.
+    pub recipient: String,
+}
+
+impl Event for PayoutFailed {
+    const TOPIC: &'static str = "payments.payout_failed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.recipient).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {
