@@ -762,6 +762,7 @@ export const projectProblemCodes = [
   "project_archived",
   "words_changed",
   "project_public",
+  "page_not_public",
   "projects_closed",
 ] as const;
 

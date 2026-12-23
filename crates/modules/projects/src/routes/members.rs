@@ -4,20 +4,23 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use ws_core::{
-    AppState, PathId, PathIds, Problem, SignedRequest, hex, no_query, page_query, path_ids,
+    AppState, PathId, PathIds, Problem, SignedRequest, hex, organisation_page_query,
+    organisation_query, path_ids,
 };
 use ws_protocol::AccountId;
 
 use super::bodies::{ProjectMemberEntry, ProjectMemberPage, ProjectSetRoleInput};
-use super::{accounts, malformed, project_id, standing};
+use super::{ORGANISATION, kind, malformed, project_id};
+use crate::acting::Acting;
 use crate::error::{Code, Failure};
 use crate::{members, store};
 
-fn entry((account, role, joined_at): members::Member) -> ProjectMemberEntry {
+fn entry(member: store::Member) -> ProjectMemberEntry {
     ProjectMemberEntry {
-        account: hex(&account),
-        role: store::role_name(role).to_owned(),
-        joined_at: joined_at.unix_timestamp(),
+        account: hex(member.account.as_bytes()),
+        kind: kind(member.kind),
+        role: store::role_name(member.role).to_owned(),
+        joined_at: member.joined_at.unix_timestamp(),
     }
 }
 
@@ -35,13 +38,14 @@ fn entry((account, role, joined_at): members::Member) -> ProjectMemberEntry {
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "One page of the project's members.", body = ProjectMemberPage),
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or it is private and the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or it is private and the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -52,16 +56,8 @@ pub(super) async fn list_project_members(
     signed: SignedRequest,
 ) -> Result<Json<ProjectMemberPage>, Failure> {
     let project = project_id(path)?;
-    let (after, limit) = page_query::<Code>(&signed, members::CURSOR)?;
-    let page = members::list(
-        state.pool(),
-        standing(&state)?,
-        &signed.caller().account(),
-        &project,
-        after,
-        limit,
-    )
-    .await?;
+    let (after, limit) = organisation_page_query::<Code>(&signed, members::CURSOR)?;
+    let page = members::list(&Acting::new(&state, &signed)?, &project, after, limit).await?;
     Ok(Json(ProjectMemberPage {
         members: page.items.into_iter().map(entry).collect(),
         next_cursor: page.next,
@@ -81,16 +77,17 @@ pub(super) async fn list_project_members(
     params(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
         ("account" = String, Path, description = "The member, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     request_body = ProjectSetRoleInput,
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The membership after the change.", body = ProjectMemberEntry),
-        (status = 400, description = "`malformed`: an id or the body does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: an id or the body does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller's role does not allow this change. `device_too_new`: the owner signed in on this device less than 14 days ago, and cannot hand the project over.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or the caller or the account is not a member.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`last_owner`: the owner hands the project over before they step down. `project_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller or the account is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`last_owner`: the owner hands the project over before they step down. `project_archived`. `page_not_public`: the new owner is an organisation without a public page.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`invalid_role`: the role does not exist, or only the owner may give it.", body = Problem, content_type = "application/problem+json"),
@@ -102,23 +99,20 @@ pub(super) async fn set_project_member_role(
     signed: SignedRequest,
 ) -> Result<Json<ProjectMemberEntry>, Failure> {
     let (project, account) = path_ids::<Code>(path)?;
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     let input: ProjectSetRoleInput = serde_json::from_slice(signed.body())
         .map_err(|_| malformed("The body is not a valid JSON object with role."))?;
     let role = store::parse_role(&input.role).ok_or_else(|| {
         Failure::refuse(Code::InvalidRole, "role is contributor, admin or owner.")
     })?;
-    let joined_at = members::set_role(
-        state.pool(),
-        standing(&state)?,
-        accounts(&state)?,
-        &signed.caller(),
+    let member = members::set_role(
+        &Acting::new(&state, &signed)?,
         &project,
         &AccountId::from_bytes(account),
         role,
     )
     .await?;
-    Ok(Json(entry((account, role, joined_at))))
+    Ok(Json(entry(member)))
 }
 
 /// Remove a member from a project.
@@ -132,13 +126,15 @@ pub(super) async fn set_project_member_role(
     params(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
         ("account" = String, Path, description = "The member, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The account is not a member any more."),
-        (status = 400, description = "`malformed`: an id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: an id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor, or the account is the owner.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`: the owner tries to remove themselves. `project_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -150,19 +146,12 @@ pub(super) async fn remove_project_member(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let (project, account) = path_ids::<Code>(path)?;
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     let account = AccountId::from_bytes(account);
     if account != signed.caller().account() {
         signed.caller().refuse_suspended()?;
     }
-    members::remove(
-        state.pool(),
-        standing(&state)?,
-        &signed.caller().account(),
-        &project,
-        &account,
-    )
-    .await?;
+    members::remove(&Acting::new(&state, &signed)?, &project, &account).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -174,13 +163,17 @@ pub(super) async fn remove_project_member(
     post,
     path = "/{id}/leave",
     tag = "projects",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The caller is not a member any more."),
-        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: the id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`: the caller is the owner of a project that is not archived.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -192,8 +185,7 @@ pub(super) async fn leave_project(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let project = project_id(path)?;
-    no_query::<Code>(&signed)?;
-    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
-    members::leave(state.pool(), standing, accounts, &signed.caller(), &project).await?;
+    organisation_query::<Code>(&signed)?;
+    members::leave(&Acting::new(&state, &signed)?, &project).await?;
     Ok(StatusCode::NO_CONTENT)
 }

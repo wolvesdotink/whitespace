@@ -12,8 +12,8 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::store::{
-    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership,
-    not_a_member, random_id, require_member,
+    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, id, lock_for_member, membership, not_a_member, random_id,
+    require_member,
 };
 
 /// How many open invitations one organisation may hold at most.
@@ -104,7 +104,7 @@ fn invitation_not_found() -> Failure {
 /// tell about `target`, so only who may send this invitation reaches the
 /// neutral refusal. The lock on the organisation makes the count of open
 /// invitations and the look for an existing one hold until the commit. No new
-/// device invites an owner.
+/// device invites an owner or an admin.
 #[expect(
     clippy::too_many_arguments,
     reason = "three answers of other modules, the signer and what the invitation says"
@@ -134,7 +134,7 @@ pub(crate) async fn invite(
             "Only an owner may invite an owner.",
         ));
     }
-    if role == ROLE_OWNER {
+    if role >= ROLE_ADMIN {
         let device = signer.key_id();
         accounts.refuse_new_device(&mut tx, device).await?;
     }

@@ -62,6 +62,17 @@ pub fn page_query<C: RefusalCode>(
     position_and_limit(list, cursor, limit)
 }
 
+/// As [`page_query`], for a route that reads through
+/// [`reading_account`](crate::reading_account): it also takes `organisation`.
+pub fn organisation_page_query<C: RefusalCode>(
+    signed: &SignedRequest,
+    list: char,
+) -> Result<(Option<Position>, usize), Failure<C>> {
+    let allowed = [&b"organisation"[..], b"cursor", b"limit"];
+    let [_, cursor, limit] = query(signed.query_pairs(), allowed)?;
+    position_and_limit(list, cursor, limit)
+}
+
 /// The text `q`, the position and the page size of an unsigned request for a
 /// page of the search `list`. Refuses any parameter but one of each, and a
 /// text that [`search_text`] refuses as `refuse` says.

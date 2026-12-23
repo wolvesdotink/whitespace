@@ -226,7 +226,8 @@ pub use organisations::{
     acting_account_on, contesting_account, may_act, reading_account, reading_member,
 };
 pub use page::{
-    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
+    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, organisation_page_query,
+    page_query, search_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen};
 pub use posts::{ManifestReleased, PostDeleted};
@@ -250,7 +251,7 @@ pub use records::{
     PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, Recording, ReviewCounts,
     SignedAnswers, Standing, StoryStanding, plays_as_signed, without_blocked,
 };
-pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
+pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};
 pub use review::{
     CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewError, ReviewFuture, ReviewInput, ReviewReason,
     Verdict,

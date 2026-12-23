@@ -11077,7 +11077,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago, and invites nobody as owner.",
+            "description": "`forbidden`. `device_too_new`: the caller signed in on this device less than 14 days ago, and invites nobody as owner or admin.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11775,7 +11775,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago, and the role of owner would be given or taken away.",
+            "description": "`forbidden`. `device_too_new`: the caller signed in on this device less than 14 days ago, and would make an owner or an admin, or take away the role of owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11904,7 +11904,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago, and the role of owner would be given or taken away.",
+            "description": "`forbidden`. `device_too_new`: the caller signed in on this device less than 14 days ago, and would make an owner or an admin, or take away the role of owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15727,6 +15727,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, else 404 `organisation_not_found`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15734,7 +15743,7 @@
             "description": "The post is not on the page."
           },
           "400": {
-            "description": "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the path does not parse, or the request has a body or another parameter than `organisation`. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15754,7 +15763,7 @@
             }
           },
           "404": {
-            "description": "`page_not_found`: the caller is neither owner nor admin of an organisation or a project with this id, or this hub has no pages that take posts.",
+            "description": "`page_not_found`: the caller is neither owner nor admin of an organisation or a project with this id, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16545,6 +16554,15 @@
               "maximum": 100,
               "minimum": 1
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16570,6 +16588,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16623,6 +16651,17 @@
         "summary": "Create a project.",
         "description": "The caller creates a project with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting project and compares nothing of the body: the answer\nshows the stored name, so it claims nothing false. An account creates\nno project while it owns 25 or more.",
         "operationId": "create_project",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16663,7 +16702,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
+            "description": "`malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the query has another parameter than `organisation`. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16683,7 +16722,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the creation key was used before, and the caller is no longer a member of that project.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the creation key was used before, and the caller is no longer a member of that project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16693,7 +16732,7 @@
             }
           },
           "409": {
-            "description": "`project_limit_reached`: the caller already owns 25 or more projects.",
+            "description": "`project_limit_reached`: the caller already owns 25 or more projects. `page_not_public`: the organisation has no public page.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16770,6 +16809,15 @@
               "maximum": 100,
               "minimum": 1
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16795,6 +16843,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16859,6 +16917,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16873,7 +16940,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query.",
+            "description": "`malformed`: the id is not 32 lowercase hex digits, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16893,7 +16960,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or it is private and the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or it is private and the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16956,6 +17023,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17010,7 +17086,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17085,6 +17161,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17092,7 +17177,7 @@
             "description": "The project is archived."
           },
           "400": {
-            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "description": "`malformed`: the id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17122,7 +17207,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17208,6 +17293,15 @@
               "maximum": 100,
               "minimum": 1
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17252,7 +17346,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17303,8 +17397,8 @@
         "tags": [
           "projects"
         ],
-        "summary": "Invite a person to the project.",
-        "description": "The owner or an admin invites an account as `contributor` or `admin`.\nWhile an invitation for the account is open, a repeat returns it\nunchanged. An account that does not exist, a deleted one, the caller and\nan account with a block between it and the caller get the same refusal.",
+        "summary": "Invite a person or an organisation to the project.",
+        "description": "The owner or an admin invites an account as `contributor` or `admin`.\nWhile an invitation for the account is open, a repeat returns it\nunchanged. An account that does not exist, a deleted one, the caller and\nan account with a block between it and the caller get the same refusal, and\nso does an organisation whose page is not public.",
         "operationId": "invite_to_project",
         "parameters": [
           {
@@ -17312,6 +17406,15 @@
             "in": "path",
             "description": "The project, 32 lowercase hex digits.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -17339,7 +17442,7 @@
             }
           },
           "201": {
-            "description": "The person is invited.",
+            "description": "The account is invited.",
             "headers": {
               "Location": {
                 "schema": {
@@ -17357,7 +17460,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the id or the body does not parse, or the request has a query.",
+            "description": "`malformed`: the id or the body does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17387,7 +17490,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17481,6 +17584,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17488,7 +17600,7 @@
             "description": "The caller has no such invitation to answer or withdraw any more."
           },
           "400": {
-            "description": "`malformed`: an id does not parse, or the request has a query.",
+            "description": "`malformed`: an id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17509,6 +17621,16 @@
           },
           "403": {
             "description": "`forbidden`: the caller is a contributor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17582,6 +17704,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17596,7 +17727,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: an id does not parse, or the request has a query.",
+            "description": "`malformed`: an id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17616,7 +17747,17 @@
             }
           },
           "404": {
-            "description": "`invitation_not_found`: no open invitation with this id for the caller.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `invitation_not_found`: no open invitation with this id for the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`page_not_public`: the organisation has no public page.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17681,6 +17822,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17688,7 +17838,7 @@
             "description": "The caller is not a member any more."
           },
           "400": {
-            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "description": "`malformed`: the id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17709,6 +17859,16 @@
           },
           "403": {
             "description": "`device_too_new`: the owner signed in on this device less than 14 days ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17804,6 +17964,15 @@
               "maximum": 100,
               "minimum": 1
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17838,7 +18007,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or it is private and the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or it is private and the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17912,6 +18081,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17936,7 +18114,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: an id or the body does not parse, or the request has a query.",
+            "description": "`malformed`: an id or the body does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17966,7 +18144,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller or the account is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller or the account is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17976,7 +18154,7 @@
             }
           },
           "409": {
-            "description": "`last_owner`: the owner hands the project over before they step down. `project_archived`.",
+            "description": "`last_owner`: the owner hands the project over before they step down. `project_archived`. `page_not_public`: the new owner is an organisation without a public page.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18058,6 +18236,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18065,7 +18252,7 @@
             "description": "The account is not a member any more."
           },
           "400": {
-            "description": "`malformed`: an id does not parse, or the request has a query.",
+            "description": "`malformed`: an id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18086,6 +18273,16 @@
           },
           "403": {
             "description": "`forbidden`: the caller is a contributor, or the account is the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18160,6 +18357,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18174,7 +18380,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "description": "`malformed`: the id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18204,7 +18410,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18277,6 +18483,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18291,7 +18506,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "description": "`malformed`: the id does not parse, or the query has another parameter than `organisation`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18321,7 +18536,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19576,6 +19791,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of an organisation that is a member of the project, 32 lowercase hex digits. The caller is an owner or admin of the organisation, else 404 `organisation_not_found`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19610,7 +19834,7 @@
             }
           },
           "404": {
-            "description": "`page_not_found`: the caller belongs to no organisation or project with this id.",
+            "description": "`page_not_found`: the caller belongs to no organisation or project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28145,6 +28369,7 @@
           "project",
           "name",
           "account",
+          "kind",
           "role",
           "invited_at"
         ],
@@ -28168,6 +28393,10 @@
               "null"
             ],
             "description": "Who invited, or null when the hub deleted that account."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageKind",
+            "description": "Whether the invited account is a `person` or an `organisation`."
           },
           "name": {
             "type": "string",
@@ -28237,6 +28466,7 @@
         "description": "One member of a project.",
         "required": [
           "account",
+          "kind",
           "role",
           "joined_at"
         ],
@@ -28248,7 +28478,11 @@
           "joined_at": {
             "type": "integer",
             "format": "int64",
-            "description": "When the person joined, in seconds since the Unix epoch."
+            "description": "When the member joined, in seconds since the Unix epoch."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageKind",
+            "description": "Whether the member is a `person` or an `organisation`."
           },
           "role": {
             "type": "string",

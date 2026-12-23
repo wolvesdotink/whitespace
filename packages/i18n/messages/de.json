@@ -1380,7 +1380,7 @@
   "organisations.error.fileTooLarge": "Die Datei auf der Website ist zu groß. Sie darf nur den Code enthalten.",
   "organisations.error.fileWrong": "Die Datei auf der Website enthält etwas anderes als den Code, oder die Website sendet sie komprimiert. Schreib nur den Code hinein, als reinen Text.",
   "organisations.error.checkBusy": "Whitespace prüft gerade zu viele Websites. Es wurde nichts geprüft. Versuche es in einer Minute noch einmal.",
-  "organisations.error.deviceTooNew": "Du hast dich auf diesem Gerät vor weniger als 14 Tagen angemeldet. Es kann deshalb noch keine Organisation löschen und niemandem die Rolle Owner geben oder nehmen. Es wurde nichts geändert. Nimm ein Gerät, auf dem du dich früher angemeldet hast, oder warte. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes deine Wörter hat.",
+  "organisations.error.deviceTooNew": "Du hast dich auf diesem Gerät vor weniger als 14 Tagen angemeldet. Es kann deshalb noch keine Organisation löschen, niemandem die Rolle Owner oder Admin geben und niemandem die Rolle Owner nehmen. Es wurde nichts geändert. Nimm ein Gerät, auf dem du dich früher angemeldet hast, oder warte. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes deine Wörter hat.",
   "organisations.error.limit": "Du hast schon in so vielen Organisationen die Rolle Owner, wie Whitespace erlaubt.",
   "organisations.error.invitationLimit": "Es sind schon so viele Einladungen offen, wie Whitespace erlaubt. Zieh zuerst eine zurück.",
   "organisations.error.invitationGone": "Diese Einladung ist nicht mehr offen.",

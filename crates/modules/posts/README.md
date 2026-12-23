@@ -14,7 +14,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/{post_id}` | no | The post and its record | 200, 400, 401, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 403, 404, 410, 413 |
 | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows | 204, 400, 401, 404, 409, 410, 413 |
-| `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins | 204, 400, 401, 404, 410, 413 |
+| `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins. With `organisation`, for the owners and admins of an organisation that is owner or admin of the project | 204, 400, 401, 404, 410, 413 |
 | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, newest first, in pages | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
@@ -148,7 +148,7 @@ A post starts on its author's timeline and nowhere else. Then:
 | Who | Can |
 |---|---|
 | The author | Say where it shows, at any time: `PUT /posts/{post_id}/pages`. To add a page they must be a member then, whatever their role: of an organisation whose page everyone reads, or of a project that is not archived. A page the post is on already stays, also after they left it or while it is not public |
-| An owner or admin of the page | Take it off that page: `DELETE /posts/{post_id}/pages/{page}`. It stays where else it shows. Off a project that is not public it shows nowhere, until its author says so |
+| An owner or admin of the page, also through an organisation | Take it off that page: `DELETE /posts/{post_id}/pages/{page}`. It stays where else it shows. Off a project that is not public it shows nowhere, until its author says so |
 | Any other member, an editor included | Neither |
 | A moderator | Remove the post or the page, which leaves the columns as they are |
 

@@ -18,7 +18,7 @@ pub(crate) async fn role_of(
     person: &AccountId,
 ) -> Result<Option<i16>, LookupError> {
     match membership(conn, project, person).await {
-        Ok(member) => Ok(member.map(|(role, _)| role)),
+        Ok(member) => Ok(member.map(|member| member.role)),
         Err(Failure::Database(err)) => Err(LookupError::Database(err)),
         Err(_) => Err(LookupError::Internal("a membership could not be read")),
     }
@@ -180,7 +180,7 @@ impl PublishedPages for PlaceRecords {
         Box::pin(async move {
             Ok(sqlx::query_scalar(
                 "SELECT project FROM projects.members
-                 WHERE member = $1 AND member_kind = 0 AND role = $2",
+                 WHERE member = $1 AND role = $2",
             )
             .bind(id(account))
             .bind(ROLE_OWNER)

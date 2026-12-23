@@ -14,7 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
-use common::reports::{Site, id, removal, removed, reversed};
+use common::reports::{Site, id, removal, removed, reversed, text};
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
 use common::{Reply, get, hub, lock_waiters, run_outbox, stories};
 use serde_json::{Value, json};
@@ -794,11 +794,11 @@ async fn a_new_device_takes_no_organisation_and_no_project_from_its_owner(pool: 
     let project = tell(&setup, &owner, "POST", "/projects", &body).await;
     let project = format!("/projects/{}", project.json()["id"].as_str().unwrap());
     let new = setup.second_device(&owner).await;
-    // Everything below the role of owner is open to it.
+    // Everything below the role of admin is open to it.
     let partner = join(&setup, &owner, &partner, &path(&org), "owner").await;
-    let member = join(&setup, &new, &thief, &path(&org), "admin").await;
+    let member = join(&setup, &new, &thief, &path(&org), "editor").await;
     let contributor = join(&setup, &new, &thief, &project, "contributor").await;
-    let invited = json!({"account": "ab".repeat(16), "role": "owner"});
+    let as_role = |role| json!({"account": "ab".repeat(16), "role": role});
     let invitations = format!("{}/invitations", path(&org));
     let publication = format!("{project}/publication");
     let archive = format!("{project}/archive");
@@ -806,8 +806,10 @@ async fn a_new_device_takes_no_organisation_and_no_project_from_its_owner(pool: 
     for reply in [
         reserve(&setup, &new, &org).await,
         revoke(&setup, &new, &org).await,
-        tell(&setup, &new, "POST", &invitations, &invited).await,
+        tell(&setup, &new, "POST", &invitations, &as_role("owner")).await,
+        tell(&setup, &new, "POST", &invitations, &as_role("admin")).await,
         tell(&setup, &new, "PUT", &member, &to_owner).await,
+        tell(&setup, &new, "PUT", &member, &to_admin).await,
         tell(&setup, &new, "PUT", &partner, &to_admin).await,
         setup.call(&new, "DELETE", &partner).await,
         setup
@@ -2808,4 +2810,322 @@ async fn the_feed_brings_each_post_of_a_followed_page_once(pool: PgPool) {
     assert_eq!(feed().await, [4, 2]);
     run(&site, "UPDATE projects.projects SET removed_by = ARRAY[id]").await;
     assert_eq!(feed().await, [0; 0]);
+}
+
+/// `path` with the parameter that lets a request act for `org`.
+fn as_org(path: &str, org: &Device) -> String {
+    format!("{path}?organisation={}", id(org))
+}
+
+#[track_caller]
+fn worked(reply: &Reply) {
+    assert!(reply.status.is_success(), "{:?}", reply.body);
+}
+
+/// `by` invites `who` for `org` to the project at `path`. Returns the path of
+/// the invitation.
+async fn invited(setup: &Setup, by: &Device, who: &Device, path: &str, role: &str) -> String {
+    let body = json!({"account": id(who), "role": role});
+    let reply = tell(setup, by, "POST", &format!("{path}/invitations"), &body).await;
+    worked(&reply);
+    reply.header("location").to_owned()
+}
+
+/// Fails also for a new operation on a project that takes no organisation.
+#[sqlx::test(migrations = false)]
+async fn only_owners_and_admins_act_for_an_organisation_in_a_project(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let new = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let created = tell(setup, &admin, "POST", &as_org("/projects", &org), &new).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let project = created.json();
+    assert_eq!(project["role"], "owner");
+    let project = format!("/projects/{}", project["id"].as_str().unwrap());
+
+    // The project is the organisation's, and not the admin's.
+    let list = async |by: &Device, path: &str| site.own(by, path).await["projects"].clone();
+    assert_eq!(list(&admin, "/projects").await, json!([]));
+    let own = list(owner, &as_org("/projects", &org)).await;
+    assert_eq!(own[0]["role"], "owner");
+    for by in [&admin, owner] {
+        refused(&setup.call(by, "GET", &project).await, 404, "not_found");
+    }
+    let members = as_org(&format!("{project}/members"), &org);
+    let members = site.own(owner, &members).await["members"].clone();
+    let member = [&members[0]["account"], &members[0]["kind"]];
+    assert_eq!(member, [&json!(id(&org)), &json!("organisation")]);
+
+    let words = json!({"name": "Moss", "description": "", "creation_key": "03".repeat(16),
+                       "account": id(stranger), "role": "admin",
+                       "replaces": {"name": "Moss Film", "description": ""}});
+    let doc = site.own(owner, "/openapi.json").await;
+    let mut asked = 0;
+    for (route, operations) in doc["paths"].as_object().unwrap() {
+        if !route.starts_with("/projects") {
+            continue;
+        }
+        let (theirs, ours) = (id(stranger), "0e".repeat(16));
+        let at = route.replace("/projects/{id}", &project);
+        let at = at
+            .replace("{account}", &theirs)
+            .replace("{invitation_id}", &ours);
+        for (method, operation) in operations.as_object().unwrap() {
+            let body = operation.get("requestBody").map(|_| words.to_string());
+            let method = method.to_uppercase();
+            for by in [&editor, stranger] {
+                let body = body.as_deref().unwrap_or_default();
+                let request = setup.signed(by, &method, &as_org(&at, &org), body);
+                not_acting(&setup.send(request).await);
+            }
+            asked += 1;
+        }
+    }
+    assert_eq!(asked, 16);
+    assert_eq!(
+        site.own(owner, &as_org(&project, &org)).await["name"],
+        "Moss Film"
+    );
+}
+
+/// Take the pages of every organisation down, and bring them back.
+const PAGES_DOWN: &str = "UPDATE organisations.organisations SET removed_by = ARRAY[id]";
+const PAGES_UP: &str = "UPDATE organisations.organisations SET removed_by = '{}'";
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_joins_a_project_through_its_admins(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, creator) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let new = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let project = tell(setup, creator, "POST", "/projects", &new).await.json();
+    let project = format!("/projects/{}", project["id"].as_str().unwrap());
+    let invitation = json!({"account": id(&org), "role": "contributor"});
+    let invitations = format!("{project}/invitations");
+    let invite = async || tell(setup, creator, "POST", &invitations, &invitation).await;
+
+    // Not while the organisation blocks who invites, nor without a public page.
+    let block = as_org(&format!("/social/blocks/{}", id(creator)), &org);
+    worked(&setup.call(&admin, "PUT", &block).await);
+    refused(&invite().await, 422, "cannot_invite_account");
+    worked(&setup.call(&admin, "DELETE", &block).await);
+    run(&site, PAGES_DOWN).await;
+    refused(&invite().await, 422, "cannot_invite_account");
+    let own = tell(setup, &admin, "POST", &as_org("/projects", &org), &new).await;
+    refused(&own, 409, "page_not_public");
+    run(&site, PAGES_UP).await;
+    let reply = invite().await;
+    worked(&reply);
+    assert_eq!(reply.json()["kind"], "organisation");
+
+    // Those who act for it there are told, and see the invitation.
+    site.run_outbox().await;
+    let about = json!({"kind": "project_invited", "project": reply.json()["project"]});
+    let told_of = async |by: &Device| {
+        let told = told(&site, by, &as_org(NOTIFICATIONS, &org)).await;
+        told.contains(&about.to_string())
+    };
+    assert!(told_of(&admin).await);
+    assert!(!told_of(&editor).await);
+    let list = as_org("/projects/invitations", &org);
+    let list = site.own(&admin, &list).await["invitations"].clone();
+    assert_eq!(list[0]["id"], reply.json()["id"]);
+
+    let accept = format!("{}/accept", reply.header("location"));
+    let own = setup.call(&admin, "POST", &accept).await;
+    refused(&own, 404, "invitation_not_found");
+    run(&site, PAGES_DOWN).await;
+    let down = setup.call(&admin, "POST", &as_org(&accept, &org)).await;
+    refused(&down, 409, "page_not_public");
+    // A block hides the invitation, whatever the page says.
+    worked(&setup.call(&admin, "PUT", &block).await);
+    let hidden = setup.call(&admin, "POST", &as_org(&accept, &org)).await;
+    refused(&hidden, 404, "invitation_not_found");
+    worked(&setup.call(&admin, "DELETE", &block).await);
+    run(&site, PAGES_UP).await;
+    for _ in 0..2 {
+        let joined = setup.call(&admin, "POST", &as_org(&accept, &org)).await;
+        assert_eq!(joined.json()["role"], "contributor");
+    }
+    let page = as_org(&project, &org);
+    assert_eq!(site.own(owner, &page).await["role"], "contributor");
+    worked(
+        &setup
+            .call(&admin, "POST", &as_org(&format!("{project}/leave"), &org))
+            .await,
+    );
+    refused(&setup.call(owner, "GET", &page).await, 404, "not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_project_of_an_organisation_is_run_by_whoever_acts_for_it(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, creator) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, author) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    let editor = setup.device().await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let new = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let made = tell(setup, creator, "POST", "/projects", &new).await.json();
+    let project_id = made["id"].as_str().unwrap();
+    let project = format!("/projects/{project_id}");
+    let place = invited(setup, creator, &org, &project, "admin").await;
+    worked(
+        &setup
+            .call(&admin, "POST", &as_org(&format!("{place}/accept"), &org))
+            .await,
+    );
+
+    // The owner hands the project to it while its page is public.
+    let member = format!("{project}/members/{}", id(&org));
+    let hand = async || tell(setup, creator, "PUT", &member, &json!({"role": "owner"})).await;
+    run(&site, PAGES_DOWN).await;
+    refused(&hand().await, 409, "page_not_public");
+    run(&site, PAGES_UP).await;
+    assert_eq!(hand().await.json()["kind"], "organisation");
+
+    // What nobody can take back needs a device of the admin that is not new.
+    let publication = as_org(&format!("{project}/publication"), &org);
+    let new = setup.second_device(&admin).await;
+    let announced = setup.call(&new, "PUT", &publication).await;
+    refused(&announced, 403, "device_too_new");
+    worked(&setup.call(&admin, "PUT", &publication).await);
+    site.run_outbox().await;
+    let told = told(&site, owner, &as_org(NOTIFICATIONS, &org)).await;
+    for kind in ["project_owned", "project_announced"] {
+        assert!(told.iter().any(|about| about.contains(kind)), "{told:?}");
+    }
+
+    // It takes a post off, and learns how many follow the project.
+    run(&site, PUBLIC).await;
+    join_project(setup, &admin, &org, &author, &project).await;
+    let post = post_of(setup, &author, &author).await;
+    let shown = attach(setup, &author, &post, [None, Some(project_id)], true).await;
+    worked(&shown);
+    let off = format!("/posts/{post}/pages/{project_id}");
+    refused(
+        &setup.call(&admin, "DELETE", &off).await,
+        404,
+        "page_not_found",
+    );
+    let count = format!("/social/pages/{project_id}");
+    for (method, at) in [("DELETE", &off), ("GET", &count)] {
+        not_acting(&setup.call(&editor, method, &as_org(at, &org)).await);
+    }
+    worked(&setup.call(&admin, "DELETE", &as_org(&off, &org)).await);
+    let own = site.own(&author, "/posts/own").await;
+    assert_eq!(own["posts"][0]["project"], Value::Null);
+    refused(
+        &setup.call(&admin, "GET", &count).await,
+        404,
+        "page_not_found",
+    );
+    assert_eq!(
+        site.own(&admin, &as_org(&count, &org)).await["follower_count"],
+        0
+    );
+
+    // It is told that a moderator removed the page, and contests that.
+    let content = json!({"kind": "project", "author": null, "project_id": project_id});
+    let removal = site
+        .case_of(json!({"project_id": project_id}), content)
+        .await;
+    site.decide(&removal, removed()).await;
+    site.run_outbox().await;
+    let statements = site.own(&admin, &as_org(STATEMENTS, &org)).await;
+    assert_eq!(
+        statements["project_statements"][0]["case_id"],
+        json!(removal)
+    );
+    assert_eq!(
+        site.own(&admin, STATEMENTS).await["project_statements"],
+        json!([])
+    );
+    let complaint = json!({"case_id": removal, "explanation": "It mocks nobody."});
+    worked(
+        &site
+            .send(&admin, "POST", &as_org(COMPLAINTS, &org), &complaint)
+            .await,
+    );
+}
+
+/// `who` joins the project at `path` as contributor, invited by `by` for `org`.
+async fn join_project(setup: &Setup, by: &Device, org: &Device, who: &Device, path: &str) {
+    let body = json!({"account": id(who), "role": "contributor"});
+    let to = as_org(&format!("{path}/invitations"), org);
+    let reply = tell(setup, by, "POST", &to, &body).await;
+    worked(&reply);
+    assert_eq!(reply.json()["invited_by"], json!(id(org)));
+    let accept = format!("{}/accept", reply.header("location"));
+    worked(&setup.call(who, "POST", &accept).await);
+}
+
+/// The projects an organisation owned pass to an admin who can act, and it
+/// leaves the others.
+#[sqlx::test(migrations = false)]
+async fn a_closed_organisation_passes_its_projects_on(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, creator) = (&site.setup, &site.owner, &site.reporter);
+    let person = setup.device().await;
+    let (org, down) = (with_account(&site).await, with_account(&site).await);
+    let new = |key: &str| json!({"name": "Moss Film", "creation_key": key.repeat(16)});
+    let made = tell(setup, owner, "POST", &as_org("/projects", &org), &new("02")).await;
+    let owned = format!("/projects/{}", made.json()["id"].as_str().unwrap());
+    let made = tell(setup, creator, "POST", "/projects", &new("03")).await;
+    let joined = format!("/projects/{}", made.json()["id"].as_str().unwrap());
+    let place = invited(setup, creator, &org, &joined, "admin").await;
+    worked(
+        &setup
+            .call(owner, "POST", &as_org(&format!("{place}/accept"), &org))
+            .await,
+    );
+    // The organisation whose page is down is the older admin.
+    for who in [&down, &person] {
+        let body = json!({"account": id(who), "role": "admin"});
+        let to = as_org(&format!("{owned}/invitations"), &org);
+        let reply = tell(setup, owner, "POST", &to, &body).await;
+        let accept = format!("{}/accept", reply.header("location"));
+        let (by, accept) = if who.account == down.account {
+            (owner, as_org(&accept, &down))
+        } else {
+            (who, accept)
+        };
+        worked(&setup.call(by, "POST", &accept).await);
+    }
+    sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")
+        .bind(&down.account.as_bytes()[..])
+        .execute(setup.state.pool())
+        .await
+        .unwrap();
+
+    worked(&setup.call(owner, "DELETE", &path(&org)).await);
+    site.run_outbox().await;
+    let members = async |by: &Device, project: &str| -> Vec<String> {
+        let list = site.own(by, &format!("{project}/members")).await["members"].clone();
+        let row = |m: &Value| format!("{} {}", text(&m["account"]), text(&m["role"]));
+        list.as_array().unwrap().iter().map(row).collect()
+    };
+    let passed = [
+        format!("{} owner", id(&person)),
+        format!("{} admin", id(&down)),
+    ];
+    assert_eq!(members(&person, &owned).await, passed);
+    assert_eq!(
+        members(creator, &joined).await,
+        [format!("{} owner", id(creator))]
+    );
+
+    // An admin who cannot act is better than nobody.
+    site.delete_account(&person).await;
+    site.run_outbox().await;
+    let page = site.own(owner, &as_org(&owned, &down)).await;
+    assert_eq!(page["role"], "owner");
 }

@@ -17,7 +17,7 @@ Every route is signed. The account that acts or reads is the signer. With the qu
 | `GET /social/followers` | The accounts that follow the caller, in pages | 200, 400, 401, 410, 413 |
 | `DELETE /social/followers/{account}` | The caller removes one of its followers | 204, 400, 401, 410, 413 |
 | `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
-| `GET /social/pages/{page}` | For the members of an organisation or project: how many follow it | 200, 400, 401, 404, 410, 413 |
+| `GET /social/pages/{page}` | For the members of an organisation or project: how many follow it. With `organisation`, for the owners and admins of an organisation that is a member of the project | 200, 400, 401, 404, 410, 413 |
 | `PUT /social/blocks/{account}` | The caller blocks the account | 201 began, 200 already blocked, 400, 401, 404, 409, 410, 413, 422 |
 | `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 404, 410, 413 |
 | `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 404, 410, 413 |

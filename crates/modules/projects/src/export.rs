@@ -85,10 +85,7 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .event
                 .account_id()
                 .ok_or("the deletion event names no account")?;
-            let standing = state
-                .account_standing()
-                .ok_or("the app has no account standing")?;
-            store::erase(state.pool(), standing, &account)
+            store::erase(&state, &account)
                 .await
                 .map_err(Failure::into_handler_error)?;
             invitations::erase(state.pool(), &account)

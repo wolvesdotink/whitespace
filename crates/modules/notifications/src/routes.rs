@@ -9,7 +9,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     ActingRole, AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited,
-    open_to_closed, reading_account,
+    open_to_closed, reading_account, reading_member,
 };
 
 use crate::activity::{self, Known};
@@ -419,14 +419,16 @@ async fn list_own(
 ) -> Result<Json<NotificationList>, Failure> {
     let older_than = position(&signed, b"cursor")?;
     let newer_than = position(&signed, b"newer_than")?.unwrap_or(0);
-    let account = reading_account(&state, &signed, ActingRole::Editor).await?;
+    reading_account(&state, &signed, ActingRole::Editor).await?;
+    let (account, below_admin) = reading_member(&state, &signed, ActingRole::Admin).await?;
     // One snapshot: a row that moves up in between is not shown unasked.
     let mut tx = state.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
     let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
-    let (ended, known) = activity::ended(&state, &mut tx, &account, &done).await?;
+    let (ended, known) =
+        activity::ended(&state, &mut tx, &account, below_admin.is_none(), &done).await?;
     let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
     tx.commit().await?;
     let next_cursor = match page.last() {

@@ -946,7 +946,10 @@ async fn get_me(
     get,
     path = "/pages/{page}",
     tag = "social",
-    params(("page" = String, Path, description = "The id of the organisation or project, 32 lowercase hex digits.")),
+    params(
+        ("page" = String, Path, description = "The id of the organisation or project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of an organisation that is a member of the project, 32 lowercase hex digits. The caller is an owner or admin of the organisation, else 404 `organisation_not_found`."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "How many follow the page.", body = PageView),
@@ -966,7 +969,8 @@ async fn get_me(
         (
             status = 404,
             description = "`page_not_found`: the caller belongs to no organisation or project \
-                           with this id.",
+                           with this id. `organisation_not_found`: the caller is no owner or \
+                           admin of an organisation with this id.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -990,12 +994,13 @@ async fn get_page(
     signed: SignedRequest,
 ) -> Result<Json<PageView>, Failure> {
     let page = path_account(page)?;
-    no_query(&signed)?;
+    query(&signed, [b"organisation"])?;
+    let member = reading_account(&state, &signed, ActingRole::Admin).await?;
     let follower_count = store::page_followers(
         state.pool(),
         standing(&state)?,
         &state.pages(),
-        &signed.caller().account(),
+        &member,
         &page,
     )
     .await?;

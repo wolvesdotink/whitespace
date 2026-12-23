@@ -16,13 +16,14 @@ use time::OffsetDateTime;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, LimitClass, OrganisationAccounts, PathId, Problem,
-    ProjectsOpen, SignedRequest, created, hex, limited, no_query, open_to_closed,
-    open_to_suspended, page_query, parse_hex, path_id,
+    AppState, LimitClass, PageKind, PathId, Problem, ProjectsOpen, SignedRequest, created, hex,
+    limited, open_to_closed, open_to_suspended, organisation_page_query, organisation_query,
+    parse_hex, path_id,
 };
 
 pub use bodies::*;
 
+use crate::acting::Acting;
 use crate::error::{Code, Failure};
 use crate::{store, text};
 
@@ -90,22 +91,14 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
     with_body.merge(without_body).layer(map_response(no_store))
 }
 
-fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
-    state
-        .account_standing()
-        .ok_or(Failure::Internal("the app has no account standing"))
-}
+/// The parameter that names the organisation a request acts for.
+const ORGANISATION: &str = "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.";
 
-fn accounts(state: &AppState) -> Result<&dyn OrganisationAccounts, Failure> {
-    state.organisation_accounts().ok_or(Failure::Internal(
-        "the app holds no accounts of organisations",
-    ))
-}
-
-fn block_check(state: &AppState) -> Result<&dyn BlockCheck, Failure> {
-    state
-        .block_check()
-        .ok_or(Failure::Internal("the app has no block check"))
+fn kind(kind: i16) -> PageKind {
+    match kind {
+        store::ORGANISATION => PageKind::Organisation,
+        _ => PageKind::Person,
+    }
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -150,6 +143,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
     path = "",
     tag = "projects",
     request_body = CreateProjectInput,
+    params(("organisation" = Option<String>, Query, description = ORGANISATION)),
     security(("whitespace_signature" = [])),
     responses(
         (
@@ -166,7 +160,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
         (
             status = 400,
             description = "`malformed`: the body does not parse, the creation key is \
-                           not 32 lowercase hex digits, or the request has a query. \
+                           not 32 lowercase hex digits, or the query has another parameter than `organisation`. \
                            `name_too_short`, `name_too_long`, `name_bad_characters`: \
                            the name is invalid. \
                            `description_too_long`, `description_bad_characters`, \
@@ -182,15 +176,17 @@ fn view(project: store::Project) -> ProjectViewResponse {
         ),
         (
             status = 404,
-            description = "`not_found`: the creation key was used before, and the \
-                           caller is no longer a member of that project.",
+            description = "`organisation_not_found`: the caller is no owner or admin of an \
+                           organisation with this id. `not_found`: the creation key was \
+                           used before, and the caller is no longer a member of that project.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
             status = 409,
             description = "`project_limit_reached`: the caller already owns 25 or \
-                           more projects.",
+                           more projects. `page_not_public`: the organisation has no \
+                           public page.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -212,7 +208,7 @@ async fn create_project(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     let input: CreateProjectInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is not a valid JSON object with name, description and creation_key.")
     })?;
@@ -222,9 +218,7 @@ async fn create_project(
         malformed("creation_key is 32 lowercase hex digits the client drew at random.")
     })?;
     let (stored, new) = store::create(
-        state.pool(),
-        standing(&state)?,
-        &signed.caller().account(),
+        &Acting::new(&state, &signed)?,
         &client_key,
         &name,
         &description,
@@ -247,14 +241,17 @@ async fn create_project(
     get,
     path = "/{id}",
     tag = "projects",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The project, as the caller sees it.", body = ProjectViewResponse),
         (
             status = 400,
             description = "`malformed`: the id is not 32 lowercase hex digits, \
-                           or the request has a query.",
+                           or the query has another parameter than `organisation`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -266,7 +263,8 @@ async fn create_project(
         ),
         (
             status = 404,
-            description = "`not_found`: the project does not exist, or it is \
+            description = "`organisation_not_found`: the caller is no owner or admin of an \
+                           organisation with this id. `not_found`: the project does not exist, or it is \
                            private and the caller is not a member.",
             body = Problem,
             content_type = "application/problem+json",
@@ -291,9 +289,8 @@ async fn get_project(
     signed: SignedRequest,
 ) -> Result<Json<ProjectViewResponse>, Failure> {
     let id = project_id(path)?;
-    no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
+    organisation_query::<Code>(&signed)?;
+    let found = store::get(&Acting::new(&state, &signed)?, &id).await?;
     Ok(Json(view(found)))
 }
 
@@ -306,7 +303,10 @@ async fn get_project(
     put,
     path = "/{id}",
     tag = "projects",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     request_body = ProjectWordsInput,
     security(("whitespace_signature" = [])),
     responses(
@@ -314,7 +314,7 @@ async fn get_project(
         (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`words_changed`, `project_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
@@ -326,16 +326,14 @@ async fn set_project_words(
     signed: SignedRequest,
 ) -> Result<Json<ProjectViewResponse>, Failure> {
     let id = project_id(path)?;
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     let input: ProjectWordsInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is not a valid JSON object with name, description and replaces.")
     })?;
     let name = text::name(&input.name)?;
     let description = text::description(&input.description)?;
     let changed = store::set_words(
-        state.pool(),
-        standing(&state)?,
-        &signed.caller().account(),
+        &Acting::new(&state, &signed)?,
         &id,
         (&name, &description),
         (&input.replaces.name, &input.replaces.description),
@@ -354,14 +352,17 @@ async fn set_project_words(
     post,
     path = "/{id}/archive",
     tag = "projects",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The project is archived."),
-        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: the id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -372,9 +373,8 @@ async fn archive_project(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let id = project_id(path)?;
-    no_query::<Code>(&signed)?;
-    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
-    store::archive(state.pool(), standing, accounts, &signed.caller(), &id).await?;
+    organisation_query::<Code>(&signed)?;
+    store::archive(&Acting::new(&state, &signed)?, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -388,14 +388,17 @@ async fn archive_project(
     put,
     path = "/{id}/publication",
     tag = "projects",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The project, with the time it goes public or went public.", body = ProjectViewResponse),
-        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: the id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`projects_closed`: no project of this hub goes public yet. `forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`project_archived`: also for one that is public.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -407,15 +410,14 @@ async fn publish_project(
     signed: SignedRequest,
 ) -> Result<Json<ProjectViewResponse>, Failure> {
     let id = project_id(path)?;
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     if state.extension::<ProjectsOpen>().is_none() {
         return Err(Failure::refuse(
             Code::ProjectsClosed,
             "No project of this hub goes public yet.",
         ));
     }
-    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
-    let found = store::publish(state.pool(), standing, accounts, &signed.caller(), &id).await?;
+    let found = store::publish(&Acting::new(&state, &signed)?, &id).await?;
     Ok(Json(view(found)))
 }
 
@@ -428,14 +430,17 @@ async fn publish_project(
     delete,
     path = "/{id}/publication",
     tag = "projects",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The project, which stays private.", body = ProjectViewResponse),
-        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: the id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is not the owner.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`project_public`: the project is public already, and stays so.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -447,9 +452,8 @@ async fn call_off_project(
     signed: SignedRequest,
 ) -> Result<Json<ProjectViewResponse>, Failure> {
     let id = project_id(path)?;
-    no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    let found = store::call_off(state.pool(), standing(&state)?, &caller, &id).await?;
+    organisation_query::<Code>(&signed)?;
+    let found = store::call_off(&Acting::new(&state, &signed)?, &id).await?;
     Ok(Json(view(found)))
 }
 
@@ -464,6 +468,7 @@ async fn call_off_project(
     params(
         ("cursor" = Option<String>, Query, description = "A position, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many entries a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -479,6 +484,13 @@ async fn call_off_project(
         (
             status = 401,
             description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`organisation_not_found`: the caller is no owner or admin of an \
+                           organisation with this id.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -500,9 +512,8 @@ async fn list_my_projects(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<ProjectPage>, Failure> {
-    let (after, limit) = page_query::<Code>(&signed, store::CURSOR_MINE)?;
-    let caller = signed.caller().account();
-    let page = store::list(state.pool(), standing(&state)?, &caller, after, limit).await?;
+    let (after, limit) = organisation_page_query::<Code>(&signed, store::CURSOR_MINE)?;
+    let page = store::list(&Acting::new(&state, &signed)?, after, limit).await?;
     Ok(Json(ProjectPage {
         projects: page
             .items

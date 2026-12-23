@@ -85,7 +85,8 @@ async fn require_other_owner(
 /// An admin or owner gives a member whose role is not above their own a
 /// role up to their own. Any member lowers their own role, an owner only
 /// when another owner remains. The role a member has already changes
-/// nothing. No new device gives or takes away the role of owner.
+/// nothing. No new device makes an owner or an admin, or takes away the
+/// role of owner.
 pub(crate) async fn set_role(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -130,7 +131,7 @@ pub(crate) async fn set_role(
     if role == current {
         return Ok(joined_at);
     }
-    if role.max(current) == ROLE_OWNER {
+    if role >= ROLE_ADMIN || current == ROLE_OWNER {
         let device = signer.key_id();
         accounts.refuse_new_device(&mut tx, device).await?;
     }

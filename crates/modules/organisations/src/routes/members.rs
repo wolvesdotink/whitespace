@@ -88,9 +88,9 @@ pub(super) async fn list_members(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+        (status = 403, description = "`forbidden`. `device_too_new`: the caller signed in on \
             this device less than 14 days ago, and \
-            the role of owner would be given or taken away.",
+            would make an owner or an admin, or take away the role of owner.",
             body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.",
             body = Problem, content_type = "application/problem+json"),
@@ -146,9 +146,9 @@ pub(super) async fn set_role(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+        (status = 403, description = "`forbidden`. `device_too_new`: the caller signed in on \
             this device less than 14 days ago, and \
-            the role of owner would be given or taken away.",
+            would make an owner or an admin, or take away the role of owner.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`.",
             body = Problem, content_type = "application/problem+json"),
