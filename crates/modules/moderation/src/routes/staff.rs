@@ -155,7 +155,7 @@ pub(super) async fn get_case(
     let case = store::read_case(
         state.pool(),
         staff_log(&state)?,
-        profiles(&state)?,
+        (profiles(&state)?, organisations(&state)?),
         standing(&state)?,
         staff.caller(),
         case_id,
@@ -166,6 +166,7 @@ pub(super) async fn get_case(
         case_id: hex(&case.case_id),
         content: content_ref(&case.content),
         author_handle: case.author_handle,
+        author_organisation: case.author_organisation,
         started_by: case.started_by,
         state: case.state,
         opened_at: case.opened_at,
@@ -200,6 +201,7 @@ pub(super) async fn get_case(
             read_at,
         }),
         author_record: case.earlier.map(author_record),
+        owner_removals: case.owner_removals,
     }))
 }
 

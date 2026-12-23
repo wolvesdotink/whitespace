@@ -410,7 +410,8 @@ impl Default for ContactRetention {
 }
 
 /// One round of the task: clears the name and email address of the reports
-/// whose [`ContactRetention`] is over, and returns how many. The worker runs
+/// whose [`ContactRetention`] is over, and returns how many. Also forgets who
+/// owned an organisation at a removal that can no longer be contested. The worker runs
 /// it every hour.
 ///
 /// # Errors
@@ -421,6 +422,9 @@ pub async fn clear_contacts_now(state: &AppState) -> Result<u64, String> {
         .extension::<ContactRetention>()
         .copied()
         .unwrap_or_default();
+    store::clear_owners(state.pool())
+        .await
+        .map_err(|failure| error::loggable(&failure))?;
     store::clear_contacts(state.pool(), i64::from(keep.days).saturating_mul(86_400))
         .await
         .map_err(|failure| error::loggable(&failure))
@@ -578,6 +582,11 @@ impl Module for Moderation {
                 25,
                 "ended suspensions",
                 include_str!("../migrations/0025_ended_suspensions.sql"),
+            ),
+            Migration::new(
+                26,
+                "owners of an organisation at a removal",
+                include_str!("../migrations/0026_owners.sql"),
             ),
         ]
     }

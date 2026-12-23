@@ -146,6 +146,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     content={content}
                     startedBy={read.started_by}
                     record={read.author_record ?? null}
+                    ownerRemovals={read.owner_removals ?? 0}
                     onDecided={(decision) => {
                       // The hub's answer is the decision the case now holds:
                       // no second read, which the staff log would record.
@@ -334,6 +335,9 @@ function CaseBody({
       {isAppeal && kind === "comment" && <Text>{t("case.about_appeal", { author })}</Text>}
       {!isAppeal && kind === "comment" && <Text>{t("case.about_comment", { author })}</Text>}
       {kind === null && <Notice text={t("case.about_unknown")} />}
+      {view.author_organisation != null && (
+        <Text>{t("case.by_organisation", { name: plain(view.author_organisation) })}</Text>
+      )}
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>

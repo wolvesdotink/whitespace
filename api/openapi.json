@@ -6893,8 +6893,19 @@
           "moderation"
         ],
         "summary": "Complain about a decision.",
-        "description": "The author of a decision's content contests it by the `case_id` of its\nstatement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`.",
+        "description": "The author of a decision's content contests it by the `case_id` of its\nstatement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`. With `organisation` an owner\nor an admin complains for an organisation that has a voice key, by a\n`case_id` of its statements: it has one complaint for each decision, which\nall of them read, and the hub does not record who sent it.",
         "operationId": "post_complaint",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to complain for, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6907,7 +6918,7 @@
         },
         "responses": {
           "200": {
-            "description": "The caller complained about this decision before: the first complaint, unchanged.",
+            "description": "The caller, or somebody for the organisation, complained about this decision before: the first complaint, unchanged. The text of this one is dropped.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6927,7 +6938,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse.",
+            "description": "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or an id does not parse. Or the query holds anything but one `organisation`. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6947,7 +6958,7 @@
             }
           },
           "404": {
-            "description": "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else.",
+            "description": "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7573,8 +7584,8 @@
         "tags": [
           "moderation"
         ],
-        "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation the caller owns now, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "summary": "The statements of reasons about the caller's own content, or about what an\norganisation published.",
+        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Until it has one, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -7585,11 +7596,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose statements to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "A page of the caller's statements, newest first.",
+            "description": "A page of the statements, newest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7599,7 +7619,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.",
+            "description": "`malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7610,6 +7630,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7642,8 +7672,8 @@
         "tags": [
           "notifications"
         ],
-        "summary": "The caller's notifications.",
-        "description": "Newest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced` and `support_received`. The eight\nbefore the last are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "summary": "The caller's notifications, or those of an organisation.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced` and `support_received`. The eight\nbefore the last are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -7663,6 +7693,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose notifications to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7677,7 +7716,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse.",
+            "description": "`malformed`: more than one `cursor`, `newer_than` or `organisation`, or one that is no id. `invalid_cursor`: either is not an id. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7688,6 +7727,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18730,11 +18779,18 @@
             ],
             "description": "The handle the content's author has now, also one a removal hides.\nNull without a profile, for an organisation and once the author's\naccount is deleted."
           },
+          "author_organisation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the content's author, if that is an organisation, which\npublished it in its own name. No decision suspends or closes it."
+          },
           "author_record": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AuthorRecord",
-                "description": "What earlier decisions about the content's author allow a decision of\nthis case to do to their account. Null for a closed case, for an\nappeal and once the author's account is deleted."
+                "description": "What earlier decisions about the content's author allow a decision of\nthis case to do to their account. Null for a closed case, for an\nappeal, for an organisation and once the author's account is deleted."
               },
               {
                 "type": "null"
@@ -18771,6 +18827,11 @@
             "type": "integer",
             "format": "int64",
             "description": "When the case opened, in seconds since the Unix epoch."
+          },
+          "owner_removals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many removals of the last 184 days that stand took something that\nan organisation published in its own name: the one this case is about,\nor another that one of its owners, or the person this case is about,\nowned then. No measure rests on it. Absent when there is none, and for\na closed case and an appeal."
           },
           "read_by_other": {
             "oneOf": [

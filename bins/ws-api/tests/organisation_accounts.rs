@@ -1,5 +1,6 @@
 //! The account of an organisation with the real identity and organisations
-//! modules: how owners decide about its voice key, and how it ends.
+//! modules: how owners decide about its voice key, how it ends, and who reads
+//! and contests what a moderator decides about it.
 
 mod common;
 
@@ -10,10 +11,13 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::comments::publish;
 use common::devices::{Device, Setup, hex, manual_registry};
+use common::reports::{Site, id, removal, removed, reversed};
 use common::{Reply, hub, lock_waiters, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_api::config::{Limits, RateLimits};
 use ws_core::{OrganisationAccounts, ProjectsOpen, VoicesOpen, begin_write, parse_hex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::{IdentityDirectory, ManualClock};
@@ -32,14 +36,16 @@ fn key_id(device: &Device) -> KeyId {
 /// A new organisation of `owner`, as the account it will have: its root key
 /// and a first voice key, with the request that enrols the latter.
 async fn organisation(setup: &Setup, owner: &Device) -> (Device, Request<Body>) {
-    let body = json!({"name": "Moss Works", "creation_key": "01".repeat(16)});
+    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+    let creation_key = hex(&KeyId::of(key.verifying_key()).as_bytes()[..16]);
+    let body = json!({"name": "Moss Works", "creation_key": creation_key});
     let reply = tell(setup, owner, "POST", "/organisations", &body).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     let id = parse_hex(reply.json()["id"].as_str().unwrap().as_bytes()).unwrap();
     let root = Arc::new(SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap());
     setup.enrolment(&Device {
         account: AccountId::from_bytes(id),
-        key: SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap(),
+        key,
         root,
     })
 }
@@ -143,6 +149,10 @@ async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
     ] {
         let problem = reply.assert_problem(StatusCode::FORBIDDEN);
         assert_eq!(problem["code"], "voices_closed");
+    }
+    for list in [NOTIFICATIONS, STATEMENTS] {
+        let list = format!("{list}?organisation={}", id(&org));
+        not_acting(&setup.call(&owner, "GET", &list).await);
     }
     verify(&setup, &org).await;
     let refused = (StatusCode::NOT_FOUND, json!(false), Value::Null);
@@ -332,4 +342,257 @@ async fn an_organisation_that_nobody_leads_ends_with_its_last_owner(pool: PgPool
     assert_eq!(deleted.status, StatusCode::ACCEPTED);
     run_outbox(&pool).await;
     assert!(ended(&setup, &org).await);
+}
+
+const NOTIFICATIONS: &str = "/notifications/mine";
+const STATEMENTS: &str = "/moderation/statements";
+const COMPLAINTS: &str = "/moderation/complaints";
+
+fn not_acting(reply: &Reply) {
+    let problem = reply.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "organisation_not_found");
+}
+
+/// A hub with a moderator whose organisations have a voice.
+async fn moderated(pool: PgPool) -> Site {
+    let mut site = Site::start(pool).await;
+    let limits = Limits {
+        rate: RateLimits::off(),
+        ..Limits::default()
+    };
+    let state = site.setup.state.clone().with_extension(VoicesOpen);
+    site.setup.app = ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap();
+    site
+}
+
+/// A new organisation of the owner with an account of its own.
+async fn with_account(site: &Site) -> Device {
+    let (org, enrolment) = organisation(&site.setup, &site.owner).await;
+    let reserved = reserve(&site.setup, &site.owner, &org).await;
+    assert_eq!(reserved.status, StatusCode::OK, "{:?}", reserved.body);
+    let enrolled = site.setup.send(enrolment).await;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
+    org
+}
+
+/// The case of a post that `by` published for `org`, or for themself.
+/// Step 8 of decision 0007 builds the publishing: until then the test makes
+/// the post the organisation's.
+async fn post_case(site: &Site, by: &Device, org: Option<&Device>) -> String {
+    let post = publish(&site.setup, by, &site.setup.now().as_secs().to_string()).await;
+    let author = org.unwrap_or(by);
+    sqlx::query("UPDATE posts.posts SET account = $1 WHERE account = $2")
+        .bind(&author.account.as_bytes()[..])
+        .bind(&by.account.as_bytes()[..])
+        .execute(site.setup.state.pool())
+        .await
+        .unwrap();
+    let content = json!({"kind": "post", "author": id(author), "post_id": post});
+    site.case_of(json!({"post_id": post}), content).await
+}
+
+async fn case(site: &Site, case_id: &str) -> Value {
+    let path = format!("/moderation/cases/{case_id}");
+    site.staff("GET", &path, None).await
+}
+
+/// What the notifications in the list at `path` point to, in no order.
+async fn told(site: &Site, by: &Device, path: &str) -> Vec<String> {
+    let list = site.own(by, path).await["notifications"].clone();
+    let list = list.as_array().unwrap().iter();
+    let mut told: Vec<_> = list.map(|entry| entry["about"].to_string()).collect();
+    told.sort();
+    told
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner, reporter) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    verify(setup, &org).await;
+    assert_eq!(follow(setup, reporter, &org).await.0, StatusCode::CREATED);
+
+    let post = post_case(&site, &editor, Some(&org)).await;
+    let read = case(&site, &post).await;
+    assert_eq!(read["author_organisation"], "Moss Works");
+    assert_eq!(read["author_record"], Value::Null);
+    assert!(!read.to_string().contains(&id(&editor)), "{read}");
+    let mut grave = removed();
+    grave["close_account"] = json!("after_suspension");
+    let decision = format!("/moderation/cases/{post}/decision");
+    let (status, refused) = site.try_staff("POST", &decision, Some(grave)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let named = json!({"organisation_id": id(&org)});
+    let content = json!({"kind": "organisation", "author": null, "organisation_id": id(&org)});
+    let page = site.case_of(named, content).await;
+    for case in [&post, &page] {
+        assert_eq!(site.decide(case, removed()).await["withheld"], true);
+    }
+    site.run_outbox().await;
+
+    let of_org = |list: &str| format!("{list}?organisation={}", id(&org));
+    let about = [
+        json!({"kind": "organisation_removed", "case_id": page}).to_string(),
+        json!({"kind": "post_removed", "case_id": post}).to_string(),
+    ];
+    let mut about = about.to_vec();
+    about.sort();
+    for by in [owner, &admin, &editor] {
+        assert_eq!(told(&site, by, &of_org(NOTIFICATIONS)).await, about);
+        assert_eq!(told(&site, by, NOTIFICATIONS).await, Vec::<String>::new());
+        let own = site.own(by, STATEMENTS).await;
+        assert_eq!(own["organisation_statements"], json!([]));
+        assert_eq!(own["statements"], json!([]));
+    }
+    for by in [owner, &admin] {
+        let read = site.own(by, &of_org(STATEMENTS)).await;
+        assert_eq!(read["statements"][0]["case_id"], json!(post));
+        assert_eq!(read["organisation_statements"][0]["case_id"], json!(page));
+        for hidden in [reporter, &editor] {
+            assert!(!read.to_string().contains(&id(hidden)), "{read}");
+        }
+    }
+
+    // It has one complaint, whoever of them sends it.
+    let complaint = json!({"case_id": post, "explanation": "It mocks nobody."});
+    let complain = async |by, path: &str| site.send(by, "POST", path, &complaint).await;
+    let own = complain(owner, COMPLAINTS).await;
+    let own = own.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(own["code"], "decision_not_found");
+    not_acting(&complain(&editor, &of_org(COMPLAINTS)).await);
+    not_acting(&setup.call(&editor, "GET", &of_org(STATEMENTS)).await);
+    let first = complain(&admin, &of_org(COMPLAINTS)).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    let again = complain(owner, &of_org(COMPLAINTS)).await;
+    assert_eq!((again.status, again.json()), (StatusCode::OK, first.json()));
+    let read = case(&site, &post).await;
+    assert!(!read.to_string().contains(&id(&admin)), "{read}");
+    let complaint_id = first.json()["complaint_id"].clone();
+    let decision = format!("{COMPLAINTS}/{}/decision", complaint_id.as_str().unwrap());
+    site.staff("POST", &decision, Some(reversed(None))).await;
+    site.run_outbox().await;
+    let decided = json!({"kind": "complaint_decided", "complaint_id": complaint_id});
+    let read = told(&site, &editor, &of_org(NOTIFICATIONS)).await;
+    assert!(read.contains(&decided.to_string()), "{read:?}");
+
+    // A stranger waits for nobody who holds the organisation. A member does,
+    // and whose role ends meanwhile reads nothing more, as a stranger.
+    let mut ending = begin_write(&pool).await.unwrap();
+    let accounts = IdentityDirectory::new();
+    let lock = accounts.lock_organisation(&mut ending, &org.account);
+    lock.await.unwrap();
+    let list = of_org(STATEMENTS);
+    tokio::select! {
+        reply = setup.call(reporter, "GET", &list) => not_acting(&reply),
+        () = lock_waiters(&pool, 1) => panic!("a stranger waited for the organisation"),
+    }
+    let (left, ()) = tokio::join!(setup.call(&admin, "GET", &list), async {
+        lock_waiters(&pool, 1).await;
+        let leave = "DELETE FROM organisations.members WHERE account = $1";
+        let leave = sqlx::query(leave).bind(&admin.account.as_bytes()[..]);
+        leave.execute(&mut *ending).await.unwrap();
+        ending.commit().await.unwrap();
+    });
+    not_acting(&left);
+    for by in [&admin, reporter] {
+        for list in [NOTIFICATIONS, STATEMENTS] {
+            not_acting(&setup.call(by, "GET", &of_org(list)).await);
+        }
+        not_acting(&complain(by, &of_org(COMPLAINTS)).await);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_closed_owner_complains_for_an_organisation_that_then_ends(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let org = with_account(&site).await;
+    let removal_case = post_case(&site, &site.owner, Some(&org)).await;
+    site.decide(&removal_case, removed()).await;
+    // A removal that a reporter's complaint brings is the organisation's too.
+    let kept = post_case(&site, &site.owner, Some(&org)).await;
+    let decision = json!({"outcome": "no_action", "explanation": "A joke."});
+    site.decide(&kept, decision).await;
+    let sent = site.own(&site.reporter, "/moderation/reports").await["reports"].clone();
+    let sent = sent.as_array().unwrap().iter();
+    let mut sent = sent.filter(|report| report["decision"]["outcome"] == "no_action");
+    let named = json!({"report_id": sent.next().unwrap()["report_id"]});
+    site.reverse(&site.reporter, named, Some(removal())).await;
+    sqlx::query("INSERT INTO identity.suspensions VALUES ($1, $1, NULL)")
+        .bind(&site.owner.account.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let of_org = |list: &str| format!("{list}?organisation={}", id(&org));
+    let read = site.own(&site.owner, &of_org(STATEMENTS)).await;
+    assert_eq!(read["statements"].as_array().unwrap().len(), 2);
+
+    let complaint = json!({"case_id": removal_case, "explanation": "It mocks nobody."});
+    let path = of_org(COMPLAINTS);
+    let lodged = site.send(&site.owner, "POST", &path, &complaint).await;
+    assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
+
+    site.delete_account(&site.owner).await;
+    site.run_outbox().await;
+    assert!(ended(&site.setup, &org).await);
+    let lodged = lodged.json()["complaint_id"].clone();
+    let decision = format!("{COMPLAINTS}/{}/decision", lodged.as_str().unwrap());
+    site.staff("POST", &decision, Some(reversed(None))).await;
+    site.run_outbox().await;
+    let read = case(&site, &removal_case).await;
+    assert_eq!(read["content"]["author"], Value::Null);
+    let left = "SELECT count(*) FROM notifications.notifications WHERE account = $1";
+    let left = sqlx::query_scalar(left).bind(&org.account.as_bytes()[..]);
+    let left: i64 = left.fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_moderator_sees_what_a_persons_organisations_had_removed(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let owner = &site.owner;
+    let (first, second) = (with_account(&site).await, with_account(&site).await);
+    let removal = post_case(&site, owner, Some(&first)).await;
+    assert_eq!(case(&site, &removal).await["owner_removals"], Value::Null);
+    site.decide(&removal, removed()).await;
+    let closed = site.setup.call(owner, "DELETE", &path(&first)).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    site.run_outbox().await;
+
+    // The organisation is gone, and the next one of the same owner shows it.
+    let other = post_case(&site, owner, Some(&second)).await;
+    assert_eq!(case(&site, &other).await["owner_removals"], 1);
+    site.decide(&other, removed()).await;
+    let own = post_case(&site, owner, None).await;
+    let read = case(&site, &own).await;
+    assert_eq!(read["owner_removals"], 2);
+    assert_eq!(read["author_record"]["removals"], json!([]));
+    let complaint = json!({"case_id": other, "explanation": "It mocks nobody."});
+    let path = format!("{COMPLAINTS}?organisation={}", id(&second));
+    let lodged = site.send(owner, "POST", &path, &complaint).await.json();
+    let lodged = lodged["complaint_id"].as_str().unwrap();
+    let decision = format!("{COMPLAINTS}/{lodged}/decision");
+    site.staff("POST", &decision, Some(reversed(None))).await;
+    assert_eq!(case(&site, &own).await["owner_removals"], 1);
+
+    // The hub forgets the owners with the time to complain, or their account.
+    let owners = async || {
+        let kept = "SELECT count(*) FROM moderation.decisions WHERE owners <> '{}'";
+        let kept: i64 = sqlx::query_scalar(kept).fetch_one(&pool).await.unwrap();
+        kept
+    };
+    sqlx::query("UPDATE moderation.decisions SET decided_at = decided_at - $1 WHERE case_id = $2")
+        .bind(185_i64 * 86_400)
+        .bind(parse_hex::<16>(removal.as_bytes()))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cleared = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    assert_eq!((cleared, owners().await), (Ok(0), 1));
+    site.delete_account(owner).await;
+    site.run_outbox().await;
+    assert_eq!(owners().await, 0);
 }

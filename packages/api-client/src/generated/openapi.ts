@@ -1782,7 +1782,10 @@ export interface paths {
          *     Complaining again about the same decision answers the first complaint
          *     and changes nothing. Staff who moderate read the complaint with the
          *     case, nobody else learns of it, and a moderator decides it once; the
-         *     complainant reads the outcome in `complaint`.
+         *     complainant reads the outcome in `complaint`. With `organisation` an owner
+         *     or an admin complains for an organisation that has a voice key, by a
+         *     `case_id` of its statements: it has one complaint for each decision, which
+         *     all of them read, and the hub does not record who sent it.
          */
         post: operations["post_complaint"];
         delete?: never;
@@ -1959,10 +1962,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The statements of reasons about the caller's own content.
-         * @description Each decision of a moderator that restricts content the caller wrote,
+         * The statements of reasons about the caller's own content, or about what an
+         *     organisation published.
+         * @description With `organisation` an owner or an admin of an organisation that has a voice
+         *     key reads the statements about its page and what it published in its own
+         *     name. Until it has one, its owners read those about its page among their own.
+         *
+         *     Each decision of a moderator that restricts content the caller wrote,
          *     newest first: today a removal that withheld a post, a comment, a story or
-         *     the page of an organisation the caller owns now, one from the caller's
+         *     the page of an organisation, one from the caller's
          *     profile, or one that suspended the caller until `suspended_until` or closed
          *     their account, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words the case is about,
@@ -1992,8 +2000,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The caller's notifications.
-         * @description Newest first, 90 a page: what was done to the caller or decided about
+         * The caller's notifications, or those of an organisation.
+         * @description With `organisation` the caller reads the list of an organisation in which
+         *     they are an editor, an admin or an owner. Everybody who may read it reads
+         *     the same list, and the hub does not record who did.
+         *
+         *     Newest first, 90 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
@@ -4372,6 +4384,11 @@ export interface components {
              *     account is deleted.
              */
             author_handle?: string | null;
+            /**
+             * @description The name of the content's author, if that is an organisation, which
+             *     published it in its own name. No decision suspends or closes it.
+             */
+            author_organisation?: string | null;
             author_record?: components["schemas"]["AuthorRecord"] | null;
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
@@ -4385,6 +4402,15 @@ export interface components {
              * @description When the case opened, in seconds since the Unix epoch.
              */
             opened_at: number;
+            /**
+             * Format: int64
+             * @description How many removals of the last 184 days that stand took something that
+             *     an organisation published in its own name: the one this case is about,
+             *     or another that one of its owners, or the person this case is about,
+             *     owned then. No measure rests on it. Absent when there is none, and for
+             *     a closed case and an appeal.
+             */
+            owner_removals?: number;
             read_by_other?: components["schemas"]["OtherRead"] | null;
             /** @description The reports, oldest first. Empty for an appeal case. */
             reports: components["schemas"]["ReportView"][];
@@ -12201,7 +12227,10 @@ export interface operations {
     };
     post_complaint: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation to complain for, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12212,7 +12241,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The caller complained about this decision before: the first complaint, unchanged. */
+            /** @description The caller, or somebody for the organisation, complained about this decision before: the first complaint, unchanged. The text of this one is dropped. */
             200: {
                 content: {
                     "application/json": components["schemas"]["ComplaintReceived"];
@@ -12224,7 +12253,7 @@ export interface operations {
                     "application/json": components["schemas"]["ComplaintReceived"];
                 };
             };
-            /** @description `malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or an id does not parse. Or the query holds anything but one `organisation`. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -12236,7 +12265,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. */
+            /** @description `decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -12605,6 +12634,8 @@ export interface operations {
             query?: {
                 /** @description The `next_cursor` of the page before. */
                 cursor?: string;
+                /** @description The id of the organisation whose statements to read, 32 lowercase hex digits. */
+                organisation?: string;
             };
             header?: never;
             path?: never;
@@ -12612,13 +12643,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of the caller's statements, newest first. */
+            /** @description A page of the statements, newest first. */
             200: {
                 content: {
                     "application/json": components["schemas"]["StatementList"];
                 };
             };
-            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
+            /** @description `malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -12626,6 +12657,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12645,6 +12682,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Only notifications with a higher `id` than this one. */
                 newer_than?: string;
+                /** @description The id of the organisation whose notifications to read, 32 lowercase hex digits. */
+                organisation?: string;
             };
             header?: never;
             path?: never;
@@ -12658,7 +12697,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationList"];
                 };
             };
-            /** @description `malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse. */
+            /** @description `malformed`: more than one `cursor`, `newer_than` or `organisation`, or one that is no id. `invalid_cursor`: either is not an id. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -12666,6 +12705,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

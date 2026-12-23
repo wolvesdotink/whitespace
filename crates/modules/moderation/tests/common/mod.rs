@@ -533,6 +533,14 @@ impl PublishedOrganisations for NoOrganisations {
     ) -> LookupFuture<'a, Vec<[u8; 16]>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    fn owners<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// Records each post whose media a decision lists, on the decision's

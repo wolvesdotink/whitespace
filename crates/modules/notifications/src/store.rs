@@ -208,8 +208,10 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// the decision of its appeal, and the one of a project that is announced
 /// again after its owner called it off. Then removes what is
 /// beyond the bounds, [`ACTIVITY_KEPT`] and [`KEPT`]. A redelivery changes
-/// nothing. Neither does an event for an account that is not active, or of
-/// a follower that is not.
+/// nothing. Neither does an event for an account that is neither of a person
+/// nor of an organisation, or of a follower that is not active. An
+/// organisation learns how many follow it, never who, so its followers make
+/// none.
 pub(crate) async fn add(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -221,8 +223,9 @@ pub(crate) async fn add(
     let mut named = vec![*account];
     named.extend(subject.follower());
     let standings = standing.lock_standing(&mut tx, &named).await?;
-    if standings.iter().any(|s| *s != Standing::Active) {
-        return Ok(());
+    match standings.as_slice() {
+        [Standing::Active] | [Standing::Active, Standing::Active] | [Standing::Organisation] => {}
+        _ => return Ok(()),
     }
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO notifications.last_ids AS last (account, seq) VALUES ($1, 1)

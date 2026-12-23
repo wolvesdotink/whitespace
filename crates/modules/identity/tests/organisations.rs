@@ -24,6 +24,16 @@ const ORGANISATION: AccountId = AccountId::from_bytes([0x5a; 16]);
 struct Owners(Arc<Mutex<HashSet<AccountId>>>);
 
 impl ActsFor for Owners {
+    fn holds_role<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        person: &'a AccountId,
+        organisation: &'a AccountId,
+        role: ActingRole,
+    ) -> LookupFuture<'a, bool> {
+        self.acts_for(conn, person, organisation, role)
+    }
+
     fn acts_for<'a>(
         &'a self,
         _conn: &'a mut sqlx::PgConnection,

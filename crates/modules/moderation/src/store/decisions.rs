@@ -128,8 +128,11 @@ pub(crate) struct Withheld {
     pub(crate) any: bool,
     /// The fields of the profile it withheld, in order.
     pub(crate) fields: Vec<ProfileField>,
-    /// The owners of the organisation whose page it withheld, to tell; empty
-    /// for a decision read later.
+    /// Whom to tell of a page it withheld: the organisation, or its owners
+    /// while it has no account. Empty for a decision read later.
+    told: Vec<AccountId>,
+    /// Who owns the organisation that published what it withheld, if that has
+    /// an account of its own. Empty for a decision read later.
     owners: Vec<AccountId>,
 }
 
@@ -220,7 +223,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         withheld: Withheld {
             any: row.try_get("withheld")?,
             fields: profile_fields(row, "withheld_fields")?,
-            owners: Vec::new(),
+            ..Withheld::default()
         },
         counted_removals: row.try_get("counted_removals")?,
         suspension_end: ended(row)?,
@@ -248,6 +251,11 @@ pub(super) fn profile_fields(
 /// The names of `fields` as a text array holds them.
 pub(super) fn field_names(fields: &[ProfileField]) -> Vec<&'static str> {
     fields.iter().map(|field| field.as_str()).collect()
+}
+
+/// The ids of `accounts` as a query binds them.
+pub(super) fn account_ids(accounts: &[AccountId]) -> Vec<&[u8]> {
+    accounts.iter().map(|id| &id.as_bytes()[..]).collect()
 }
 
 /// The modules through which a decision withholds content, delists
@@ -278,13 +286,19 @@ impl Restrictions<'_> {
         case_id: [u8; 16],
     ) -> Result<Withheld, Failure> {
         Ok(match &content.named {
-            Named::Post(id) => self.posts.withhold(conn, id, case_id).await?.into(),
+            Named::Post(id) => {
+                let any = self.posts.withhold(conn, id, case_id).await?;
+                self.published(conn, any, content.author).await?
+            }
             Named::Comment { comment_id, .. } => self
                 .comments
                 .withhold(conn, comment_id, case_id)
                 .await?
                 .into(),
-            Named::Story(id) => self.stories.withhold(conn, id, case_id).await?.into(),
+            Named::Story(id) => {
+                let any = self.stories.withhold(conn, id, case_id).await?;
+                self.published(conn, any, content.author).await?
+            }
             Named::Profile(words) => match (&content.author, words) {
                 (Some(account), Some(words)) => {
                     let fields = self
@@ -294,22 +308,75 @@ impl Restrictions<'_> {
                     Withheld {
                         any: !fields.is_empty(),
                         fields,
-                        owners: Vec::new(),
+                        ..Withheld::default()
                     }
                 }
                 (None, _) | (_, None) => Withheld::default(),
             },
             Named::Organisation { id, words } => {
+                let organisation = AccountId::from_bytes(*id);
+                let voice = self.owners_of_voice(conn, &organisation).await?;
                 let website = words.website.as_deref();
                 let withheld = self.organisations.withhold(conn, id, website, case_id);
-                let owners = withheld.await?;
-                Withheld {
-                    any: owners.is_some(),
-                    fields: Vec::new(),
-                    owners: owners.unwrap_or_default(),
+                match (withheld.await?, voice) {
+                    (None, _) => Withheld::default(),
+                    (Some(_), Some(owners)) => Withheld {
+                        any: true,
+                        told: vec![organisation],
+                        owners,
+                        ..Withheld::default()
+                    },
+                    (Some(told), None) => Withheld {
+                        any: true,
+                        told,
+                        ..Withheld::default()
+                    },
                 }
             }
         })
+    }
+
+    /// What a removal of a post or a story of `author` withheld, if `any`.
+    async fn published(
+        &self,
+        conn: &mut PgConnection,
+        any: bool,
+        author: Option<AccountId>,
+    ) -> Result<Withheld, Failure> {
+        let owners = match author.filter(|_| any) {
+            Some(author) => self.owners_of_voice(conn, &author).await?,
+            None => None,
+        };
+        Ok(Withheld {
+            any,
+            owners: owners.unwrap_or_default(),
+            ..Withheld::default()
+        })
+    }
+
+    /// The owners of `organisation` whose accounts stand, with their standing
+    /// locked, so that a deletion finds them on the decision. `None` for the
+    /// account of a person and for an organisation without one.
+    async fn owners_of_voice(
+        &self,
+        conn: &mut PgConnection,
+        organisation: &AccountId,
+    ) -> Result<Option<Vec<AccountId>>, Failure> {
+        let mut accounts = self
+            .organisations
+            .owners(conn, organisation.as_bytes())
+            .await?;
+        if accounts.is_empty() {
+            return Ok(None);
+        }
+        accounts.push(*organisation);
+        let standings = self.standing.lock_standing(conn, &accounts).await?;
+        if standings.last() != Some(&Standing::Organisation) {
+            return Ok(None);
+        }
+        let owners = accounts.into_iter().zip(standings);
+        let owners = owners.filter(|(_, standing)| *standing == Standing::Active);
+        Ok(Some(owners.map(|(owner, _)| owner).collect()))
     }
 
     /// Lifts the withholding of `content` by the case `case_id`.
@@ -497,8 +564,8 @@ async fn sanction_author(
             .fetch_one(&mut **tx)
             .await?;
     let gone = || {
-        let detail = "The case names no account to suspend or close: the author's is gone, or the \
-                      case is about an organisation.";
+        let detail = "The case names no person's account to suspend or close: the author's is \
+                      gone, or an organisation published this.";
         Failure::invalid_decision(pointer, detail)
     };
     let account = author(stored)?.ok_or_else(gone)?;
@@ -710,7 +777,7 @@ pub(super) fn refuse_fields(
 /// withheld a post, [`StoryRemoved`] for one that withheld a story,
 /// [`CommentRemoved`] or [`ProfileRemoved`] for one that withheld a comment
 /// or a profile whose author the case still names, [`OrganisationRemoved`] for
-/// each owner of an organisation whose page it withheld,
+/// each account it tells of a page it withheld,
 /// and [`ReportDecided`] for each report that still names its reporter.
 /// Returns when the hub recorded it: the latest of the database's clock, the
 /// hub clock, by which the modules time posts, comments and stories, and the
@@ -742,10 +809,10 @@ pub(super) async fn record_decision(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed)
+              withheld_fields, closed, owners)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
                  greatest($16, $17, floor(extract(epoch FROM now()))::bigint), $10, $11, $12,
-                 $13, $14, $15)
+                 $13, $14, $15, $18)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -765,6 +832,7 @@ pub(super) async fn record_decision(
     .bind(closed.map(Closing::as_str))
     .bind(i64::try_from(hub_clock).map_err(|_| Failure::Internal("the hub clock is no time"))?)
     .bind(profile_at)
+    .bind(account_ids(&withheld.owners))
     .fetch_one(&mut **tx)
     .await?;
     // The author as the locked row names them: an account deletion may have
@@ -780,9 +848,9 @@ pub(super) async fn record_decision(
     let published = match (withheld.any, &content.named, account) {
         (false, _, _) | (true, Named::Comment { .. } | Named::Profile(_), None) => Ok(()),
         (true, Named::Organisation { .. }, _) => {
-            let told = withheld.owners.iter().map(|owner| OrganisationRemoved {
+            let told = withheld.told.iter().map(|account| OrganisationRemoved {
                 case_id: hex(&case_id),
-                account: hex(owner.as_bytes()),
+                account: hex(account.as_bytes()),
             });
             ws_core::publish_all(tx, &told.collect::<Vec<_>>())
                 .await

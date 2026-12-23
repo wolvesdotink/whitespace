@@ -14,7 +14,7 @@ use super::decisions::{
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{
     Content, PAGE, Person, Written, begin, content, content_columns, db_now, id16, lock_active,
-    owned, random_id,
+    pages_of, random_id,
 };
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
@@ -70,17 +70,17 @@ pub(crate) enum Contested {
 }
 
 /// Takes the complaint of `complainant` against the decision `contested`
-/// names, or finds their earlier complaint against it. A decision that is
+/// names, or finds their earlier complaint against it, and commits `tx`, which
+/// shows that the caller is or acts for them. A decision that is
 /// not the complainant's to contest is refused as one that does not exist.
 pub(crate) async fn complain(
-    pool: &PgPool,
+    mut tx: Transaction<'static, Postgres>,
     standing: &dyn AccountStanding,
     organisations: &dyn PublishedOrganisations,
     complainant: &AccountId,
     contested: Contested,
     explanation: &str,
 ) -> Result<Written<Lodged>, Failure> {
-    let mut tx = begin(pool).await?;
     lock_active(&mut tx, standing, Some(complainant), &[]).await?;
     let (party, query) = match &contested {
         Contested::Case(case_id) => (
@@ -94,7 +94,7 @@ pub(crate) async fn complain(
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
-            .bind(owned(&mut tx, organisations, complainant).await?),
+            .bind(pages_of(&mut tx, organisations, standing, complainant).await?),
         ),
         Contested::Report(report_id) => (
             Party::Reporter,
