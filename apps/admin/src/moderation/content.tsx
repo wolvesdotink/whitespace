@@ -1,7 +1,7 @@
 // What a case names, on the case screen: the staff reads of its post, its
-// comment and its story, each verified, and of its profile, which nothing
-// signs, and the panels that show them. Their strings are other people's
-// words, shown as plain text and kept in state only.
+// comment and its story, each verified, and of its profile or its
+// organisation, which nothing signs, and the panels that show them. Their
+// strings are other people's words, shown as plain text and kept in state only.
 
 import {
   type ApiClient,
@@ -40,6 +40,10 @@ import {
   commentSentence,
   commentShown,
   fieldValues,
+  type OrganisationShown,
+  type OrganisationWords,
+  organisationRows,
+  organisationShown,
   type ProfileShown,
   type ProfileWords,
   plain,
@@ -343,6 +347,18 @@ export function useProfile(
   );
 }
 
+/** The reported organisation of `view`, an organisation's case, as `useCaseRead` reads it. */
+export function useOrganisation(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CaseRead<OrganisationShown> {
+  return useCaseRead(hub, view, reversed, async ({ case_id }, { signal }) =>
+    organisationShown(await staff.caseOrganisation(case_id, signal)),
+  );
+}
+
 /**
  * The reported comment as the hub's staff read gave it: its text with the
  * hub's state, or why it shows none.
@@ -532,5 +548,66 @@ function Words({ words }: { words: ProfileWords }) {
         <Quoted label={t("case.profile_bio")} text={words.bio} />
       )}
     </>
+  );
+}
+
+/**
+ * The page of the reported organisation as the hub's staff read gave it: the
+ * words the case is about, who sees the page, and what it says now when that
+ * differs; or why it shows none.
+ */
+export function ReportedOrganisation({
+  view,
+  organisation: { shown, retry },
+}: {
+  view: CaseView;
+  organisation: CaseRead<OrganisationShown>;
+}) {
+  const t = useText();
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.organisation")}
+      </Text>
+      <Panel>
+        <Text>
+          {t("case.organisation_id", { organisation: view.content.organisation_id ?? "" })}
+        </Text>
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "organisation" && (
+          <>
+            <PageWords words={shown.reported} />
+            <Text>{t("case.organisation_state", { state: shown.state })}</Text>
+            {shown.changed !== null && (
+              <>
+                <Notice text={t("case.organisation_changed")} />
+                <Text variant="title" level={3}>
+                  {t("case.organisation_now")}
+                </Text>
+                <PageWords words={shown.changed} />
+              </>
+            )}
+          </>
+        )}
+        {shown?.kind === "failed" && (
+          <Notice
+            text={t(shown.refusal)}
+            action={{ label: t("moderation.retry"), onPress: retry }}
+          />
+        )}
+      </Panel>
+    </>
+  );
+}
+
+/** The words of an organisation's page, each under its label. */
+function PageWords({ words }: { words: OrganisationWords }) {
+  const t = useText();
+  return organisationRows(words).map(([label, text]) =>
+    text === null ? (
+      <Text key={label}>{t(label)}</Text>
+    ) : (
+      <Quoted key={label} label={t(label)} text={text} />
+    ),
   );
 }

@@ -30,6 +30,7 @@ import { test as base, guardFor } from "../../mobile/e2e/fixtures";
 import { openGate } from "../../mobile/e2e/harness/gate";
 import { serveApp } from "../../mobile/e2e/harness/server";
 import type { Stack } from "../../mobile/e2e/harness/stack";
+import { createOrganisation } from "../../mobile/e2e/support/hub";
 import { writePolicy } from "../scripts/policy";
 import type { ContentRef, ProfileWords } from "../src/moderation/words";
 
@@ -103,6 +104,19 @@ export interface Admin {
     readonly account: string;
     save(words: ProfileWords): Promise<void>;
     complain(explanation: string): Promise<string>;
+  }>;
+  /**
+   * A new account creates an organisation of `words` with a public page, and
+   * another reports it against the guideline. Answers the case it opened,
+   * how the owner names another website, how the owner complains once the
+   * case is decided, which answers the complaint's id, and whether the
+   * reporter, who is no member, still reads the page.
+   */
+  reportOrganisation(words: Parameters<typeof createOrganisation>[1]): Promise<{
+    readonly caseId: string;
+    moveTo(website: string): Promise<void>;
+    complain(explanation: string): Promise<string>;
+    isPublic(): Promise<boolean>;
   }>;
 }
 
@@ -218,7 +232,11 @@ export const test = base.extend<object, { admin: Admin }>({
       const ownerKey = crypto.generateStaffKey();
       // The stand-in reviewer publishes every comment, for the comment case.
       const hub = await startHub({
-        env: { WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText, WS_TEST_HUB_REVIEWER: "pass" },
+        env: {
+          WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText,
+          WS_TEST_HUB_REVIEWER: "pass",
+          WS_TEST_HUB_PROVES_WEBSITES: "yes",
+        },
       });
       try {
         const ownerId = hub.firstOwner;
@@ -409,7 +427,41 @@ export const test = base.extend<object, { admin: Admin }>({
               complain: (explanation) => lodge(owned.client, { case_id: caseId }, explanation),
             };
           };
-          const reports = { report, reportComment, reportStory, reportProfile };
+          const reportOrganisation: Admin["reportOrganisation"] = async (words) => {
+            const owned = await account(crypto, hub);
+            const id = await createOrganisation(owned.client, words);
+            const reporter = await account(crypto, hub);
+            const sent = await reporter.client.post("/moderation/reports", {
+              body: {
+                organisation_id: id,
+                category: "fraud",
+                ground: "guideline",
+                explanation: "They take money and send nothing.",
+              },
+            });
+            if (!sent.ok) throw new Error(sent.error.message);
+            const caseId = await caseAbout((content) => content.organisation_id === id);
+            return {
+              caseId,
+              moveTo: async (website) => {
+                const moved = await owned.client.put("/organisations/{id}/website", {
+                  path: { id },
+                  body: { website },
+                });
+                if (!moved.ok) throw new Error(moved.error.message);
+              },
+              complain: (explanation) => lodge(owned.client, { case_id: caseId }, explanation),
+              isPublic: async () =>
+                (await reporter.client.get("/organisations/{id}", { path: { id } })).ok,
+            };
+          };
+          const reports = {
+            report,
+            reportComment,
+            reportStory,
+            reportProfile,
+            reportOrganisation,
+          };
           await use({ owner, ownerId, opsUrl: ops.url, stack, ...reports });
         } finally {
           await ops.stop();

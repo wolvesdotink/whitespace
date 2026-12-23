@@ -1,8 +1,8 @@
 //! The texts a client sends, by the rules of [`ws_core::text`], with the
 //! codes of this module.
 
-use ws_core::LegalNotice;
 use ws_core::text::{DescriptionError, NameError, parse_description, parse_name};
+use ws_core::{LegalNotice, SearchTextError};
 
 use crate::error::{Code, Failure};
 
@@ -57,4 +57,14 @@ pub(crate) fn legal_notice(input: &LegalNotice) -> Result<LegalNotice, Failure> 
             "The contact is 1 to 300 characters on at most 6 lines.",
         )?,
     })
+}
+
+/// What a search answers for a text it refuses.
+pub(crate) fn refused_search(error: SearchTextError) -> Failure {
+    let code = if error.too_short {
+        Code::QueryTooShort
+    } else {
+        Code::Malformed
+    };
+    Failure::refuse(code, error.detail)
 }

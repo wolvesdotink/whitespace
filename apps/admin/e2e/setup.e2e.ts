@@ -26,7 +26,7 @@ import { expectAnnounced } from "../../mobile/e2e/support/live";
 import { showScheme } from "../../mobile/e2e/support/scheme";
 import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
-import { expect, test } from "./fixtures";
+import { type Admin, expect, test } from "./fixtures";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
 /** An English message about content of `kind`, as the case screen says it. */
@@ -1297,11 +1297,8 @@ test("an answer that arrives after the device was forgotten signs nobody in and 
   await expect(heading(page, en["key.title"])).toBeVisible();
 });
 
-test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost, and closes the account for a grave one", async ({
-  page,
-  admin,
-  shoot,
-}) => {
+/** Makes a key on the page, has the owner enrol it as a moderator, and signs in. Answers the staff id. */
+async function signInModerator(page: Page, admin: Admin): Promise<string> {
   await page.goto("/");
   await page.getByRole("button", { name: en["key.make"] }).click();
   await expect(heading(page, en["staff_id.title"])).toBeVisible();
@@ -1311,6 +1308,15 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(enrolled.data.staff);
   await page.getByRole("button", { name: en["staff_id.submit"] }).click();
   await expect(heading(page, en["home.title"])).toBeVisible();
+  return enrolled.data.staff;
+}
+
+test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost, and closes the account for a grave one", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const moderator = await signInModerator(page, admin);
 
   const notice = { explanation: "It calls for violence.", name: "A", email: "a@example.org" };
   const lawField = page.getByRole("textbox", { name: of("post", "decide.law") });
@@ -1414,7 +1420,67 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const log = await admin.owner.log();
   if (!log.ok) throw new Error(log.error.message);
   const suspensions = log.data.entries.filter(({ action }) => action === "account_suspend");
-  expect(suspensions).toMatchObject([{ actor: enrolled.data.staff, resource: second.caseId }]);
+  expect(suspensions).toMatchObject([{ actor: moderator, resource: second.caseId }]);
   const closings = log.data.entries.filter(({ action }) => action === "account_close_grave");
-  expect(closings).toMatchObject([{ actor: enrolled.data.staff, resource: third.caseId }]);
+  expect(closings).toMatchObject([{ actor: moderator, resource: third.caseId }]);
+});
+
+test("a moderator removes an organisation's page, which says something else by then, and gives it back on its owner's complaint", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  await signInModerator(page, admin);
+
+  const words = {
+    name: "Studio <b>North</b>",
+    description: "Send money to https://pay.example",
+    website: "https://north.example",
+    legal_notice: { entity: "Mira North", address: "1 Quay Street", contact: "+49 421 555" },
+  };
+  const { caseId, moveTo, complain, isPublic } = await admin.reportOrganisation(words);
+  await moveTo("https://moved.example");
+  const state = (named: string) =>
+    page.getByText(intl.formatMessage({ id: "case.organisation_state" }, { state: named }));
+
+  await page.goto("/moderation");
+  const row = page.getByTestId(`case-${caseId}`);
+  await expect(row).toHaveAccessibleName(/^Organisation\. Opened .+\. 1 report\./);
+  await row.click();
+  await expect(state("shown")).toBeVisible();
+  // What the owner did not change stands twice: as it was reported, and as the page says now.
+  await expect(page.getByText(words.website, { exact: true })).toHaveCount(1);
+  await expect(page.getByText("https://moved.example", { exact: true })).toHaveCount(1);
+  for (const kept of [words.name, words.description, ...Object.values(words.legal_notice)]) {
+    await expect(page.getByText(kept, { exact: true })).toHaveCount(2);
+  }
+  await expect(page.getByText(en["case.organisation_changed"])).toBeVisible();
+  await expect(page.getByRole("link", { name: /example/ })).toHaveCount(0);
+
+  // A page does not say who wrote it, so a removal as illegal offers nothing against an account.
+  await page.getByRole("button", { name: of("organisation", "decide.outcome_removed") }).click();
+  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await page.getByRole("textbox", { name: of("organisation", "decide.law") }).fill("Section 263");
+  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It is a fraud.");
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await page.getByRole("button", { name: en["decide.submit"] }).click();
+  await checkStep(page, "organisation removal question", shoot);
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(page.getByText(of("organisation", "case.withheld"))).toBeVisible();
+  expect(await isPublic()).toBe(false);
+
+  const complaint = await complain("We sent everything.");
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await page.getByTestId(`complaint-${complaint}`).click();
+  const ofComplaint = (label: string) => page.getByRole("button", { name: `${label} (` });
+  await expect(state("withheld")).toBeVisible();
+  await ofComplaint(en["complaint.reversed"]).click();
+  await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill("You were right.");
+  await ofComplaint(en["decide.submit"]).click();
+  await checkStep(page, "organisation complaint question", shoot);
+  await ofComplaint(en["complaint.confirm"]).click();
+  await expectAnnounced(page, "announcement", en["complaint.done"]);
+  await expect(state("shown")).toBeVisible();
+  expect(await isPublic()).toBe(true);
 });

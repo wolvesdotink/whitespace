@@ -226,7 +226,7 @@ export function DeleteScreen({
  * count, and a handle may start with `@`.
  */
 export function typedMatches(typed: string, expected: string, handle: boolean): boolean {
-  let given = typed.trim().toLowerCase();
+  let given = typed.trim().normalize("NFC").toLowerCase();
   if (handle && given.startsWith("@")) given = given.slice(1);
-  return given !== "" && given === expected.toLowerCase();
+  return given !== "" && given === expected.normalize("NFC").toLowerCase();
 }
