@@ -64,7 +64,8 @@ test("new words lock out whoever learned the old ones", async ({ page, newContex
   await page.getByRole("button", { name: text("replace.finish") }).click();
   await expect(page.getByText(text("replace.replacedHelp"))).toBeVisible();
   await check(page, "words replaced");
-  expect(page.url()).not.toContain(fresh.split(" ")[0]);
+  // The whole address: a word of the phrase, such as "over", can stand in it by chance.
+  await expect(page).toHaveURL("/new-recovery-words");
   expect(JSON.stringify(await stored(page))).not.toContain(fresh);
   await page.getByRole("button", { name: text("replace.done") }).click();
   await expectTabs(page);
