@@ -48,6 +48,13 @@ export const NAMED_LABELS = {
   declineInvitation: { label: "organisations.decline", name: "organisations.declineName" },
   /** The button that withdraws an invitation, with the invited person in its name. */
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
+  /** The answers to a request to work together, with its title in their names. */
+  acceptRequest: { label: "collaborations.accept", name: "collaborations.acceptName" },
+  declineRequest: { label: "collaborations.decline", name: "collaborations.declineName" },
+  /** The button that takes back a sent request, with its title in its name. */
+  takeBackRequest: { label: "collaborations.takeBack", name: "collaborations.takeBackName" },
+  /** The link to the terms of an accepted request, with its title in its name. */
+  openTerms: { label: "collaborations.terms.open", name: "collaborations.terms.openName" },
   /** The button that takes back a yes to a person's own computer, with their name in its name. */
   askAboutNode: { label: "node.askAgain", name: "node.askAgainName" },
   /** The button that stops a monthly support, with its amount and whom it is for in its name. */

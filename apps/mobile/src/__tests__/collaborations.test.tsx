@@ -1,0 +1,180 @@
+// The requests to work together, sent and received: what each says and what
+// its person can do about it.
+
+import { createApiClient } from "@whitespace/api-client";
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { type CollaborationRequest, collaborationsApi } from "../collaborations/api";
+import { RequestsScreen } from "../collaborations/RequestsScreen";
+import { inSentence } from "../testing/fixtures";
+import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const MIRA = "b".repeat(32);
+const NOA = "c".repeat(32);
+const DAY = 86_400;
+const SENT = Date.UTC(2027, 0, 15) / 1000;
+
+function request(id: string, account: string | null, title: string): CollaborationRequest {
+  return {
+    id: id.repeat(32),
+    account,
+    title,
+    brief: `What ${title} is about.`,
+    state: "open",
+    sent_at: SENT,
+    expires_at: SENT + 30 * DAY,
+  };
+}
+
+/** A hub on which Mira asked the own account, and the own account asked Noa. */
+function hub(
+  received: CollaborationRequest[] = [request("1", MIRA, "Night Shift")],
+  sent: CollaborationRequest[] = [request("2", NOA, "Slow Radio")],
+) {
+  return memoryApi({
+    profiles: new Map([
+      [OWN, profileOf(OWN, "quill", "Quill")],
+      [MIRA, profileOf(MIRA, "mira", "Mira")],
+      [NOA, profileOf(NOA, "noa", "Noa")],
+    ]),
+    collaborations: { received, sent },
+  });
+}
+
+async function open(memory: ReturnType<typeof hub>) {
+  await renderScreens(memory.api, { index: () => <RequestsScreen api={memory.api} /> });
+  await screen.findByText(en["collaborations.sent.title"]);
+}
+
+const accept = `Accept the request ${inSentence("Night Shift")}`;
+const decline = `Decline the request ${inSentence("Night Shift")}`;
+const takeBack = `Take back the request ${inSentence("Slow Radio")}`;
+const button = (name: string) => screen.queryByRole("button", { name });
+const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
+const confirm = async (label: string) =>
+  fireEvent.press(within(screen.getByTestId("confirm")).getByRole("button", { name: label }));
+
+it("shows who asked for what, and who was asked, each with the end of its time", async () => {
+  await open(hub());
+  const [received, sent] = await screen.findAllByTestId("request");
+  if (received === undefined || sent === undefined) throw new Error("a request is missing");
+  expect(received).toHaveTextContent(/Night Shift.*January 15, 2027 by.*Mira/);
+  expect(received).toHaveTextContent(/What Night Shift is about.*It ends on February 14, 2027/);
+  expect(sent).toHaveTextContent(/Slow Radio.*January 15, 2027 to.*Noa/);
+  expect(within(sent).queryByRole("button", { name: /Accept|Decline/ })).toBeNull();
+});
+
+it("accepts a request at once, and says so in its place", async () => {
+  const memory = hub();
+  await open(memory);
+  await press(accept);
+  expect(await screen.findByText(en["collaborations.state.accepted"])).toBeOnTheScreen();
+  expect(button(accept)).toBeNull();
+  expect(button(decline)).toBeNull();
+  expect(memory.count(`POST /collaborations/requests/${"1".repeat(32)}/accept`)).toBe(1);
+});
+
+it("declines a request after a question that says what the other person reads", async () => {
+  const memory = hub();
+  await open(memory);
+  await press(decline);
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /from .*Mira.*They read that you declined/,
+  );
+  expect(memory.count("POST")).toBe(0);
+  await confirm(en["collaborations.decline"]);
+  expect(await screen.findByText(en["collaborations.state.declined"])).toBeOnTheScreen();
+  expect(button(accept)).toBeNull();
+});
+
+it("takes a sent request back after a question, and off the list", async () => {
+  const memory = hub();
+  await open(memory);
+  await press(takeBack);
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(/Noa.*after 7 days/);
+  await confirm(en["collaborations.takeBack"]);
+  expect(await screen.findByText(en["collaborations.sent.empty"])).toBeOnTheScreen();
+  expect(memory.count("DELETE")).toBe(1);
+});
+
+it("shows the hub's answer after a request ended meanwhile, and does not send it again", async () => {
+  const memory = hub();
+  memory.queue("answerRequest", refused({ kind: "unreachable" }));
+  memory.queue("answerRequest", refused({ kind: "collaboration", code: "request_not_found" }));
+  await open(memory);
+  memory.world.collaborations.received = [];
+  await press(accept);
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(en["collaborations.error.gone"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["collaborations.received.empty"])).toBeOnTheScreen();
+  expect(button(en["common.tryAgain"])).toBeNull();
+});
+
+it("offers to send the same again after a lost answer, and reads what the hub has", async () => {
+  const memory = hub();
+  memory.queue("takeBackRequest", refused({ kind: "unreachable" }));
+  await open(memory);
+  await press(takeBack);
+  await confirm(en["collaborations.takeBack"]);
+  await waitFor(() => expect(button(takeBack)).toBeNull());
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(button(en["common.tryAgain"])).toBeNull());
+  expect(memory.count("DELETE")).toBe(2);
+});
+
+it("keeps a request whose other account is deleted, without its words", async () => {
+  const gone = { ...request("3", null, ""), brief: "", state: "accepted" as const };
+  await open(hub([gone]));
+  const [received] = await screen.findAllByTestId("request");
+  expect(received).toHaveTextContent(
+    new RegExp(`${en["collaborations.wordsDeleted"]}.*${en["money.list.deleted"]}`),
+  );
+});
+
+it("asks the hub for each list and change by its own route", async () => {
+  const asked: string[] = [];
+  const api = collaborationsApi(
+    createApiClient({
+      baseUrl: "https://hub.example",
+      signer: () => "AAAA",
+      fetch: async (url, init) => {
+        asked.push(`${init?.method} ${String(url).replace("https://hub.example", "")}`);
+        const page = { requests: [request("1", MIRA, "Night Shift")], next_cursor: "older" };
+        return init?.method === "GET"
+          ? new Response(JSON.stringify(page), { headers: { "Content-Type": "application/json" } })
+          : new Response(null, { status: 204 });
+      },
+    }),
+    {
+      readTerms: async (id) => {
+        asked.push(`terms of ${id}`);
+        return refused({ kind: "unreachable" });
+      },
+      signTerms: async () => refused({ kind: "unexpected" }),
+    },
+  );
+  const first = await api.readRequests("received", null);
+  expect(first).toMatchObject({ ok: true, value: { nextCursor: "older" } });
+  await api.readRequests("sent", "older");
+  await api.answerRequest("1", "accept");
+  await api.answerRequest("1", "decline");
+  await api.takeBackRequest("1");
+  await api.readTerms("1".repeat(32));
+  const parts = [{ kind: "post", by: "first", last_day: 20_828, shows: "The loft." }] as const;
+  const limits = { answer_days: 7, change_rounds: 2, public_days: 90, shares_figures: true };
+  const words = { title: "Night Shift", agreed: "", note: "", owner: "first" } as const;
+  await api.writeTerms("1", { number: 1, ...limits, ...words, parts: [...parts] });
+  // An address somebody typed: no request carries it.
+  expect(await api.readTerms("../me")).toMatchObject({ problem: { code: "request_not_found" } });
+  expect(asked).toEqual([
+    "GET /collaborations/requests/received",
+    "GET /collaborations/requests/sent?cursor=older",
+    "POST /collaborations/requests/1/accept",
+    "POST /collaborations/requests/1/decline",
+    "DELETE /collaborations/requests/1",
+    `terms of ${"1".repeat(32)}`,
+    "POST /collaborations/requests/1/terms",
+  ]);
+});

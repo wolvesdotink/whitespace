@@ -27,11 +27,14 @@ export function FormButtons({
   send,
   change,
   cancel,
+  ready = true,
 }: {
   label: string;
   send: () => void;
   change: Change;
   cancel: () => void;
+  /** Whether there is something to send. */
+  ready?: boolean;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -46,7 +49,7 @@ export function FormButtons({
         onPress={close}
         disabled={change.busy}
       />
-      <PillButton label={label} onPress={send} disabled={change.busy} />
+      <PillButton label={label} onPress={send} disabled={change.busy || !ready} />
     </View>
   );
 }

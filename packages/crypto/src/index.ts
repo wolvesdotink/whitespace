@@ -229,3 +229,10 @@ export {
   type StoryList,
   type VideoStoryOptions,
 } from "./stories.ts";
+export {
+  readTermsOf,
+  signTermsOf,
+  type TermsRead,
+  type TermsSignatureState,
+  type TermsVersion,
+} from "./terms.ts";

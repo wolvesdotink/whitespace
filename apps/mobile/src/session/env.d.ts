@@ -13,6 +13,8 @@ declare namespace NodeJS {
     readonly EXPO_PUBLIC_OWN_COMPUTER?: string;
     /** `on` offers messages between two people (`src/messages/offered.ts`). */
     readonly EXPO_PUBLIC_MESSAGES?: string;
+    /** `on` offers requests to work together and their terms (`src/collaborations/offered.ts`). */
+    readonly EXPO_PUBLIC_COLLABORATIONS?: string;
     /** `on` lets the composer publish videos and sound (`src/recordings/offered.ts`). */
     readonly EXPO_PUBLIC_RECORDINGS?: string;
     /** `on` lets the story writer publish videos, beside `EXPO_PUBLIC_RECORDINGS=on` (`src/recordings/offered.ts`). */

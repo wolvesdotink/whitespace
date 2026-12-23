@@ -33,6 +33,7 @@ import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { Announcements } from "../components/Announcements";
 import { RootError } from "../components/DrawingError";
 import { UnloadGuard } from "../compose/UnloadGuard";
@@ -462,6 +463,16 @@ function Routes({
         <Stack.Screen
           name="conversation/[account]"
           options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={!onboarding && COLLABORATIONS_OFFERED}>
+        <Stack.Screen
+          name="working-together"
+          options={{ title: intl.formatMessage({ id: "collaborations.title" }) }}
+        />
+        <Stack.Screen
+          name="request-terms/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.terms.title" }) }}
         />
       </Stack.Protected>
       {/* What people share: a device without an account reads these too. */}

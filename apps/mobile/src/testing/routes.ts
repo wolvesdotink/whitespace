@@ -46,11 +46,13 @@ import ReportProjectScreen from "../app/report/project/[project]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
+import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
 import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 import WhoCanSeeScreen from "../app/who-can-see";
+import RequestsScreen from "../app/working-together";
 import MessagesScreen from "../app/your-messages";
 import OrganisationsScreen from "../app/your-organisations";
 import ProjectsScreen from "../app/your-projects";
@@ -90,6 +92,8 @@ export const ROUTES = {
   "your-messages": MessagesScreen,
   "conversation/[account]": ConversationScreen,
   "your-projects": ProjectsScreen,
+  "working-together": RequestsScreen,
+  "request-terms/[request]": TermsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
   "project-page/[project]": ProjectPageScreen,

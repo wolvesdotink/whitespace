@@ -8,7 +8,6 @@ import {
   loadCrypto,
   MemorySecretStore,
   maxUnixSeconds,
-  type RootKey,
   readPost,
   signInWithPhrase,
   toBase64Url,
@@ -18,7 +17,7 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { hexOf, loadFixture, type Published } from "./helpers.ts";
+import { changeToSuccessor, hexOf, loadFixture, type Published } from "./helpers.ts";
 
 const f = loadFixture();
 
@@ -245,33 +244,13 @@ test("stored state refuses damage and another hub", () => {
   expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, fixed))).toBe("wrong_hub");
 });
 
-function rootKeyOf(phrase: string): RootKey {
-  const read = crypto.readPhrase(phrase);
-  if (!read.ok) throw new Error(read.fault.kind);
-  return read.rootKey;
-}
-
-/** The change from the account's root key to its successor, as the hub serves it. */
-function changeToSuccessor(): string {
-  const change = rootKeyOf(f.accountPhrase).change({
-    account: f.account,
-    hubRootKey: f.hubRootKey,
-    newRootKey: rootKeyOf(f.successorPhrase),
-    previous: null,
-    keep: [f.active.deviceKeyId],
-    end: [f.revoked.deviceKeyId],
-    signedAt: unixSeconds(f.now - 60),
-  });
-  return toBase64Url(change);
-}
-
 test("a replaced phrase signs nobody in", async () => {
   const served: Record<string, object> = {
     "account-lookups": { account: toHex(f.account) },
     "hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
     "root-key": {
       statement: toBase64Url(f.successorStatement),
-      changes: [changeToSuccessor()],
+      changes: [changeToSuccessor(crypto, f)],
     },
   };
   const result = await signInWithPhrase(crypto, {
@@ -310,7 +289,7 @@ test("a reader follows the root key changes the hub serves with the statement", 
   };
   const statement = toBase64Url(f.successorStatement);
   // The replaced root key certified the device that signed the post.
-  expect(await read({ statement, changes: [changeToSuccessor()] })).toMatchObject({
+  expect(await read({ statement, changes: [changeToSuccessor(crypto, f)] })).toMatchObject({
     kind: "verified",
   });
   expect(await read({ statement, changes: [] })).toEqual({ kind: "unverified" });

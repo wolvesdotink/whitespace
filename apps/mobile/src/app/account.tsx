@@ -4,6 +4,8 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
+import { REQUESTS_PATH } from "../collaborations/routes";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
@@ -23,8 +25,8 @@ import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
 
-/** What a person can be a member of, each with the way there. */
-const MEMBERSHIPS = [
+/** What a person does with others, each with the way there. */
+const WITH_OTHERS = [
   {
     title: "organisations.title",
     what: "organisations.what",
@@ -37,11 +39,22 @@ const MEMBERSHIPS = [
     link: "projects.link",
     path: PROJECTS_PATH,
   },
+  ...(COLLABORATIONS_OFFERED
+    ? ([
+        {
+          title: "collaborations.title",
+          what: "collaborations.intro",
+          link: "collaborations.link",
+          path: REQUESTS_PATH,
+        },
+      ] as const)
+    : []),
 ] as const;
 
 /**
  * The account, in the order people come for something: what is new, the
- * devices and the words, who sees what, organisations and projects,
+ * devices and the words, who sees what, organisations, projects and
+ * requests to work together,
  * decisions and reports, the data, costs, the legal texts and money. Signing out
  * follows the identity protocol: the hub records the sign-out, then the
  * device deletes its key.
@@ -214,7 +227,7 @@ function SignedInDevice({
         </Panel>
       )}
       {!needsOnboarding(state) &&
-        MEMBERSHIPS.map(({ title, what, link, path }) => (
+        WITH_OTHERS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">
             <Text variant="title" level={2}>
               {intl.formatMessage({ id: title })}
