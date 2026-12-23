@@ -151,8 +151,8 @@ async fn the_export_holds_both_lists_newest_first_without_deleted_accounts(pool:
     assert_eq!(
         records,
         [
-            json!({"kind": "following", "data": {"account": id(account(3))}}),
-            json!({"kind": "following", "data": {"account": id(account(2))}}),
+            json!({"kind": "following", "data": {"account": id(account(3)), "kind": "person"}}),
+            json!({"kind": "following", "data": {"account": id(account(2)), "kind": "person"}}),
             json!({"kind": "follower", "data": {"account": id(account(5))}}),
             json!({"kind": "follower", "data": {"account": id(account(4))}}),
         ]

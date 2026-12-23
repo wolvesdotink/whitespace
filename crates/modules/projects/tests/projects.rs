@@ -145,6 +145,11 @@ async fn an_erased_account_leaves_only_what_others_belong_to(pool: PgPool) {
         ("SELECT count(*) FROM projects.projects", 1),
         ("SELECT count(*) FROM projects.members", 1),
         ("SELECT count(*) FROM projects.creation_keys", 0),
+        // Each that went is told, for those who followed it.
+        (
+            "SELECT count(DISTINCT payload) FROM ws_core.events WHERE topic = 'projects.deleted'",
+            151,
+        ),
     ] {
         assert_eq!(site.count(rows).await, left, "{rows}");
     }

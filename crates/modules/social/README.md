@@ -1,6 +1,6 @@
 # ws-social
 
-The social module: the follow graph, blocks and the likes of posts. It keeps who follows whom and the two counts of each account, who blocks whom, and who likes which post and the total of each post, in the Postgres schema `social`. The following feed, notifications and later modules build on it. The module knows an account only by the `AccountId` of a signed request or of a path. It depends on no other module crate and reads no other module's tables. It asks the identity module whether an account was deleted through `AccountStanding` of ws-core, and the posts module whether a post exists and whose it is through `PublishedPosts`.
+The social module: the follow graph, blocks and the likes of posts. It keeps who follows whom and the two counts of each account, who blocks whom, and who likes which post and the total of each post, in the Postgres schema `social`. The following feed, notifications and later modules build on it. The module knows an account only by the `AccountId` of a signed request or of a path. It depends on no other module crate and reads no other module's tables. It asks the identity module whether an account was deleted through `AccountStanding` of ws-core, and the posts module whether a post exists and whose it is through `PublishedPosts`. Whether an id is of an organisation or a project and whether its page is public, it asks the modules of those through `Pages`.
 
 The crate docs (`cargo doc -p ws-social --open`) hold the full rules. This file is the short version.
 
@@ -10,13 +10,14 @@ Every route is signed. The account that acts or reads is always the signer, and 
 
 | Route | Does | Answers |
 |---|---|---|
-| `PUT /social/following/{account}` | The caller follows the account | 201 began, 200 already following, 400, 401, 409, 410, 413, 422 |
+| `PUT /social/following/{account}` | The caller follows a person, or an organisation or project whose page is public | 201 began, 200 already following, 400, 401, 404, 409, 410, 413, 422 |
 | `DELETE /social/following/{account}` | The caller stops following | 204, 400, 401, 410, 413 |
 | `GET /social/following/{account}` | Whether the caller follows the account | 200, 400, 401, 410, 413 |
 | `GET /social/following` | The accounts the caller follows, in pages | 200, 400, 401, 410, 413 |
 | `GET /social/followers` | The accounts that follow the caller, in pages | 200, 400, 401, 410, 413 |
 | `DELETE /social/followers/{account}` | The caller removes one of its followers | 204, 400, 401, 410, 413 |
 | `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
+| `GET /social/pages/{page}` | For the members of an organisation or project: how many follow it | 200, 400, 401, 404, 410, 413 |
 | `PUT /social/blocks/{account}` | The caller blocks the account | 201 began, 200 already blocked, 400, 401, 409, 410, 413, 422 |
 | `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 410, 413 |
 | `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 410, 413 |
@@ -26,13 +27,14 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /social/post-likes` | Whether the caller likes each post of `post_ids` | 200, 400, 401, 410, 413 |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and the accounts that like it, in pages | 200, 400, 401, 404, 410, 413 |
 
-Rate limit classes of `ws-api`: the three routes that change follows (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`) are `follow`, the two that change blocks (`PUT` and `DELETE /social/blocks/{account}`) are `block`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the eight reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the three routes that change follows (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`) are `follow`, the two that change blocks (`PUT` and `DELETE /social/blocks/{account}`) are `block`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
 - `PUT` and `GET /social/following/{account}`: `{"account": "<32 hex digits>", "following": true|false}`. A 201 also has `Location: /social/following/{account}`.
 - `PUT` and `GET /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true|false}`. A 201 also has `Location: /social/blocks/{account}`.
-- The lists of accounts: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`.
+- The lists of accounts: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`. An entry of `GET /social/following` also has `"kind": "person"|"organisation"|"project"`.
+- `GET /social/pages/{page}`: `{"page": "<32 hex digits>", "follower_count": n}`.
 - `GET /social/me`: `{"following_count": n, "follower_count": n, "following_limit": 5000}`.
 - `PUT /social/post-likes/{post_id}`: `{"post_id": "<66 hex digits>", "liked": true}`, the same for a new like and a retry.
 - `GET /social/post-likes?post_ids=<id>,<id>,...`: 1 to 50 post ids, separated by commas. Answers `{"likes": [{"post_id": "…", "liked": true|false}, ...]}`, one entry per id of the request, in its order.
@@ -49,10 +51,11 @@ Refusals are problem details with a `code`:
 | `cannot_follow_self` | 422 | `PUT /social/following/{account}` names the caller |
 | `cannot_block_self` | 422 | `PUT /social/blocks/{account}` names the caller |
 | `following_limit_reached` | 409 | The caller already follows 5,000 accounts |
-| `follow_not_allowed` | 409 | A block between the two accounts prevents the follow, or the account is an organisation's |
+| `follow_not_allowed` | 409 | A block between the two accounts prevents the follow |
 | `like_not_allowed` | 409 | A block between the caller and the post's account prevents the like |
 | `block_limit_reached` | 409 | The caller already has 5,000 blocks |
 | `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted, or a follow one it closed |
+| `page_not_found` | 404 | `PUT /social/following/{account}` names no person, public organisation or public project. `GET /social/pages/{page}` names no organisation or project of the caller |
 | `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted or closed. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
 
 `post_not_found` is the posts module's code for a post it does not serve, with the same meaning, so a client handles both the same way. `malformed` also answers a post id that is not 66 lowercase hex digits, and a `post_ids` that is missing, empty, longer than 50 ids or holds a malformed one.
@@ -61,7 +64,7 @@ No refusal has a `pointer` member: no route takes a body, so no body member can 
 
 ## Who sees what
 
-Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly three facts: whether the caller follows X (`GET /social/following/{X}`), whether the caller blocks X (`GET /social/blocks/{X}`), and whether X follows the caller (its own followers list). Every answer is the same whether or not an account has the id X, timing aside. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(limited(..., routes!(...)))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
+Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly three facts: whether the caller follows X (`GET /social/following/{X}`), whether the caller blocks X (`GET /social/blocks/{X}`), and whether X follows the caller (its own followers list). Only a follow also tells whether a person or a public page has the id X. The one count of others is that of an organisation's or a project's followers, for its members: a stranger and a former member get the 404 of an id that nothing has. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(limited(..., routes!(...)))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
 
 The module stores nothing about who looks at what. A read is a query and nothing else, and `tests/privacy.rs` checks that reads change no row.
 
@@ -105,8 +108,12 @@ These are the rules and defaults of the first version. The project owner may cha
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Following oneself | Refused with `cannot_follow_self` (422). `DELETE` and `GET` for oneself answer as for any account the caller does not follow | Accepting it: a follow of oneself means nothing and would count |
-| Accounts that do not exist | Any well-formed account id can be followed or blocked. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
-| A follow of an organisation | Refused with `follow_not_allowed`, until step 10 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md) records which kind of page a follow is of. A block of one is allowed | Accepting it now: the organisation would stand in the lists of people one follows |
+| Whom one can follow | A person, and an organisation or a project whose page is public, which `ws_core::Pages` answers. The kind is stored with the follow. While the hub has no `VoicesOpen`, no organisation. Any id can be blocked | Any id, as before: a follow would tell nothing about a page, but would stand for one nobody may see |
+| A page that is not public | A follow of it gets the 404 of an id that nothing has, before the module looks at blocks, the limit or an earlier follow | A code of its own, or 200 for someone who follows it: it would tell a stranger that the page exists |
+| A followed page that stops being public | The follow stays, and the lists, `GET /social/following/{account}` and the caller's count leave it out until the page is public again. It still counts for the page's members and towards the limit, `DELETE` ends it, and the export holds it | Removing it: an organisation that changes its website would lose its followers. Showing it: the reader would see that a page they may not read still exists |
+| A followed page that ends | The event of its end removes its follows. Until then the reads leave it out | Asking on each read alone: the rows would stay for good |
+| A follow from before the kind was stored | It counts as one of the organisation or project that has its id, and else as one of a person. While the hub has no `ws_core::Pages` of a kind, it counts such a page as a person too: organisations until `VoicesOpen`, projects until step 13 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md) | Filling the kind in a migration: it would have to read other modules' tables. Removing it: the person asked to follow that id |
+| Followers of a page | Every member reads the number, in any role, and nobody the names | The names too: they would reach many people whom the follower did not choose |
 | A follow of a deleted account | Refused with `account_deleted` (410). The hub's deletion status is public anyway (`GET /identity/accounts/{account}/deletion`), so the answer tells nothing new | Answering as for any account: the edge would land after the deletion and keep the deleted account's id |
 | A closed account | A follow of it and a like of its posts are refused as for a deleted account. The lists and the counts keep it, because a reversal must bring the follow back and the reader must be able to unfollow | Hiding its rows: a filter in the query of each page |
 | Ending a follow with a deleted account | 204 and no change, no event: the deletion handler removes the edge | Removing it in the request: the handler does it anyway, and an event would name the deleted account again |
@@ -142,7 +149,7 @@ These are the rules and defaults of the first version. The project owner may cha
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A block then locks the posts whose likes it removes, as described under likes below. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
+Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), and a follow of an organisation or project one on its page, then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A block then locks the posts whose likes it removes, as described under likes below. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
 
 The limit is read from the follower's locked row, so two follows of one account at once never pass it together. The counts change in the same transaction as the edge, so they never drift from the rows.
 
@@ -166,11 +173,12 @@ Each change publishes exactly one event through the outbox, in the same transact
 
 A like and an unlike publish nothing: nothing consumes them yet, and an event would carry the pair of liker and post into the outbox.
 
-The module subscribes to two events, and neither handler publishes anything:
+The module subscribes to three events, and no handler publishes anything:
 
 | Topic | Handler | Does |
 |---|---|---|
 | `identity.account_deleted` | `social.erase_account` | Removes the account's blocks and follows, its likes and the likes of its posts, see below |
+| `projects.deleted` | `social.erase_project` | Removes the follows of the project and the blocks of its id, as for an account |
 | `posts.post_deleted` | `social.remove_post_likes` | Removes every like of the post, in batches of 100, and the post's row |
 
 ## Account deletion
@@ -191,7 +199,7 @@ The module adds the section `social` to the account export of the identity modul
 
 | Kind | Data |
 |---|---|
-| `following` (one per account the account follows, newest follow first) | `account`: 32 lowercase hex digits |
+| `following` (one per person or page the account follows, newest follow first) | `account`: 32 lowercase hex digits. `kind`: `person`, `organisation` or `project`, also while the page is not public. Missing for a follow from before the kind was stored |
 | `follower` (one per account that follows the account, newest follow first) | `account`: 32 lowercase hex digits |
 | `block` (one per account the account blocks, newest block first) | `account`: 32 lowercase hex digits |
 | `post_like` (one per post the account likes, in the order of the post ids) | `post_id`: 66 lowercase hex digits |
@@ -210,6 +218,7 @@ The likes an account's posts received are in its export. The author can read the
 - `tests/deletion.rs`: what a deleted account looks like before and after its handler, the handler across several batches, and the export with its page edge.
 - `src/tests/deletion.rs`: a follow in flight at the deletion, writes that wait for the deletion, two erasures at once, and a handler stopped between batches.
 - `tests/blocks.rs`: what a block does to the follows and the counts, the blocker's list, lifting, both twice, the deletion of an account that blocks and is blocked, the export and the events.
+- `tests/pages.rs`: follows of organisations and projects while their pages are public and while they are not, and who reads how many follow one.
 - `tests/graph.rs`: the traits other modules ask, `FollowGraph` and `BlockCheck`.
 - `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows and removals without deadlock, counts equal to rows after a concurrent mix, an event that commits with its change or not at all, and a follow in flight at a block that never stands beside it.
 - `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query and a path that is not UTF-8, which gets `malformed` only after the signature check.

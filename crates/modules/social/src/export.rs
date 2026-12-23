@@ -5,7 +5,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostDeleted, Subscription,
+    ExportFuture, ExportSink, HandlerError, PostDeleted, ProjectDeleted, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -44,9 +44,13 @@ async fn write(
             let (accounts, next) = store::export_page(conn, standing, account, list, before)
                 .await
                 .map_err(export_error)?;
-            for other in &accounts {
-                sink.record(kind, &json!({ "account": text::hex(other.as_bytes()) }))
-                    .await?;
+            for (other, page) in &accounts {
+                let account = text::hex(other.as_bytes());
+                let data = match (list, page) {
+                    (List::Following, Some(page)) => json!({ "account": account, "kind": page }),
+                    _ => json!({ "account": account }),
+                };
+                sink.record(kind, &data).await?;
             }
             match next {
                 Some(position) => before = Some(position),
@@ -135,6 +139,29 @@ pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
                     .await
                     .map_err(handler_error)?;
                 store::erase_likes(state.pool(), &account, &env)
+                    .await
+                    .map_err(handler_error)
+            }
+        },
+    )
+}
+
+/// The handler of `projects.deleted`: removes the follows of the project, and
+/// the blocks that name its id, which anyone may set. The projects module
+/// publishes the event in the transaction that deletes the project, and no
+/// follow of it is added after that.
+pub(crate) fn erase_on_project_end(env: Env) -> Subscription {
+    Subscription::new(
+        "erase_project",
+        move |state: AppState, delivery: Delivery<ProjectDeleted>| {
+            let env = env.clone();
+            async move {
+                let project = delivery.event.page();
+                let project = project.ok_or("the event names no project")?;
+                store::erase_blocks(state.pool(), &project, &env)
+                    .await
+                    .map_err(handler_error)?;
+                store::erase(state.pool(), &project, &env)
                     .await
                     .map_err(handler_error)
             }

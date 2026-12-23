@@ -14,8 +14,8 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Page, Position, ProjectPlaceOffered, begin_read_as, begin_write,
-    begin_write_as, hex, publish,
+    AccountStanding, Event, Page, Position, ProjectDeleted, ProjectPlaceOffered, begin_read_as,
+    begin_write, begin_write_as, hex, publish,
 };
 use ws_protocol::AccountId;
 
@@ -90,7 +90,35 @@ pub(crate) async fn tell(
         account: hex(account),
         owner,
     };
-    publish(tx, &event).await.map_err(|err| match err {
+    record(tx, &event).await
+}
+
+/// Deletes those of `projects`, which the caller holds `FOR UPDATE`, that have
+/// no member left, and publishes [`ProjectDeleted`] for each.
+pub(crate) async fn delete_without_members(
+    tx: &mut Transaction<'_, Postgres>,
+    projects: &[impl AsRef<[u8]>],
+) -> Result<(), Failure> {
+    let projects: Vec<&[u8]> = projects.iter().map(AsRef::as_ref).collect();
+    let gone: Vec<Vec<u8>> = sqlx::query_scalar(
+        "DELETE FROM projects.projects p
+         WHERE p.id = ANY($1) AND NOT EXISTS (
+             SELECT 1 FROM projects.members m WHERE m.project = p.id)
+         RETURNING p.id",
+    )
+    .bind(projects)
+    .fetch_all(&mut **tx)
+    .await?;
+    for project in gone {
+        let project = hex(&project);
+        record(tx, &ProjectDeleted { project }).await?;
+    }
+    Ok(())
+}
+
+/// Publishes `event` in the caller's transaction.
+async fn record(tx: &mut Transaction<'_, Postgres>, event: &impl Event) -> Result<(), Failure> {
+    publish(tx, event).await.map_err(|err| match err {
         ws_core::Error::Database(err) => Failure::Database(err),
         _ => Failure::Internal("an event could not be published"),
     })?;
@@ -555,15 +583,7 @@ pub(crate) async fn erase(
                 write_archived(&mut tx, project_id).await?;
             }
         }
-        sqlx::query(
-            "DELETE FROM projects.projects p
-             WHERE p.id = ANY($1) AND NOT EXISTS (
-                 SELECT 1 FROM projects.members m WHERE m.project = p.id)",
-        )
-        .bind(&projects)
-        .execute(&mut *tx)
-        .await?;
-
+        delete_without_members(&mut tx, &projects).await?;
         tx.commit().await?;
     }
 

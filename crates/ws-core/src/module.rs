@@ -15,7 +15,8 @@ use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::MessageTagger;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
-use crate::organisations::{ActsFor, OrganisationAccounts};
+use crate::organisations::{ActsFor, OrganisationAccounts, VoicesOpen};
+use crate::pages::{PageKind, Pages};
 use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
@@ -56,6 +57,7 @@ pub struct AppState {
     account_suspension: Option<Arc<dyn AccountSuspension>>,
     acts_for: Option<Arc<dyn ActsFor>>,
     organisation_accounts: Option<Arc<dyn OrganisationAccounts>>,
+    pages: Vec<Arc<dyn Pages>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
@@ -97,6 +99,7 @@ impl AppState {
             account_suspension: None,
             acts_for: None,
             organisation_accounts: None,
+            pages: Vec::new(),
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
@@ -203,6 +206,12 @@ impl AppState {
     /// organisation closes.
     pub fn with_organisation_accounts(mut self, accounts: impl OrganisationAccounts) -> Self {
         self.organisation_accounts = Some(Arc::new(accounts));
+        self
+    }
+
+    /// Adds the pages of one kind that people can follow.
+    pub fn with_pages(mut self, pages: impl Pages) -> Self {
+        self.pages.push(Arc::new(pages));
         self
     }
 
@@ -405,6 +414,16 @@ impl AppState {
     /// What holds the accounts of organisations, if one is set.
     pub fn organisation_accounts(&self) -> Option<&dyn OrganisationAccounts> {
         self.organisation_accounts.as_deref()
+    }
+
+    /// The pages that people can follow besides those of people: without
+    /// [`VoicesOpen`] not those of organisations.
+    pub fn pages(&self) -> Vec<&dyn Pages> {
+        let voices = self.extension::<VoicesOpen>().is_some();
+        let pages = self.pages.iter().map(|pages| &**pages);
+        pages
+            .filter(|pages| voices || pages.kind() != PageKind::Organisation)
+            .collect()
     }
 
     /// The sections of the account export, in bundle order.

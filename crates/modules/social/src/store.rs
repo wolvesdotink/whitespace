@@ -22,8 +22,9 @@
 //!
 //! Every write touches exactly two accounts, the follower and the
 //! followee. It first takes shared locks on the standing of both accounts
-//! in the identity module, through [`ws_core::AccountStanding`] (step 0).
-//! Then it takes exactly two locks of this module, in one global order:
+//! in the identity module, through [`ws_core::AccountStanding`] (step 0). A
+//! follow of anything but a person then locks its page, shared, through
+//! [`ws_core::Pages`]. Then it takes exactly two locks of this module, in one global order:
 //! the rows of the two accounts in `accounts`, the smaller account id
 //! first, see [`lock_accounts`]. A follow inserts a missing row just before it locks
 //! it, and the insert, which waits for a concurrent insert of the same
@@ -60,8 +61,9 @@
 //!
 //! | Transaction | Locks, in order |
 //! |---|---|
-//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared; 1. the two rows of `accounts`, smaller id first; then, for a block, the rows of `liked_posts` of the posts whose likes it removes, in the order of their ids |
+//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared, and for a follow of an organisation or a project its page, shared; 1. the two rows of `accounts`, smaller id first; then, for a block, the rows of `liked_posts` of the posts whose likes it removes, in the order of their ids |
 //! | An account deletion (identity module) | the deleted account's standing, exclusive; then only tables of the identity module and the outbox |
+//! | The end of a page (organisations and projects modules) | an organisation's standing, exclusive; the page, exclusive; then nothing of this module |
 //! | [`erase_blocks`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts at the other end of a block, in one statement, in the order of their ids |
 //! | [`erase`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts it follows or that follow it, in one statement, in the order of their ids |
 //! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`]; 1. standing of the liker and of the post's account, shared; 2. the rows of `accounts` of both, shared, smaller id first; 3. the post's row of `liked_posts`, inserted just before if it is missing |
@@ -92,6 +94,14 @@
 //! leave out every account that is deleted in it, also before [`erase`]
 //! has run. A read whose snapshot comes before the deletion's commit
 //! answers as a read before the deletion.
+//!
+//! # Pages
+//!
+//! A follow of an organisation or a project holds the lock of its page until
+//! it commits, so it began while the page was public. Then the page ends
+//! after it, and the handler of that event sees the follow and removes it, as
+//! after an account deletion. While a page is not public its follows stay,
+//! and every read leaves them out, see [`shown_kinds`].
 //!
 //! # Likes
 //!
@@ -160,8 +170,10 @@
 //! other account's lists, unlike a global sequence, whose gaps would show
 //! how many follows happened elsewhere.
 
+use std::collections::HashMap;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, Event, PublishedPosts, Standing, publish};
+use ws_core::{AccountStanding, Event, PageKind, Pages, PublishedPosts, Standing, publish};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
@@ -200,11 +212,12 @@ pub(crate) enum List {
     Blocks,
 }
 
-/// One page of a list: the accounts, newest entry first, and the position
-/// of the last one if the list goes on after it.
+/// One page of a list: the accounts, newest entry first, each with what a
+/// follow of it is of, and the position of the last one if the list goes on
+/// after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Page {
-    pub(crate) accounts: Vec<AccountId>,
+    pub(crate) accounts: Vec<(AccountId, PageKind)>,
     pub(crate) next: Option<u64>,
 }
 
@@ -249,6 +262,54 @@ fn not_allowed() -> Failure {
         Code::FollowNotAllowed,
         "This account cannot follow that account.",
     )
+}
+
+fn page_not_found() -> Failure {
+    Failure::refuse(
+        Code::PageNotFound,
+        "No person, public organisation or public project has this id.",
+    )
+}
+
+const fn kind_to_db(kind: PageKind) -> i16 {
+    match kind {
+        PageKind::Person => 0,
+        PageKind::Organisation => 1,
+        PageKind::Project => 2,
+    }
+}
+
+/// The kind that `stored` stands for.
+fn kind_from_db(stored: i16) -> Option<PageKind> {
+    let mut kinds = [PageKind::Person, PageKind::Organisation, PageKind::Project].into_iter();
+    kinds.find(|kind| kind_to_db(*kind) == stored)
+}
+
+/// What each of `follows`, given as the page and its stored kind, is shown as
+/// a follow of: `None` while its page is not public. A follow from before the
+/// kind was recorded is of the page that has its id by now, or of a person.
+/// Locks nothing.
+async fn shown_kinds(
+    conn: &mut PgConnection,
+    pages: &[&dyn Pages],
+    follows: &[(AccountId, Option<i16>)],
+) -> Result<Vec<Option<PageKind>>, Failure> {
+    let person = Some(kind_to_db(PageKind::Person));
+    let others = follows.iter().filter(|(_, kind)| *kind != person);
+    let ids: Vec<AccountId> = others.map(|(page, _)| *page).collect();
+    let mut found = HashMap::new();
+    if !ids.is_empty() {
+        for pages in pages {
+            let known = pages.known(conn, &ids).await.map_err(lookup_failure)?;
+            let known = known.into_iter();
+            found.extend(known.map(|(page, public)| (page, public.then_some(pages.kind()))));
+        }
+    }
+    let shown = |(page, kind): &(AccountId, Option<i16>)| match found.get(page) {
+        Some(shown) => *shown,
+        None => (kind.is_none() || *kind == person).then_some(PageKind::Person),
+    };
+    Ok(follows.iter().map(shown).collect())
 }
 
 /// Step 0 of the lock order: locks the standing of `caller` and `other`.
@@ -429,6 +490,7 @@ async fn insert_edge(
     conn: &mut PgConnection,
     follower: &AccountId,
     followee: &AccountId,
+    kind: PageKind,
 ) -> Result<(), Failure> {
     let following_position: i64 = sqlx::query_scalar(
         "UPDATE social.accounts
@@ -449,13 +511,15 @@ async fn insert_edge(
     .fetch_one(&mut *conn)
     .await?;
     sqlx::query(
-        "INSERT INTO social.follows (follower, followee, following_position, follower_position)
-         VALUES ($1, $2, $3, $4)",
+        "INSERT INTO social.follows
+             (follower, followee, following_position, follower_position, kind)
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(id(follower))
     .bind(id(followee))
     .bind(following_position)
     .bind(follower_position)
+    .bind(kind_to_db(kind))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -515,23 +579,31 @@ async fn record<E: Event>(
 /// exists already succeeds even at the limit, and changes nothing.
 ///
 /// Refuses with `account_deleted` if either account is deleted, or if a
-/// decision closed the followee's.
+/// decision closed the followee's, and with `page_not_found` if `followee` is
+/// neither a person's account nor one of `pages` that is public now. That is
+/// asked first and answers one way, so nobody learns of a page they may not
+/// read, a former follower included.
 pub(crate) async fn follow(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    pages: &[&dyn Pages],
     follower: &AccountId,
     followee: &AccountId,
     env: &Env,
 ) -> Result<Follow, Failure> {
     let mut tx = begin(pool).await?;
     let followed = lock_standing(&mut tx, standing, follower, followee, env).await?;
-    // Nobody follows an organisation before its members can see that count.
-    if followed == Standing::Organisation {
-        return Err(not_allowed());
-    }
     if followed == Standing::Deleted || is_hidden(&mut tx, standing, followee).await? {
         return Err(deleted());
     }
+    let mut kind = (followed == Standing::Active).then_some(PageKind::Person);
+    for pages in pages {
+        if kind.is_none() {
+            let public = pages.lock_public(&mut tx, followee).await;
+            kind = public.map_err(lookup_failure)?.then_some(pages.kind());
+        }
+    }
+    let kind = kind.ok_or_else(page_not_found)?;
     let counts = lock_accounts(&mut tx, follower, followee, Lock::Insert, env)
         .await?
         .ok_or(Failure::Internal(
@@ -557,7 +629,7 @@ pub(crate) async fn follow(
         tx.rollback().await?;
         return Err(not_allowed());
     }
-    insert_edge(&mut tx, follower, followee).await?;
+    insert_edge(&mut tx, follower, followee, kind).await?;
     record(
         &mut tx,
         &Followed {
@@ -648,20 +720,32 @@ pub(crate) async fn remove_follower(
     Ok(true)
 }
 
-/// Whether `follower` follows `followee`: never a deleted followee.
-/// Refuses a deleted follower.
+/// Whether `follower` follows `followee`: never a deleted followee, nor a
+/// page that is not public. Refuses a deleted follower.
 pub(crate) async fn follows(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    pages: &[&dyn Pages],
     follower: &AccountId,
     followee: &AccountId,
 ) -> Result<bool, Failure> {
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, follower).await?;
-    let follows = edge_exists(&mut tx, follower, followee).await?
-        && deleted_among(&mut tx, standing, std::slice::from_ref(followee))
-            .await?
-            .is_empty();
+    let kind: Option<Option<i16>> =
+        sqlx::query_scalar("SELECT kind FROM social.follows WHERE follower = $1 AND followee = $2")
+            .bind(id(follower))
+            .bind(id(followee))
+            .fetch_optional(&mut *tx)
+            .await?;
+    let follows = match kind {
+        Some(kind) => {
+            shown_kinds(&mut tx, pages, &[(*followee, kind)]).await? != [None]
+                && deleted_among(&mut tx, standing, std::slice::from_ref(followee))
+                    .await?
+                    .is_empty()
+        }
+        None => false,
+    };
     tx.commit().await?;
     Ok(follows)
 }
@@ -676,37 +760,38 @@ pub(crate) enum Rows<'a> {
 }
 
 /// Up to `fetch` rows of `rows` with a position of at most `upto`, newest
-/// first, as (other account, position).
+/// first, as (other account, position, the stored kind of a follow of it,
+/// which is a person's in every list but the followed).
 async fn list_rows(
     conn: &mut PgConnection,
     rows: Rows<'_>,
     upto: i64,
     fetch: i64,
-) -> Result<Vec<(Vec<u8>, i64)>, Failure> {
+) -> Result<Vec<(Vec<u8>, i64, Option<i16>)>, Failure> {
     let (sql, key) = match rows {
         Rows::OfAccount(account, List::Following) => (
-            "SELECT followee, following_position FROM social.follows
+            "SELECT followee, following_position, kind FROM social.follows
              WHERE follower = $1 AND following_position <= $2
              ORDER BY following_position DESC
              LIMIT $3",
             id(account).to_vec(),
         ),
         Rows::OfAccount(account, List::Followers) => (
-            "SELECT follower, follower_position FROM social.follows
+            "SELECT follower, follower_position, 0::smallint FROM social.follows
              WHERE followee = $1 AND follower_position <= $2
              ORDER BY follower_position DESC
              LIMIT $3",
             id(account).to_vec(),
         ),
         Rows::OfAccount(account, List::Blocks) => (
-            "SELECT blocked, position FROM social.blocks
+            "SELECT blocked, position, 0::smallint FROM social.blocks
              WHERE blocker = $1 AND position <= $2
              ORDER BY position DESC
              LIMIT $3",
             id(account).to_vec(),
         ),
         Rows::Likes(post_id) => (
-            "SELECT liker, position FROM social.post_likes
+            "SELECT liker, position, 0::smallint FROM social.post_likes
              WHERE post_id = $1 AND position <= $2
              ORDER BY position DESC
              LIMIT $3",
@@ -731,6 +816,7 @@ const MAX_PAGE_BATCH: i64 = 1024;
 pub(crate) async fn page(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    pages: &[&dyn Pages],
     account: &AccountId,
     list: List,
     before: Option<u64>,
@@ -741,6 +827,7 @@ pub(crate) async fn page(
     let page = visible_page(
         &mut tx,
         standing,
+        pages,
         Rows::OfAccount(account, list),
         before,
         limit,
@@ -754,8 +841,9 @@ pub(crate) async fn page(
 /// `before`, or from the newest if `before` is `None`, newest first, in
 /// the caller's read snapshot.
 ///
-/// Leaves out the accounts that are deleted, before it chooses the page:
-/// it reads the list in batches, drops the deleted accounts of each, and
+/// Leaves out the accounts that are deleted and the followed pages that are
+/// not public, before it chooses the page:
+/// it reads the list in batches, drops those of each, and
 /// goes on until it holds `limit + 1` visible accounts or the list ends.
 /// The first `limit` are the page, the extra one tells that the list goes
 /// on, and the cursor is the position of the page's last account. So the
@@ -769,6 +857,7 @@ pub(crate) async fn page(
 async fn visible_page(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
+    pages: &[&dyn Pages],
     rows: Rows<'_>,
     before: Option<u64>,
     limit: u32,
@@ -782,22 +871,25 @@ async fn visible_page(
     };
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
-    let mut visible: Vec<(AccountId, u64)> = Vec::with_capacity(take + 1);
+    let mut visible: Vec<((AccountId, PageKind), u64)> = Vec::with_capacity(take + 1);
     loop {
         let found = list_rows(conn, rows, upto, batch).await?;
         let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch;
         let mut read = Vec::with_capacity(found.len());
-        for (other, position) in found {
-            read.push((text::account_from_db(&other)?, position));
+        let mut positions = Vec::with_capacity(found.len());
+        for (other, position, kind) in found {
+            read.push((text::account_from_db(&other)?, kind));
+            positions.push(position);
         }
-        if let Some((_, position)) = read.last() {
+        if let Some(position) = positions.last() {
             upto = position.saturating_sub(1);
         }
         let others: Vec<AccountId> = read.iter().map(|(other, _)| *other).collect();
         let gone = deleted_among(conn, standing, &others).await?;
-        for (other, position) in read {
-            if !gone.contains(&other) {
-                visible.push((other, position_from_db(position)?));
+        let kinds = shown_kinds(conn, pages, &read).await?;
+        for ((other, kind), position) in others.into_iter().zip(kinds).zip(positions) {
+            if let Some(kind) = kind.filter(|_| !gone.contains(&other)) {
+                visible.push(((other, kind), position_from_db(position)?));
             }
         }
         if visible.len() > take || ended {
@@ -854,9 +946,12 @@ pub(crate) async fn followers_among(
 ///
 /// Until the deletion handler of another account has run, a count still
 /// includes a follow with that account.
+///
+/// Leaves out the followed pages that are not public.
 pub(crate) async fn counts(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    pages: &[&dyn Pages],
     account: &AccountId,
 ) -> Result<Counts, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -867,14 +962,59 @@ pub(crate) async fn counts(
     .bind(id(account))
     .fetch_optional(&mut *tx)
     .await?;
+    let others: Vec<([u8; 16], Option<i16>)> = sqlx::query_as(
+        "SELECT followee, kind FROM social.follows
+         WHERE follower = $1 AND kind IS DISTINCT FROM 0",
+    )
+    .bind(id(account))
+    .fetch_all(&mut *tx)
+    .await?;
+    let others: Vec<_> = others
+        .iter()
+        .map(|(page, kind)| (AccountId::from_bytes(*page), *kind))
+        .collect();
+    let shown = shown_kinds(&mut tx, pages, &others).await?;
     tx.commit().await?;
+    let hidden = shown.iter().filter(|kind| kind.is_none()).count();
     let (following, followers) = row.unwrap_or((0, 0));
     Ok(Counts {
-        following: u32::try_from(following)
-            .map_err(|_| Failure::Internal("a negative count in the database"))?,
+        following: usize::try_from(following)
+            .ok()
+            .and_then(|following| u32::try_from(following.checked_sub(hidden)?).ok())
+            .ok_or(Failure::Internal("a negative count in the database"))?,
         followers: u64::try_from(followers)
             .map_err(|_| Failure::Internal("a negative count in the database"))?,
     })
+}
+
+/// How many accounts follow the organisation or project `page`, for `member`,
+/// who belongs to it. Refuses with `page_not_found` anyone else, whatever
+/// exists, and a deleted `member` with `account_deleted`.
+pub(crate) async fn page_followers(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    pages: &[&dyn Pages],
+    member: &AccountId,
+    page: &AccountId,
+) -> Result<u64, Failure> {
+    let mut tx = begin_read(pool).await?;
+    refuse_deleted_caller(&mut tx, standing, member).await?;
+    let mut belongs = false;
+    for pages in pages {
+        let member = pages.has_member(&mut tx, page, member).await;
+        belongs |= member.map_err(lookup_failure)?;
+    }
+    if !belongs {
+        return Err(page_not_found());
+    }
+    let followers: Option<i64> =
+        sqlx::query_scalar("SELECT follower_count FROM social.accounts WHERE account = $1")
+            .bind(id(page))
+            .fetch_optional(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    u64::try_from(followers.unwrap_or(0))
+        .map_err(|_| Failure::Internal("a negative count in the database"))
 }
 
 // Likes of posts.
@@ -1130,7 +1270,7 @@ pub(crate) async fn likes_page(
             .bind(&post_id.to_bytes()[..])
             .fetch_optional(&mut *tx)
             .await?;
-    let page = visible_page(&mut tx, standing, Rows::Likes(post_id), before, limit).await?;
+    let page = visible_page(&mut tx, standing, &[], Rows::Likes(post_id), before, limit).await?;
     tx.commit().await?;
     Ok(LikesPage {
         total: u64::try_from(total.unwrap_or(0))
@@ -1319,8 +1459,8 @@ async fn lock_ends(
     Ok(locked.iter().any(|row| row == me))
 }
 
-/// Removes every follow of and to `account`, which the hub deleted, and
-/// then its row in `accounts`. Publishes nothing.
+/// Removes every follow of and to `account`, which the hub deleted, or which
+/// was a project that is gone, and then its row in `accounts`. Publishes nothing.
 ///
 /// Works in batches, each its own transaction at `READ COMMITTED`: it
 /// picks up to [`ERASE_BATCH`] accounts at the other end of an edge,
@@ -1400,15 +1540,15 @@ pub(crate) const EXPORT_PAGE: i64 = 100;
 
 /// One page of a list of `account` for the export: up to [`EXPORT_PAGE`]
 /// accounts with a position below `before`, newest first, without the
-/// accounts that are deleted, and the position to read on from, or `None`
-/// after the last page.
+/// accounts that are deleted, each with the stored kind of a follow of it,
+/// and the position to read on from, or `None` after the last page.
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     account: &AccountId,
     list: List,
     before: Option<u64>,
-) -> Result<(Vec<AccountId>, Option<u64>), Failure> {
+) -> Result<(Vec<(AccountId, Option<PageKind>)>, Option<u64>), Failure> {
     let upto = match before {
         Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
@@ -1416,14 +1556,17 @@ pub(crate) async fn export_page(
     let rows = list_rows(conn, Rows::OfAccount(account, list), upto, EXPORT_PAGE).await?;
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut accounts = Vec::with_capacity(rows.len());
+    let mut kinds = Vec::with_capacity(rows.len());
     let mut last = None;
-    for (other, position) in rows {
+    for (other, position, kind) in rows {
         accounts.push(text::account_from_db(&other)?);
+        kinds.push(kind.and_then(kind_from_db));
         last = Some(position_from_db(position)?);
     }
     let gone = deleted_among(conn, standing, &accounts).await?;
-    accounts.retain(|other| !gone.contains(other));
-    Ok((accounts, if full { last } else { None }))
+    let mut found: Vec<_> = accounts.into_iter().zip(kinds).collect();
+    found.retain(|(other, _)| !gone.contains(other));
+    Ok((found, if full { last } else { None }))
 }
 
 /// One page of the posts `account` likes, for the export: up to

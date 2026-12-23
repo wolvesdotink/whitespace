@@ -24,12 +24,14 @@ pub enum Code {
     /// accounts as it may.
     FollowingLimitReached,
     /// `follow_not_allowed`: a block between the two accounts prevents the
-    /// follow, or the other one is an organisation's. The detail does not say
-    /// which, nor who blocked whom.
+    /// follow. The detail does not say so, nor who blocked whom.
     FollowNotAllowed,
     /// `account_deleted`: the hub deleted the caller's account or the
     /// account the caller wants to follow.
     AccountDeleted,
+    /// `page_not_found`: the id is of no person and of no public page, or, for
+    /// the followers of a page, the caller does not belong to it.
+    PageNotFound,
     /// `cannot_block_self`: an account tried to block itself.
     CannotBlockSelf,
     /// `block_limit_reached`: the account already has as many blocks as it
@@ -46,7 +48,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -54,6 +56,7 @@ impl Code {
         Self::FollowingLimitReached,
         Self::FollowNotAllowed,
         Self::AccountDeleted,
+        Self::PageNotFound,
         Self::CannotBlockSelf,
         Self::BlockLimitReached,
         Self::PostNotFound,
@@ -70,6 +73,7 @@ impl Code {
             Self::FollowingLimitReached => "following_limit_reached",
             Self::FollowNotAllowed => "follow_not_allowed",
             Self::AccountDeleted => "account_deleted",
+            Self::PageNotFound => "page_not_found",
             Self::CannotBlockSelf => "cannot_block_self",
             Self::BlockLimitReached => "block_limit_reached",
             Self::PostNotFound => "post_not_found",
@@ -82,8 +86,8 @@ impl Code {
     /// A path or query that does not parse is 400. A follow that breaks a
     /// rule of its own, whatever the state, is 422. A follow or a like that
     /// the state of the caller's graph rules out is 409. A request about an
-    /// account the hub deleted is 410. A post that is not there, for the
-    /// caller, is 404.
+    /// account the hub deleted is 410. A post or a page that is not there,
+    /// for the caller, is 404.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor | Self::InvalidLimit => StatusCode::BAD_REQUEST,
@@ -93,7 +97,7 @@ impl Code {
             | Self::BlockLimitReached
             | Self::LikeNotAllowed => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::PostNotFound => StatusCode::NOT_FOUND,
+            Self::PageNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
         }
     }
 }

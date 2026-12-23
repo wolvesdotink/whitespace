@@ -3305,8 +3305,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The accounts you follow.
-         * @description Only the caller's own list: nobody can read whom another account
+         * The accounts, organisations and projects you follow.
+         * @description Each with its kind. A page that is not public is left out.
+         *
+         *     Only the caller's own list: nobody can read whom another account
          *     follows. The order: newest follow first. A follow that ends and begins
          *     again counts as new. Nothing else decides the order: no ranking, no
          *     suggestions.
@@ -3341,17 +3343,22 @@ export interface paths {
         /**
          * Whether you follow an account.
          * @description The answer says only whether the caller follows the account, never
-         *     whether the account follows anyone, or whether an account has the id.
+         *     whether the account follows anyone, or whether an account has the id. It
+         *     is false for a page that is not public.
          */
         get: operations["get_following"];
         /**
-         * Follow an account.
-         * @description The caller follows the account in the path. Idempotent: 201 when the
-         *     follow began, 200 when the caller already followed it. Any well-formed
-         *     account id can be followed, whether or not an account has it: this
-         *     module cannot tell, and the answer is the same either way. A follow of
-         *     an id that no account has does nothing until an account has it.
-         *     An account the hub deleted cannot be followed and gets 410
+         * Follow a person, an organisation or a project.
+         * @description The caller follows the id in the path. Idempotent: 201 when the follow
+         *     began, 200 when the caller already followed it. An organisation or a
+         *     project can be followed while its page is public. Otherwise it gets the
+         *     same 404 as an id that nothing has, also from its own members and from
+         *     those who followed it before. While voices are not open on the hub, no
+         *     organisation can be followed.
+         *
+         *     A follow stays when its page stops being public, is left out of every
+         *     answer, and shows again with the page. It ends with the organisation or
+         *     project. An account the hub deleted cannot be followed and gets 410
          *     `account_deleted`, which tells nothing that the hub's public deletion
          *     status does not. One a moderator's decision closed gets the same.
          *
@@ -3380,9 +3387,32 @@ export interface paths {
         /**
          * Your counts.
          * @description How many accounts the caller follows and how many follow it. Only the
-         *     account itself can read its counts. They are exact.
+         *     account itself can read its counts. They are exact, and count no page that
+         *     is not public.
          */
         get: operations["get_me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many follow an organisation or a project of yours.
+         * @description Every member reads the number, in any role, also while the page is not
+         *     public, and nobody reads who follows. For anyone else the answer is the
+         *     same 404 as for an id that nothing has.
+         */
+        get: operations["get_page"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3875,6 +3905,7 @@ export interface components {
              * @example 8f14e45fceea167a5a36dedd4bea2543
              */
             account: string;
+            kind?: components["schemas"]["PageKind"] | null;
         };
         /**
          * @description One page of the device keys of an account that no root key change ended.
@@ -6538,6 +6569,24 @@ export interface components {
             report_id: string;
             /** @description The story id the report named, 66 lowercase hex digits. */
             story_id: string;
+        };
+        /**
+         * @description What a page is of. It never changes.
+         * @enum {string}
+         */
+        PageKind: "person" | "organisation" | "project";
+        /** @description How many follow an organisation or a project, for its members. */
+        PageView: {
+            /**
+             * Format: int64
+             * @description How many accounts follow it.
+             */
+            follower_count: number;
+            /**
+             * @description The id of the organisation or project, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            page: string;
         };
         /**
          * @description Who lodged a complaint against a decision.
@@ -16484,7 +16533,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The account to follow, 32 lowercase hex digits. */
+                /** @description The account, organisation or project to follow, 32 lowercase hex digits. */
                 account: string;
             };
             cookie?: never;
@@ -16520,7 +16569,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow, or the account is an organisation's. */
+            /** @description `page_not_found`: no person, public organisation or public project has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16623,6 +16678,62 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the organisation or project, 32 lowercase hex digits. */
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many follow the page. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PageView"];
+                };
+            };
+            /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `page_not_found`: the caller belongs to no organisation or project with this id. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

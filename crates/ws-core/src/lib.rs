@@ -163,6 +163,7 @@ pub mod money;
 mod name;
 mod organisations;
 mod page;
+mod pages;
 mod payment;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
@@ -222,6 +223,7 @@ pub use organisations::{
 pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
 };
+pub use pages::{PageKind, Pages, ProjectDeleted};
 pub use posts::{ManifestReleased, PostDeleted};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
