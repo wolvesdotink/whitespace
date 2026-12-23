@@ -19,7 +19,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, LimitClass, PathId, Problem, SignedRequest, created,
-    hex, limited, no_query, page_query, parse_hex, path_id,
+    hex, limited, no_query, open_to_suspended, page_query, parse_hex, path_id,
 };
 
 pub use bodies::*;
@@ -72,10 +72,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             LimitClass::InvitationWrite,
             routes!(members::remove_member),
         ))
-        .routes(limited(
+        .routes(open_to_suspended(limited(
             LimitClass::InvitationWrite,
             routes!(members::leave_organisation),
-        ))
+        )))
         .routes(limited(LimitClass::AccountRead, routes!(get_one)))
         .routes(limited(
             LimitClass::AccountRead,

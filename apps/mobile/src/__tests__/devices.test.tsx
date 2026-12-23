@@ -53,7 +53,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   const storage = memoryStorage();
   const memory = memoryApi({ devices: [own] }, { storage });
   const routes = {
-    index: () => <AccountNotices api={memory.api} />,
+    index: () => <AccountNotices api={memory.api} onShown={() => {}} />,
     "signed-in-devices": () => null,
   };
   const { unmount } = await renderScreens(memory.api, routes);
@@ -87,7 +87,7 @@ it("follows the browser's settings when the app comes to the front", async () =>
   };
   const index = () => (
     <>
-      <AccountNotices api={api} />
+      <AccountNotices api={api} onShown={() => {}} />
       <PushControl push={storesFor(api).push} />
     </>
   );
@@ -114,7 +114,7 @@ it("reads an open list again when the person presses the notification", async ()
     },
   };
   const api = { ...memory.api, push };
-  const list = () => <AccountNotices api={api} />;
+  const list = () => <AccountNotices api={api} onShown={() => {}} />;
   await renderScreens(api, { "signed-in-devices": list }, "/signed-in-devices");
   memory.world.devices.push(device("a", AT + 1));
   await act(async () => press("open_devices"));
