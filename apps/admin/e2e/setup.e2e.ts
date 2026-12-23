@@ -22,7 +22,7 @@ import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
 import type { PaymentActionInput, PaymentView } from "../src/payments/words";
 import { type Admin, expect, test } from "./fixtures";
-import { heading, link, signInMember } from "./support";
+import { heading, link, signInAnother, signInMember } from "./support";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
 /** An English message about content of `kind`, as the case screen says it. */
@@ -717,8 +717,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // A reload before the address changed would open the case again.
   await expect(page).toHaveURL(/\/moderation$/);
 
-  // The author complains. The member finds the complaint below the queue,
-  // reads it in the case and reverses the decision they made.
+  // The author complains. The member finds the complaint below the queue, and
+  // the case says who decides it in their place.
   const complaintText = `Quoted to criticise it. <i>Read</i> https://example.org \u202Eesrever`;
   const complaintId = await complain(complaintText);
   await page.reload();
@@ -726,6 +726,17 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const complaintLink = page.getByTestId(`complaint-${complaintId}`);
   await expect(complaintLink).toHaveAccessibleName(/^From the post's author\. Received .+\.$/);
   await checkStep(page, "open complaints", shoot);
+  await complaintLink.click();
+  const leftTo = page.getByText("You made the case's decision, so somebody else decides", {
+    exact: false,
+  });
+  // A test before this one leaves its member on the hub, who can decide too.
+  await expect(leftTo).toContainText(admin.ownerId);
+  await expect(leftTo).not.toContainText(staffId);
+  await expect(page.getByRole("textbox", { name: en["complaint.reasons"] })).toHaveCount(0);
+
+  // Another member reads it in the case and reverses the decision.
+  const otherId = await signInAnother(page, admin, ["owner", "moderator"]);
   await complaintLink.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   // The post loads above the complaint's form and moves it: a press before that can miss.
@@ -761,11 +772,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     exact: false,
   });
   await expect(complaintQuestion).toHaveText(
-    [
-      of("post", "complaint.question_reversed"),
-      en["complaint.question_first"],
-      en["complaint.question_once"],
-    ].join(" "),
+    [of("post", "complaint.question_reversed"), en["complaint.question_once"]].join(" "),
   );
   await expect(complaintQuestion.locator("..")).toBeFocused();
   await ofComplaint(en["decide.cancel"]).click();
@@ -806,11 +813,14 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // opens; it opened once more after the log was read above. The post read once more after the reversal has one
   // only if the steps since the case opened took over a minute.
   const opened = `Member ${staffId} opened case ${caseId}.`;
+  const openedByOther = `Member ${otherId} opened case ${caseId}.`;
   const newest = await admin.owner.log();
   const late = newest.ok && newest.data.entries[0]?.action === "case_read";
   const head = await expectLogged(page, admin, [
-    ...(late ? [opened] : []),
-    `Member ${staffId} decided a complaint about case ${caseId}.`,
+    ...(late ? [openedByOther] : []),
+    `Member ${otherId} decided a complaint about case ${caseId}.`,
+    openedByOther,
+    `Member ${admin.ownerId} enrolled member ${otherId}.`,
     ...[opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
@@ -874,7 +884,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   expect(removedRead.status).toBe(404);
 
   // A key the hub no longer accepts leads back to the staff id, with the reason.
-  const revoked = await admin.owner.revokeMember(staffId);
+  const revoked = await admin.owner.revokeMember(otherId);
   if (!revoked.ok) throw new Error(revoked.error.message);
   await page.reload();
   await expect(heading(page, en["staff_id.title"])).toBeVisible();
@@ -898,7 +908,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const postRootKey = `GET /directory/accounts/${author}/root-key`;
   const postRead = `GET /moderation/cases/${caseId}/post`;
   expect(sent.filter(({ line }) => line === postRead)).toEqual(
-    Array(5).fill({ line: postRead, signed: true }),
+    Array(6).fill({ line: postRead, signed: true }),
   );
   const media = (kind: string, times: number) => {
     expect(sent.filter(({ line }) => line.includes(`/cases/${caseId}/${kind}/`))).toEqual(
@@ -908,7 +918,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   media("images", 3);
   media("previews", 2);
   expect(unsigned()).toEqual([
-    ...Array(5).fill(postRootKey),
+    ...Array(6).fill(postRootKey),
     `GET /directory/accounts/${noAction.author}/root-key`,
     `GET /directory/accounts/${noAction.author}/root-key`,
   ]);
@@ -977,10 +987,10 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   expect(await listed()).toEqual([]);
 
   // The writer complains. The page shows the withheld comment, which the
-  // post's list no longer holds, and the member reverses the removal, which
-  // serves it again.
+  // post's list no longer holds, and another member reverses the removal,
+  // which serves it again.
   const writerComplaint = await commented.complain("My comment was criticism, not an insult.");
-  await page.getByRole("link", { name: en["case.back"] }).click();
+  await signInAnother(page, admin, ["moderator"]);
   await page.getByTestId(`complaint-${writerComplaint}`).click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   await expect(page.getByText(reply, { exact: true })).toBeVisible();
@@ -1053,10 +1063,10 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   };
   expect(await liveStories()).toEqual([]);
 
-  // The author complains, and the member, who still reads the withheld
+  // The author complains, and another member, who still reads the withheld
   // story, reverses the removal, which serves the story again.
   const storyComplaint = await storied.complain("It shows no person.");
-  await page.getByRole("link", { name: en["case.back"] }).click();
+  await signInAnother(page, admin, ["moderator"]);
   await page.getByTestId(`complaint-${storyComplaint}`).click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   // The story loads above the complaint's form and moves it: a press before that can miss.
@@ -1323,9 +1333,9 @@ test("a moderator removes the bio of a reported profile, which says other words 
     (await fetch(`${admin.stack.hubUrl}/profiles/by-account/${profiled.account}`)).json();
   expect(await publicWords()).toMatchObject({ ...reported, bio: null });
 
-  // The owner complains, and the reversal shows the bio again.
+  // The owner complains, and another member's reversal shows the bio again.
   const ownerComplaint = await profiled.complain("Quill is my name too.");
-  await page.getByRole("link", { name: en["case.back"] }).click();
+  await signInAnother(page, admin, ["moderator"]);
   await page.getByTestId(`complaint-${ownerComplaint}`).click();
   const hidden = page.getByText(intl.formatMessage({ id: "case.profile_withheld" }, bioAlone));
   await expect(hidden).toBeVisible();
@@ -1963,7 +1973,7 @@ test("a moderator removes an organisation's page, which says something else by t
   expect(await isPublic()).toBe(false);
 
   const complaint = await complain("We sent everything.");
-  await page.getByRole("link", { name: en["case.back"] }).click();
+  await signInAnother(page, admin, ["moderator"]);
   await page.getByTestId(`complaint-${complaint}`).click();
   const ofComplaint = complaintButton(page);
   await expect(state("withheld")).toBeVisible();

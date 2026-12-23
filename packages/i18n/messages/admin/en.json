@@ -449,6 +449,8 @@
   "complaint.text": "What they wrote",
   "complaint.outcome": "{outcome, select, upheld {Upheld: the case's decision stands.} reversed {Reversed: the case's decision no longer applies.} other {Outcome: {outcome}}}",
   "complaint.reasons": "Reasons for the person who complained",
+  "complaint.left_to": "You made the case's decision, so somebody else decides this complaint. Members who can: {staff}. If none of them is available, an owner can take away the roles that let them decide, and the complaint is then yours.",
+  "complaint.own_decision": "Nothing was decided: you made the case's decision, and another member can decide this complaint now. Open the case again to see who.",
   "complaint.same_moderator": "The moderator who made the case's decision decided this complaint too, and the hub records that.",
   "complaint.removal": "{kind, select, comment {The reversal removed the comment on a case of its own.} story {The reversal removed the story on a case of its own.} post {The reversal removed the post on a case of its own.} profile {The reversal decided to remove the profile on a case of its own, which says whether that hid it.} organisation {The reversal removed the organisation's page on a case of its own.} project {The reversal removed the project's page on a case of its own.} other {The reversal removed the content on a case of its own.}}",
   "complaint.removal_case": "Open the removal's case",

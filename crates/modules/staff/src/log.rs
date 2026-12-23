@@ -9,6 +9,7 @@ use ws_core::{
 };
 use ws_crypto::ContentHasher;
 
+use crate::Role;
 use crate::error::{Code, Failure};
 use crate::store::{clock, holds, to_db};
 
@@ -67,6 +68,35 @@ impl StaffLog for Log {
             .fetch_optional(conn)
             .await?;
             Ok(last.map(|(actor, at)| (StaffId::from_bytes(actor), at)))
+        })
+    }
+
+    fn others_with<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        staff: StaffId,
+        permission: Permission,
+    ) -> LookupFuture<'a, Vec<StaffId>> {
+        Box::pin(async move {
+            let roles: Vec<&str> = Role::ALL
+                .into_iter()
+                .filter(|role| role.permissions().contains(&permission))
+                .map(Role::as_str)
+                .collect();
+            let others: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT m.staff FROM staff.members m
+                 WHERE m.staff <> $1 AND m.revoked_at IS NULL
+                   AND EXISTS (SELECT FROM staff.keys k
+                               WHERE k.staff = m.staff AND k.revoked_at IS NULL)
+                   AND EXISTS (SELECT FROM staff.roles r
+                               WHERE r.staff = m.staff AND r.role = ANY($2))
+                 ORDER BY m.staff",
+            )
+            .bind(&staff.as_bytes()[..])
+            .bind(roles)
+            .fetch_all(conn)
+            .await?;
+            Ok(others.into_iter().map(StaffId::from_bytes).collect())
         })
     }
 }

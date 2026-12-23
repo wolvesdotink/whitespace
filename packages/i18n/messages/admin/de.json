@@ -449,6 +449,8 @@
   "complaint.text": "Was die Person geschrieben hat",
   "complaint.outcome": "{outcome, select, upheld {Zurückgewiesen: Die Entscheidung des Falls bleibt bestehen.} reversed {Aufgehoben: Die Entscheidung des Falls gilt nicht mehr.} other {Ergebnis: {outcome}}}",
   "complaint.reasons": "Begründung für die Person, die sich beschwert hat",
+  "complaint.left_to": "Du hast den Fall entschieden, daher entscheidet jemand anders über diese Beschwerde. Das können: {staff}. Ist niemand davon verfügbar, kann eine Person mit der Rolle Owner ihnen die Rollen nehmen, mit denen sie entscheiden, und die Beschwerde liegt dann bei dir.",
+  "complaint.own_decision": "Nichts wurde entschieden: Du hast den Fall entschieden, und inzwischen kann jemand anders über diese Beschwerde entscheiden. Öffne den Fall erneut, um zu sehen, wer.",
   "complaint.same_moderator": "Die Person, die den Fall entschieden hat, hat auch diese Beschwerde entschieden, und der Hub hält das fest.",
   "complaint.removal": "{kind, select, comment {Die Aufhebung hat den Kommentar in einem eigenen Fall entfernt.} story {Die Aufhebung hat die Story in einem eigenen Fall entfernt.} post {Die Aufhebung hat den Beitrag in einem eigenen Fall entfernt.} profile {Die Aufhebung hat in einem eigenen Fall entschieden, das Profil zu entfernen. Dieser Fall sagt, ob es dadurch verborgen wurde.} organisation {Die Aufhebung hat die Seite der Organisation in einem eigenen Fall entfernt.} project {Die Aufhebung hat die Seite des Projekts in einem eigenen Fall entfernt.} other {Die Aufhebung hat den Inhalt in einem eigenen Fall entfernt.}}",
   "complaint.removal_case": "Den Fall der Entfernung öffnen",

@@ -12,7 +12,7 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId};
 
-use super::complaints::{ComplaintDecided, complaint_decided};
+use super::complaints::{ComplaintDecided, complaint_decided, left_to};
 use super::decisions::{Decided, account_ids, decision_of};
 use super::earlier::{Earlier, earlier};
 use super::{
@@ -148,6 +148,9 @@ pub(crate) struct Case {
     /// See [`removals_by_owners`]; 0 unless the case is an open one of a
     /// report.
     pub(crate) owner_removals: i64,
+    /// Who decides the open complaints if the reader made the decision, see
+    /// [`left_to`]. Empty if the reader may decide them.
+    pub(crate) complaints_left_to: Vec<StaffId>,
 }
 
 /// How long a read by another moderator is worth telling: about as long as
@@ -243,6 +246,7 @@ pub(crate) async fn read_case(
         earlier: None,
         author_organisation: None,
         owner_removals: 0,
+        complaints_left_to: Vec::new(),
     };
     if let Some(author) = case.content.author
         && standing.deleted(&mut tx, &[author]).await?.is_empty()
@@ -278,6 +282,10 @@ pub(crate) async fn read_case(
     case.read_by_other = log
         .last_by_other(&mut tx, reader, entry, StaffAction::CaseDecide, RECENT_SECS)
         .await?;
+    let own = case.decision.as_ref().is_some_and(|d| d.staff == reader);
+    if own && case.complaints.iter().any(|k| k.decided.is_none()) {
+        case.complaints_left_to = left_to(&mut tx, log, caller).await?;
+    }
     tx.commit().await?;
     Ok(Some(case))
 }

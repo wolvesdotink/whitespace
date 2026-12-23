@@ -74,6 +74,7 @@ pub const TEST_SCHEMA: &str = "
     CREATE SCHEMA test_media;
     CREATE TABLE test_media.delisted (post_id bytea);
     CREATE SCHEMA test_staff;
+    CREATE TABLE test_staff.moderators (staff bytea PRIMARY KEY);
     CREATE TABLE test_staff.log (
         seq bigint GENERATED ALWAYS AS IDENTITY, actor bytea, action text, resource bytea);
 ";
@@ -192,6 +193,25 @@ impl StaffLog for Log {
             .fetch_optional(conn)
             .await?;
             Ok(actor.map(|actor| (StaffId::from_bytes(actor), 240)))
+        })
+    }
+
+    /// The rows of `test_staff.moderators`, which is empty until a test
+    /// writes one: the hub then has one moderator.
+    fn others_with<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        staff: StaffId,
+        permission: ws_core::Permission,
+    ) -> LookupFuture<'a, Vec<StaffId>> {
+        Box::pin(async move {
+            assert_eq!(permission, ws_core::Permission::Moderate);
+            let others: Vec<[u8; 16]> =
+                sqlx::query_scalar("SELECT staff FROM test_staff.moderators WHERE staff <> $1")
+                    .bind(&staff.as_bytes()[..])
+                    .fetch_all(conn)
+                    .await?;
+            Ok(others.into_iter().map(StaffId::from_bytes).collect())
         })
     }
 }

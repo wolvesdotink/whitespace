@@ -93,6 +93,15 @@ pub enum Role {
 }
 
 impl Role {
+    /// Every role.
+    pub(crate) const ALL: [Self; 5] = [
+        Role::Owner,
+        Role::Moderator,
+        Role::Operator,
+        Role::Finance,
+        Role::Auditor,
+    ];
+
     /// The role as the database stores it.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -106,15 +115,7 @@ impl Role {
 
     /// The role stored as `text`, if it is one.
     pub fn parse(text: &str) -> Option<Self> {
-        [
-            Role::Owner,
-            Role::Moderator,
-            Role::Operator,
-            Role::Finance,
-            Role::Auditor,
-        ]
-        .into_iter()
-        .find(|role| role.as_str() == text)
+        Self::ALL.into_iter().find(|role| role.as_str() == text)
     }
 
     /// The permissions the role holds. The one place that maps roles to

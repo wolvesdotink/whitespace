@@ -1514,6 +1514,13 @@ test.each<Answer>([
   ["own timeout, a 503 problem without a code", problem(503, null), "lift", { kind: "lost" }],
   ["complaint_decided", problem(409, "complaint_decided"), "lift", { kind: "first" }],
   [
+    "own_decision, read again for who can decide",
+    problem(409, "own_decision"),
+    "lift",
+    { kind: "refused", refusal: "complaint.own_decision" },
+    "lift",
+  ],
+  [
     "invalid_decision at /reasons",
     problem(422, "invalid_decision", "/reasons"),
     "lift",

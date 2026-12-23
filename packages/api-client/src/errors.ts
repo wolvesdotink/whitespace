@@ -696,6 +696,7 @@ export const moderationProblemCodes = [
   "decision_not_found",
   "complaint_not_found",
   "complaint_decided",
+  "own_decision",
   "reversal_not_built",
   "comment_not_found",
   "cannot_publish",

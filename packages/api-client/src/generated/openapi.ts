@@ -1939,6 +1939,8 @@ export interface paths {
          *     `complaint_decide` to the staff log, after the entries of the removal's
          *     decision. The same moderator sending the same decision again gets the
          *     first, unchanged; any other decision of a decided complaint is refused.
+         *     Whoever made the contested decision is refused while another member can
+         *     decide the complaint; `complaints_left_to` of the case names who can.
          */
         post: operations["decide_complaint"];
         delete?: never;
@@ -4889,6 +4891,13 @@ export interface components {
             case_id: string;
             /** @description The complaints against the decision, oldest first. */
             complaints: components["schemas"]["ComplaintView"][];
+            /**
+             * @description The staff ids of who can decide the open complaints of this case,
+             *     32 lowercase hex digits each, when the reader cannot because they made
+             *     the decision. Absent when the reader can decide them, and without an
+             *     open complaint.
+             */
+            complaints_left_to?: string[];
             /** @description What the case names. */
             content: components["schemas"]["ContentRef"];
             decision?: components["schemas"]["DecisionView"] | null;
@@ -5082,7 +5091,7 @@ export interface components {
             removal_case_id?: string | null;
             /**
              * @description Whether that moderator also made the decision the complaint
-             *     contests. The hub does not refuse it; see the module README.
+             *     contests, which the hub takes only while no other member can decide.
              */
             same_moderator: boolean;
             /**
@@ -13681,7 +13690,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `complaint_decided`: a moderator decided this complaint before, other than this. */
+            /** @description `complaint_decided`: a moderator decided this complaint before, other than this. `own_decision`: the signer made the contested decision and another member can decide the complaint; nothing changes. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

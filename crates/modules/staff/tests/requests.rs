@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{
-    AppState, ModuleRegistry, Problem, StaffAction, StaffId, StaffLog, StaffLogEntry, StaffRequest,
-    StaffResource, require,
+    AppState, ModuleRegistry, Permission, Problem, StaffAction, StaffId, StaffLog, StaffLogEntry,
+    StaffRequest, StaffResource, require,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::identity::{Audience, HttpRequest, RequestDomain, RequestNonce, RequestSignature};
@@ -828,6 +828,40 @@ async fn the_log_tells_who_else_did_the_same_lately(pool: PgPool) {
             .await;
         assert_eq!(last.unwrap_or_else(|err| panic!("{err}")), told, "{label}");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_log_names_the_others_who_hold_a_permission_and_can_sign(pool: PgPool) {
+    let app = app(&pool).await;
+    let owner = key();
+    let owner_id = first_owner(&pool, &owner).await;
+    let by_owner = (&owner, owner_id);
+    let (me, _) = member(&app, by_owner, "moderator").await;
+    let (second, _) = member(&app, by_owner, "moderator").await;
+    let (without_key, lost) = member(&app, by_owner, "moderator").await;
+    let (revoked, _) = member(&app, by_owner, "moderator").await;
+    member(&app, by_owner, "auditor").await;
+    for gone in [
+        format!(
+            "/staff/keys/{}",
+            hex(KeyId::of(lost.verifying_key()).as_bytes())
+        ),
+        format!("/staff/members/{}", hex(revoked.as_bytes())),
+    ] {
+        let (status, answer) = call(&app, by_owner, "DELETE", &gone, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{gone}: {answer}");
+    }
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    let mut others = async |staff| {
+        let others = Log
+            .others_with(&mut conn, staff, Permission::Moderate)
+            .await;
+        others.unwrap_or_else(|err| panic!("{err}"))
+    };
+    let mut expected = [owner_id, second];
+    expected.sort_unstable_by_key(|staff| *staff.as_bytes());
+    assert_eq!(others(me).await, expected);
+    assert!(!others(without_key).await.contains(&without_key));
 }
 
 #[sqlx::test(migrations = false)]

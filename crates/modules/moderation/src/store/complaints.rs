@@ -1,9 +1,10 @@
 //! Complaints against decisions, and their decisions.
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, Permission, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource,
 };
 use ws_protocol::AccountId;
 
@@ -267,6 +268,8 @@ const ATTEMPTS: usize = 3;
 /// the complaint is decided already, answers that decision when `caller`
 /// sent the same one, and refuses with `complaint_decided` otherwise,
 /// changing nothing, whatever the ruling would do to an open complaint.
+/// Refuses the moderator of the contested decision with `own_decision` while
+/// [`left_to`] names anybody.
 /// Answers [`Failure::Busy`] when the post's open case changed on every
 /// attempt.
 pub(crate) async fn decide_complaint(
@@ -284,6 +287,20 @@ pub(crate) async fn decide_complaint(
         }
     }
     Err(Failure::Busy)
+}
+
+/// Who decides a complaint against a decision of `caller` in their place:
+/// every other member who can, and with none of them `caller` decides. Asked
+/// after an entry of `caller` was appended on `conn`, so that no change of
+/// staff can leave a complaint to nobody.
+pub(super) async fn left_to(
+    conn: &mut PgConnection,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+) -> Result<Vec<StaffId>, Failure> {
+    Ok(log
+        .others_with(conn, caller.staff(), Permission::Moderate)
+        .await?)
 }
 
 /// One attempt of [`decide_complaint`], or `None` to try again.
@@ -448,6 +465,12 @@ async fn decide_complaint_once(
         resource: StaffResource::Case(case_id),
     };
     log.append(&mut tx, caller, entry).await?;
+    if same_moderator && !left_to(&mut tx, log, caller).await?.is_empty() {
+        return Err(Failure::refuse(
+            Code::OwnDecision,
+            "You made the decision this complaint contests, and another member can decide it.",
+        ));
+    }
     tx.commit().await?;
     Ok(Some(Written::New(ComplaintDecided {
         outcome: ruling.outcome,

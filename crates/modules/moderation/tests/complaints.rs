@@ -781,3 +781,93 @@ async fn a_reversal_removes_the_post_once_whatever_became_of_it_meanwhile(pool: 
     expected.sort();
     assert_eq!(delisted, expected);
 }
+
+/// The one waiting change of `test_staff.moderators`, as a change of staff
+/// holds the log's lock until it commits, commits once `asked` waits for it.
+async fn meanwhile<T>(site: &Site, change: &str, asked: impl Future<Output = T>) -> T {
+    let mut tx = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let change = format!("LOCK TABLE test_staff.log IN EXCLUSIVE MODE; {change}");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let commits = async {
+        let waits = "SELECT count(*) > 0 FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                     WHERE d.datname = current_database() AND NOT l.granted";
+        while !sqlx::query_scalar::<_, bool>(waits)
+            .fetch_one(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+        {
+            tokio::task::yield_now().await;
+        }
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    };
+    tokio::join!(asked, commits).0
+}
+
+#[sqlx::test(migrations = false)]
+async fn whoever_decided_a_case_decides_its_complaint_only_while_nobody_else_can(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let author = account(1);
+    let mut complaints = Vec::new();
+    for name in ["alone", "joined", "left"] {
+        let post_id = post(name);
+        site.publish(post_id, author).await;
+        site.report(account(10), &guideline(post_id)).await;
+        let case = site.first_case().await;
+        site.decide(&case, "staff moderate", &removal()).await;
+        let body = json!({"case_id": case, "explanation": "It is satire."});
+        let (_, complaint) = site.complain(author, &body).await;
+        let complaint = complaint["complaint_id"].as_str().unwrap_or_default();
+        complaints.push((
+            post_id,
+            format!("/moderation/cases/{case}"),
+            complaint.to_owned(),
+        ));
+    }
+    let left_to = async |case: &str, signature| {
+        let (_, case) = site.staff_get(case, signature).await;
+        case["complaints_left_to"].clone()
+    };
+    let reverse = async |complaint: &str| {
+        decide_complaint(&site, complaint, "staff moderate", "reversed", "Satire.").await
+    };
+    let [(_, alone, by_me), (joined, case, theirs), (_, _, mine)] = &complaints[..] else {
+        panic!("three complaints");
+    };
+    let (first, second) = (hex(&MODERATOR), hex(&SECOND));
+    let join = format!("INSERT INTO test_staff.moderators VALUES ('\\x{first}'), ('\\x{second}')");
+    let leave = format!("DELETE FROM test_staff.moderators WHERE staff = '\\x{second}'");
+
+    // The only one who can decide does.
+    assert_eq!(left_to(alone, "staff moderate").await, Value::Null);
+    assert_eq!(reverse(by_me).await.0, StatusCode::CREATED);
+
+    // A second moderator joins while the first decides: the first is refused,
+    // nothing changes, and the case names who can decide.
+    let (status, refused) = meanwhile(&site, &join, reverse(theirs)).await;
+    assert_eq!(
+        (status, &refused["code"]),
+        (StatusCode::CONFLICT, &json!("own_decision"))
+    );
+    assert!(site.withheld(*joined).await.is_some());
+    assert_eq!(left_to(case, "staff moderate").await, json!([second]));
+    assert_eq!(left_to(case, "staff second").await, Value::Null);
+    let (status, decided) =
+        decide_complaint(&site, theirs, "staff second", "reversed", "Satire.").await;
+    assert_eq!(
+        (status, &decided["same_moderator"]),
+        (StatusCode::CREATED, &json!(false))
+    );
+    // Nothing is left to decide, so the case names nobody.
+    assert_eq!(left_to(case, "staff moderate").await, Value::Null);
+
+    // The second leaves while the first decides: the complaint is the first's.
+    let (status, _) = meanwhile(&site, &leave, reverse(mine)).await;
+    assert_eq!(status, StatusCode::CREATED);
+}
