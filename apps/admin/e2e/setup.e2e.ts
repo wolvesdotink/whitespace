@@ -527,7 +527,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const objectHeld = new Promise<void>((resolve) => {
     releaseObject = resolve;
   });
-  await page.route("**/v1/objects/**", async (route) => {
+  await page.route("**/post/images/*", async (route) => {
     await objectHeld;
     await route.continue();
   });
@@ -559,7 +559,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     log.data.entries
       .filter(({ action }) => action === "case_read")
       .map(({ actor, resource }) => ({ actor, resource })),
-  ).toEqual(Array(2).fill({ actor: staffId, resource: caseId }));
+  ).toEqual(Array(3).fill({ actor: staffId, resource: caseId }));
   const kept = await stored(page);
   expect([kept.keys, kept.entries, kept.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
@@ -742,8 +742,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // The member, an owner now, reads the staff log: the entries of this
   // walk, newest first, and the head hash. Paging is left to the logic's
   // tests: a page boundary takes 100 entries.
-  // The page reads the case and its post each time it opens, and the post
-  // once more after the reversal.
+  // The page reads the case and its post each time it opens, the photo when
+  // it is shown, and the post once more after the reversal.
   const opened = `Member ${staffId} opened case ${caseId}.`;
   const head = await expectLogged(page, admin, [
     opened,
@@ -751,7 +751,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     ...[opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
-    ...[opened, opened, opened, opened],
+    ...[opened, opened, opened, opened, opened],
   ]);
   const entries = page.getByTestId("entries").getByRole("listitem");
   await expect(entries.last()).toHaveText(
@@ -829,19 +829,19 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // The only unsigned requests are the public reads of the key of the
   // reported post's author, with which the page verifies each signed read of
   // the post: each time the case opened, also while the hub withholds the
-  // post, and after the reversal; of the photo shown once; then of the key of
-  // the second post's author, when its case opened and after the reversal
-  // that removed it. Each read of a case's post is signed.
+  // post, and after the reversal; then of the key of the second post's author,
+  // when its case opened and after the reversal that removed it. Each read of
+  // a case's post is signed, and so is that of its photo, shown once.
   const postRootKey = `GET /directory/accounts/${author}/root-key`;
   const postRead = `GET /moderation/cases/${caseId}/post`;
   expect(sent.filter(({ line }) => line === postRead)).toEqual(
     Array(4).fill({ line: postRead, signed: true }),
   );
+  expect(sent.filter(({ line }) => line.startsWith(`${postRead}/images/`))).toEqual([
+    { line: expect.stringMatching(/\/images\/[0-9a-f]{66}$/), signed: true },
+  ]);
   expect(unsigned()).toEqual([
-    postRootKey,
-    expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
-    expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
-    ...[postRootKey, postRootKey, postRootKey],
+    ...[postRootKey, postRootKey, postRootKey, postRootKey],
     `GET /directory/accounts/${noAction.author}/root-key`,
     `GET /directory/accounts/${noAction.author}/root-key`,
   ]);
