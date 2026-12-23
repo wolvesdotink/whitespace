@@ -496,7 +496,7 @@
   "log.title": "Staff-Protokoll",
   "log.not_in_role": "Deine Rollen umfassen das Lesen des Staff-Protokolls nicht.",
   "log.head_label": "Hash des neuesten Eintrags",
-  "log.head_why": "Bewahre diesen Wert außerhalb des Hubs auf. Wer ihn später mit dem Protokoll vergleicht, sieht, ob seitdem Einträge entfernt oder umgeschrieben wurden. Diese App prüft nichts: Sie zeigt das Protokoll, wie der Hub es sendet.",
+  "log.head_why": "Der Datenbankserver bewahrt diesen Wert von selbst auf und meldet dem Betreiber, wenn das Protokoll nicht mehr dazu passt. Bewahre ihn auch woanders auf, wenn du ihn später selbst vergleichen willst. Diese App prüft nichts: Sie zeigt das Protokoll, wie der Hub es sendet.",
   "log.head_copy": "Hash kopieren",
   "log.head_copied": "Der Hash ist kopiert.",
   "log.head_copy_failed": "Der Browser hat den Hash nicht kopiert. Markiere den Text und kopiere ihn.",

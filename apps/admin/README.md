@@ -145,7 +145,7 @@ The section reads `GET /staff/log` when it opens and shows the entries in the hu
 
 "Show older entries" reads the page before the last entry shown (`before`, the last seq, as section 5 of [the staff protocol](../../docs/protocol/staff.md) says) and adds it below; a refusal of it keeps the entries shown. The log counts from 1, so an entry numbered 1, or an empty page, ends it, and the screen says that this is the first entry. When an older page ends the log, focus moves from the button that goes to that sentence.
 
-Above the list stands the head hash of the first page read, which the hub answers with every page: the hash of the newest entry. Kept outside the hub, it lets whoever holds it see later whether entries were removed or rewritten. The screen says so, and that the app checks nothing. "Copy the hash" puts it on the clipboard when pressed, as the staff id of an enrolment is copied; the text can also be selected.
+Above the list stands the head hash of the first page read, which the hub answers with every page: the hash of the newest entry. The database server keeps it too and compares it by itself ([docs/deploy.md](../../docs/deploy.md)). Kept outside, it lets whoever holds it see later whether entries were removed or rewritten. The screen says so, and that the app checks nothing. "Copy the hash" puts it on the clipboard when pressed, as the staff id of an enrolment is copied; the text can also be selected.
 
 Reading the log writes no entry (the route only reads). The screen does not say so: the sentence about logged reads stands on the moderation queue, about cases, and an auditor sees here which reads the log records. The entries and the head live in the screen's state and go with it; nothing reaches storage.
 
