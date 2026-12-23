@@ -178,6 +178,7 @@ export function usePostUnder(
 export function ReportedPost({
   post,
   state,
+  outdated = false,
   frames,
   heading,
   author,
@@ -185,6 +186,7 @@ export function ReportedPost({
 }: {
   post: PostRead | null;
   state: string | null;
+  outdated?: boolean;
   frames: ImageFrames;
   /** The reported post, or the post a reported comment stands under. */
   heading: "case.post" | "case.comment_post";
@@ -217,7 +219,7 @@ export function ReportedPost({
               retry && { action: { label: t("moderation.retry"), onPress: retry } })}
           />
         )}
-        {post?.kind === "verified" && state !== null && (
+        {post?.kind === "verified" && state !== null && !outdated && (
           <Text>{t("case.post_state", { state })}</Text>
         )}
         {/* Said both ways: a missing label can be what the report is about. */}
@@ -254,6 +256,8 @@ interface Reading<S> {
 
 /** What shows of what a case names, and how to read it again after a failed read. */
 interface CaseRead<S> extends Reading<S> {
+  /** Whether the case was decided after this read, so the state it names may be past. */
+  readonly outdated: boolean;
   readonly retry: () => void;
 }
 
@@ -275,11 +279,13 @@ function useCaseRead<S>(
   const caseId = view?.case_id ?? null;
   const author = view?.content.author ?? null;
   const [state, setState] = useState<Reading<S>>(UNREAD);
+  const [readOpen, setReadOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `reversed` and `attempt` start a new read.
   useEffect(() => {
     if (view === null) return;
     setState(UNREAD);
+    setReadOpen(!closed(view));
     return readContent(
       hub,
       (tools) => read(view, tools),
@@ -288,7 +294,8 @@ function useCaseRead<S>(
       staffImage && ((...image) => staffImage(view.case_id, ...image)),
     );
   }, [hub, caseId, author, reversed, attempt]);
-  return { ...state, retry: () => setAttempt((n) => n + 1) };
+  const outdated = readOpen && view !== null && closed(view);
+  return { ...state, outdated, retry: () => setAttempt((n) => n + 1) };
 }
 
 const UNREAD = { shown: null, open: null } as const;
@@ -419,7 +426,7 @@ export function ReportedComment({
             {appeal && reasonText !== null && (
               <Text>{t("case.appeal_reason", { verdict: shown.state, reason: reasonText })}</Text>
             )}
-            <Text>{t(...commentSentence(shown))}</Text>
+            {!comment.outdated && <Text>{t(...commentSentence(shown))}</Text>}
           </>
         )}
         {shown !== null && shown.kind !== "text" && (
@@ -472,7 +479,7 @@ export function ReportedStory({
                 ends: when(intl, shown.story.expiresAt),
               })}
             </Text>
-            <Text>{t(...storySentence(shown))}</Text>
+            {!story.outdated && <Text>{t(...storySentence(shown))}</Text>}
             <Text>
               {t("case.advertising", { kind: "story", marked: `${shown.story.paidPartnership}` })}
             </Text>
@@ -529,8 +536,8 @@ export function ReportedProfile({
         {shown?.kind === "profile" && (
           <>
             <Words words={shown.reported} />
-            <Text>{t(...profileSentence(shown))}</Text>
-            {shown.withheld.length > 0 && (
+            {!profile.outdated && <Text>{t(...profileSentence(shown))}</Text>}
+            {!profile.outdated && shown.withheld.length > 0 && (
               <Text>{t("case.profile_withheld", fieldValues(t, shown.withheld))}</Text>
             )}
             {changed !== null && (
@@ -580,7 +587,7 @@ function Words({ words }: { words: ProfileWords }) {
  */
 export function ReportedOrganisation({
   view,
-  organisation: { shown, retry },
+  organisation: { shown, outdated, retry },
 }: {
   view: CaseView;
   organisation: CaseRead<OrganisationShown>;
@@ -599,7 +606,7 @@ export function ReportedOrganisation({
         {shown?.kind === "organisation" && (
           <>
             <PageWords words={shown.reported} />
-            <Text>{t("case.organisation_state", { state: shown.state })}</Text>
+            {!outdated && <Text>{t("case.organisation_state", { state: shown.state })}</Text>}
             {shown.changed !== null && (
               <>
                 <Notice text={t("case.organisation_changed")} />

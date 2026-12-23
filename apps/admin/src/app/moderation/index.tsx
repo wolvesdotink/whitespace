@@ -1,13 +1,13 @@
-import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { router } from "expo-router";
-import { type ComponentRef, useEffect, useRef } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
 import { useDevice } from "../../device/DeviceProvider";
 import { useText } from "../../i18n";
 import { OpenComplaints } from "../../moderation/OpenComplaints";
 import { useQueue } from "../../moderation/queue";
-import { caseRow } from "../../moderation/words";
+import { caseIdIn, caseRow } from "../../moderation/words";
 import { Heading } from "../../screens/Heading";
 
 /**
@@ -111,6 +111,41 @@ export default function Queue() {
         </View>
       )}
       {step.kind === "signed_in" && <OpenComplaints client={step.client} />}
+      <FindCase />
     </>
+  );
+}
+
+/** Opens a case by the reference a person quotes, also a decided one, which no list holds. The case's page says when there is none. */
+function FindCase() {
+  const t = useText();
+  const theme = useTheme();
+  const [text, setText] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const open = () => {
+    const caseId = caseIdIn(text);
+    setInvalid(caseId === null);
+    if (caseId !== null) router.navigate({ pathname: "/moderation/[caseId]", params: { caseId } });
+  };
+  return (
+    <View style={{ gap: theme.space.md }}>
+      <Text variant="title" level={2}>
+        {t("moderation.find")}
+      </Text>
+      <TextField
+        label={t("moderation.reference")}
+        hint={t("moderation.reference_hint")}
+        {...(invalid && { error: t("moderation.reference_invalid") })}
+        value={text}
+        onChangeText={setText}
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        onSubmitEditing={open}
+      />
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton label={t("moderation.find_open")} onPress={open} />
+      </View>
+    </View>
   );
 }

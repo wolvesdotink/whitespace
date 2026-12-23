@@ -51,6 +51,7 @@ import {
   questionOf,
   type Sent,
   sentOf,
+  staysInternal,
   suspensionBasisOf,
   suspensionEnd,
   unseenOf,
@@ -103,6 +104,11 @@ const aPost: Shown = { kind: "post", read: null, seen: 0 };
 const aProfile: Shown = { kind: "profile", shown: null };
 const anOrganisation: Shown = { kind: "organisation", shown: null };
 const aComment: Shown = { kind: "comment", shown: null };
+const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0 };
+const closedOrganisation: Shown = {
+  kind: "organisation",
+  shown: { kind: "organisation", reported: {} as OrganisationWords, changed: null, state: "gone" },
+};
 const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   kind: "story",
   shown: storyShown(readStory(state, kind)),
@@ -113,8 +119,11 @@ const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
 test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   [
     "no action, with whatever a removal would take left over",
-    draft({ outcome: "no_action", ground: "illegal", law: "x", rule: "hate", delist: true }),
-    { ok: true, body: { outcome: "no_action", explanation: why } },
+    draft({
+      ...{ outcome: "no_action", ground: "illegal", law: "x", rule: "hate", delist: true },
+      reason: "Satire.",
+    }),
+    { ok: true, body: { outcome: "no_action", explanation: "Satire." } },
   ],
   [
     "a removal against the law, without delisting",
@@ -253,21 +262,38 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   ],
   [
     "an explanation of 2001 characters",
-    draft({ outcome: "no_action", explanation: "x".repeat(2001) }),
+    draft({ outcome: "no_action", reason: "x".repeat(2001) }),
     { ok: false, fields: ["explanation"] },
   ],
   [
     "an explanation with a control character",
-    draft({ outcome: "no_action", explanation: "a\u0000b" }),
+    draft({ outcome: "no_action", reason: "a\u0000b" }),
     { ok: false, fields: ["explanation"] },
   ],
   [
     "an explanation over lines and tabs, which it may hold",
-    draft({ outcome: "no_action", explanation: "a\n\tb" }),
+    draft({ outcome: "no_action", reason: "a\n\tb" }),
     { ok: true, body: { outcome: "no_action", explanation: "a\n\tb" } },
   ],
 ])("the form's body for %s", (_, given, expected, content = aPost) => {
   expect(bodyOf(given, content, NOW)).toEqual(expected);
+});
+
+const goneProfile: Shown = { kind: "profile", shown: { kind: "gone" } };
+const goneComment: Shown = { kind: "comment", shown: { kind: "gone" } };
+
+test.each<[string, Partial<Draft>, Shown, boolean]>([
+  ["no action", { outcome: "no_action" }, aPost, true],
+  ["the removal of a post that shows", guideline, aPost, false],
+  ["the removal of a post that is gone", guideline, gonePost, true],
+  ["the same with a suspension", { ...guideline, ...suspends }, gonePost, false],
+  ["the removal of a comment that is gone", guideline, goneComment, true],
+  ["the removal of a story that ended", guideline, aStory("ended", "text"), true],
+  ["the removal from a deleted account's profile", guideline, goneProfile, true],
+  ["the removal of a closed organisation", guideline, closedOrganisation, true],
+  ["an appeal rejected", { outcome: "appeal_rejected" }, goneComment, false],
+])("the form says whether the author reads the words of %s", (_, given, content, internal) => {
+  expect(staysInternal(draft(given), content)).toBe(internal);
 });
 
 /** The author sent the content, of a profile `fields`, after each measure in `after`. */
@@ -551,7 +577,14 @@ test.each<[string, PostRead, number, string | null]>([
   },
 );
 
-const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0 };
+test.each<[string, PostRead, boolean]>([
+  ["a post of text alone", posted("text"), false],
+  ["a post with an image", posted("text", "image"), true],
+  ["a post with a part this version cannot show", posted("text", "unsupported"), true],
+  ["a post that does not verify", { kind: "unverified" }, true],
+])("the form offers to delist media where there may be some: %s", (_, read, offered) => {
+  expect(offersDelisting({ kind: "post", read, seen: 0 })).toBe(offered);
+});
 
 test("a post that is gone can be decided, unseen, and has no media to delist", () => {
   expect(unseenOf(t, gonePost)).toBe(unread);

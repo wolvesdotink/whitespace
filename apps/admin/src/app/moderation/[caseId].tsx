@@ -4,6 +4,7 @@
 // report, a name and an email address: this screen shows them as plain text
 // and keeps them in its own state only, which goes with the screen.
 
+import type { ApiError } from "@whitespace/api-client";
 import { type StaffClient, systemClock } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, webElement } from "@whitespace/ui";
 import { router, useLocalSearchParams } from "expo-router";
@@ -70,7 +71,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
   const t = useText();
   const { step, announce, readMe } = useDevice();
   const { leave, drop } = useQueue();
-  const [read, setRead] = useState<CaseView | Refusal | null>(null);
+  const [read, setRead] = useState<CaseView | Refusal | "case.not_found" | null>(null);
   const [attempt, setAttempt] = useState(0);
   // Set once this screen's decision stands, or another moderator's stood first.
   const [decided, setDecided] = useState<"here" | "first" | null>(null);
@@ -89,7 +90,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
     setRead(null);
     void client.readCase(caseId, abort.signal).then((answer) => {
       if (abort.signal.aborted) return;
-      const next = answer.ok ? answer.data : refusalOf(answer.error);
+      const next = answer.ok ? answer.data : unreadOf(answer.error);
       setRead(next);
       if (typeof next === "string" && readsMeAgain(next)) void readMe();
     });
@@ -122,7 +123,9 @@ function CaseScreen({ caseId }: { caseId: string }) {
       {typeof read === "string" && (
         <Notice
           text={t(read)}
-          action={{ label: t("moderation.retry"), onPress: () => setAttempt(attempt + 1) }}
+          {...(read !== "case.not_found" && {
+            action: { label: t("moderation.retry"), onPress: () => setAttempt(attempt + 1) },
+          })}
         />
       )}
       {decided === "first" && <Notice text={t("decide.closed_first")} />}
@@ -222,6 +225,12 @@ function CaseScreen({ caseId }: { caseId: string }) {
       )}
     </>
   );
+}
+
+/** Why a case does not show: no case has its id, or the refusal of any staff request. */
+function unreadOf(error: ApiError): Refusal | "case.not_found" {
+  const missing = error.kind === "problem" && error.is("case_not_found");
+  return missing ? "case.not_found" : refusalOf(error);
 }
 
 /**
@@ -353,6 +362,7 @@ function CaseBody({
         <ReportedPost
           post={read}
           state={post.shown?.state ?? null}
+          outdated={post.outdated}
           frames={frames}
           heading="case.post"
           author={author}

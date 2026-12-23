@@ -54,6 +54,14 @@ export function authorOf(content: ContentRef): string {
   return content.author ?? "none";
 }
 
+/**
+ * The case id in a reference as people quote it: with spaces, in capitals,
+ * or after its label as the statement prints it. `null` for anything else.
+ */
+export function caseIdIn(text: string): string | null {
+  return /^(?:[^:]*:)?([0-9a-f]{32})\.?$/.exec(text.replace(/\s/g, "").toLowerCase())?.[1] ?? null;
+}
+
 /** Whether the case is closed. The state is read as a string, see `wordFor`. */
 export function closed(view: CaseView): boolean {
   const state: string = view.state;

@@ -481,6 +481,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const { caseId, author, postId, complain } = await admin.report("A post to report.", notice, [
     { bytes: scene(800, 1000, 0), width: 800, height: 1000, altText: alt },
   ]);
+  const postState = (state: string) => intl.formatMessage({ id: "case.post_state" }, { state });
   await link(page, en["moderation.title"]).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
   await expect(page.getByText(en["moderation.logged"])).toBeVisible();
@@ -521,7 +522,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     false,
   );
   await checkStep(page, "moderation case", shoot);
-  expect(await page.title()).toBe("Whitespace admin");
+  expect(await page.title()).toBe("Case · Whitespace admin");
   // The provider's answer is held until the frame says it is loading.
   let releaseObject = () => {};
   const objectHeld = new Promise<void>((resolve) => {
@@ -580,7 +581,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await page.getByRole("textbox", { name: of("post", "decide.law") }).fill(law);
   await page.getByRole("checkbox", { name: of("post", "decide.delist") }).click();
   await expect(page.getByText(en["decide.delist_facts"])).toBeVisible();
-  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill(explanation);
+  await page.getByRole("textbox", { name: of("post", "decide.explanation") }).fill(explanation);
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
@@ -592,7 +593,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     `textbox "${of("post", "decide.law")}"`,
     `checkbox "${of("post", "decide.delist")}"`,
     `checkbox "${of("post", "decide.close")}"`,
-    `textbox "${en["decide.explanation"]}"`,
+    `textbox "${of("post", "decide.explanation")}"`,
     `button "${en["decide.submit"]}"`,
     `button "${en["forget.ask"]}"`,
   ]);
@@ -625,6 +626,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   ).toBeFocused();
   await expect(page.getByText(of("post", "case.withheld"))).toBeVisible();
   await expect(page.getByText(of("post", "case.delist_media"))).toBeVisible();
+  // The post was read before the decision, so the page no longer names its state.
+  await expect(page.getByText(/^When this page read it/)).toHaveCount(0);
   await expect(page.getByText(law, { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: en["decide.title"] })).toHaveCount(0);
   await page.getByRole("link", { name: en["case.back"] }).click();
@@ -656,6 +659,19 @@ test("a member decides a reported post and the complaints about it, reads the lo
   ]);
   expect(page.url()).toBe(`${admin.stack.url}/moderation`);
 
+  // No list holds the decided case: its reference, as people quote it, opens
+  // it, and one that names no case says so.
+  const reference = page.getByRole("textbox", { name: en["moderation.reference"] });
+  await reference.fill("0".repeat(32));
+  await reference.press("Enter");
+  await expect(page.getByText(en["case.not_found"])).toBeVisible();
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await reference.fill(caseId.toUpperCase().replace(/.{4}/g, "$& "));
+  await page.getByRole("button", { name: en["moderation.find_open"] }).click();
+  await expect(page.getByText(of("post", "case.withheld"))).toBeVisible();
+  await expect(page.getByText(postState("withheld"))).toBeVisible();
+  await page.getByRole("link", { name: en["case.back"] }).click();
+
   // The author complains. The member finds the complaint below the queue,
   // reads it in the case and reverses the decision they made.
   const complaintText = `Quoted to criticise it. <i>Read</i> https://example.org \u202Eesrever`;
@@ -669,7 +685,6 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(heading(page, en["case.title"])).toBeVisible();
   // The post loads above the complaint's form and moves it: a press before that can miss.
   // It shows although the hub withholds it, without the photo it delisted.
-  const postState = (state: string) => intl.formatMessage({ id: "case.post_state" }, { state });
   await expect(page.getByText(postState("withheld"))).toBeVisible();
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
   await expect(page.getByText(en["case.image_delisted"])).toBeVisible();
@@ -748,7 +763,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const head = await expectLogged(page, admin, [
     opened,
     `Member ${staffId} decided a complaint about case ${caseId}.`,
-    ...[opened, opened],
+    ...[opened, opened, opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
     ...[opened, opened, opened, opened, opened],
@@ -787,7 +802,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await ofComplaint(en["decide.ground_guideline"]).click();
   await ofComplaint(en["category.spam"]).click();
   const forAuthor = "The post repeats the same advertisement.";
-  await page.getByRole("textbox", { name: of("post", "complaint.explanation") }).fill(forAuthor);
+  await page.getByRole("textbox", { name: of("post", "decide.explanation") }).fill(forAuthor);
   await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill("You were right.");
   await checkStep(page, "reporter's complaint form", shoot);
   await ofComplaint(en["decide.submit"]).click();
@@ -835,13 +850,13 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const postRootKey = `GET /directory/accounts/${author}/root-key`;
   const postRead = `GET /moderation/cases/${caseId}/post`;
   expect(sent.filter(({ line }) => line === postRead)).toEqual(
-    Array(4).fill({ line: postRead, signed: true }),
+    Array(5).fill({ line: postRead, signed: true }),
   );
   expect(sent.filter(({ line }) => line.startsWith(`${postRead}/images/`))).toEqual([
     { line: expect.stringMatching(/\/images\/[0-9a-f]{66}$/), signed: true },
   ]);
   expect(unsigned()).toEqual([
-    ...[postRootKey, postRootKey, postRootKey, postRootKey],
+    ...Array(5).fill(postRootKey),
     `GET /directory/accounts/${noAction.author}/root-key`,
     `GET /directory/accounts/${noAction.author}/root-key`,
   ]);
@@ -891,7 +906,7 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
   await page.getByRole("button", { name: en["category.harassment"] }).click();
   await page
-    .getByRole("textbox", { name: en["decide.explanation"] })
+    .getByRole("textbox", { name: of("comment", "decide.explanation") })
     .fill("The comment insults the author.");
   await checkStep(page, "comment case", shoot);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
@@ -901,6 +916,7 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
   await expect(page.getByText(of("comment", "case.withheld"))).toBeVisible();
+  await expect(page.getByText(commentState("published"))).toHaveCount(0);
   const listed = async () => {
     const answer = await fetch(`${admin.stack.hubUrl}/comments/by-post/${commented.postId}`);
     const body: unknown = await answer.json();
@@ -969,12 +985,15 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   await page.getByRole("button", { name: of("story", "decide.outcome_removed") }).click();
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
   await page.getByRole("button", { name: en["category.harassment"] }).click();
-  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It mocks a person.");
+  await page
+    .getByRole("textbox", { name: of("story", "decide.explanation") })
+    .fill("It mocks a person.");
   await checkStep(page, "story case, picture shown", shoot);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
   await expect(page.getByText(of("story", "case.withheld"))).toBeVisible();
+  await expect(page.getByText(storyState("live"))).toHaveCount(0);
   const liveStories = async () => {
     const answer = await fetch(`${admin.stack.hubUrl}/stories/by-account/${storied.author}`);
     const body: unknown = await answer.json();
@@ -1109,7 +1128,9 @@ test("a moderator removes the bio of a reported profile, which says other words 
   await page.getByRole("checkbox", { name: en["case.profile_bio"] }).click();
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
   await page.getByRole("button", { name: en["category.harassment"] }).click();
-  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It mocks a person.");
+  await page
+    .getByRole("textbox", { name: of("profile", "decide.explanation") })
+    .fill("It mocks a person.");
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await checkStep(page, "profile removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
@@ -1117,6 +1138,7 @@ test("a moderator removes the bio of a reported profile, which says other words 
   const bioAlone = { kind: "profile", fields: en["case.profile_bio"], handle: "no", closed: "no" };
   const withheldBio = intl.formatMessage({ id: "case.withheld" }, bioAlone);
   await expect(page.getByText(withheldBio)).toBeVisible();
+  await expect(page.getByText(profileState("shown"))).toHaveCount(0);
   const publicWords = async () =>
     (await fetch(`${admin.stack.hubUrl}/profiles/by-account/${profiled.account}`)).json();
   expect(await publicWords()).toMatchObject({ ...reported, bio: null });
@@ -1390,7 +1412,7 @@ test("a moderator suspends the author of a second illegal post, once, also when 
 
   const notice = { explanation: "It calls for violence.", name: "A", email: "a@example.org" };
   const lawField = page.getByRole("textbox", { name: of("post", "decide.law") });
-  const why = page.getByRole("textbox", { name: en["decide.explanation"] });
+  const why = page.getByRole("textbox", { name: of("post", "decide.explanation") });
   const suspend = page.getByRole("checkbox", { name: of("post", "decide.suspend") });
   const close = page.getByRole("checkbox", { name: of("post", "decide.close") });
   const days = page.getByRole("textbox", { name: en["decide.suspend_number"] });
@@ -1579,13 +1601,16 @@ test("a moderator removes an organisation's page, which says something else by t
   await page.getByRole("button", { name: of("organisation", "decide.outcome_removed") }).click();
   await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
   await page.getByRole("textbox", { name: of("organisation", "decide.law") }).fill("Section 263");
-  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It is a fraud.");
+  await page
+    .getByRole("textbox", { name: of("organisation", "decide.explanation") })
+    .fill("It is a fraud.");
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await checkStep(page, "organisation removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
   await expect(page.getByText(of("organisation", "case.withheld"))).toBeVisible();
+  await expect(state("shown")).toHaveCount(0);
   expect(await isPublic()).toBe(false);
 
   const complaint = await complain("We sent everything.");
