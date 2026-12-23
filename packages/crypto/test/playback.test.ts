@@ -4,13 +4,20 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type DerivedObject, fromHex, loadCrypto, readPlayback } from "../src/index.ts";
+import {
+  type DerivedObject,
+  type DownloadResult,
+  fromHex,
+  loadCrypto,
+  readPlayback,
+} from "../src/index.ts";
 import { loadFixture } from "./helpers.ts";
 
 const f = loadFixture();
 const recordings: {
   post: Record<"post" | "post_id" | "record" | "standing" | "manifest", string>;
   derivations: [string, string, string];
+  converted: string;
   objects: string[];
 } = JSON.parse(readFileSync(join(__dirname, "fixtures", "recordings.json"), "utf8"));
 
@@ -30,11 +37,11 @@ async function opened() {
   const stored = new Map(
     recordings.objects.map((hex) => [crypto.contentIdText(fromHex(hex)), fromHex(hex)]),
   );
-  const objectsOf = (index: 0 | 1 | 2) =>
+  const objectsOf = (index: 0 | 1 | 2, derivation = recordings.derivations[index]) =>
     viewer.verifyDerivation(
       input,
       blocks.filter((block) => block.recordingOriginal !== null)[index]?.recordingOriginal ?? "",
-      fromHex(recordings.derivations[index]),
+      fromHex(derivation),
     );
   const load = async ({ contentId }: DerivedObject) => {
     const bytes = stored.get(contentId);
@@ -54,19 +61,24 @@ test("a post says what a video and a recording show, and its derivations what th
   const [video, sound] = [objectsOf(0), objectsOf(1)];
   expect(await readPlayback(video, load)).toEqual({
     kind: "ready",
-    playback: {
-      codecs: "avc1.64001f,mp4a.40.2",
-      start: 0,
-      init: video[0],
-      segments: [{ object: video[1], start: 0, end: 1 }],
-    },
+    versions: [
+      {
+        codecs: "avc1.64001f,mp4a.40.2",
+        bandwidth: 128_696,
+        width: 320,
+        height: 240,
+        start: 0,
+        init: video[0],
+        segments: [{ object: video[1], start: 0, end: 1 }],
+      },
+    ],
   });
   expect(await readPlayback(sound, load)).toMatchObject({
     kind: "ready",
-    playback: { codecs: "mp4a.40.2", start: 0.021333, segments: [{ end: 1.024 }] },
+    versions: [{ codecs: "mp4a.40.2", start: 0.021333, segments: [{ end: 1.024 }] }],
   });
   const long = await readPlayback(objectsOf(2), load);
-  const starts = long.kind === "ready" && long.playback.segments.map(({ start }) => start);
+  const starts = long.kind === "ready" && long.versions[0].segments.map(({ start }) => start);
   expect(starts).toEqual([0, 6, 12, 18, 24, 30, 36, 42, 48, 54]);
 });
 
@@ -101,4 +113,53 @@ test.each<[string, "media" | "variants", (text: string, other: string) => string
     return { ...result, bytes: new TextEncoder().encode(after) };
   });
   expect(answer).toEqual({ kind: "rejected" });
+});
+
+describe("a video with an original and three smaller versions", () => {
+  /** The widths of what plays once `change` had each playlist, with its place. The list of the versions is the last. */
+  async function converted(change: (place: number, text: string) => string | null = (_, t) => t) {
+    const { objectsOf, load } = await opened();
+    const objects = objectsOf(2, recordings.converted);
+    const playlists = objects.filter((object) => object.playlist);
+    const asked: number[] = [];
+    const changed = async (object: DerivedObject): Promise<DownloadResult> => {
+      const place = asked[asked.push(playlists.indexOf(object)) - 1] ?? -1;
+      const result = await load(object);
+      const text = change(place, new TextDecoder().decode(result.bytes));
+      if (text === null) return { ok: false, reason: "not_served", attempts: [] };
+      return { ...result, bytes: new TextEncoder().encode(text) };
+    };
+    const widths = async (which?: "original") => {
+      const answer = await readPlayback(objects, changed, which);
+      return answer.kind === "ready" ? answer.versions.map(({ width }) => width) : answer.kind;
+    };
+    return { widths, asked };
+  }
+
+  test("plays from the smallest up, and a moderator gets the original's alone", async () => {
+    const { widths, asked } = await converted();
+    expect(await widths()).toEqual([64, 96, 128, 160]);
+    asked.length = 0;
+    expect(await widths("original")).toEqual([160]);
+    expect(asked).toEqual([4, 3]);
+  });
+
+  test.each<[string, (text: string) => string | null]>([
+    ["does not arrive", () => null],
+    ["names an address", (text) => text.replace(/^01/m, "https://a.test/01")],
+    ["has other times", (text) => text.replace("#EXTINF:6", "#EXTINF:5")],
+  ])("leaves out a version whose playlist %s", async (_, broken) => {
+    const { widths } = await converted((place, text) => (place === 0 ? broken(text) : text));
+    expect(await widths()).toEqual([96, 128, 160]);
+  });
+
+  test("does not play from a bad list, asks an absent provider once, and shows a moderator no other", async () => {
+    const list = await converted((place, text) => (place === 4 ? `${text}#EXT-X-KEY:A\n` : text));
+    expect(await list.widths()).toBe("rejected");
+    const away = await converted(() => null);
+    expect(await away.widths()).toBe("failed");
+    expect(away.asked).toEqual([4]);
+    const lost = await converted((place, text) => (place === 3 ? null : text));
+    expect(await lost.widths("original")).toBe("failed");
+  });
 });

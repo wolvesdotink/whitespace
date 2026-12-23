@@ -8,10 +8,10 @@
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
 // package; the `slow-core` browser spec is the gate for that. Five
-// subpaths hold no core and import nothing at run time, the image header
-// check, the frame's ratio, the web decoder and the feed of the player, which
-// the admin app shares, and the contract of the store of conversations: they
-// may be imported, and the last test holds them to that.
+// subpaths hold no core, the image header check, the frame's ratio, the web
+// decoder and the feed of the player, which the admin app shares, and the
+// contract of the store of conversations: they may be imported, and the last
+// test names every file they bring along.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -100,8 +100,21 @@ it("finds every form of import that brings the core in", () => {
 });
 
 it("keeps the core-free subpaths free of the core", () => {
-  const files = Object.values(CORE_FREE).map((name) =>
-    readFileSync(join(APP, "../../../packages/crypto/src", name), "utf8"),
-  );
-  expect(files.map((text) => text.match(/^import (?!type )/m))).toEqual(files.map(() => null));
+  const brought = new Set<string>(Object.values(CORE_FREE));
+  // A set hands out what is added while it is read.
+  for (const name of brought) {
+    const text = readFileSync(join(APP, "../../../packages/crypto/src", name), "utf8");
+    for (const [, from] of text.matchAll(/^import (?!type )[^"]*"([^"]+)"/gm)) {
+      if (from !== undefined) brought.add(from.replace("./", ""));
+    }
+  }
+  expect([...brought].sort()).toEqual([
+    "choice.ts",
+    "feed.ts",
+    "imageHeader.ts",
+    "imageRatio.ts",
+    "messageStore.ts",
+    "refusal.ts",
+    "webDecoder.ts",
+  ]);
 });

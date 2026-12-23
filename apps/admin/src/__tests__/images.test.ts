@@ -1,5 +1,5 @@
 // What one press of "Show" ends in, for each answer of the download and
-// each check after it, and which images count as delisted.
+// each check after it, which images count as delisted, and what plays of a video.
 
 import type {
   DownloadAttempt,
@@ -11,7 +11,7 @@ import type {
 } from "@whitespace/crypto";
 import { png, pngClaiming } from "@whitespace/crypto/test-png";
 import type { DecodedImage } from "@whitespace/crypto/web-decoder";
-import { delistedOf, type Frame, openImage } from "../moderation/images";
+import { delistedOf, type Frame, openImage, readOriginal } from "../moderation/images";
 import type { Decision, StoryShown } from "../moderation/words";
 
 const HUB = "http://127.0.0.1:4000";
@@ -208,4 +208,28 @@ test.each<[string, PostRead | StoryShown | null, Decision | null, string[]]>([
   ["a post not read yet", null, null, []],
 ])("the delisted images of %s", (_, read, decided, expected) => {
   expect([...delistedOf(read, decided)]).toEqual(expected);
+});
+
+test("of a video with a smaller version, the author's own plays alone", async () => {
+  const id = (n: number) => `${n}`.repeat(66);
+  const list = (...lines: string[]) => ["#EXTM3U", ...lines].join("\n");
+  const version = (width: number) =>
+    `#EXT-X-STREAM-INF:BANDWIDTH=${width},CODECS="avc1",RESOLUTION=${width}x9`;
+  const media = list(`#EXT-X-MAP:URI="${id(1)}"`, "#EXTINF:6,", id(2), "#EXT-X-ENDLIST");
+  const texts = [media, media, list(version(16), id(3), version(32), id(4))];
+  const objects = [1, 2, 3, 4, 5].map((n) => {
+    return { contentId: id(n), size: 1, locations: [], playlist: n > 2 };
+  });
+  const asked: string[] = [];
+  const read = await readOriginal(
+    objects,
+    async ({ contentId }) => {
+      asked.push(contentId);
+      return bytes(new TextEncoder().encode(texts[Number(contentId[0]) - 3]));
+    },
+    new AbortController().signal,
+  );
+  expect(read).toMatchObject({ kind: "ready", versions: [{ width: 32 }] });
+  expect(read.kind === "ready" && read.versions).toHaveLength(1);
+  expect(asked).toEqual([id(5), id(4)]);
 });

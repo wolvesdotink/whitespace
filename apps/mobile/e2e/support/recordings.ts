@@ -20,14 +20,22 @@ export interface Answers {
   gone: boolean;
   /** The object whose bytes the provider changes, by its place in the fixture. */
   altered: number | null;
-  /** Whether the provider answers, breaks the connection or stays silent. */
-  provider: "answers" | "breaks" | "silent";
+  /** The object the provider is asked for and does not send before `sent`. */
+  held: number | null;
+  sent: Promise<void>;
+  /** Whether the provider answers, has too much to do, breaks the connection or stays silent. */
+  provider: "answers" | "busy" | "breaks" | "silent";
 }
 
-/** Opens the post, and gives the answers and the objects fetched so far, by their place in the fixture. */
-export async function openRecordings(page: Page, { url, hubRootKey }: Stack) {
+/**
+ * Opens the post, whose long video has three smaller versions if `converted`, and gives the
+ * answers and the objects fetched so far, by their place in the fixture.
+ */
+export async function openRecordings(page: Page, { url, hubRootKey }: Stack, converted = false) {
   const viewer = fixture("viewer");
-  const { post, derivations, objects } = fixture("recordings");
+  const { post, objects, ...fixed } = fixture("recordings");
+  const derivations: string[] = fixed.derivations;
+  if (converted) derivations.splice(2, 1, fixed.converted);
   const crypto = await loadCrypto();
   const state = crypto.createViewerState(fromHex(viewer.hub_root_key), () =>
     unixSeconds(viewer.now),
@@ -44,7 +52,13 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack) {
   const stored: Buffer[] = objects.map((hex: string) => Buffer.from(hex, "hex"));
   const ids = stored.map((bytes) => crypto.contentIdText(bytes));
 
-  const answers: Answers = { gone: false, altered: null, provider: "answers" };
+  const answers: Answers = {
+    gone: false,
+    altered: null,
+    held: null,
+    sent: new Promise(() => undefined),
+    provider: "answers",
+  };
   const fetched: number[] = [];
   const directory = {
     key_standings: [encoded(post.standing)],
@@ -60,7 +74,7 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack) {
     directory,
     derivations: sources.map((source, i) => ({
       source,
-      derivation: encoded(derivations[i]),
+      derivation: encoded(derivations[i] ?? ""),
       locations: [{ provider_id: viewer.provider.id, base_url: "https://media.example" }],
       delisted: [],
     })),
@@ -93,14 +107,17 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack) {
     const headers = { ...response.headers(), "content-security-policy": policy };
     return route.fulfill({ response, body, headers });
   });
-  await page.route(/^https:\/\/(media|backup)\.example\//, (route) => {
+  await page.route(/^https:\/\/(media|backup)\.example\//, async (route) => {
     const place = ids.findIndex((id) => route.request().url().endsWith(id));
     fetched.push(place);
     if (answers.provider === "silent") return;
+    if (place === answers.held) await answers.sent;
     if (answers.provider === "breaks") return route.abort("connectionreset");
+    const headers = { "access-control-allow-origin": "*" };
+    if (answers.provider === "busy") return route.fulfill({ status: 503, headers });
     const body = Buffer.from(stored[place] ?? []);
     if (place === answers.altered) body.writeUInt8(body.readUInt8(100) ^ 1, 100);
-    return route.fulfill({ body, headers: { "access-control-allow-origin": "*" } });
+    return route.fulfill({ body, headers });
   });
   await openApp(page, `/post-comments/${post.post_id}`);
   return { answers, fetched, stored };

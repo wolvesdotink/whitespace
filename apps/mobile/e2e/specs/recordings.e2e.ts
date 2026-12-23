@@ -17,9 +17,9 @@ const playersOf = (page: Page) => {
 const button = (player: Locator, id: Parameters<typeof text>[0]) =>
   player.getByRole("button", { name: text(id), exact: true });
 const media = (player: Locator) =>
-  player
-    .locator("video")
-    .evaluate(({ paused, ended, src }: HTMLVideoElement) => ({ paused, ended, src }));
+  player.locator("video").evaluate(({ paused, ended, src, videoWidth }: HTMLVideoElement) => {
+    return { paused, ended, src, videoWidth };
+  });
 /** The position in seconds, as the slider says it. */
 const at = async (player: Locator) => Number(await player.getByRole("slider").inputValue());
 
@@ -29,17 +29,28 @@ const playFirst = async (player: Locator) => {
   await button(player, "node.yes").click();
 };
 
-/** The browser reports each connection the test broke, and nothing else went wrong. */
-const expectOnlyResets = async (guard: Guard) => {
+/** The browser reports each answer the test spoiled, and nothing else went wrong. */
+const expectOnly = async (guard: Guard, failure: string) => {
   const { consoleErrors, foreign, scriptErrors } = await guard.settle();
   expect([foreign, scriptErrors]).toEqual([[], []]);
-  expect(new Set(consoleErrors)).toEqual(
-    new Set(["Failed to load resource: net::ERR_CONNECTION_RESET"]),
-  );
+  expect(new Set(consoleErrors)).toEqual(new Set([`Failed to load resource: ${failure}`]));
 };
+const RESET = "net::ERR_CONNECTION_RESET";
 
 /** The places in the fixture of what the long video plays: 9 is before the segments of 6 seconds. */
 const segmentAt = (seconds: number) => 10 + Math.floor(seconds / 6);
+
+/** Where the ten segments of each version of the converted video begin in the fixture, by its width. */
+const VERSIONS = { 160: 10, 64: 23, 96: 35, 128: 47 };
+/** The segments among `places`, as the version's width and the number of the piece. */
+const piecesOf = (places: readonly number[]) =>
+  places.flatMap((place) =>
+    Object.entries(VERSIONS).flatMap(([width, first]) =>
+      place >= first && place < first + 10 ? { width: Number(width), piece: place - first } : [],
+    ),
+  );
+/** The width of the version on screen. */
+const widthOf = async (player: Locator) => (await media(player)).videoWidth;
 
 test("nothing loads from somebody's own computer before a yes, which counts for all there, nor while it fails @desktop", async ({
   page,
@@ -82,7 +93,7 @@ test("nothing loads from somebody's own computer before a yes, which counts for 
   await expect(away).toBeVisible();
   expect(fetched).toHaveLength(before);
   await shoot(page, "recording-away");
-  await expectOnlyResets(guard);
+  await expectOnly(guard, RESET);
 });
 
 test("they play to the end by keyboard, one at a time @desktop", async ({ page, stack, shoot }) => {
@@ -170,7 +181,7 @@ test("a jump loads what plays there, a broken network stops with a way on, and l
   expect(left.every((src) => src === "")).toBe(true);
   expect(fetched.length).toBe(before);
 
-  await expectOnlyResets(guard);
+  await expectOnly(guard, RESET);
 });
 
 test("a changed segment never reaches the player, and a post taken down does not start", async ({
@@ -205,4 +216,143 @@ test("a changed segment never reaches the player, and a post taken down does not
   );
   await expect(video.getByRole("img")).toBeHidden();
   await shoot(page, "not-played");
+});
+
+test("a converted video starts with its smallest version, goes up at a piece's start and loads no piece twice", async ({
+  page,
+  stack,
+}) => {
+  const { fetched } = await openRecordings(page, stack, true);
+  const [, , long] = playersOf(page);
+  await button(long, "recording.play").click();
+  await expect(long.getByText(text("node.ask"))).toBeVisible();
+  expect(fetched).toEqual([]);
+  await button(long, "node.yes").click();
+  await expect.poll(() => at(long)).toBeGreaterThan(0);
+  expect(await widthOf(long)).toBe(64);
+  await long.getByRole("slider").fill("5");
+  await expect.poll(() => widthOf(long)).toBe(160);
+  expect(await at(long)).toBeGreaterThanOrEqual(6);
+
+  await long.getByRole("slider").fill("55");
+  await expect.poll(async () => (await media(long)).ended).toBe(true);
+  const pieces = piecesOf(fetched).map(({ piece }) => piece);
+  expect(new Set(pieces).size).toBe(pieces.length);
+});
+
+test("a version with a changed piece is left out, and a late piece gives way to the smallest", async ({
+  page,
+  stack,
+}) => {
+  const { answers, fetched } = await openRecordings(page, stack, true);
+  const [, , long] = playersOf(page);
+  answers.altered = VERSIONS[160] + 1;
+  answers.held = VERSIONS[128] + 2;
+  await playFirst(long);
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 128, piece: 2 });
+  await long.getByRole("slider").fill("9");
+  await expect.poll(() => at(long)).toBeGreaterThan(12);
+  // The changed one from each of the two addresses of the provider.
+  const pieces = piecesOf(fetched).map(({ width, piece }) => `${piece}:${width}`);
+  expect(pieces.slice(0, 7).join(" ")).toBe("0:64 1:160 1:160 1:128 2:128 2:64 3:96");
+});
+
+test("a busy provider is asked for no other version, and the next try plays on", async ({
+  page,
+  stack,
+  guard,
+}) => {
+  const { answers, fetched } = await openRecordings(page, stack, true);
+  const [, , long] = playersOf(page);
+  await playFirst(long);
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 160, piece: 4 });
+  const before = fetched.length;
+  answers.provider = "busy";
+  await long.getByRole("slider").fill("55");
+  await expect(long.getByRole("alert")).toHaveText(
+    text("recording.failed.unreachable", { medium: "video" }),
+  );
+  const asked = piecesOf(fetched.slice(before));
+  expect(new Set(asked.map(({ width }) => width)).size).toBe(1);
+  answers.provider = "answers";
+  await button(long, "common.tryAgain").click();
+  await expect.poll(() => at(long)).toBeGreaterThan(55);
+  await expectOnly(guard, "the server responded with a status of 503 (Service Unavailable)");
+});
+
+test("a jump while the browser has no room for a change of version plays on there", async ({
+  page,
+  stack,
+}) => {
+  await page.addInitScript(() => {
+    const { appendBuffer, changeType } = SourceBuffer.prototype;
+    let full = false;
+    SourceBuffer.prototype.changeType = function (type) {
+      full = !document.documentElement.hasAttribute("data-full");
+      document.documentElement.setAttribute("data-full", "");
+      changeType.call(this, type);
+    };
+    SourceBuffer.prototype.appendBuffer = function (bytes) {
+      if (full) throw new DOMException("", "QuotaExceededError");
+      appendBuffer.call(this, bytes);
+    };
+    addEventListener("seeking", () => (full = false), { capture: true });
+  });
+  await openRecordings(page, stack, true);
+  const [, , long] = playersOf(page);
+  await playFirst(long);
+  await expect(page.locator("html")).toHaveAttribute("data-full", "");
+  await long.getByRole("slider").fill("40");
+  await expect.poll(() => at(long)).toBeGreaterThan(41);
+  expect(await widthOf(long)).toBe(160);
+});
+
+test("a browser that spares data plays on with the smallest version", async ({ page, stack }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "connection", { value: { saveData: true } }),
+  );
+  const { fetched } = await openRecordings(page, stack, true);
+  const [, , long] = playersOf(page);
+  await playFirst(long);
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 64, piece: 1 });
+});
+
+test("a browser that fails at a change of version plays on with the smallest, at the speed and from the place chosen", async ({
+  page,
+  stack,
+}) => {
+  await page.addInitScript(() => {
+    SourceBuffer.prototype.changeType = function () {
+      this.appendBuffer(new Uint8Array(64).fill(255));
+    };
+  });
+  const { answers, fetched } = await openRecordings(page, stack, true);
+  /** Holds the object at `place` until the returned function runs. */
+  const hold = (place: number) => {
+    let send = () => {};
+    answers.held = place;
+    answers.sent = new Promise((resolve) => {
+      send = resolve;
+    });
+    return send;
+  };
+  const change = hold(VERSIONS[160] + 1);
+  const [, , long] = playersOf(page);
+  await playFirst(long);
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 160, piece: 1 });
+  await long.locator("video").evaluate((video: HTMLVideoElement) => {
+    video.playbackRate = 0.5;
+  });
+  const again = hold(VERSIONS[64]);
+  change();
+  await expect
+    .poll(() => piecesOf(fetched).filter(({ width, piece }) => width === 64 && piece === 0))
+    .toHaveLength(2);
+  await long.getByRole("slider").fill("30");
+  again();
+  await expect.poll(() => at(long)).toBeGreaterThan(30.5);
+  expect(await at(long)).toBeLessThan(40);
+  expect(await widthOf(long)).toBe(64);
+  await expect(long.locator("video")).toHaveJSProperty("playbackRate", 0.5);
+  await expect(long.getByRole("alert")).toBeHidden();
 });

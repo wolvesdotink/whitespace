@@ -277,7 +277,7 @@ This package holds the client side of media below the app's screens: signing man
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `pictureOf(block, displayHints)` | The same of one block: an image, the poster of a video or the cover of a recording. |
 | `ViewerState.verifyDerivation(input, original, derivation)` | The playlists and segments a player may load for a video or a recording, from the derivation the hub signed for its original and no other. |
-| `readPlayback(objects, load)` | What to play of them: the codecs, where playing starts, and the segments with their times. |
+| `readPlayback(objects, load, which?)` | What to play of them: the versions, the one of the fewest bytes first, each with its codecs, its size, where playing starts, and the segments with their times. `"original"` as `which` gives the original's version alone, the one a moderator judges. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
 | `MemoryPendingStore` | Holds one `PendingPost` in memory: `put` and `clear` set it, `value` reads it, and `save` is the compare and set `publishPost` and `abandonPost` take. For one tab. |
@@ -285,7 +285,7 @@ This package holds the client side of media below the app's screens: signing man
 | `headerSize(bytes, mediaType)`, `withinScanLimit(size)` | The pixel size the header of verified bytes states, read as the signed type and nothing else, and whether the hub's scan accepts it. The decoder gets nothing else. From `@whitespace/crypto/image-header`. |
 | `ratioOf(code)` | Width over height of a signed aspect ratio code, for the frame. From `@whitespace/crypto/image-ratio`. |
 | `webDecoder` | Verified bytes in a `Blob` of the signed type, an object address and `HTMLImageElement.decode`; `release` revokes the address. From `@whitespace/crypto/web-decoder`. |
-| `attach(element, open, from, begins, failed)` | Plays what `readPlayback` answered in a media element of the browser, each segment downloaded and checked before the element gets it. `recordingRead` makes the answer that `open` gives. From `@whitespace/crypto/feed`, which both web apps play with. |
+| `attach(element, open, from, begins, failed)` | Plays what `readPlayback` answered in a media element of the browser, each segment downloaded and checked before the element gets it. Of several versions it starts with the first and changes by itself. `recordingRead` makes the answer that `open` gives. From `@whitespace/crypto/feed`, which both web apps play with. |
 
 The last three come from subpaths that import nothing of the client core, so the app people post with, which loads the core after it starts, can import them at once; its test `core-import.test.ts` holds them to that.
 
@@ -547,7 +547,15 @@ Decision: the worker runs the module the page has compiled, in an instance of it
 
 To play one, verify its derivation, hand the objects to `readPlayback` with a `load` that goes through `downloadImage`, and load the segments it answers the same way. No player gets a playlist or an address: only bytes whose size and content id match. `readPlayback` answers `rejected` for a playlist that names anything but an entry of the derivation.
 
-Decision: `readPlayback` refuses more than section 9.3 of the storage protocol does. Byte ranges, discontinuities, gaps and further renditions are allowed there, and `ws-video` writes none of them. Rejected: accepting them unread, after which a wrong part of a file would play. The reader has to learn them before the hub writes them.
+Decision: a version that is bad is left out while another remains: one whose playlist breaks a rule, does not arrive or states other times, and from then on one with a piece that providers refuse, as with 404, or answer with other bytes. Each version is checked by itself, so a bad one says nothing against the others. A bad list of the versions ends the video, and so does a provider that does not answer, or answers 429 or 503: the next version lies there too. Rejected: asking a busy provider for each version, whose failures then keep the person from it for ten minutes; and ending the video at the first bad version, after which one lost object takes away a video that three others could show.
+
+Decision: `attach` goes up to the best version that takes at most 0.7 of the measured line and fills the video's box, at two pixels for each CSS pixel at most. It goes down when the line proves too slow and little is held ahead, and does not take that version or a larger one again. A piece that is late with two seconds left gives way to the one of the smallest version. What is held stays, so entering full screen sharpens the picture only after what is loaded. With the browser's data saver it stays with the first version. Rejected: loading held seconds again in a better version, which the person pays for twice; going up to the same version again after a slow stretch, which shows as back and forth; staying at the smallest after one late piece, on a line that carries the next best; and three pixels for each CSS pixel, with which a phone held upright loads 720p of a wide video, 20 MB a minute in place of 9.
+
+Decision: on a phone no version above 720 lines plays, counted on the shorter side of the video, also in full screen. So on a fast line a phone held upright loads an upright video, the usual one from a phone, in 720p, 20 MB a minute, and a wide one in 480p, 9 MB. A larger original plays only if nothing else is left. A phone is a coarse main pointer on a screen whose shorter side is below 600 CSS pixels, Android's own border to a tablet. A tablet counts as a desk, since its screen shows the difference. Rejected: the original on a phone, 75 MB a minute, which people with a data plan pay; the name of the browser, which lies and changes; the size of the screen alone, since an enlarged page makes that of a desk small; and the pointer alone, which holds tablets and desks with a touch screen.
+
+Decision: a browser that cannot change versions plays on with the one it began with. After a failure at a change the player attaches again at the same position, with that version alone, which shows as a short pause. Rejected: a list of the browsers that can, which goes out of date.
+
+Decision: `readPlayback` refuses more than section 9.3 of the storage protocol does. Byte ranges, discontinuities, gaps and `EXT-X-MEDIA` are allowed there, and `ws-video` writes none of them. Rejected: accepting them unread, after which a wrong part of a file would play. The reader has to learn them before the hub writes them.
 
 ## Comments
 
