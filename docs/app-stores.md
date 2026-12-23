@@ -275,6 +275,7 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 
 - The report of a profile from an account's page, and the operator's two commands for people who lost their 24 words, have to be in it: the texts above speak of both.
 - **Owner:** code of other contributors may go to the App Store only with their agreement ([plan](PLAN.md), licence). Its text is not written yet.
+- **Owner, with a lawyer:** the Android app holds Google's Play services libraries, which `firebase-messaging` needs for pushes. They are not free software (Android Software Development Kit License). Whether they may go into one program with code under the AGPL is open, above all with code of other contributors.
 - **Owner:** the operator's five legal texts have to be on the hub, or the links above lead to a page that says there are none.
 - **Owner:** whether the operator is a trader under the EU's Digital Services Act. Both stores ask.
 

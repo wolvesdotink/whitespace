@@ -43,6 +43,9 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      # They write the licence notices of the libraries in the build.
+      - scripts/notices.mjs
+      - scripts/phone-notices.mjs
       - .github/workflows/ios.yml
   push:
     branches: [main]
@@ -70,6 +73,9 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      # They write the licence notices of the libraries in the build.
+      - scripts/notices.mjs
+      - scripts/phone-notices.mjs
       - .github/workflows/ios.yml
 
 permissions:
@@ -184,6 +190,21 @@ jobs:
           echo "::group::Podfile.lock"
           cat Podfile.lock
           echo "::endgroup::"
+      # Before the build, so that a stale list costs minutes and not the whole
+      # job. It fails when a library came, went or changed since the notices in
+      # the app were written. The artefact is the file to commit. The lockfile
+      # does not say which pods only a development build links: those are
+      # Expo's own, which the list leaves out as npm packages.
+      - name: Compare the licence notices of the libraries
+        id: notices
+        run: node scripts/phone-notices.mjs ios apps/mobile/ios/Podfile.lock
+      - name: Keep the new licence notices
+        if: failure() && steps.notices.conclusion == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licence-notices-ios
+          path: packages/ui/licenses/generated/ios.json
+          retention-days: 7
       # One architecture is enough to prove the native code compiles: arm64,
       # the simulator on Apple silicon. Debug skips the JavaScript bundle, so
       # this builds native code only. CODE_SIGNING_ALLOWED=NO turns signing
