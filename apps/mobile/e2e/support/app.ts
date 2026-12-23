@@ -318,7 +318,7 @@ export async function expectAccountPage(page: Page, handle: string): Promise<voi
 /** On another account's page: follows it and waits until the hub took it. */
 export async function follow(page: Page, profile: Profile): Promise<void> {
   await page.getByRole("button", { name: text("follow.follow"), exact: true }).click();
-  await expect(page.getByTestId("follow-line")).toHaveText(
+  await expect(page.getByTestId("announcements")).toHaveText(
     text("follow.youFollow", { name: isolated(profile.name) }),
   );
   await expect(
@@ -329,7 +329,7 @@ export async function follow(page: Page, profile: Profile): Promise<void> {
 /** On another account's page: stops following it and waits until the hub took it. */
 export async function unfollow(page: Page, profile: Profile): Promise<void> {
   await page.getByRole("button", { name: text("follow.unfollow"), exact: true }).click();
-  await expect(page.getByTestId("follow-line")).toHaveText(
+  await expect(page.getByTestId("announcements")).toHaveText(
     text("follow.youUnfollowed", { name: isolated(profile.name) }),
   );
   await expect(

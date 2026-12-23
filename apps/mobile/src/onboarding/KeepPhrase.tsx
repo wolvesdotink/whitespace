@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Icon, List, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Keyboard, Platform, type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -80,6 +80,7 @@ export function KeepPhrase({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const { confirming, ask, cancel, trigger } = useConfirmation();
+  const showFirst = useId();
   const heading = useRef<FocusTarget>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -159,11 +160,17 @@ export function KeepPhrase({
               label={say("recovery.later")}
               onPress={askLater ? ask : onLater}
             />
+            {words === null && (
+              <Text variant="caption" tone="muted" nativeID={showFirst}>
+                {intl.formatMessage({ id: "recovery.showFirst" }, { button: say("recovery.show") })}
+              </Text>
+            )}
             <PillButton
               variant="primary"
               label={say("recovery.written")}
               onPress={() => go(true)}
               disabled={words === null}
+              {...(words === null && { describedBy: showFirst })}
             />
           </>
         )

@@ -51,7 +51,7 @@ describe("the block control on another account's page", () => {
     const memory = memoryApi({ ...world(), following: [C] });
     await openPage(memory, "/u/noa");
     // Before the block, the follow control is there.
-    expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
+    expect(await screen.findByRole("button", { name: en["follow.unfollow"] })).toBeOnTheScreen();
     await fireEvent.press(await blockButton());
     const confirm = screen.getByTestId("confirm");
     await fireEvent.press(within(confirm).getByRole("button", { name: en["block.block"] }));

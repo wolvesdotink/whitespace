@@ -108,7 +108,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@poster.one"));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
-  expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
+  expect(await button(en["follow.unfollow"])).toBeOnTheScreen();
 
   // The author posts, with the composer's own signing and publishing.
   await publishText(authorApi, "Hello, followers.");
@@ -161,7 +161,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@poster.one"));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
-  expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
+  expect(await button(en["follow.unfollow"])).toBeOnTheScreen();
 
   // The reader, through a second session on the same stored record: its
   // own device key, so the hub checks every signature.

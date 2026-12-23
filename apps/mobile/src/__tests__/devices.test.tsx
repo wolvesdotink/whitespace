@@ -3,7 +3,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { useLocalSearchParams } from "expo-router";
-import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
@@ -264,6 +264,23 @@ it("follows the browser's settings when the app comes to the front", async () =>
   await toFront();
   expect(screen.queryByText(en["push.denied"])).toBeNull();
   expect(screen.getAllByRole("button", { name: en["push.turnOn"] })).not.toHaveLength(0);
+});
+
+it.each([
+  ["a closed account leads to the decision", "account_closed", "statements.link"],
+  ["a failed request offers another try", "server", "common.tryAgain"],
+] as const)("%s where the push state is unknown", async (_, kind, only) => {
+  const api: AccountApi = {
+    ...memoryApi().api,
+    readPush: async () => refused({ kind }),
+    push: { ...NO_PUSH, permission: async () => "default" },
+  };
+  const { push } = storesFor(api);
+  await push.check({ title: "", body: "" });
+  await renderScreens(api, { index: () => <PushControl push={push} /> });
+  const buttons = within(screen.getByTestId("push-control")).getAllByRole("button");
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]).toHaveTextContent(en[only]);
 });
 
 it("reads an open list again when the person presses the notification", async () => {

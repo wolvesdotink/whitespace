@@ -34,6 +34,11 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await expect(page.getByTestId("confirm-question")).toBeFocused();
   await tabTo(page, exact(text("common.cancel")));
   await page.keyboard.press("Enter");
+  // The grey button says why it is grey, also to somebody who only tabs.
+  await tabTo(page, exact(text("recovery.written")));
+  await expect(page.locator(":focus")).toHaveAccessibleDescription(
+    text("recovery.showFirst", { button: text("recovery.show") }),
+  );
   await tabTo(page, exact(text("recovery.show")));
   await page.keyboard.press("Enter");
   const phrase = await shownPhrase(page);

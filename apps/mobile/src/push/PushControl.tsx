@@ -25,7 +25,7 @@ const STATES = {
   no_key: { says: "push.noKey", press: null },
   denied: { says: "push.denied", press: null },
   refused: { says: "push.refused", press: { what: "check", label: "common.tryAgain" } },
-  failed: { says: null, press: { what: "check", label: "common.tryAgain" } },
+  failed: { says: null, press: null },
 } as const;
 
 /** Whether this device is told of a new sign-in, and the button that changes it. */
@@ -44,7 +44,16 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
   );
   return (
     <View testID="push-control" style={{ gap: theme.space.md }}>
-      {state.kind === "failed" && <ProblemNotice problem={state.problem} />}
+      {state.kind === "failed" && (
+        <ProblemNotice
+          problem={state.problem}
+          action={{
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => void push.press("check", words),
+            disabled: busy,
+          }}
+        />
+      )}
       {says !== null && <Text aria-live="polite">{intl.formatMessage({ id: says })}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         {press !== null && button(press.label, press.what)}

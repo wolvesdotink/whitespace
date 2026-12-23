@@ -168,3 +168,16 @@ test("a pill with a describing text points at it, so a screen reader reads the t
   );
   expect(pill.getAttribute("aria-describedby")).toBe("hint-1");
 });
+
+test("a pill that is off with a describing text stays in the tab order, says it is off and takes no press", async () => {
+  const onPress = jest.fn();
+  const pill = await show(
+    <PillButton testID="pill" label="Uphold" disabled describedBy="hint-1" onPress={onPress} />,
+  );
+  // jsdom focuses a disabled button, unlike a browser, so this reads what a browser goes by.
+  expect(pill.matches(":disabled")).toBe(false);
+  expect(pill.tabIndex).toBe(0);
+  expect(pill.getAttribute("aria-disabled")).toBe("true");
+  await click(pill);
+  expect(onPress).not.toHaveBeenCalled();
+});

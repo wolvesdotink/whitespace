@@ -120,6 +120,7 @@
   "recovery.pointPaper": "Schreib sie der Reihe nach auf Papier. Ein Bildschirmfoto kann in einer Cloud oder bei anderen landen.",
   "recovery.pointOnce": "Wenn du der App gezeigt hast, dass deine Notiz stimmt, löscht dieses Gerät die Wörter. Danach kann sie dir niemand mehr zeigen, auch dieses Gerät nicht.",
   "recovery.show": "Die 24 Wörter zeigen",
+  "recovery.showFirst": "Wähle zuerst „{button}“ am Ende des Textes.",
   "recovery.hide": "Die Wörter verbergen",
   "recovery.written": "Ich habe sie aufgeschrieben",
   "recovery.later": "Nicht jetzt",

@@ -120,6 +120,7 @@
   "recovery.pointPaper": "Write them on paper, in order. A screenshot can end up in a cloud or with other people.",
   "recovery.pointOnce": "When you have shown the app that your note is right, this device deletes the words. After that nobody can show them to you again, this device included.",
   "recovery.show": "Show the 24 words",
+  "recovery.showFirst": "First choose “{button}” at the end of the text.",
   "recovery.hide": "Hide the words",
   "recovery.written": "I wrote them down",
   "recovery.later": "Not now",

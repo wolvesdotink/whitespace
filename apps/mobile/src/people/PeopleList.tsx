@@ -94,9 +94,8 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
       // Only a row without a page unfollows here, and its focused button left with it.
       if (!navigation.isFocused()) return;
       focus(start.current);
-      announcer.say("follow.youUnfollowed", { name: isolate(nameless) });
     });
-  }, [followStore, kind, list, navigation, announcer, nameless]);
+  }, [followStore, kind, list, navigation]);
   useEffect(
     () =>
       blockStore.onChange((account, on) => {
@@ -138,7 +137,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
             {kind === "following" && person.byline.kind === "none" && (
               <>
                 <StateNotice store={followStore} account={person.id} />
-                <FollowControl store={followStore} account={person.id} name={nameless} />
+                <FollowControl api={api} account={person.id} name={nameless} />
               </>
             )}
           </PersonRow>
