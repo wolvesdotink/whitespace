@@ -29,8 +29,8 @@ const locale = (language) => ({
   android: words(language),
 });
 
-// The web app's pages that people send each other. docs/app-stores.md names
-// the same two paths in the files that the web server has to serve, and
+// The web app's pages that people send each other. deploy/setup.sh names
+// the same two paths in the file that the web server serves, and
 // src/app/+native-intent.tsx looks at the whole address.
 const LINKS = ["/u/", "/post-comments/"];
 
