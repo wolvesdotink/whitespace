@@ -806,7 +806,7 @@ export function memoryApi(
       const stories = (state.stories.get(account) ?? []).filter(
         (story) => state.time < storyStopsAt(story),
       );
-      return { ok: true, value: { stories, failed: false, unsupported: false } };
+      return { ok: true, value: { stories, failed: false, unsupported: [] } };
     },
     readStoryRow: async () => {
       requests.push("GET /stories/following");

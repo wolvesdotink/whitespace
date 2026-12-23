@@ -3,7 +3,7 @@
 import { attach } from "@whitespace/crypto/feed";
 import type { MessageId } from "@whitespace/i18n";
 import { Photo } from "@whitespace/ui";
-import { Player, type PlayerFailure } from "@whitespace/ui/player";
+import { Player, type PlayerFailure, type PlayerProps } from "@whitespace/ui/player";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import type { FocusTarget } from "../components/focus";
@@ -28,23 +28,31 @@ export type RecordingPlayerProps = {
   near: boolean;
   /** Offers the picture on screen for a choice, and hears its position in seconds. */
   onMoment?: (seconds: number) => void;
+  /** Hands it to the viewer of stories: it starts without sound and leaves out what the viewer has. */
+  drive?: PlayerProps["drive"];
+  /** The most it takes from top to bottom, without its controls. */
+  maxHeight?: number;
   testID?: string;
 };
 
 /**
- * A video or a recording in its post. Until a person presses play, only the
- * picture is fetched. Once its post is no longer near, it neither plays nor
- * loads. If it lies on somebody's own computer without a yes, play asks.
+ * A video or a recording in its post, or the video of a story. Until a
+ * person presses play, or `drive` says so, only the picture is fetched. Once
+ * its post is no longer near, it neither plays nor loads.
+ * If it lies on somebody's own computer without a yes, play asks.
  */
 export function RecordingPlayer({
   recording,
   store,
   near,
   onMoment,
+  drive,
+  maxHeight: most,
   testID,
 }: RecordingPlayerProps) {
   const intl = useIntl();
-  const maxHeight = usePhotoMaxHeight();
+  const inPage = usePhotoMaxHeight();
+  const maxHeight = most ?? inPage;
   const { medium, title, altText, ratio, picture, open } = recording;
   const video = medium === "video";
   const frameRef = useRef<FocusTarget>(null);
@@ -65,7 +73,8 @@ export function RecordingPlayer({
     <Player
       video={video}
       name={video ? altText || nameless : title}
-      {...(video ? { description: altText } : { title })}
+      {...(!video ? { title } : drive === undefined && { description: altText })}
+      {...(drive !== undefined && { drive, muted: true })}
       ratio={ratio}
       maxHeight={maxHeight}
       seconds={recording.seconds}

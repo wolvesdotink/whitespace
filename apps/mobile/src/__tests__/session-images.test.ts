@@ -179,11 +179,11 @@ it("gives a story its signed label, and says that another is of an unknown kind,
     },
     displayHints: null,
   };
-  const list = { ok: true, stories: [kept], failed: 0, delisted: 1, unsupported: 1 };
+  const list = { ok: true, stories: [kept], failed: 0, delisted: 1, unsupported: ["s2"] };
   const readAccountStories = async () => list as unknown as core.StoryList;
   const { api } = await signedIn(OTHER, { readAccountStories });
   expect(await api.readStories(AUTHOR, new AbortController().signal)).toMatchObject({
     ok: true,
-    value: { stories: [{ id: "s1", paidPartnership: true }], failed: false, unsupported: true },
+    value: { stories: [{ id: "s1", paidPartnership: true }], failed: false, unsupported: ["s2"] },
   });
 });

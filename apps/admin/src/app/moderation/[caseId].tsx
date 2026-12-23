@@ -292,8 +292,12 @@ function CaseBody({
     delisted,
   );
   const { seen } = frames;
-  // The places of the videos and recordings of the post that played in this visit of the case.
+  // The places of the videos and recordings that played in this visit of the case.
   const [played, setPlayed] = useState<ReadonlySet<number>>(() => new Set());
+  const playing = {
+    delisted,
+    onPlays: (place: number) => setPlayed((now) => new Set(now).add(place)),
+  };
   const shown = ((): Shown | null => {
     switch (kind) {
       case null:
@@ -303,7 +307,7 @@ function CaseBody({
       case "comment":
         return { kind, shown: comment.shown };
       case "story":
-        return { kind, shown: story.shown, seen };
+        return { kind, shown: story.shown, seen, played: played.size };
       case "profile":
         return { kind, shown: profile.shown };
       case "organisation":
@@ -388,8 +392,7 @@ function CaseBody({
           frames={frames}
           playing={{
             content: { recordings: post.shown?.recordings ?? new Map(), ...post },
-            delisted,
-            onPlays: (place) => setPlayed((now) => new Set(now).add(place)),
+            ...playing,
           }}
           heading="case.post"
           author={accountOf(view)}
@@ -408,7 +411,20 @@ function CaseBody({
           />
         </>
       )}
-      {kind === "story" && <ReportedStory view={view} story={story} frames={frames} />}
+      {kind === "story" && (
+        <ReportedStory
+          view={view}
+          story={story}
+          frames={frames}
+          playing={{
+            content: {
+              recordings: story.shown?.kind === "story" ? story.shown.recordings : new Map(),
+              ...story,
+            },
+            ...playing,
+          }}
+        />
+      )}
       {kind === "profile" && <ReportedProfile view={view} profile={profile} />}
       {paged !== null && <ReportedPage kind={paged} view={view} page={page} />}
       {view.complaints.length > 0 && (

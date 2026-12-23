@@ -126,6 +126,19 @@ export type PlayerProps = {
   muted?: boolean;
   /** Offers the picture on screen for a choice, and hears its position in seconds. */
   moment?: { readonly label: string; readonly onPress: (seconds: number) => void };
+  /**
+   * Hands the player to a screen that decides when it plays and has the
+   * button for it. It then starts without a press, so it has to be `muted`,
+   * and a tap on the picture is the screen's.
+   */
+  drive?: {
+    readonly playing: boolean;
+    /** Hears that a person or the browser started or stopped it by another way. */
+    readonly onPlaying: (plays: boolean) => void;
+    readonly onEnd: () => void;
+    /** Hears how far across the picture the tap was, from 0 to 1. */
+    readonly onTap: (across: number) => void;
+  };
   testID?: string;
 };
 
@@ -133,10 +146,10 @@ export type PlayerProps = {
 const PICTURE = 1 / 30;
 
 /**
- * A video or a recording. Until a person presses play it is a picture, its
- * words and its length. Another one that starts pauses it. Once it is no
- * longer `near`, it neither plays nor loads, and goes on from there at the
- * next press.
+ * A video or a recording. Until a person presses play, or `drive` says so,
+ * it is a picture, its words and its length. Another one that starts pauses
+ * it. Once it is no longer `near`, it neither plays nor loads, and goes on
+ * from there at the next press.
  */
 export function Player({
   video,
@@ -155,6 +168,7 @@ export function Player({
   removed = false,
   muted = false,
   moment,
+  drive,
   testID,
 }: PlayerProps) {
   const theme = useTheme();
@@ -204,13 +218,9 @@ export function Player({
     setNow(null);
     setDrawn(false);
   };
-  const toggle = () => {
+  const play = () => {
     const media = element.current;
     if (media === null) return;
-    if (!media.paused) {
-      media.pause();
-      return;
-    }
     if (media.ended) media.currentTime = begin.current ?? 0;
     // In the press itself, or Safari takes the play for one of the page's own.
     detach.current ??= attach(
@@ -224,25 +234,41 @@ export function Player({
         setFailure(reason);
       },
     );
-    media.play().catch(() => undefined);
+    media.play().catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === "NotAllowedError")
+        drive?.onPlaying(false);
+    });
   };
+  const toggle = () => {
+    if (drive !== undefined) drive.onPlaying(!drive.playing);
+    else if (element.current?.paused === false) element.current.pause();
+    else play();
+  };
+  const driven = drive !== undefined;
+  const shown = instead === undefined ? failure : "instead";
+  const plays = driven && near && drive.playing && shown === null;
+  const follow = useEffectEvent(() => (plays ? play() : element.current?.pause()));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `plays` starts and stops it.
+  useEffect(() => {
+    if (driven) follow();
+  }, [driven, plays]);
   const left = useEffectEvent(stop);
   // Runs as the post stops being near, and as it goes from the page.
   useEffect(() => (near ? () => left() : undefined), [near]);
-  const shown = instead === undefined ? failure : "instead";
   const before = useRef(shown);
   useEffect(() => {
     // The control that held focus gave way to the message or to `instead`, or the other way round.
     const active = document.activeElement;
     if (before.current !== shown && (active === null || active === document.body)) {
-      webElement(button.current)?.focus();
+      (webElement(button.current) ?? box.current)?.focus();
     }
     before.current = shown;
   }, [shown]);
 
   const retry = () => {
     setFailure(null);
-    toggle();
+    if (drive === undefined) play();
+    else drive.onPlaying(true);
   };
   /** Goes `by` pictures on, and stands there. */
   const step = (by: number) => {
@@ -251,12 +277,17 @@ export function Player({
     media.pause();
     media.currentTime = Math.max(begin.current ?? 0, media.currentTime + by * PICTURE);
   };
+  const tapped = ({ clientX }: { clientX: number }) => {
+    const area = box.current?.getBoundingClientRect();
+    if (area !== undefined) drive?.onTap((clientX - area.left) / area.width);
+  };
   const length = clock(now?.length ?? seconds);
   const time = words.at(clock(now?.at ?? 0), length);
   return (
     <div
       ref={box}
       data-testid={testID}
+      tabIndex={-1}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -273,42 +304,54 @@ export function Player({
             ...(full && { flex: 1, justifyContent: "center" }),
           }}
         >
-          {!drawn && picture?.(shown === null && now === null ? toggle : undefined)}
-          <video
-            ref={element}
-            playsInline
-            preload="none"
-            muted={muted}
-            aria-label={name}
-            onClick={toggle}
-            onPlay={(event) => {
-              if (playing !== event.currentTarget) playing?.pause();
-              playing = event.currentTarget;
-              read();
-            }}
-            onPause={read}
-            onPlaying={read}
-            onWaiting={read}
-            onTimeUpdate={read}
-            onDurationChange={read}
-            onVolumeChange={read}
-            onRateChange={read}
-            onLoadedData={() => setDrawn(video)}
-            style={{
-              display: drawn ? "block" : "none",
-              alignSelf: "center",
-              width: "100%",
-              objectFit: "contain",
-              backgroundColor: theme.colors.frame,
-              ...(full
-                ? { height: "100%" }
-                : {
-                    aspectRatio: ratio,
-                    maxWidth: maxHeight * ratio,
-                    borderRadius: theme.radius.card,
-                  }),
-            }}
-          />
+          {/* Takes the tap also while the video is not drawn, and after it failed. */}
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: the screen that drives it has buttons for the same. */}
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
+          <div style={{ display: "contents" }} onClick={tapped}>
+            {!drawn && picture?.(shown === null && now === null ? toggle : undefined)}
+            <video
+              ref={element}
+              playsInline
+              preload="none"
+              muted={muted}
+              aria-label={name}
+              onClick={drive === undefined ? toggle : undefined}
+              onPlay={(event) => {
+                if (playing !== event.currentTarget) playing?.pause();
+                playing = event.currentTarget;
+                read();
+                if (drive?.playing === false && !event.currentTarget.paused) drive.onPlaying(true);
+              }}
+              onPause={({ currentTarget: media }) => {
+                read();
+                // Nor at its end, nor as it leaves the page.
+                const stopped = media.paused && !media.ended && detach.current !== null;
+                if (plays && stopped) drive.onPlaying(false);
+              }}
+              onEnded={drive?.onEnd}
+              onPlaying={read}
+              onWaiting={read}
+              onTimeUpdate={read}
+              onDurationChange={read}
+              onVolumeChange={read}
+              onRateChange={read}
+              onLoadedData={() => setDrawn(video)}
+              style={{
+                display: drawn ? "block" : "none",
+                alignSelf: "center",
+                width: "100%",
+                objectFit: "contain",
+                backgroundColor: theme.colors.frame,
+                ...(full
+                  ? { height: "100%" }
+                  : {
+                      aspectRatio: ratio,
+                      maxWidth: maxHeight * ratio,
+                      borderRadius: theme.radius.card,
+                    }),
+              }}
+            />
+          </div>
         </View>
         <View
           style={{
@@ -318,7 +361,7 @@ export function Player({
         >
           {title !== undefined && <Text variant="label">{title}</Text>}
           {instead !== undefined ? (
-            instead(toggle)
+            instead(retry)
           ) : failure !== null ? (
             <Notice
               text={words.failed(failure)}
@@ -340,12 +383,14 @@ export function Player({
                 marginHorizontal: (theme.iconSize.medium - theme.touch.min) / 2,
               }}
             >
-              <IconButton
-                ref={button}
-                icon={now?.paused === false ? "pause" : "play"}
-                label={now?.paused === false ? words.pause : words.start}
-                onPress={toggle}
-              />
+              {!driven && (
+                <IconButton
+                  ref={button}
+                  icon={now?.paused === false ? "pause" : "play"}
+                  label={now?.paused === false ? words.pause : words.start}
+                  onPress={toggle}
+                />
+              )}
               {now === null ? (
                 <Text variant="caption" tone="muted">
                   {words.length(length)}
@@ -398,7 +443,7 @@ export function Player({
                       if (element.current !== null) element.current.muted = !now.muted;
                     }}
                   />
-                  {video && (
+                  {video && !driven && (
                     <IconButton
                       icon={full ? "fullScreenExit" : "fullScreen"}
                       label={full ? words.fullScreenExit : words.fullScreen}

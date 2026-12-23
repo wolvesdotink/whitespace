@@ -185,6 +185,13 @@ export function usePostUnder(
   return state;
 }
 
+/** What plays the videos and recordings of a post, or the video of a story. */
+interface Playing {
+  readonly content: PostRecordingProps["content"];
+  readonly delisted: ReadonlySet<string>;
+  readonly onPlays: (place: number) => void;
+}
+
 /**
  * The post a case is about, with what the hub's staff read says of its
  * `state`, or, with a `state` of `null`, the post a reported comment stands
@@ -205,11 +212,7 @@ export function ReportedPost({
   outdated?: boolean;
   frames: ImageFrames;
   /** What plays its videos and recordings. Without it they count as parts not shown. */
-  playing?: {
-    readonly content: PostRecordingProps["content"];
-    readonly delisted: ReadonlySet<string>;
-    readonly onPlays: (place: number) => void;
-  };
+  playing?: Playing;
   /** The reported post, or the post a reported comment stands under. */
   heading: "case.post" | "case.comment_post";
   /** The author's account as `accountOf` gives it, or `null` while the post has not verified. */
@@ -492,17 +495,19 @@ export function ReportedComment({
 
 /**
  * The reported story as the hub's staff read gave it: when it was
- * published and ends, its state, and its text or its picture, covered as a
- * post's are; or why it shows none.
+ * published and ends, its state, and its text, its picture or its video,
+ * covered as a post's are; or why it shows none.
  */
 export function ReportedStory({
   view,
   story,
   frames,
+  playing,
 }: {
   view: CaseView;
   story: CaseRead<StoryShown>;
   frames: ImageFrames;
+  playing: Playing;
 }) {
   const t = useText();
   const intl = useIntl();
@@ -532,6 +537,16 @@ export function ReportedStory({
               <Quoted label={t("case.story_text")} text={shown.story.content.text} />
             )}
             {image !== null && <PostImages images={[image]} frames={frames} />}
+            {shown.story.content.kind === "video" && (
+              <PostRecording
+                block={shown.story.content}
+                position={1}
+                count={1}
+                content={playing.content}
+                delisted={playing.delisted}
+                onPlays={() => playing.onPlays(0)}
+              />
+            )}
           </>
         )}
         {shown !== null && shown.kind !== "story" && (

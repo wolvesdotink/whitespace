@@ -39,7 +39,7 @@ export type RecordingRead =
   | ReadyRecording
   | { readonly kind: "failed"; readonly failure: RecordingFailure };
 
-/** What to play, asked for once a person presses play, or the address of a file of this device. */
+/** What to play, asked for once it is to play, or the address of a file of this device. */
 export type OpenRecording = ((signal: AbortSignal) => Promise<RecordingRead>) | string;
 
 /** What a failed download of a playlist or a segment says to a person. */
@@ -130,8 +130,10 @@ class Failed extends Error {
 
 /** The pixels a video in `element` can use. More than two for each CSS pixel, nobody sees. */
 function boxOf(element: HTMLVideoElement): Size {
-  // Until it shows a picture, the poster stands in its place.
-  const box = element.clientWidth > 0 ? element : (element.parentElement ?? element);
+  // Until it shows a picture, the poster stands in its place, in the nearest
+  // element around both that has a size.
+  let box: HTMLElement = element;
+  while (box.clientWidth === 0 && box.parentElement !== null) box = box.parentElement;
   const pixels = Math.min(globalThis.devicePixelRatio, 2);
   return { width: box.clientWidth * pixels, height: box.clientHeight * pixels };
 }

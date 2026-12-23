@@ -22,6 +22,7 @@ import type {
   CommentState,
   CreateAccountResult,
   OwnComment as CryptoOwnComment,
+  DownloadOptions,
   DraftBlock,
   DraftImage,
   ExportRequest,
@@ -38,10 +39,10 @@ import type {
   RootKey,
   SecretStore,
   Session,
+  ShownStory,
   SignedComment,
   SignedStory,
   SignInResult,
-  VerifiedPost,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
@@ -358,8 +359,14 @@ export type ImageStoryContent = {
   readonly image: PostImage;
 };
 
-/** What a verified story shows: a text card or one image. */
-export type StoryContent = TextStoryContent | ImageStoryContent;
+/** The content of a video story, played as a video of a post is. */
+export type VideoStoryContent = {
+  readonly kind: "video";
+  readonly recording: PostRecording;
+};
+
+/** What a verified story shows: a text card, one image or one video. */
+export type StoryContent = TextStoryContent | ImageStoryContent | VideoStoryContent;
 
 /**
  * A verified story of an account, after the client core checked it
@@ -383,8 +390,8 @@ export type Story = {
 export type AccountStories = {
   readonly stories: readonly Story[];
   readonly failed: boolean;
-  /** Whether any is of a kind this version cannot show, which its author's key signed. */
-  readonly unsupported: boolean;
+  /** The ids of those of a kind this version cannot show, which their author's key signed. */
+  readonly unsupported: readonly string[];
 };
 
 /**
@@ -2250,27 +2257,14 @@ export class SessionController {
       } catch {
         return failed("altered");
       }
-      const addresses = lookupOf(viewer);
-      // The hub signs no locations into a derivation and names them beside it.
-      const named = derived.locations.map((location) => location.provider_id);
-      const load: LoadObject = ({ contentId, size, locations: signed }, stop) =>
-        env.core.downloadImage({
-          crypto,
-          image: {
-            original: contentId,
-            size,
-            mediaType: null,
-            locations: signed.length > 0 ? signed : named,
-          },
-          addresses,
-          signal: stop,
-          gate: gateOf(gate),
-        });
-      return recordingRead(
-        await env.core.readPlayback(objects, (object) => load(object, signal)),
-        load,
-        env.core.peaksOf(derived.peaks),
-      );
+      const locations = derived.locations.map((location) => location.provider_id);
+      const read = {
+        crypto,
+        addresses: lookupOf(viewer),
+        gate: gateOf(gate),
+        playback: { objects, locations },
+      };
+      return readRecording(env.core, read, signal, env.core.peaksOf(derived.peaks));
     };
     const mediaOf = (viewer: ViewerState): PostMedia => ({
       addresses: lookupOf(viewer),
@@ -2690,7 +2684,16 @@ export class SessionController {
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readStories: (story, signal) =>
-        this.#readStories(env, crypto, hub, { account, story, signal }, live, stored, lookupOf),
+        this.#readStories(
+          env,
+          crypto,
+          hub,
+          { account, story, signal },
+          live,
+          stored,
+          lookupOf,
+          gateOf,
+        ),
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
@@ -3389,6 +3392,7 @@ export class SessionController {
     live: () => boolean,
     stored: () => Promise<boolean>,
     lookupOf: (viewer: ViewerState) => ProviderAddresses,
+    gateOf: (gate: ImageGate) => ProviderGate,
   ): Promise<Outcome<AccountStories>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live() || !isAccountId(story)) return unexpected;
@@ -3406,10 +3410,9 @@ export class SessionController {
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
       const stories = list.stories
-        .flatMap((shown): Story[] => {
+        .map((shown): Story => {
           const { content } = shown.story;
-          // The app plays none yet.
-          if (content.kind === "video") return [];
+          const { displayHints: hints, playback } = shown;
           let storyContent: StoryContent;
           if (content.kind === "image") {
             storyContent = {
@@ -3422,34 +3425,48 @@ export class SessionController {
                 locations: content.imageLocations,
                 ratio: ratioOf(content.aspectRatio),
                 altText: content.altText ?? "",
-                hints: shown.displayHints,
+                hints,
                 addresses,
               },
             };
+          } else if (content.kind === "video") {
+            if (playback === null) throw new Error("a video without what to play");
+            // Its read brought what plays, so nothing asks for the story again.
+            const picture = env.core.pictureOf(content);
+            const recording = recordingOf(
+              content,
+              picture && { ...picture, hub: hints },
+              [],
+              addresses,
+              {
+                account: shown.story.accountText,
+                read: (stop, gate) =>
+                  readRecording(
+                    env.core,
+                    { crypto, addresses, gate: gateOf(gate), playback },
+                    stop,
+                  ),
+              },
+            );
+            storyContent = { kind: "video", recording };
           } else {
             storyContent = { kind: "text", text: content.text };
           }
-          return [
-            {
-              id: shown.story.storyIdText,
-              account: shown.story.accountText,
-              content: storyContent,
-              language: shown.story.language,
-              paidPartnership: shown.story.paidPartnership,
-              publishedAt: shown.story.publishedAt,
-              expiresAt: shown.story.expiresAt,
-            },
-          ];
+          return {
+            id: shown.story.storyIdText,
+            account: shown.story.accountText,
+            content: storyContent,
+            language: shown.story.language,
+            paidPartnership: shown.story.paidPartnership,
+            publishedAt: shown.story.publishedAt,
+            expiresAt: shown.story.expiresAt,
+          };
         })
         // The hub lists them newest first; a person reads them as they came.
         .reverse();
       return {
         ok: true,
-        value: {
-          stories,
-          failed: list.failed > 0,
-          unsupported: list.unsupported > 0 || stories.length < list.stories.length,
-        },
+        value: { stories, failed: list.failed > 0, unsupported: list.unsupported },
       };
     } catch {
       return unexpected;
@@ -3844,7 +3861,17 @@ function verifyPage(
         if (block.kind === "video" || block.kind === "audio") {
           return {
             kind: "recording",
-            recording: recordingOf(core, media, view, post, block),
+            recording: recordingOf(
+              block,
+              core.pictureOf(block, view.display_hints),
+              view.delisted,
+              media.addresses,
+              {
+                account: post.accountText,
+                read: (signal, gate) =>
+                  media.open(post.postIdText, block.recordingOriginal ?? "", signal, gate),
+              },
+            ),
           };
         }
         if (block.kind !== "image") return { kind: "unsupported" };
@@ -3887,20 +3914,48 @@ function verifyPage(
   });
 }
 
-/** A video or a recording of the verified post of `view`. */
-function recordingOf(
+/** Reads what to play of `playback`, which verified, and says how to load it. */
+async function readRecording(
   core: CryptoCore,
-  { addresses, open }: PostMedia,
-  { display_hints: hints, delisted }: PostsToVerify["posts"][number],
-  { postIdText: postId, accountText: account }: VerifiedPost,
+  {
+    crypto,
+    addresses,
+    gate,
+    playback,
+  }: Pick<DownloadOptions, "crypto" | "addresses"> & {
+    readonly gate: ProviderGate;
+  } & {
+    readonly playback: NonNullable<ShownStory["playback"]>;
+  },
+  signal: AbortSignal,
+  peaks: ReturnType<CryptoCore["peaksOf"]> = null,
+): Promise<RecordingRead> {
+  const load: LoadObject = ({ contentId, size, locations: signed }, stop) => {
+    // The hub signs no locations into a derivation and names them beside it.
+    const locations = signed.length > 0 ? signed : playback.locations;
+    const image = { original: contentId, size, mediaType: null, locations };
+    return core.downloadImage({ crypto, image, addresses, signal: stop, gate });
+  };
+  return recordingRead(
+    await core.readPlayback(playback.objects, (object) => load(object, signal)),
+    load,
+    peaks,
+  );
+}
+
+/** The video or the recording of `block`, which verified, with its picture. */
+function recordingOf(
   block: PostBlock,
+  picture: ReturnType<CryptoCore["pictureOf"]>,
+  delisted: readonly string[],
+  addresses: ProviderAddresses,
+  open: Exclude<PostRecording["open"], string>,
 ): PostRecording {
   const { recordingOriginal: original, durationMs, width, height } = block;
   // A block of a verified post names its original and its length.
   if (original === null || durationMs === null) throw new Error("a recording without its fields");
   const video = width !== null && height !== null;
   const ratio = video ? Math.min(16 / 9, Math.max(9 / 16, width / height)) : 1;
-  const picture = core.pictureOf(block, hints);
   const altText = block.altText ?? "";
   return {
     medium: video ? "video" : "sound",
@@ -3909,11 +3964,11 @@ function recordingOf(
     picture:
       picture === null || delisted.includes(picture.original)
         ? null
-        : { ...picture, account, ratio, altText, hints: picture.hub, addresses },
+        : { ...picture, account: open.account, ratio, altText, hints: picture.hub, addresses },
     ratio,
     seconds: durationMs / 1000,
     removed: delisted.includes(original),
-    open: { account, read: (signal, gate) => open(postId, original, signal, gate) },
+    open,
   };
 }
 

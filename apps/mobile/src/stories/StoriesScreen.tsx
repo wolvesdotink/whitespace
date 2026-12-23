@@ -38,7 +38,8 @@ type Read =
       /** Oldest first, as they verified when the screen read them. */
       readonly stories: readonly Story[];
       readonly failed: boolean;
-      readonly unsupported: boolean;
+      /** The ids of those this version cannot show. */
+      readonly unsupported: readonly string[];
     };
 
 const NONE: readonly Story[] = [];
@@ -51,10 +52,12 @@ const web = Platform.OS === "web";
  * close are buttons; a tap on the end half of the story goes on, on the
  * start half back. Each story also moves on by itself after its time,
  * unless paused. An image story's time starts when its picture shows
- * and stands still while it loads or after it failed. After the last
+ * and stands still while it loads or after it failed. A video story
+ * starts without sound, as the text and image stories start their time,
+ * and moves on when it ends. After the last
  * story the screen closes. Nothing is sent when a story shows or moves
  * on. The device remembers that it was opened, for the story row's ring
- * (`OpenedStories`).
+ * (`OpenedStories`), a story that this version cannot show once it says so.
  *
  * On the account's own stories, "Delete story" deletes the one on screen
  * after a question. The next story shows then, or the one before it, with
@@ -131,6 +134,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   useEffect(() => {
     if (focused && shownId !== undefined) opened.open(shownId);
   }, [focused, shownId, opened]);
+  const unsupported = read.kind === "ready" ? read.unsupported : null;
+  useEffect(() => {
+    if (focused) for (const id of unsupported ?? []) opened.open(id);
+  }, [focused, unsupported, opened]);
   useEffect(() => {
     if (!focused || shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
@@ -138,6 +145,12 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     if (shownIsAd) announcer.say("stories.endedNextAdvertising", { label: advertising });
     else announcer.say("stories.endedNext");
   }, [focused, shownId, shownIsAd, chosen, announcer, advertising]);
+  // Focus on a video's own controls goes with it when the next story comes.
+  const before = useRef(shownId);
+  useEffect(() => {
+    if (before.current !== undefined && shownId !== undefined) refocus(next.current);
+    before.current = shownId;
+  }, [shownId]);
   // The buttons left with the last story; its sentence and Close stay,
   // and the sentence is said.
   useEffect(() => {
@@ -166,6 +179,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   // react-native-web answers yes, so the web goes by reduced motion alone.
   const still = reduceMotion !== false || (!web && screenReader !== false);
   const paused = playing === null ? still : !playing;
+  // "Play" where the system asks for stillness is the person's word against
+  // it; elsewhere it follows the system again, so a setting turned on later
+  // still pauses the viewer.
+  const play = (plays: boolean) => setPlaying(plays ? (still ? true : null) : false);
 
   // The image store alone knows whether the picture shows, so a story whose
   // picture it still holds from before is ready at once.
@@ -173,7 +190,8 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const pictureShows = () => picture === null || images.stateOf(picture).kind === "shown";
   const ready = useSyncExternalStore(images.subscribe, pictureShows, pictureShows);
   const advanceStory: AdvanceStory | undefined =
-    story === undefined
+    // A video says itself when it ends.
+    story === undefined || story.content.kind === "video"
       ? undefined
       : {
           id: story.id,
@@ -234,7 +252,8 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       // The sentence for no story would be false beside a story that this
       // version cannot show.
       body =
-        story === undefined && !ended && read.unsupported ? null : story === undefined ? (
+        story === undefined && !ended && read.unsupported.length > 0 ? null : story ===
+          undefined ? (
           // The sentence takes over the loading sentence's live region. After a
           // story ended, the frame was here, so the announcer says it.
           <Text aria-live={ended ? undefined : "polite"} testID="stories-none">
@@ -245,9 +264,11 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           </Text>
         ) : (
           <StoryFrame
+            key={`frame-${story.id}`}
             content={story.content}
             paidPartnership={story.paidPartnership}
             onStep={go}
+            drive={{ playing: !paused, onPlaying: play, onEnd: () => go(1) }}
             store={images}
             wanted={focused}
             caption={intl.formatMessage(
@@ -287,7 +308,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         {read.kind === "ready" && read.failed && (
           <Notice testID="stories-failed" text={intl.formatMessage({ id: "stories.failed" })} />
         )}
-        {read.kind === "ready" && read.unsupported && (
+        {read.kind === "ready" && read.unsupported.length > 0 && (
           <Notice
             testID="stories-unsupported"
             text={intl.formatMessage({ id: "stories.unsupported" })}
@@ -316,10 +337,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           <View style={{ flexDirection: "row", marginStart: "auto", gap: theme.space.sm }}>
             <PillButton
               label={intl.formatMessage({ id: paused ? "stories.play" : "stories.pause" })}
-              // "Play" where the system asks for stillness is the person's
-              // word against it; elsewhere it follows the system again, so
-              // a setting turned on later still pauses the viewer.
-              onPress={() => setPlaying(paused ? (still ? true : null) : false)}
+              onPress={() => play(paused)}
             />
             <IconButton
               icon="back"

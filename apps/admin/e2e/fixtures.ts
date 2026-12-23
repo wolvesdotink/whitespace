@@ -32,6 +32,7 @@ import {
 import {
   acceptedTerms,
   type Film,
+  filmStory,
   imageAuthor,
   type Picture,
   ratioCode,
@@ -99,12 +100,12 @@ export interface Admin {
     complain(explanation: string): Promise<string>;
   }>;
   /**
-   * A new account publishes a story of `picture`, marked as advertising, and another reports it
-   * against the guideline. Answers the case it opened, the author, and how
+   * A new account publishes a story of a picture, marked as advertising, or of
+   * a film, and another reports it against the guideline. Answers the case it opened, the author, and how
    * the author complains once the case is decided, which answers the
    * complaint's id.
    */
-  reportStory(picture: Picture): Promise<{
+  reportStory(shown: Picture | Film): Promise<{
     readonly caseId: string;
     readonly author: string;
     complain(explanation: string): Promise<string>;
@@ -141,6 +142,31 @@ export interface Notice {
   readonly explanation: string;
   readonly name: string;
   readonly email: string;
+}
+
+/** Publishes a story of `picture`, marked as advertising, and answers its id. */
+async function imageStory(
+  crypto: WhitespaceCrypto,
+  { session, client }: Awaited<ReturnType<typeof account>>,
+  { bytes, ...shape }: Picture,
+): Promise<string> {
+  const published = await publishImageStory({
+    crypto,
+    session,
+    client,
+    clock: systemClock,
+    image: {
+      ...shape,
+      contentId: crypto.contentId(bytes),
+      size: bytes.length,
+      mediaType: "image/png",
+      aspectRatio: ratioCode(shape.width, shape.height),
+    },
+    bytes: async () => bytes,
+    paidPartnership: true,
+  });
+  if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
+  return published.storyId;
 }
 
 /** An account of its own at the hub, signing in this process. */
@@ -394,26 +420,12 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
               complain: (explanation) => lodge(writer.client, { case_id: caseId }, explanation),
             };
           };
-          const reportStory: Admin["reportStory"] = async (picture) => {
+          const reportStory: Admin["reportStory"] = async (shown) => {
             const author = await account(crypto, hub);
-            const { bytes, ...shape } = picture;
-            const published = await publishImageStory({
-              crypto,
-              session: author.session,
-              client: author.client,
-              clock: systemClock,
-              image: {
-                ...shape,
-                contentId: crypto.contentId(bytes),
-                size: bytes.length,
-                mediaType: "image/png",
-                aspectRatio: ratioCode(shape.width, shape.height),
-              },
-              bytes: async () => bytes,
-              paidPartnership: true,
-            });
-            if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
-            const { storyId } = published;
+            const storyId =
+              "file" in shown
+                ? await filmStory(crypto, author, shown)
+                : await imageStory(crypto, author, shown);
             const reporter = await account(crypto, hub);
             const sent = await reporter.client.post("/moderation/reports", {
               body: {

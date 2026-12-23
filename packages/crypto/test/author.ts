@@ -8,12 +8,14 @@ import * as glue from "../src/generated/ws_ffi.js";
 import {
   type AspectRatioCode,
   createAccount,
+  type MediaStoryResumable,
   MemoryPendingStore,
   MemorySecretStore,
   type PendingPost,
   type PublishResult,
   preparePost,
   publishPost,
+  publishVideoStory,
   type Session,
   systemClock,
   type WhitespaceCrypto,
@@ -27,7 +29,7 @@ export interface Film {
 }
 
 /** The clean copy of `film` in memory, by the client core that loaded, and its block. */
-export function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Film) {
+function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Film) {
   const pieces: Uint8Array[] = [];
   const made = glue.cleanVideo(
     {
@@ -46,6 +48,31 @@ export function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Fil
     ...{ poster: picture, posterSize: poster.length },
   };
   return { bytes, block: { kind: "video" as const, video } };
+}
+
+/** Publishes `film` as a story of `session`, once the hub has checked it, and answers its id. */
+export async function filmStory(
+  crypto: WhitespaceCrypto,
+  { session, client }: Pick<Author, "session" | "client">,
+  film: Film,
+): Promise<string> {
+  const { bytes, block } = videoOf(crypto, film);
+  const files = new Map([bytes, film.poster].map((file) => [crypto.contentIdText(file), file]));
+  const send = (resumable?: MediaStoryResumable) =>
+    publishVideoStory({
+      ...{ crypto, session, client, fetch: globalThis.fetch, clock: systemClock },
+      video: block.video,
+      bytes: async (id) => files.get(id) ?? new Uint8Array(),
+      ...(resumable !== undefined && { resumable }),
+    });
+  let sent = await send();
+  // The time limit of the test ends this for a hub that never checks the video.
+  while (sent.kind === "retry" && sent.reason === "scan_pending") {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    sent = await send(sent.resumable);
+  }
+  if (sent.kind !== "published") throw new Error(`the story is not published: ${sent.kind}`);
+  return sent.storyId;
 }
 
 /** One image of a post: PNG bytes, their pixel size and the alt text. */

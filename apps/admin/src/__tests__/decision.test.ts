@@ -92,12 +92,13 @@ const closes = { sanction: "close", closing: "grave" } as const;
 const NOW = 1767225600;
 const DAY = 86_400;
 
-const readStory = (state: string, kind: "text" | "image" | null) =>
+const readStory = (state: string, kind: "text" | "image" | "video" | null) =>
   ({
     ok: true,
     state,
     story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
     delisted: [],
+    recordings: new Map(),
   }) as CaseStoryRead;
 const aPost: Shown = { kind: "post", read: null, seen: 0, played: 0 };
 const aProfile: Shown = { kind: "profile", shown: null };
@@ -112,6 +113,7 @@ const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   kind: "story",
   shown: storyShown(readStory(state, kind)),
   seen: 0,
+  played: 0,
 });
 
 // A row's last column is what the case names, a post when left out.
@@ -705,6 +707,15 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     false,
   ],
   [
+    "live, with a video that did not play",
+    readStory("live", "video"),
+    0,
+    /the story was live/,
+    /^Removing takes the story down for everyone at once/,
+    unseenPicture.replace("picture", "video"),
+    true,
+  ],
+  [
     "gone",
     readStory("gone", null),
     0,
@@ -742,7 +753,7 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
   ],
 ])("a story %s shows as such", (_, read, seen, page, removing, unseen, delisting) => {
   const shown = storyShown(read);
-  const content = { kind: "story", shown, seen } as const;
+  const content = { kind: "story", shown, seen, played: 0 } as const;
   expect(t(...storySentence(shown))).toMatch(page);
   expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect([unseenOf(t, content), offersDelisting(content)]).toEqual([unseen, delisting]);
@@ -849,7 +860,7 @@ test.each([[true], [false]])(
     const hint = outcomeHintOf(
       t,
       "removed",
-      { kind: "story", shown: { kind: "gone" }, seen: 0 },
+      { kind: "story", shown: { kind: "gone" }, seen: 0, played: 0 },
       offered,
     );
     expect(
