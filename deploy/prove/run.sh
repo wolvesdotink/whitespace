@@ -215,5 +215,7 @@ fails on hub sh -c "journalctl -u caddy | grep -F $net.1"
 for server in hub database; do
   on "$server" journalctl --no-pager -o cat >"$work/journal"
   for secret in "$keys"/secrets/*.{seed,key,password,token}; do fails grep -qFf "$secret" "$work/journal"; done
+  # Caddy prints its environment.
+  fails grep -q ^ALERT_URL= "$work/journal"
 done
 say "no secret in a journal, no visitor's address in the proxy's"

@@ -1,5 +1,6 @@
 # Ends TLS for the hub and the two web apps, each on an origin of its own.
-# The host names come from /etc/whitespace/site.env.
+# setup.sh hands over the settings of /etc/whitespace/site.env that this file
+# names, and no other.
 {
 	# Only port 443 is open: no redirect from port 80, no HTTP/3.
 	auto_https disable_redirects
