@@ -560,6 +560,8 @@ export interface paths {
          *     accepted a text of them that it serves now, and records that text, the
          *     age and this signed request with the account. Its refusal is final: it
          *     closes the reservation, so no copy of the request creates the account.
+         *     The same holds for an invitation that others used up since the
+         *     reservation. The account spends one use of it, and a retry spends none.
          *
          *     Signed by the device key that the certificate certifies, with the
          *     reserved account id in the signature, as section 10.8 of the identity
@@ -875,11 +877,36 @@ export interface paths {
          *     anyone: only the holder of this root key can complete it, and the id is
          *     random, so no one can pick or squat a particular id.
          *
+         *     This is where the hub decides whether it is open to one more account. An
+         *     invitation keeps its use until the account is created, so of two people
+         *     who reserve with the last one, the first to create an account gets it.
+         *
          *     There is no email verification yet. When it comes, this request will
          *     carry the email address and the account will be created only after the
          *     address is confirmed.
          */
         post: operations["reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/sign-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who can create an account.
+         * @description The same for every caller, without a signature. Signing in to an account
+         *     that exists works whatever this says.
+         */
+        get: operations["sign_up"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6572,6 +6599,11 @@ export interface components {
         /** @description The root key that a new account will have. */
         ReservationRequest: {
             /**
+             * @description The invitation code, as the person typed it. Required while
+             *     `GET /identity/sign-up` says `invited`, and ignored otherwise.
+             */
+            invitation?: string | null;
+            /**
              * @description The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
              *     included, in base64url without padding.
              */
@@ -6692,11 +6724,23 @@ export interface components {
             role: string;
         };
         /**
+         * @description Who can create an account at this hub, as an extension of its
+         *     [`AppState`]. A hub without the extension opens to everybody. It never
+         *     concerns an account that exists: its next device enrols in every case.
+         * @enum {string}
+         */
+        SignUp: "everybody" | "invited" | "nobody";
+        /** @description Who can create an account at this hub now. */
+        SignUpView: {
+            /** @description Who can create an account. */
+            sign_up: components["schemas"]["SignUp"];
+        };
+        /**
          * @description What a staff action did: the closed set of action names of the staff
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete";
         /**
          * @description What started a case.
          * @enum {string}
@@ -8757,7 +8801,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). */
+            /** @description The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). `invitation_over`: the invitation was used up since the reservation, which is closed. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9566,7 +9610,45 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `sign_up_closed`: the hub creates no accounts now. `invitation_unknown`: a new account needs an invitation, and the request has no code or one the hub does not know. `invitation_over`: the invitation is used up or has ended. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who can create an account now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignUpView"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
