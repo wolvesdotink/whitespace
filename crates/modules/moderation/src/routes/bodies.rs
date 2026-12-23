@@ -2,17 +2,18 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::ProfileField;
+use ws_core::{OrganisationWords, ProfileField};
 
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
     Reach, StartedBy,
 };
 
-/// A report of a post, of a comment under a post, of a story, or of a
-/// profile. It names a post by `post_id`, a comment by `post_id` and
-/// `comment_id`, a story by `story_id` alone, and a profile by `account`
-/// alone.
+/// A report of a post, of a comment under a post, of a story, of a profile,
+/// or of an organisation. It names a post by `post_id`, a comment by
+/// `post_id` and `comment_id`, and with one member alone a story by
+/// `story_id`, a profile by `account` and an organisation by
+/// `organisation_id`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewReport {
@@ -34,6 +35,10 @@ pub struct NewReport {
     /// takes it.
     #[serde(default)]
     pub account: Option<String>,
+    /// For a report of an organisation: its id, 32 lowercase hex digits. The
+    /// report is about the words its public page shows when the hub takes it.
+    #[serde(default)]
+    pub organisation_id: Option<String>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -94,7 +99,8 @@ pub struct ContentRef {
     pub kind: ContentKind,
     /// The account id of the author of the post or the story, of the
     /// comment's writer, or of the profile, 32 lowercase hex digits, or null
-    /// once the hub deleted that account.
+    /// once the hub deleted that account. Always null for an organisation,
+    /// which has owners and no author.
     pub author: Option<String>,
     /// The post id, 66 lowercase hex digits: the post, or the post the
     /// comment stands under. Read a reported post through
@@ -112,6 +118,10 @@ pub struct ContentRef {
     /// story through `GET /moderation/cases/{case_id}/story`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<String>,
+    /// For an organisation only: its id, 32 lowercase hex digits. Read its
+    /// words through `GET /moderation/cases/{case_id}/organisation`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation_id: Option<String>,
 }
 
 /// An open case as the queue lists it.
@@ -372,6 +382,34 @@ pub struct CaseProfile {
     /// The fields of `now` that a removal withholds, so that only the owner
     /// reads them.
     pub withheld_fields: Vec<ProfileField>,
+}
+
+/// Who reads the page of the organisation a case names now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseOrganisationState {
+    /// Everyone with an account, with the words in `now`.
+    Shown,
+    /// Its members alone: it is not verified any more.
+    Unverified,
+    /// Its members alone: a removal withholds it.
+    Withheld,
+    /// Nobody: the organisation closed.
+    Gone,
+}
+
+/// The organisation a case names: the words the case is about, beside what
+/// its page says now. A page is not signed, so the hub vouches for both.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseOrganisation {
+    /// The organisation's id, 32 lowercase hex digits.
+    pub organisation_id: String,
+    /// Who reads its page now.
+    pub state: CaseOrganisationState,
+    /// The words its public page had when the case opened.
+    pub reported: OrganisationWords,
+    /// What its page says now, null when gone.
+    pub now: Option<OrganisationWords>,
 }
 
 /// A case with its reports.
@@ -675,6 +713,10 @@ pub struct Statement {
     /// may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<CaseProfileWords>,
+    /// For an organisation only: the words its page had when the case opened,
+    /// which it may no longer have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation: Option<StatementOrganisation>,
     /// For a profile only: the fields whose words the decision removed.
     /// Absent when it removed none, because the profile said other words in
     /// each of them by then.
@@ -750,9 +792,26 @@ pub struct StatementList {
     /// `content` of kind `profile` and the removed words in `profile`, apart
     /// for the same reason and under the same bound.
     pub profile_statements: Vec<Statement>,
+    /// The statements about organisations the caller owns now, newest first,
+    /// each with a `content` of kind `organisation` and the reported words in
+    /// `organisation`, apart for the same reason and under the same bound.
+    pub organisation_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+}
+
+/// The words of an organisation's page that a decision is about. The legal
+/// notice the page had is left out: it can hold the private address of an
+/// earlier owner.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementOrganisation {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there was none.
+    pub description: String,
+    /// The website, an https origin.
+    pub website: Option<String>,
 }
 
 /// The decision of a report's case, as its reporter reads it: what was
@@ -847,6 +906,21 @@ pub struct OwnProfileReport {
     pub decision: Option<OwnReportDecision>,
 }
 
+/// A report of an organisation the caller sent, with the decision of its
+/// case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnOrganisationReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The organisation the report named, 32 lowercase hex digits.
+    pub organisation_id: String,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
@@ -861,6 +935,8 @@ pub struct OwnReportList {
     pub story_reports: Vec<OwnStoryReport>,
     /// The reports of profiles, newest first, apart for the same reason.
     pub profile_reports: Vec<OwnProfileReport>,
+    /// The reports of organisations, newest first, apart for the same reason.
+    pub organisation_reports: Vec<OwnOrganisationReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
