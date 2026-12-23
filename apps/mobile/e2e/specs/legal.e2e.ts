@@ -40,6 +40,30 @@ test("a stranger reads the terms, then signs up past the words about age and ter
   await createAccount(page);
 });
 
+test("a stranger reads the licences, which load only with their page", async ({ page, shoot }) => {
+  const loads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/notices-")) loads.push(request.url());
+  });
+  await openApp(page, "/");
+  await expectWelcome(page);
+  expect(loads).toEqual([]);
+  await page.getByRole("link", { name: text("freeSoftware.title") }).click();
+  await page.getByRole("button", { name: `${text("freeSoftware.text")}: Whitespace` }).click();
+  await expect(page.getByText("Version 3, 19 November 2007")).toBeVisible();
+  await expect(
+    page.getByText(text("freeSoftware.version", { version: "of this test" })),
+  ).toBeVisible();
+  const names = await page
+    .getByRole("button", { name: text("freeSoftware.text") })
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  expect(new Set(names).size).toBe(names.length);
+  expect(loads).toHaveLength(1);
+  await expectNoHorizontalOverflow(page, "free software");
+  await expectAccessible(page, "free software");
+  await shoot(page, "free software");
+});
+
 test("an invitation link fills in its code, also after a reload, and no request before the account names it @desktop", async ({
   page,
   shoot,

@@ -49,6 +49,7 @@ export async function buildExport({ rootKey, hubUrl }: BuildOptions): Promise<We
           ...process.env,
           EXPO_PUBLIC_HUB_URL: hubUrl,
           EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
+          EXPO_PUBLIC_VERSION: "of this test",
           EXPO_NO_TELEMETRY: "1",
           CI: "1",
         },

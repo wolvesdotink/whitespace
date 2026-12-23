@@ -3,9 +3,9 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { OPEN_REPORT_PATH } from "../report/openReport";
-import { LEGAL_DOCUMENTS, legalHref } from "./routes";
+import { FREE_SOFTWARE_PATH, LEGAL_DOCUMENTS, legalHref } from "./routes";
 
-/** The way to each of the operator's legal texts, and to a report without an account. */
+/** The way to each of the operator's legal texts, to a report without an account, and to the licences. */
 export function LegalLinks() {
   const intl = useIntl();
   const theme = useTheme();
@@ -20,6 +20,10 @@ export function LegalLinks() {
         />
       ))}
       <OpenReportLink />
+      <PillButton
+        label={intl.formatMessage({ id: "freeSoftware.title" })}
+        {...linkTo(FREE_SOFTWARE_PATH)}
+      />
     </View>
   );
 }

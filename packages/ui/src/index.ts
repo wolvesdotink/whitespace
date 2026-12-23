@@ -2,6 +2,7 @@ export { type AccessibilitySetting, useAccessibilitySetting } from "./accessibil
 export { Avatar, type AvatarProps } from "./components/Avatar";
 export { Checkbox, type CheckboxProps } from "./components/Checkbox";
 export { EmptyState, type EmptyStateProps } from "./components/EmptyState";
+export { FreeSoftware } from "./components/FreeSoftware";
 export { Glass, type GlassProps } from "./components/Glass";
 export { IconButton, type IconButtonProps } from "./components/IconButton";
 export { List, type ListProps } from "./components/List";

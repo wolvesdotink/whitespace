@@ -34,6 +34,7 @@ The script names each one that is missing and stops. The file holds `NAME=value`
 | `ANDROID_HOME`, `ANDROID_NDK_HOME` | Android | The Android SDK and the NDK that `.github/workflows/android.yml` names |
 | `WS_APPLE_TEAM_ID` | iPhone | From "Membership details" |
 | `WS_APPLE_API_KEY`, `WS_APPLE_API_KEY_ID`, `WS_APPLE_API_ISSUER` | iPhone | The full path of the `.p8` file of step 3, its id, and the issuer id above the list of keys |
+| `EXPO_PUBLIC_SOURCE_URL` | both, only if you changed Whitespace | The address of your source, for the page "Free software" |
 
 An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only the first five and no account: it proves that the archive builds. `release.sh ios` asks Apple for the certificate and the profile. Nothing is uploaded.
 

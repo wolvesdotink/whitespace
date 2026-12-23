@@ -123,6 +123,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.goto("/");
   await expect(heading(page, en["key.title"])).toBeVisible();
   await checkStep(page, "no key", shoot);
+  await page.getByRole("link", { name: en["free_software.title"] }).click();
+  await expect(page.getByRole("link", { name: en["free_software.source"] })).toBeVisible();
+  await page.getByRole("link", { name: en["free_software.back"] }).click();
   await page.getByRole("button", { name: en["key.make"] }).click();
   await expectAnnounced(page, "announcement", en["key.made"]);
 
@@ -166,6 +169,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   if (!promoted.ok) throw new Error(promoted.error.message);
   await page.goto("/");
   await expect(page.getByTestId("roles")).toHaveText("Your roles: Owner and Moderator");
+  await page.getByRole("link", { name: en["free_software.title"] }).click();
+  await expect(page.getByRole("link", { name: en["free_software.source"] })).toBeVisible();
+  await expect(page.getByRole("link", { name: en["free_software.back"] })).toHaveCount(0);
   await staffLink.click();
   await expect(heading(page, en["staff.title"])).toBeVisible();
   const members = page.getByTestId("member");
