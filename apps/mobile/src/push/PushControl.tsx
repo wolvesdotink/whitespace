@@ -1,0 +1,62 @@
+import type { MessageId } from "@whitespace/i18n";
+import { PillButton, Text, useTheme } from "@whitespace/ui";
+import { useIntl } from "react-intl";
+import { Linking, Platform, View } from "react-native";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { useSnapshot } from "../state/accountStores";
+import type { PushStore, PushWords } from "./push";
+
+/** The words of the notification: true for a new sign-in and for a blocked device alike. */
+export function usePushWords(): PushWords {
+  const intl = useIntl();
+  return {
+    title: intl.formatMessage({ id: "push.title" }),
+    body: intl.formatMessage({ id: "push.body" }),
+  };
+}
+
+/** What each state says, and what a press does then: none where it could change nothing. */
+const STATES = {
+  reading: { says: "push.reading", press: null },
+  on: { says: "push.on", press: { what: "turn_off", label: "push.turnOff" } },
+  off: { says: "push.off", press: { what: "turn_on", label: "push.turnOn" } },
+  unsupported: { says: "push.unsupported", press: null },
+  home_screen: { says: "push.homeScreen", press: null },
+  no_key: { says: "push.noKey", press: null },
+  denied: { says: "push.denied", press: null },
+  refused: { says: "push.refused", press: { what: "check", label: "common.tryAgain" } },
+  failed: { says: null, press: { what: "check", label: "common.tryAgain" } },
+} as const;
+
+/** Whether this device is told of a new sign-in, and the button that changes it. */
+export function PushControl({ push, offer = false }: { push: PushStore; offer?: boolean }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const words = usePushWords();
+  const { state, busy } = useSnapshot(push);
+  const { says, press } = STATES[state.kind];
+  const button = (label: MessageId, what: Parameters<PushStore["press"]>[0]) => (
+    <PillButton
+      label={intl.formatMessage({ id: label })}
+      onPress={() => void push.press(what, words)}
+      disabled={busy}
+    />
+  );
+  return (
+    <View testID="push-control" style={{ gap: theme.space.md }}>
+      {state.kind === "failed" && <ProblemNotice problem={state.problem} />}
+      {says !== null && <Text aria-live="polite">{intl.formatMessage({ id: says })}</Text>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+        {press !== null && button(press.label, press.what)}
+        {/* The phone asks no second time: only its settings can change it. */}
+        {state.kind === "denied" && Platform.OS !== "web" && (
+          <PillButton
+            label={intl.formatMessage({ id: "push.settings" })}
+            onPress={() => void Linking.openSettings()}
+          />
+        )}
+        {offer && button("push.later", "turn_off")}
+      </View>
+    </View>
+  );
+}

@@ -225,13 +225,9 @@ export async function hubSignOut(page: Page): Promise<HubSignOut> {
   return { url: response.url(), body: response.request().postData() ?? "", status, receipt };
 }
 
-/** The button that confirms the open sign-out question, once the app knows what the question has to say. */
-export async function signOutConfirm(page: Page): Promise<Locator> {
-  const confirm = page
-    .getByTestId("confirm")
-    .getByRole("button", { name: text("account.signOut") });
-  await expect(confirm).toBeEnabled();
-  return confirm;
+/** The button that confirms the open sign-out question. */
+export function signOutConfirm(page: Page): Locator {
+  return page.getByTestId("confirm").getByRole("button", { name: text("account.signOut") });
 }
 
 /**
@@ -242,7 +238,7 @@ export async function signOutConfirm(page: Page): Promise<Locator> {
 export async function signOut(page: Page): Promise<HubSignOut> {
   await page.getByRole("button", { name: text("account.signOut") }).click();
   const atHub = hubSignOut(page);
-  await (await signOutConfirm(page)).click();
+  await signOutConfirm(page).click();
   const answered = await atHub;
   await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
   return answered;
@@ -269,12 +265,7 @@ export async function openEditProfile(page: Page): Promise<void> {
 }
 
 /** The tabs of the tab bar, by the message of their label. */
-export type TabLabel =
-  | "tabs.home"
-  | "tabs.explore"
-  | "tabs.create"
-  | "tabs.messages"
-  | "tabs.profile";
+export type TabLabel = "tabs.home" | "tabs.explore" | "tabs.create" | "tabs.profile";
 
 /** Opens a tab of the tab bar. */
 export async function openTab(page: Page, tab: TabLabel, locale: Locale = "en"): Promise<void> {

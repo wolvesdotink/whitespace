@@ -2,11 +2,13 @@
 // session hands out the same account API. A new sign-in, another account or
 // a reload starts from nothing.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import type { Device } from "../devices/devices";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
 import type { ProjectEntry } from "../projects/api";
+import { PushStore } from "../push/push";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
@@ -17,7 +19,7 @@ import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
 import { LikeStore } from "./likes";
-import { PagedList } from "./pagedList";
+import { PagedList, type PageReader } from "./pagedList";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
@@ -41,7 +43,7 @@ export type AccountStores = {
   readonly ownPosts: PagedList<Post>;
   /** Whether this account follows the accounts whose pages are open. */
   readonly followStore: FollowStore;
-  /** Whether this account blocks the accounts whose pages are open. */
+  /** Whether this account blocks the accounts whose pages are open, and every account it blocks. */
   readonly blockStore: BlockStore;
   /**
    * Whether this account likes the posts its screens show: one entry per
@@ -74,6 +76,10 @@ export type AccountStores = {
   readonly projects: PagedList<ProjectEntry>;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
+  /** The devices that signed in to the account. */
+  readonly devices: PagedList<Device>;
+  /** Whether the hub wakes this browser. */
+  readonly push: PushStore;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -95,8 +101,13 @@ export function storesFor(api: AccountApi): AccountStores {
   const feed = entryList(api, (cursor) => {
     // The row is read with the feed's first page, and at no other time: a
     // read on coming back from a viewer would tell the hub how long the
-    // person looked at an account's stories (principle 3).
-    if (cursor === null) void storyRow.read();
+    // person looked at an account's stories (principle 3). The blocked
+    // accounts too: read beside an unsigned list, they would tell the hub
+    // who reads it.
+    if (cursor === null) {
+      void storyRow.read();
+      void blockStore.readAll();
+    }
     return api.readFeed(cursor);
   });
   const ownPosts = new PagedList<Post>(async (cursor) => {
@@ -170,6 +181,11 @@ export function storesFor(api: AccountApi): AccountStores {
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     projects: new PagedList((cursor) => api.projects.list(cursor)),
     newNotifications,
+    devices: new PagedList(async () => {
+      const answer = await api.readDevices();
+      return answer.ok ? { ok: true, value: { items: answer.value, nextCursor: null } } : answer;
+    }),
+    push: new PushStore(api),
   };
   stores.set(api, made);
   return made;
@@ -201,14 +217,24 @@ const LOOKUPS_AT_ONCE = 4;
 /**
  * A list of posts by many authors, each with the profile of its author. An
  * author the list already shows keeps the profile it has; the others are
- * read once per page, a few at a time.
+ * read once per page, a few at a time. With `blocks` it leaves out the
+ * posts of blocked accounts.
  */
 export function entryList(
   api: AccountApi,
   read: (cursor: string | null) => Promise<Outcome<PostsPage>>,
+  blocks?: BlockStore,
 ): PagedList<FeedEntry> {
-  const list: PagedList<FeedEntry> = new PagedList(async (cursor) => {
+  const readPosts: PageReader<Post> = async (cursor) => {
     const answer = await read(cursor);
+    if (!answer.ok) return answer;
+    const { posts, nextCursor } = answer.value;
+    return { ok: true, value: { items: posts, nextCursor } };
+  };
+  // Left out before their names are read, so none is read for nothing.
+  const readShown = blocks?.leaveOut(authorOf, readPosts) ?? readPosts;
+  const list = new PagedList<FeedEntry>(async (cursor) => {
+    const answer = await readShown(cursor);
     if (!answer.ok) return answer;
     const known = new Map<string, Byline>();
     if (cursor !== null) {
@@ -217,7 +243,7 @@ export function entryList(
         if (author !== null) known.set(author, byline);
       }
     }
-    const { posts, nextCursor } = answer.value;
+    const { items: posts, nextCursor } = answer.value;
     const authors = posts.map(authorOf).filter((author) => author !== null);
     const bylines = await bylinesOf(api, authors, known);
     const items = posts.map((post): FeedEntry => {
@@ -228,6 +254,29 @@ export function entryList(
     return { ok: true, value: { items, nextCursor } };
   });
   return list;
+}
+
+export const entryAuthor = (entry: FeedEntry): string | null => authorOf(entry.post);
+
+/**
+ * Takes the items of an account off `list` when this account blocks it. If
+ * that leaves nothing of a list with more pages, it reads the list again.
+ */
+export function useLeaveOut<T extends { readonly id: string }, M>(
+  blocks: BlockStore,
+  list: PagedList<T, M>,
+  authorOf: (item: T) => string | null,
+): void {
+  useEffect(
+    () =>
+      blocks.onChange((account, on) => {
+        if (!on) return;
+        list.filter((item) => authorOf(item) !== account);
+        const { items, more } = list.getSnapshot();
+        if (items.length === 0 && more.kind !== "end") void list.refresh();
+      }),
+    [blocks, list, authorOf],
+  );
 }
 
 /**

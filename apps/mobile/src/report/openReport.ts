@@ -90,8 +90,9 @@ export function namedBy(
 /**
  * What `address` names, or null when that is nothing the hub publishes. No
  * route reads one comment by its id, so for that the hub says so when it
- * gets the report. Content its author shows to signed-in people only can be
- * reported too, and the form opens as for any other.
+ * gets the report. A post its author shows to signed-in people only can be
+ * reported too, by its id. A profile cannot: a report names the account, and
+ * the hub does not say which one it is.
  */
 export async function findContent(address: string): Promise<Outcome<Addressed | null>> {
   const named = namedBy(address);
@@ -99,11 +100,11 @@ export async function findContent(address: string): Promise<Outcome<Addressed | 
   const hub = openHub();
   if (hub === null) return NO_HUB;
   if (named.kind === "handle") {
-    const read = await hub.get("/profiles/{handle}/account", {
-      path: { handle: named.handle },
-    });
+    const read = await hub.get("/profiles/{handle}", { path: { handle: named.handle } });
     if (read.ok) return { ok: true, value: { kind: "profile", account: read.data.account } };
-    return nothing(read.error);
+    return closed(read.error)
+      ? { ok: false, problem: { kind: "signed_in_only" } }
+      : nothing(read.error);
   }
   const read = await hub.get("/posts/{post_id}", { path: { post_id: named.post } });
   return read.ok || closed(read.error) ? { ok: true, value: named } : nothing(read.error);

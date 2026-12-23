@@ -68,7 +68,7 @@ use tracing::error;
 use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-use crate::{AccountLimit, AppState, OpenToSuspended, Problem, RateLimited};
+use crate::{AccountLimit, AppState, OpenToClosed, OpenToSuspended, Problem, RateLimited};
 
 /// The authentication scheme named in the `WWW-Authenticate` header of a
 /// 401 response to a request that needed a signature.
@@ -111,13 +111,13 @@ impl Caller {
         }
     }
 
-    /// The same caller, whose account is suspended until `until`, if given.
-    pub fn with_suspension(mut self, until: Option<UnixTime>) -> Self {
-        self.suspended = until.map(|until| Suspended { until });
+    /// The same caller, whose account is `suspended`, if given.
+    pub fn with_suspension(mut self, suspended: Option<Suspended>) -> Self {
+        self.suspended = suspended;
         self
     }
 
-    /// Refuses a suspended account. For a handler whose route is open to
+    /// Refuses a suspended or closed account. For a handler whose route is open to
     /// one ([`LimitClass::open_to_suspended`](crate::LimitClass::open_to_suspended))
     /// and of which some requests reach others.
     pub fn refuse_suspended(&self) -> Result<(), Suspended> {
@@ -135,22 +135,34 @@ impl Caller {
     }
 }
 
-/// The refusal of a request that a suspended account may not send: 403
-/// `account_suspended`, with the end of the suspension as `until`.
+/// What a moderator's decision did to an account, and the refusal of a
+/// request the account may not send for it: 403 `account_suspended`, with
+/// the end of the suspension as `until`, or 403 `account_closed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Suspended {
-    until: UnixTime,
+pub enum Suspended {
+    /// Suspended until this time.
+    Until(UnixTime),
+    /// Closed, which does not end by itself.
+    Closed,
 }
 
 impl From<Suspended> for Problem {
     fn from(suspended: Suspended) -> Self {
-        Problem::new(StatusCode::FORBIDDEN)
-            .with_code("account_suspended")
-            .with_detail(
-                "A moderator suspended the account until the time in until. The statement \
-                 of reasons is at GET /moderation/statements.",
-            )
-            .with_until(suspended.until)
+        let problem = Problem::new(StatusCode::FORBIDDEN);
+        match suspended {
+            Suspended::Until(until) => problem
+                .with_code("account_suspended")
+                .with_detail(
+                    "A moderator suspended the account until the time in until. The statement \
+                     of reasons is at GET /moderation/statements.",
+                )
+                .with_until(until),
+            Suspended::Closed => problem.with_code("account_closed").with_detail(
+                "A moderator closed the account. The statement of reasons is at \
+                 GET /moderation/statements. The account can contest it, export its data and \
+                 be deleted.",
+            ),
+        }
     }
 }
 
@@ -171,6 +183,8 @@ pub struct UnverifiedRequest<'a> {
     pub body: &'a [u8],
     /// Whether the route takes the request from a suspended account too.
     pub open_to_suspended: bool,
+    /// Whether the route takes the request from a closed account too.
+    pub open_to_closed: bool,
 }
 
 /// A future returned by [`RequestVerifier::verify`].
@@ -184,7 +198,9 @@ pub type VerifyFuture<'a> = Pin<Box<dyn Future<Output = Result<Caller, Problem>>
 /// `Ok`, the request has been accepted and a copy of it never will be.
 ///
 /// It also refuses a request of a suspended account that is not
-/// [`open_to_suspended`](UnverifiedRequest::open_to_suspended), once the
+/// [`open_to_suspended`](UnverifiedRequest::open_to_suspended), and one of a
+/// closed account that is not
+/// [`open_to_closed`](UnverifiedRequest::open_to_closed), once the
 /// signature verified. This is the only place that does, so every route
 /// that takes a [`SignedRequest`] is covered.
 ///
@@ -222,6 +238,7 @@ pub struct SignableRequest {
     /// limits accounts for it.
     account_limit: Option<AccountLimit>,
     open_to_suspended: bool,
+    open_to_closed: bool,
 }
 
 impl SignableRequest {
@@ -250,6 +267,7 @@ impl SignableRequest {
             headers: &self.headers,
             body: &self.body,
             open_to_suspended: self.open_to_suspended,
+            open_to_closed: self.open_to_closed,
         }
     }
 
@@ -316,6 +334,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
         let headers = request.headers().clone();
         let account_limit = request.extensions().get::<AccountLimit>().cloned();
         let open_to_suspended = request.extensions().get::<OpenToSuspended>().is_some();
+        let open_to_closed = request.extensions().get::<OpenToClosed>().is_some();
         // Reads the whole body under the server's body limit, and answers
         // 413 above it.
         let body = Bytes::from_request(request, state)
@@ -329,6 +348,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             body,
             account_limit,
             open_to_suspended,
+            open_to_closed,
         })
     }
 }

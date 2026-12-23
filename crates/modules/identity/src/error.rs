@@ -7,8 +7,10 @@ use ws_core::Problem;
 /// A machine-readable error code. Every code of section 16 of
 /// `docs/protocol/identity.md` that the hub can return, plus codes of the
 /// HTTP API, which the protocol leaves open: `key_in_use`, `revoked`,
-/// `unknown_account`, `account_exists`, `account_deleted`, `not_deleted`,
-/// `account_busy`, `export_in_progress` and `export_busy`.
+/// `unknown_account`, `account_exists`, `terms_not_current`,
+/// `sign_up_closed`, `invitation_unknown`, `invitation_over`,
+/// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`
+/// and `export_busy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -44,11 +46,22 @@ pub enum Code {
     KeyInUse,
     /// `revoked`: the device key has a recorded revocation or sign-out.
     Revoked,
-    /// `unknown_account`: no account and no open reservation has this id.
+    /// `unknown_account`: no account and no open reservation has this id,
+    /// or no account has this root key.
     UnknownAccount,
     /// `account_exists`: the account was already created, with another
-    /// first certificate.
+    /// first certificate, or the root key has another account.
     AccountExists,
+    /// `terms_not_current`: the request that creates an account does not
+    /// accept a text of the terms the hub serves now.
+    TermsNotCurrent,
+    /// `sign_up_closed`: the hub creates no accounts now.
+    SignUpClosed,
+    /// `invitation_unknown`: a new account needs an invitation, and the
+    /// request has no code or one the hub does not know.
+    InvitationUnknown,
+    /// `invitation_over`: the invitation is used up or has ended.
+    InvitationOver,
     /// `account_deleted`: the hub deleted the account. Nothing more can be
     /// done for it.
     AccountDeleted,
@@ -70,7 +83,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 28] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -89,6 +102,10 @@ impl Code {
         Self::Revoked,
         Self::UnknownAccount,
         Self::AccountExists,
+        Self::TermsNotCurrent,
+        Self::SignUpClosed,
+        Self::InvitationUnknown,
+        Self::InvitationOver,
         Self::AccountDeleted,
         Self::NotDeleted,
         Self::AccountBusy,
@@ -118,6 +135,10 @@ impl Code {
             Self::Revoked => "revoked",
             Self::UnknownAccount => "unknown_account",
             Self::AccountExists => "account_exists",
+            Self::TermsNotCurrent => "terms_not_current",
+            Self::SignUpClosed => "sign_up_closed",
+            Self::InvitationUnknown => "invitation_unknown",
+            Self::InvitationOver => "invitation_over",
             Self::AccountDeleted => "account_deleted",
             Self::NotDeleted => "not_deleted",
             Self::AccountBusy => "account_busy",
@@ -168,7 +189,7 @@ pub enum Place {
 /// who it claims, or the request is not fresh, is 401. A header that does
 /// not parse is 400. For content, a statement that does not parse is 400,
 /// one signed by a key without authority over the account or meant for
-/// another hub is 403, a time outside its window is 422, a conflict with
+/// another hub is 403, and so is a new account the hub is not open to, a time outside its window is 422, a conflict with
 /// what the hub recorded is 409, and an unknown account is 404. A deleted
 /// account is 410, an account another operation holds 409, and an export
 /// beyond the hub's limit 429.
@@ -196,12 +217,16 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
         (
             Code::WrongSigner | Code::BadSignature | Code::WrongAccount | Code::WrongAudience,
             Place::Content,
-        ) => StatusCode::FORBIDDEN,
+        )
+        | (Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver, _) => {
+            StatusCode::FORBIDDEN
+        }
         (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
         (
             Code::KeyInUse
             | Code::Revoked
             | Code::AccountExists
+            | Code::TermsNotCurrent
             | Code::AccountBusy
             | Code::ExportInProgress,
             _,

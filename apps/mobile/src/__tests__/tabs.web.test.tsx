@@ -4,7 +4,9 @@
 import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
+import { storedDismissed } from "../devices/devices";
 import { storedSeen } from "../notifications/seen";
+import { storedPushChoice } from "../push/push";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
@@ -139,12 +141,12 @@ describe("tab panels on the web", () => {
   it("gives every tab a unique id", async () => {
     await renderApp();
     const ids = tabs().map((t) => t.id);
-    expect(ids).toHaveLength(5);
+    expect(ids).toHaveLength(4);
     expect(ids.every((id) => id !== "")).toBe(true);
-    expect(new Set(ids).size).toBe(5);
+    expect(new Set(ids).size).toBe(4);
   });
 
-  it.each(["Explore", "Create", "Messages", "Profile", "Home"])(
+  it.each(["Explore", "Create", "Profile", "Home"])(
     "relates the %s tab to its panel after it opens",
     async (label) => {
       await renderApp(label === "Home" ? "/explore" : "/");
@@ -224,13 +226,7 @@ describe("tab panels on the web", () => {
 
   it("names no panel for a tab whose screen has not loaded", async () => {
     await renderApp();
-    expect(tabs().map((t) => t.hasAttribute("aria-controls"))).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(tabs().map((t) => t.hasAttribute("aria-controls"))).toEqual([true, false, false, false]);
     expectNoDanglingReferences();
   });
 });
@@ -254,6 +250,8 @@ describe("the cover while the session loads", () => {
       progress: memoryProgress(),
       opened: storedOpened(undefined),
       seen: storedSeen(undefined),
+      dismissed: storedDismissed(undefined),
+      pushChoice: storedPushChoice(undefined),
       hub: {
         baseUrl: "https://hub.example",
         hubRootKey: new Uint8Array(),
@@ -274,7 +272,7 @@ describe("the cover while the session loads", () => {
     ).filter((element) => element.tabIndex >= 0 && !cover?.contains(element));
     // The tab bar is there, and nothing behind the cover can take focus.
     expect(behind.length).toBeGreaterThan(0);
-    expect(tabs()).toHaveLength(5);
+    expect(tabs()).toHaveLength(4);
     expect(tabs().filter((element) => !unfocusable(element))).toEqual([]);
     expect(behind.filter((element) => !unfocusable(element))).toEqual([]);
 

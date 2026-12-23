@@ -38,7 +38,7 @@ A message whose answer was lost is encrypted again, so the hub cannot tell it fr
 | `too_many_devices` | 409 | Ten other devices of the account hold packages |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `invalid_key_package` | 422 | A package failed a check. The detail says which package and why, and `pointer` names the entry, such as `/key_packages/3`. Also when the device key was revoked while the request ran; then there is no `pointer` |
-| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account. The detail names the account and not why |
+| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account or closed it. The detail names the account and not why |
 | `welcome_not_found` | 404 | No welcome with this number waits in the queue: the device acknowledged it, or a later commit overtook it. The device reads its queue again |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
 | `fell_behind` | 409 | The device sends a message to a group of which it missed entries, and among them may be the notice of a revoked device. Another member has to add it again |
@@ -112,7 +112,7 @@ One member can still fill the queue of an offline device on purpose (section 17,
 
 ## Who learns what
 
-A fetch answers the same status, body and headers when either side blocks the other, when the account is deleted or never existed, and when it has no packages. All of these run the same statements, but the time of an answer can still show that an account behind a block has rows here, because the hub reads its devices either way.
+A fetch answers the same status, body and headers when either side blocks the other, when the account is deleted, closed or never existed, and when it has no packages. All of these run the same statements, but the time of an answer can still show that an account behind a block has rows here, because the hub reads its devices either way.
 
 The hub stores that a package was consumed, not who fetched it.
 

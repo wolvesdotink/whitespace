@@ -144,6 +144,7 @@ pub mod legal;
 mod media_key;
 pub mod metering;
 pub mod middleware;
+pub mod operator;
 pub mod rate_limit;
 
 use std::future::Future;
@@ -1063,11 +1064,12 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key);
-    state = config.push.install(state);
+    state = config.push.install(state).with_extension(config.sign_up);
     match config.legal_texts {
-        Some(texts) => state = state.with_extension(texts),
+        Some(texts) => state = texts.publish(state),
         None => warn!(
-            "this hub publishes no legal texts: set {} before it opens to people",
+            "this hub publishes no legal texts and records no acceptance: set {} before it opens \
+             to people",
             legal::LEGAL_TEXTS_DIR
         ),
     }

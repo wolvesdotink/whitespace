@@ -73,9 +73,11 @@ export function AccountPage({
     };
   }, [api, handle, account, attempt]);
 
+  // It would replace a screen that opened over this one meanwhile.
+  const front = useIsFocused();
   useEffect(() => {
-    if (state.kind === "own") router.replace("/profile");
-  }, [state.kind, router]);
+    if (front && state.kind === "own") router.replace("/profile");
+  }, [front, state.kind, router]);
 
   if (state.kind === "found") {
     return api.account === null ? (
@@ -100,8 +102,8 @@ export function AccountPage({
     case "error":
       if (state.problem.kind === "signed_in_only") {
         body = <ProblemNotice problem={state.problem} />;
-        // The form knows a page by its handle, and the linked account's is not known.
-        other = <VisitorLine {...(state.handle !== null && { page: pageHref(state.handle) })} />;
+        // Without its page: the form cannot find a profile the hub keeps from strangers.
+        other = <VisitorLine />;
         break;
       }
       body = (
@@ -249,6 +251,13 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
     [snapshot.items],
   );
   useShownPosts(likes, likeable);
+  useEffect(
+    () =>
+      blockStore.onChange((account, on) => {
+        if (on && account === profile.account) likes.ended(likeable);
+      }),
+    [blockStore, likes, likeable, profile.account],
+  );
   // A post the hub no longer publishes leaves this page's list. On the
   // screen in view, the focused control left with it.
   const inView = useLatest(focused);

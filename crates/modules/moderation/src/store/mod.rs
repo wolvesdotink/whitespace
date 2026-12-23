@@ -19,7 +19,7 @@
 //!    through [`ws_core::MediaDelisting::delist_media`];
 //! 5. the case row, and of several the one that opened first;
 //! 6. the case's report rows, by report id;
-//! 7. the complaint row;
+//! 7. the complaint row, and of several by complaint id;
 //! 8. the author's device keys, through
 //!    [`ws_core::AccountSuspension::suspend`], and then the hub clock;
 //! 9. the staff log, last, held until the commit.
@@ -28,12 +28,13 @@
 //! |---|---|
 //! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3 for a profile or an organisation; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
-//! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 8 when it suspends; 9 |
-//! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
+//! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
+//! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | 2 the complainant; 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; 9 |
-//! | [`read_case`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`], [`read_case_organisation`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`], [`read_case_organisation`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7 |
+//! | [`clear_contacts`], one batch | 6 |
 //!
 //! # The author of a case after an account deletion
 //!
@@ -85,17 +86,18 @@ use crate::error::{Code, Failure};
 use crate::{CaseState, ContentKind, StartedBy};
 
 pub(crate) use accounts::{
-    BATCH, export_appeals, export_complaints, export_page, export_removed_profiles, unlink,
+    BATCH, clear_contacts, export_appeals, export_complaints, export_page, export_removed_profiles,
+    unlink,
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
-    Position, needed_stories, queue, read_case, read_case_comment, read_case_organisation,
-    read_case_profile, read_case_story,
+    AFTER_URGENT, COMPLAINT_DAYS, Position, needed_stories, queue, read_case, read_case_comment,
+    read_case_organisation, read_case_post, read_case_profile, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,
 };
-pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, decide};
+pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };
@@ -177,7 +179,8 @@ async fn db_now(conn: &mut PgConnection) -> Result<i64, Failure> {
 
 /// Takes the standing of `account`, if there is one, and of `others` shared,
 /// and refuses a deleted `account`, so an account deletion waits for the write or the
-/// write sees the deletion. Returns whether one of `others` was deleted.
+/// write sees the deletion. Returns whether nobody is shown what one of
+/// `others` published: the hub deleted that account, or a decision closed it.
 async fn lock_active(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
@@ -186,16 +189,13 @@ async fn lock_active(
 ) -> Result<bool, Failure> {
     let accounts: Vec<_> = account.into_iter().chain(others).copied().collect();
     let standings = standing.lock_standing(conn, &accounts).await?;
-    let (own, others) = standings
-        .split_at_checked(usize::from(account.is_some()))
-        .ok_or(Failure::Internal("no standing for the account"))?;
-    if own.contains(&Standing::Deleted) {
+    if account.is_some() && standings.first() == Some(&Standing::Deleted) {
         return Err(Failure::refuse(
             Code::AccountDeleted,
             "The hub deleted this account.",
         ));
     }
-    Ok(others.contains(&Standing::Deleted))
+    Ok(!standing.hidden(conn, others).await?.is_empty())
 }
 
 /// `author` with their standing locked shared until the commit, or `None`

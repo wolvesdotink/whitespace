@@ -1,0 +1,396 @@
+// The module of the phone builds: the UniFFI bindings of crates/ws-native in
+// the shape of the WebAssembly module, so that core.ts wraps either one.
+//
+// Two things differ from WebAssembly on purpose. A root key and a session go
+// out and come in sealed under a key that only native code holds, so their
+// stored form is no JavaScript value here. And what the phone app does not
+// use is missing: staff keys and the clean copy of a video.
+
+import { type Given, type Module, unixSeconds } from "./core.ts";
+import { errorCodes } from "./errors.ts";
+// Also checks that the bindings fit the library, and throws if they do not.
+import * as native from "./generated/native/index";
+import type * as wasm from "./generated/ws_ffi.js";
+
+/** Runs a native call. An error of the client core becomes an `Error` whose message is its code. */
+function run<T>(use: () => T): T {
+  try {
+    return use();
+  } catch (error) {
+    // One class per crate, with the code as its text.
+    for (const kind of [native.ClientError, native.Failure]) {
+      if (kind.hasInner(error)) throw new Error(String(error.inner));
+    }
+    throw error;
+  }
+}
+
+/** `crypto.getRandomValues` for Hermes, from the client core's random source. */
+export function getRandomValues<T extends ArrayBufferView>(into: T): T {
+  const bytes = new Uint8Array(into.buffer, into.byteOffset, into.byteLength);
+  for (let at = 0; at < bytes.length; at += 32) {
+    bytes.set(run(native.randomBytes).subarray(0, bytes.length - at), at);
+  }
+  return into;
+}
+
+/** What the caller frees: a native handle, or nothing for a plain record. */
+function owned<T extends object>(value: T, handle?: { uniffiDestroy(): void }) {
+  const free = () => handle?.uniffiDestroy();
+  // The WebAssembly classes have both. Nothing here disposes by the symbol,
+  // which Hermes may lack.
+  return { ...value, free, [Symbol.dispose]: free };
+}
+
+function missing(): never {
+  throw new Error("the phone build does not have this");
+}
+
+function rootKey(key: native.RootKey): wasm.RootKey {
+  return owned(
+    {
+      verifyingKey: () => key.verifyingKey(),
+      keyId: () => key.keyId(),
+      reservationBody: () => key.reservationBody(),
+      phrase: () => native.writePhrase(key),
+      exportForDeviceStorage: () => run(() => native.sealRootKey(key)),
+      certifyDevice: (account: Uint8Array, device: Uint8Array, at: number) =>
+        run(() => key.certifyDevice(account, device, BigInt(at))),
+      revokeDevice: (account: Uint8Array, id: Uint8Array, at: number) =>
+        owned(run(() => key.revokeDevice(account, id, BigInt(at)))),
+      deleteAccount: (account: Uint8Array, hub: Uint8Array, at: number) =>
+        owned(run(() => key.deleteAccount(account, hub, BigInt(at)))),
+    },
+    key,
+  );
+}
+
+class Owned {
+  free(): void {}
+
+  [Symbol.dispose](): void {
+    this.free();
+  }
+}
+
+class PhraseFault extends Owned implements wasm.PhraseFault {
+  readonly kind: string;
+  readonly position: number | undefined;
+
+  constructor(fault: native.PhraseFault) {
+    super();
+    const kinds = {
+      [native.PhraseFault_Tags.WrongWord]: "wrong_word",
+      [native.PhraseFault_Tags.WrongCount]: "wrong_count",
+      [native.PhraseFault_Tags.WrongChecksum]: "wrong_checksum",
+    };
+    this.kind = kinds[fault.tag];
+    this.position =
+      fault.tag === native.PhraseFault_Tags.WrongWord ? fault.inner.position : undefined;
+  }
+}
+
+function fromPhrase(phrase: string): wasm.RootKey {
+  const { key, fault } = native.readPhrase(phrase);
+  if (fault !== undefined) throw new PhraseFault(fault);
+  if (key === undefined) throw new Error("unexpected");
+  return rootKey(key);
+}
+
+class PostDraft extends Owned implements wasm.PostDraft {
+  readonly draft: native.PostDraft;
+
+  constructor(language: string | null | undefined, paidPartnership: boolean) {
+    super();
+    this.draft = { blocks: [], paidPartnership, ...(language != null && { language }) };
+  }
+
+  addText(text: string): void {
+    this.draft.blocks.push(native.DraftBlock.Text.new({ text }));
+  }
+
+  addImage(...image: Parameters<typeof draftImage>): void {
+    this.draft.blocks.push(native.DraftBlock.Image.new({ image: draftImage(...image) }));
+  }
+}
+
+function draftImage(
+  contentId: Uint8Array,
+  size: number,
+  mediaType: number,
+  width: number,
+  height: number,
+  aspectRatio: number,
+  altText: string,
+): native.DraftImage {
+  return { contentId, size: BigInt(size), mediaType, width, height, aspectRatio, altText };
+}
+
+/** The native draft of one that this module made. */
+function draftOf(made: wasm.PostDraft): native.PostDraft {
+  if (!(made instanceof PostDraft)) throw new TypeError("a draft of another module");
+  return made.draft;
+}
+
+function comment(made: native.VerifiedComment): wasm.VerifiedComment {
+  const { createdAt, receivedAt, ...rest } = made;
+  return owned({
+    ...rest,
+    createdAt: Number(createdAt),
+    receivedAt: receivedAt === undefined ? undefined : Number(receivedAt),
+    language: made.language,
+  });
+}
+
+function session(key: native.Session): wasm.Session {
+  return owned(
+    {
+      account: () => key.account(),
+      accountText: () => key.accountText(),
+      audience: () => key.audience(),
+      deviceKey: () => key.deviceKey(),
+      deviceKeyId: () => key.deviceKeyId(),
+      isSignedOut: () => key.isSignedOut(),
+      exportForDeviceStorage: () => run(() => native.sealSession(key)),
+      signRequest: (method: string, path: string, query: string, body: Uint8Array, at: number) =>
+        run(() => key.signRequest(method, path, query, body, BigInt(at))),
+      createAccountBody: (certificate: Uint8Array, root: Uint8Array, at: number) =>
+        run(() => key.createAccountBody(certificate, root, BigInt(at))),
+      addDeviceBody: (certificate: Uint8Array, root: Uint8Array, at: number) =>
+        run(() => key.addDeviceBody(certificate, root, BigInt(at))),
+      signManifest: (draft: wasm.PostDraft, provider: Uint8Array, at: number) =>
+        owned(run(() => key.signManifest(draftOf(draft), provider, BigInt(at)))),
+      signPost: (draft: wasm.PostDraft, manifest: Uint8Array | null | undefined, at: number) =>
+        owned(run(() => native.signPost(key, draftOf(draft), manifest ?? undefined, BigInt(at)))),
+      signComment: (
+        post: Uint8Array,
+        text: string,
+        language: string | null | undefined,
+        at: number,
+      ) => owned(run(() => key.signComment(post, text, language ?? undefined, BigInt(at)))),
+      signStory: (text: string, language: string | null | undefined, paid: boolean, at: number) =>
+        owned(run(() => key.signStory(text, language ?? undefined, paid, BigInt(at)))),
+      signStoryManifest: (...given: Given<Parameters<wasm.Session["signStoryManifest"]>>) => {
+        const [id, size, type, width, height, ratio, alt, provider, at] = given;
+        const image = draftImage(id, size, type, width, height, ratio, alt);
+        return owned(run(() => key.signStoryManifest(image, provider, BigInt(at))));
+      },
+      signImageStory: (...given: Given<Parameters<wasm.Session["signImageStory"]>>) => {
+        const [id, size, type, width, height, ratio, alt, manifest, language, paid, at] = given;
+        const image = draftImage(id, size, type, width, height, ratio, alt);
+        const tag = language ?? undefined;
+        return owned(run(() => key.signImageStory(image, manifest, tag, paid, BigInt(at))));
+      },
+      openOwnComment: (envelope: Uint8Array, at: number) =>
+        comment(run(() => key.openOwnComment(envelope, BigInt(at)))),
+      signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
+    },
+    key,
+  );
+}
+
+function post(made: native.VerifiedPost): wasm.VerifiedPost {
+  return owned({
+    ...made,
+    createdAt: Number(made.createdAt),
+    receivedAt: Number(made.receivedAt),
+    publishedAt: Number(made.publishedAt),
+    language: made.language,
+    manifestIdText: made.manifestIdText,
+    blocks: made.blocks.map(block),
+  });
+}
+
+function block(made: native.PostBlock): wasm.PostBlock {
+  const kinds = {
+    [native.BlockKind.Text]: "text",
+    [native.BlockKind.Image]: "image",
+    [native.BlockKind.Unsupported]: "unsupported",
+  };
+  return owned({
+    typeCode: made.typeCode,
+    kind: kinds[made.kind],
+    text: made.text,
+    imageOriginal: made.imageOriginal,
+    aspectRatio: made.aspectRatio,
+    altText: made.altText,
+    imageSize: made.imageSize === undefined ? undefined : Number(made.imageSize),
+    imageMediaType: made.imageMediaType,
+    imageLocations: made.imageLocations,
+  });
+}
+
+function story(made: native.VerifiedStory): wasm.VerifiedStory {
+  const { content } = made;
+  const image = content.tag === native.VerifiedStoryContent_Tags.Image ? content.inner[0] : null;
+  return owned({
+    storyIdText: made.storyIdText,
+    accountText: made.accountText,
+    createdAt: Number(made.createdAt),
+    receivedAt: Number(made.receivedAt),
+    publishedAt: Number(made.publishedAt),
+    expiresAt: Number(made.expiresAt),
+    language: made.language,
+    paidPartnership: made.paidPartnership,
+    kind: image === null ? "text" : "image",
+    text: content.tag === native.VerifiedStoryContent_Tags.Text ? content.inner.text : "",
+    manifestIdText: image?.manifestIdText,
+    imageOriginal: image?.imageOriginal,
+    aspectRatio: image?.aspectRatio,
+    altText: image?.altText,
+    imageSize: image === null ? undefined : Number(image.imageSize),
+    imageMediaType: image?.imageMediaType,
+    imageLocations: image?.imageLocations ?? [],
+  });
+}
+
+class ViewerState extends Owned implements wasm.ViewerState {
+  readonly #state: native.ViewerState;
+
+  constructor(hub: Uint8Array, restored?: native.ViewerState) {
+    super();
+    this.#state = restored ?? run(() => new native.ViewerState(hub));
+  }
+
+  static restore(hub: Uint8Array, stored: Uint8Array, at: number): ViewerState {
+    const state = run(() => native.ViewerState.restore(hub, stored, BigInt(at)));
+    // As the WebAssembly adapter: a floor past the last time does not load.
+    unixSeconds(Number(state.clockFloor()));
+    return new ViewerState(hub, state);
+  }
+
+  exportForDeviceStorage(): Uint8Array {
+    return this.#state.exportForDeviceStorage();
+  }
+
+  clockFloor(): number {
+    return Number(this.#state.clockFloor());
+  }
+
+  addHubKeyCertificate(envelope: Uint8Array, at: number): void {
+    run(() => this.#state.addHubKeyCertificate(envelope, BigInt(at)));
+  }
+
+  pinRootKey(account: Uint8Array, envelope: Uint8Array, at: number): void {
+    run(() => this.#state.pinRootKey(account, envelope, BigInt(at)));
+  }
+
+  pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {
+    run(() => this.#state.pinOwnRootKey(account, key));
+  }
+
+  pinnedRootKey(account: Uint8Array): Uint8Array | undefined {
+    return run(() => this.#state.pinnedRootKey(account));
+  }
+
+  verifyStanding(envelope: Uint8Array, at: number): void {
+    run(() => this.#state.verifyStanding(envelope, BigInt(at)));
+  }
+
+  knowsRevocation(account: Uint8Array, id: Uint8Array): boolean {
+    return run(() => this.#state.knowsRevocation(account, id));
+  }
+
+  verifyProviderEntry(provider: Uint8Array, envelope: Uint8Array, at: number): string[] {
+    return run(() => this.#state.verifyProviderEntry(provider, envelope, BigInt(at)));
+  }
+
+  verifyPost(...given: Given<Parameters<wasm.ViewerState["verifyPost"]>>): wasm.VerifiedPost {
+    const [record, envelope, manifest, standings, id, account, at] = given;
+    const [media, asked, author] = [manifest ?? undefined, id ?? undefined, account ?? undefined];
+    const verify = () =>
+      this.#state.verifyPost(record, envelope, media, standings, asked, author, BigInt(at));
+    return post(run(verify));
+  }
+
+  verifyComment(
+    ...given: Given<Parameters<wasm.ViewerState["verifyComment"]>>
+  ): wasm.VerifiedComment {
+    const [record, envelope, standings, id, at] = given;
+    return comment(
+      run(() => this.#state.verifyComment(record, envelope, standings, id, BigInt(at))),
+    );
+  }
+
+  verifyStory(...given: Given<Parameters<wasm.ViewerState["verifyStory"]>>): wasm.VerifiedStory {
+    const [record, envelope, manifest, standings, account, at] = given;
+    const media = manifest ?? undefined;
+    const verify = () =>
+      this.#state.verifyStory(record, envelope, media, standings, account, BigInt(at));
+    return story(run(verify));
+  }
+
+  verifyStoryForCase(): never {
+    return missing();
+  }
+
+  override free(): void {
+    this.#state.uniffiDestroy();
+  }
+}
+
+class ObjectCheck extends Owned implements wasm.ObjectCheck {
+  readonly #check: native.ObjectCheck;
+
+  constructor(id: Uint8Array, size: number) {
+    super();
+    this.#check = run(() => new native.ObjectCheck(id, BigInt(size)));
+  }
+
+  get received(): number {
+    return Number(this.#check.received());
+  }
+
+  update(data: Uint8Array): void {
+    run(() => this.#check.update(data));
+  }
+
+  finish(): void {
+    run(() => this.#check.finish());
+  }
+
+  override free(): void {
+    this.#check.uniffiDestroy();
+  }
+}
+
+export const nativeModule: Module = {
+  RootKey: {
+    generate: () => rootKey(run(() => native.RootKey.generate())),
+    restore: (sealed) => rootKey(run(() => native.openRootKey(sealed))),
+    fromPhrase,
+  },
+  PhraseFault,
+  Session: {
+    generate: (account, hub) => session(run(() => native.Session.generate(account, hub))),
+    restore: (hub, sealed) => session(run(() => native.openSession(sealed, hub))),
+  },
+  StaffKey: { generate: missing, restore: missing },
+  ExportRequest: {
+    generate: (account, hub) => {
+      const request = run(() => native.ExportRequest.generate(account, hub));
+      const open = (signature: string, sealed: Uint8Array, at: number) =>
+        run(() => native.openExport(request, signature, sealed, BigInt(at)));
+      return owned({ body: () => request.body(), open }, request);
+    },
+  },
+  ViewerState,
+  ObjectCheck,
+  PostDraft,
+  contentId: native.contentId,
+  contentIdText: native.contentIdText,
+  sha256Text: native.sha256Text,
+  postIdText: (envelope) => run(() => native.postIdText(envelope)),
+  hubAudience: (hub) => run(() => native.hubAudience(hub)),
+  mediaTypeCode: native.mediaTypeCode,
+  mediaTypeMime: native.mediaTypeMime,
+  hubImageTypes: () => Uint16Array.from(native.hubImageTypes()),
+  hubImageMaxBytes: () => Number(native.hubImageMaxBytes()),
+  errorCodes: native.errorCodes,
+  checkPostDraft: (made) => {
+    const fault = native.checkPostDraft(draftOf(made));
+    if (fault === undefined) return undefined;
+    // The enum counts the codes in the order that `errorCodes` lists them.
+    return owned({ code: errorCodes[fault.code] ?? "unexpected", block: fault.block });
+  },
+};

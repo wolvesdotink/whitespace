@@ -11,7 +11,9 @@
 //!
 //! | Route | Signed by | Why |
 //! |---|---|---|
+//! | `GET /identity/sign-up` | nobody | Who can create an account, for a person who has none. |
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
+//! | `POST /identity/account-lookups` | nobody | A person who signs in holds only the recovery phrase, and a root key is public. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
 //! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
@@ -26,12 +28,16 @@
 //!
 //! 1. `POST /identity/reservations` with the root key. The hub draws a
 //!    random account id, records it as issued forever, and keeps it open
-//!    for that root key for [`RESERVATION_LIFETIME_SECS`].
+//!    for that root key for [`RESERVATION_LIFETIME_SECS`]. This is where
+//!    the hub decides who can create an account, see [`SignUp`].
 //! 2. `POST /identity/accounts` with the id and a device certificate signed
 //!    by that root key over it, signed by the device key the certificate
 //!    certifies. The hub verifies the certificate with the reserved root
 //!    key and the request with the certified device key, and records the
-//!    account, the root key and the certificate in one transaction.
+//!    account, the root key and the certificate in one transaction. On a
+//!    hub that publishes terms, the body also names the text the person
+//!    accepted, and the hub records it there too, see [`TermsAcceptance`].
+//!    If the reservation took an invitation, the same transaction spends it.
 //!
 //! No one can squat an id: ids are random and never reused, and a
 //! reservation is useful only to the holder of its root key. No one can
@@ -43,7 +49,8 @@
 //! verification does not exist yet. It will be part of the reservation.
 //!
 //! The answers to the unsigned routes and to a retried creation name only
-//! what the request carried, plus the hub's time. The keys of an account
+//! what the request carried, plus the hub's time and, for a lookup, the
+//! account of the root key. The keys of an account
 //! come only from the signed `GET /identity/accounts/{account}/keys`.
 //!
 //! # Error codes and statuses
@@ -52,8 +59,9 @@
 //! code of section 16 of the identity protocol, or one of the API codes
 //! `key_in_use`, `revoked`, `unknown_account`, `account_exists`,
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
-//! `export_busy` and `export_unavailable`. The status depends on the code
-//! and on where the check failed, see [`status`]:
+//! `export_busy`, `export_unavailable`, `terms_not_current`,
+//! `sign_up_closed`, `invitation_unknown` and `invitation_over`. The status
+//! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
 //! |---|---|---|
@@ -61,10 +69,10 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience` | | 403 |
+//! | `wrong_audience`, `sign_up_closed`, `invitation_unknown`, `invitation_over` | | 403 |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `key_in_use`, `revoked`, `account_exists`, `account_busy`, `export_in_progress` | | 409 |
+//! | `key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
 //! | `unknown_account`, `not_deleted` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -154,9 +162,11 @@ mod error;
 mod export;
 mod export_route;
 mod hooks;
+mod invitations;
 mod readers;
 mod routes;
 mod store;
+mod terms;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -179,15 +189,25 @@ pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
+pub use invitations::{SignUp, invite};
 pub use readers::{Readers, ReadersSetting};
 pub use routes::{
-    AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
-    NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
-    RevocationReceipt, RevocationView,
+    AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
+    NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewSignOut, Reservation,
+    ReservationRequest, RevocationKindView, RevocationReceipt, RevocationView, SignUpView,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
+pub use terms::{CurrentTerms, TermsAcceptance};
 pub use text::parse_key_id;
 pub use verifier::IdentityVerifier;
+
+/// The account's own export and deletion without its signature, for a
+/// person who lost their keys. No route leads here, only commands of the
+/// hub binary on the server.
+pub mod operator {
+    pub use crate::export_route::export_unsealed;
+    pub use crate::store::{delete_unsigned, give_reason, recorded_at};
+}
 
 /// The identity module.
 pub struct Identity {
@@ -262,9 +282,34 @@ impl Module for Identity {
                 include_str!("../migrations/0003_suspensions.sql"),
             ),
             Migration::new(
+                4,
+                "one account per root key",
+                include_str!("../migrations/0004_one_account_per_root_key.sql"),
+            ),
+            Migration::new(
+                5,
+                "accepted terms",
+                include_str!("../migrations/0005_terms.sql"),
+            ),
+            Migration::new(
                 6,
                 "who may read what an account publishes, and the reading passes",
                 include_str!("../migrations/0006_readers.sql"),
+            ),
+            Migration::new(
+                9,
+                "closed accounts",
+                include_str!("../migrations/0009_closed_accounts.sql"),
+            ),
+            Migration::new(
+                12,
+                "invitations",
+                include_str!("../migrations/0012_invitations.sql"),
+            ),
+            Migration::new(
+                13,
+                "reasons of the operator's exports and deletions",
+                include_str!("../migrations/0013_operator_reasons.sql"),
             ),
         ]
     }

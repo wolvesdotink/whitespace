@@ -417,6 +417,13 @@ async fn a_decision_that_cannot_publish_leaves_the_case_open_and_rejection_then_
     assert_eq!(replaced.status, StatusCode::ACCEPTED);
     f.only_rejects(&case, "Replaced.").await;
 
+    let blocked = held(s, &f.writer, &f.post).await;
+    let case = case_id(&appeal(s, &f.writer, &blocked).await.1);
+    let block = format!("/social/blocks/{}", hex(f.writer.account.as_bytes()));
+    s.call(&f.author, "PUT", &block).await;
+    f.only_rejects(&case, "Blocked.").await;
+    s.call(&f.author, "DELETE", &block).await;
+
     let post = publish(s, &f.author, "About to leave.").await;
     let h4 = held(s, &f.writer, &post).await;
     let case = case_id(&appeal(s, &f.writer, &h4).await.1);

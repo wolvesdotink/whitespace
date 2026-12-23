@@ -20,7 +20,8 @@
 //! [`ws_core::PublishedStories::withhold`], or the profile through
 //! [`ws_core::PublishedProfiles::withhold`], in the decision's
 //! transaction. There a removal of illegal content can also suspend the
-//! author for a time, through [`ws_core::AccountSuspension::suspend`], with
+//! author for a time, or close their account, through
+//! [`ws_core::AccountSuspension::suspend`], with
 //! the event [`ws_core::AccountSuspended`].
 //!
 //! Nobody else learns that a post was reported, by whom or how often: the
@@ -53,7 +54,7 @@
 //! | `POST /moderation/reports` | The signed-in caller reports a post, a comment, a story, a profile or an organisation |
 //! | `POST /moderation/open-reports` | The same without an account: the answer gives a code |
 //! | `POST /moderation/open-reports/state` | The report a code stands for, with its case's decision |
-//! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
+//! | `GET /moderation/cases` | The open cases, the urgent ones first, then `illegal`, then the others |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
 //! | `GET /moderation/cases/{case_id}/story` | The story a case names, also after its end, or that it is gone |
@@ -94,23 +95,28 @@ mod routes;
 mod store;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
+use tracing::warn;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, LookupFuture, Migration, Module, StoryCases, Subscription};
+use ws_core::{
+    AccountExport, AppState, CancellationToken, LookupFuture, Migration, Module, StoryCases,
+    Subscription, Task, TaskExit,
+};
 use ws_protocol::ContentId;
 
 pub use routes::{
     AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory,
-    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport,
-    OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
-    StatementList, StatementOrganisation,
+    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState,
+    CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
+    DecisionView, EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint, NewComplaintDecision,
+    NewDecision, NewRemoval, NewReport, OtherRead, OwnOrganisationReport, OwnProfileReport,
+    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode,
+    ReportReceived, ReportView, Statement, StatementList, StatementOrganisation,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -147,6 +153,18 @@ macro_rules! closed_set {
 }
 
 closed_set! {
+    /// What closing an author's account rests on.
+    Closing {
+        /// A suspension of the account that stands and began before the case
+        /// opened.
+        AfterSuspension = "after_suspension",
+        /// The moderator's word that the content is so grave that no warning
+        /// is due.
+        Grave = "grave",
+    }
+}
+
+closed_set! {
     /// What a report says is wrong with the content. A proposal the owner
     /// may change, see the README.
     #[schema(as = ReportCategory)]
@@ -177,6 +195,27 @@ closed_set! {
     }
 }
 
+impl Category {
+    /// Whether the queue puts a case with a report in this category before
+    /// all others: child sexual abuse, and what can threaten a person's life
+    /// or safety. It says what a reporter chose, never what the content is.
+    /// The README says how the choice meets article 18 of the Digital
+    /// Services Act.
+    pub const fn urgent(self) -> bool {
+        match self {
+            Category::ChildSexualAbuse | Category::ViolenceOrThreat | Category::SelfHarm => true,
+            Category::Harassment
+            | Category::Hate
+            | Category::SexualContent
+            | Category::Fraud
+            | Category::IntellectualProperty
+            | Category::Privacy
+            | Category::Spam
+            | Category::Other => false,
+        }
+    }
+}
+
 closed_set! {
     /// Why the reporter holds the content to be wrong.
     Ground {
@@ -199,8 +238,8 @@ closed_set! {
 }
 
 closed_set! {
-    /// What a moderator decided of the content. Suspending the author is a
-    /// part of a removal. Closing accounts is a later change.
+    /// What a moderator decided of the content. Suspending the author, or
+    /// closing their account, is a part of a removal.
     Outcome {
         /// The content stays as it is.
         NoAction = "no_action",
@@ -337,6 +376,69 @@ impl StoryCases for Cases {
     }
 }
 
+/// How long the hub keeps the name and email address of a report of illegal
+/// content after the last decision about it. The worker sets it in the app's
+/// state, and without one the default holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactRetention {
+    days: u32,
+}
+
+impl ContactRetention {
+    /// The fewest days, and the default: as long as a complaint against the
+    /// decision must be possible.
+    pub const MIN_DAYS: u32 = store::COMPLAINT_DAYS;
+    /// The most days: ten years.
+    pub const MAX_DAYS: u32 = 3650;
+
+    /// `days`, or `None` for a number outside the limits.
+    pub fn from_days(days: u32) -> Option<Self> {
+        (Self::MIN_DAYS..=Self::MAX_DAYS)
+            .contains(&days)
+            .then_some(Self { days })
+    }
+}
+
+impl Default for ContactRetention {
+    fn default() -> Self {
+        Self {
+            days: Self::MIN_DAYS,
+        }
+    }
+}
+
+/// One round of the task: clears the name and email address of the reports
+/// whose [`ContactRetention`] is over, and returns how many. The worker runs
+/// it every hour.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no report and no person.
+pub async fn clear_contacts_now(state: &AppState) -> Result<u64, String> {
+    let keep = state
+        .extension::<ContactRetention>()
+        .copied()
+        .unwrap_or_default();
+    store::clear_contacts(state.pool(), i64::from(keep.days).saturating_mul(86_400))
+        .await
+        .map_err(|failure| error::loggable(&failure))
+}
+
+async fn clear_contacts(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            round = clear_contacts_now(&state) => if let Err(why) = round {
+                warn!(why, "moderation: clearing reporters' contact data failed");
+            },
+        }
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = tokio::time::sleep(Duration::from_secs(3600)) => {}
+        }
+    }
+}
+
 /// The moderation module.
 #[derive(Debug, Default)]
 pub struct Moderation;
@@ -431,9 +533,29 @@ impl Module for Moderation {
                 include_str!("../migrations/0015_open_reports.sql"),
             ),
             Migration::new(
+                16,
+                "fields of removed profiles",
+                include_str!("../migrations/0016_profile_fields.sql"),
+            ),
+            Migration::new(
+                17,
+                "decisions that close an account",
+                include_str!("../migrations/0017_closed_accounts.sql"),
+            ),
+            Migration::new(
+                18,
+                "indexes for the queue",
+                include_str!("../migrations/0018_queue_indexes.sql"),
+            ),
+            Migration::new(
                 19,
                 "cases of organisations",
                 include_str!("../migrations/0019_organisation_cases.sql"),
+            ),
+            Migration::new(
+                20,
+                "find reports with contact data",
+                include_str!("../migrations/0020_reports_with_contact.sql"),
             ),
             Migration::new(
                 21,
@@ -454,12 +576,16 @@ impl Module for Moderation {
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         Some(Arc::new(export::ReportsExport))
     }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::new("clear_contacts", clear_contacts)]
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        CaseState, Category, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
+        CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
         StartedBy,
     };
 
@@ -485,7 +611,8 @@ mod tests {
             Reach,
             Party,
             ContentKind,
-            ComplaintOutcome
+            ComplaintOutcome,
+            Closing
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));
         }

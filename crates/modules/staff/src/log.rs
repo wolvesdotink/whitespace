@@ -4,7 +4,8 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    LookupFuture, Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffLogFuture,
 };
 use ws_crypto::ContentHasher;
 
@@ -33,6 +34,39 @@ impl StaffLog for Log {
             lock_as(conn, caller, entry.action.permission()).await?;
             write(conn, Some(caller.staff()), entry).await?;
             Ok::<_, Problem>(())
+        })
+    }
+
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        since: StaffAction,
+        within_secs: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async move {
+            // The staff clock never goes back, so `at` grows with `seq`: the
+            // inner read walks back to the newest entry that is too old or
+            // `since`, and the outer one reads the entries after it alone.
+            let last: Option<([u8; 16], i64)> = sqlx::query_as(
+                "SELECT l.actor, l.at
+                 FROM staff.clock c, staff.log l JOIN staff.members m ON m.staff = l.actor
+                 WHERE l.seq > coalesce((SELECT o.seq FROM staff.log o WHERE o.at < c.value - $1
+                                            OR (o.action = $5 AND o.resource = $3)
+                                         ORDER BY o.seq DESC LIMIT 1), 0)
+                   AND l.action = $2 AND l.resource = $3 AND l.actor <> $4
+                   AND m.revoked_at IS NULL
+                 ORDER BY l.seq DESC LIMIT 1",
+            )
+            .bind(within_secs)
+            .bind(entry.action.as_str())
+            .bind(entry.resource.as_bytes())
+            .bind(&reader.as_bytes()[..])
+            .bind(since.as_str())
+            .fetch_optional(conn)
+            .await?;
+            Ok(last.map(|(actor, at)| (StaffId::from_bytes(actor), at)))
         })
     }
 }
@@ -134,13 +168,46 @@ pub(crate) async fn lock_as(
     }
 }
 
+/// Writes `entry` to the staff log for a command on the hub's server, on
+/// the transaction of its change, and returns the entry's seq. `owner` is
+/// who the command was told runs it: nothing proves it, and the actions
+/// logged this way are their own, so no reader takes the actor for a signer.
+/// `None` without writing if `owner` is no current member with a current key
+/// who holds the action's permission. It holds the log's lock as
+/// [`ws_core::StaffLog::append`] does.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn log_on_server(
+    conn: &mut PgConnection,
+    owner: StaffId,
+    entry: StaffLogEntry,
+) -> Result<Option<i64>, sqlx::Error> {
+    let written = async {
+        lock(conn).await?;
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM staff.members m JOIN staff.keys k USING (staff)
+                            WHERE staff = $1 AND m.revoked_at IS NULL AND k.revoked_at IS NULL)",
+        )
+        .bind(&owner.as_bytes()[..])
+        .fetch_one(&mut *conn)
+        .await?;
+        if !current || !holds(conn, owner, Some(entry.action.permission())).await? {
+            return Ok(None);
+        }
+        write(conn, Some(owner), entry).await.map(Some)
+    };
+    written.await.map_err(crate::store::database)
+}
+
 /// Writes `entry` with `actor`, `None` for the hub itself, after the
-/// newest entry.
+/// newest entry, and returns its seq.
 pub(crate) async fn write(
     conn: &mut PgConnection,
     actor: Option<StaffId>,
     entry: StaffLogEntry,
-) -> Result<(), Failure> {
+) -> Result<i64, Failure> {
     lock(conn).await?;
     let last: Option<(i64, Vec<u8>)> =
         sqlx::query_as("SELECT seq, hash FROM staff.log ORDER BY seq DESC LIMIT 1")
@@ -173,7 +240,7 @@ pub(crate) async fn write(
     .bind(&hash[..])
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    Ok(seq)
 }
 
 /// What [`check_log`](crate::check_log) found.

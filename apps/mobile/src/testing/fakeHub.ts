@@ -46,6 +46,7 @@ type Profile = {
   created_at: number;
   updated_at: number;
   held_handles: never[];
+  removed_fields: never[];
   next_handle_change_at: number | null;
 };
 
@@ -113,6 +114,8 @@ export function fakeHub(
   const deleted = new Map<string, number>();
   let sealed = framedExport();
   let reservations = 0;
+  /** The invitation code each reservation carried. */
+  const invitations: (string | undefined)[] = [];
 
   const fetch: FetchFunction = async (url, init) => {
     const { pathname, searchParams } = new URL(url);
@@ -150,7 +153,11 @@ export function fakeHub(
       case "POST /identity/reservations": {
         const account = accounts[reservations] ?? (reservations + 1).toString(16).padStart(32, "a");
         reservations += 1;
-        const { root_key } = JSON.parse(body) as { root_key: string };
+        const { root_key, invitation } = JSON.parse(body) as {
+          root_key: string;
+          invitation?: string;
+        };
+        invitations.push(invitation);
         rootKeyIds.set(account, toHex(crypto.hubAudience(fromBase64(root_key))));
         return answer(201, { account, expires_at: now + 600 });
       }
@@ -305,6 +312,7 @@ export function fakeHub(
           created_at: before?.created_at ?? now,
           updated_at: now,
           held_handles: [],
+          removed_fields: [],
           next_handle_change_at: null,
         };
         profiles.set(signer.account, profile);
@@ -363,6 +371,7 @@ export function fakeHub(
     rootKeys,
     providers,
     created,
+    invitations,
     deleted,
     /** Sets what the export route answers. */
     answerExportsWith(bytes: Uint8Array) {

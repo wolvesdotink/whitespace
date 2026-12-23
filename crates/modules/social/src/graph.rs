@@ -52,8 +52,7 @@ impl FollowGraph for SocialGraph {
 /// The social module's [`BlockCheck`]. Put it into the app state with
 /// [`AppState::with_block_check`](ws_core::AppState::with_block_check).
 ///
-/// It reads the blocks table in the caller's transaction and locks
-/// nothing.
+/// It reads the blocks table in the caller's transaction.
 #[derive(Debug, Default)]
 pub struct SocialBlockCheck;
 
@@ -73,6 +72,19 @@ impl BlockCheck for SocialBlockCheck {
     ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async move {
             store::blocked_among(conn, account, others)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn lock_blocked_between<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]> {
+        Box::pin(async move {
+            store::lock_blocked_between(conn, a, b)
                 .await
                 .map_err(lookup_error)
         })

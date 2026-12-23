@@ -59,7 +59,13 @@ export async function imageAuthor(
   profile: { readonly handle: string; readonly name: string },
   fetch: FetchFunction = (input, init) => globalThis.fetch(input, init),
 ): Promise<Author> {
+  // Accepts the terms of a hub that has some, as the app does.
+  const shown = await createApiClient({ baseUrl: hub.url, fetch }).get(
+    "/legal/{document}/{language}",
+    { path: { document: "terms", language: "en" } },
+  );
   const created = await createAccount(crypto, {
+    ...(shown.ok && { terms: { text: shown.data, minimumAge: 16 } }),
     baseUrl: hub.url,
     hubRootKey: hub.rootKey,
     store: new MemorySecretStore(),

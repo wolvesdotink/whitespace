@@ -63,15 +63,15 @@ it("follows the device locale into and out of right to left", async () => {
     { ...ROUTES, "(tabs)/index": HomeWithNavigationDirection },
     { initialUrl: "/" },
   );
-  expect(screen.getByText("Accounts are not in this build yet")).toBeOnTheScreen();
+  expect(screen.getByText("This build is not connected to Whitespace")).toBeOnTheScreen();
   expectDirection("ltr");
 
   await changeDeviceLocale("ar-XB");
-  expect(screen.getByText("‏Accounts are not in this build yet‏")).toBeOnTheScreen();
+  expect(screen.getByText("‏This build is not connected to Whitespace‏")).toBeOnTheScreen();
   expectDirection("rtl");
 
   await changeDeviceLocale("en-US");
-  expect(screen.getByText("Accounts are not in this build yet")).toBeOnTheScreen();
+  expect(screen.getByText("This build is not connected to Whitespace")).toBeOnTheScreen();
   expectDirection("ltr");
 });
 
@@ -84,7 +84,7 @@ it("keeps the tabs in reading order in right to left, so the row mirrors", async
   const names = screen
     .getAllByRole("tab")
     .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
-  expect(names).toEqual(["‏Home‏", "‏Explore‏", "‏Create‏", "‏Messages‏", "‏Profile‏"]);
+  expect(names).toEqual(["‏Home‏", "‏Explore‏", "‏Create‏", "‏Profile‏"]);
   expect(screen.getByTestId("tab-bar-list")).toHaveStyle({ flexDirection: "row" });
   expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "rtl" });
   setDeviceLocale("en-US");

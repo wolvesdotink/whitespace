@@ -57,14 +57,14 @@ async function renderApp(
 const heading = (name: string) => screen.findByRole("heading", { name });
 const button = (name: string) => screen.findByRole("button", { name });
 
-/** The question before a sign-out of `@quill`, who has not kept the phrase. */
-const QUESTION = `${en["account.confirm"].replace("{handle}", "\u2068@quill\u2069")} ${en["account.confirmDue"]}`;
+/** The question before a sign-out of a person who has not kept the phrase. */
+const QUESTION = `${en["account.confirm"]} ${en["account.confirmDue"]}`;
 /** The question that also gives up an unfinished post. */
 const UNSENT = `${QUESTION} ${en["account.confirmUnsent"]}`;
 
 /** Onboarding ends on the home tab; this opens the profile tab. */
 async function openProfile() {
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
 }
 
 it("creates an account, sets up the profile, shows it and signs out", async () => {
@@ -153,6 +153,32 @@ it("explains a refusal at creation without codes", async () => {
   expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
   expect(screen.queryByText(/503|unavailable/)).toBeNull();
   expect(await heading(en["welcome.title"])).toBeOnTheScreen();
+});
+
+it("takes the code of an invitation link to the hub, and tells a member that it is still good", async () => {
+  const hub = fakeHub(crypto);
+  // The app cannot read here that this hub asks for a code, so the hub says it.
+  hub.queue("POST /identity/reservations", problem(403, "invitation_unknown"));
+  hub.queue("POST /identity/reservations", problem(503, "busy"));
+  const link = "/invitation#10AB-CDEF-GH23";
+  await renderApp(newDevice(), hub, { url: link });
+  await button(en["welcome.create"]);
+  expect(screen.queryByText(en["welcome.pageNeedsAccount"])).toBeNull();
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(await screen.findByText(en["problem.invitation.unknown"])).toBeOnTheScreen();
+  // Another error on the next try takes neither the field nor the code away.
+  await fireEvent.press(await button(en["welcome.create"]));
+  await waitFor(() => expect(screen.queryByText(en["problem.invitation.unknown"])).toBeNull());
+  await button(en["welcome.create"]);
+  expect(screen.getByLabelText(en["welcome.invitation"])).toHaveDisplayValue("10AB-CDEF-GH23");
+  await createAccount(en);
+  expect(hub.invitations).toEqual(Array(3).fill("10AB-CDEF-GH23"));
+  await fillProfile(en, "quill", "Quill");
+  await button("Home, tab, 1 of 4");
+  await act(async () => router.push(link));
+  expect(await heading(en["invitation.title"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("link", { name: en["notFound.home"] }));
+  expect(await button("Home, tab, 1 of 4")).toBeOnTheScreen();
 });
 
 it("keeps the device signed in when the hub does not take the sign-out", async () => {
@@ -479,6 +505,7 @@ describe("the profile step", () => {
       bio: "Walks.",
       created_at: 1,
       updated_at: 1,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });
@@ -550,10 +577,10 @@ describe("the profile step", () => {
     hub.queue("GET /profiles/me", problem(401, "wrong_signer"));
     await fireEvent.press(await button(en["recovery.finish"]));
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     await fireEvent.press(await button(en["account.signOut"]));
-    expect(await heading(en["account.title"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["account.dataTitle"])).toBeOnTheScreen();
   });
 
   it("shows the screen at once and no form to save while the read is slow", async () => {
@@ -568,7 +595,7 @@ describe("the profile step", () => {
     await fireEvent.press(await button(en["recovery.finish"]));
     // The frame, the step's heading and the line show before the hub answers.
     expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.getByTestId("profile-setup")).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();

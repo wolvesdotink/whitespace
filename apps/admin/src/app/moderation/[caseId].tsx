@@ -19,6 +19,7 @@ import {
   type ComplaintView,
   outcomesFor,
   reversalOf,
+  sanctionOf,
 } from "../../moderation/complaint";
 import {
   Quoted,
@@ -28,6 +29,7 @@ import {
   ReportedStory,
   useComment,
   usePost,
+  usePostUnder,
   useProfile,
   useStory,
 } from "../../moderation/content";
@@ -44,6 +46,7 @@ import {
   decisionNotes,
   type Kind,
   kindOf,
+  otherReader,
   plain,
   reversedOf,
   type Shown,
@@ -192,7 +195,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                             reversal={reversal}
                             who={who}
                             firstModerator={read.decision?.staff === step.me.staff}
-                            suspended={read.decision?.suspended_until != null}
+                            sanction={sanctionOf(read.decision ?? null)}
                             onDecided={decide}
                             onFirst={() => {
                               setComplaintDone({ id, first: true });
@@ -239,6 +242,7 @@ function CaseBody({
   const t = useText();
   const intl = useIntl();
   const reversed = reversedOf(view);
+  const other = otherReader(view);
   const startedBy: string = view.started_by;
   // A case this version knows no decision for shows nothing of its content
   // and reads none of it: it is treated as a kind this version does not know.
@@ -247,28 +251,27 @@ function CaseBody({
   const isAppeal = startedBy === "appeal";
   const postId = view.content.post_id ?? null;
   const author = authorOf(view.content);
-  const { read: post, open: openPost } = usePost(
-    client,
-    hub,
-    kind === "post" || kind === "comment" ? postId : null,
-    kind === "post" ? (view.content.author ?? null) : null,
-    reversed,
-  );
+  const post = usePost(client, hub, kind === "post" ? view : null, reversed);
+  const under = usePostUnder(client, hub, kind === "comment" ? postId : null);
   const decision = view.decision ?? null;
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);
   const profile = useProfile(client, hub, kind === "profile" ? view : null, reversed);
   // A case shows the images of a post or of a story, never of both.
-  const pictured = kind === "story" ? story.shown : post;
+  const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
+  const pictured = kind === "story" ? story.shown : read;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
-  const frames = useImageFrames(kind === "story" ? story.open : openPost, delisted);
+  const frames = useImageFrames(
+    (kind === "story" ? story : kind === "comment" ? under : post).open,
+    delisted,
+  );
   const { seen } = frames;
   const shown = ((): Shown | null => {
     switch (kind) {
       case null:
         return null;
       case "post":
-        return { kind, read: post, seen };
+        return { kind, read, seen };
       case "comment":
         return { kind, shown: comment.shown };
       case "story":
@@ -285,6 +288,11 @@ function CaseBody({
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>
+      {other !== null && (
+        <Notice
+          text={t("case.read_by_other", { staff: other.staff, read: when(intl, other.read_at) })}
+        />
+      )}
       {view.reports.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.reports")}
@@ -318,17 +326,24 @@ function CaseBody({
         />
       )}
       {kind === "post" && (
-        <ReportedPost view={view} post={post} frames={frames} heading="case.post" author={author} />
+        <ReportedPost
+          post={read}
+          state={post.shown?.state ?? null}
+          frames={frames}
+          heading="case.post"
+          author={author}
+          retry={post.retry}
+        />
       )}
       {kind === "comment" && (
         <>
           <ReportedComment view={view} comment={comment} appeal={isAppeal} />
           <ReportedPost
-            view={view}
-            post={post}
+            post={read}
+            state={null}
             frames={frames}
             heading="case.comment_post"
-            author={post?.kind === "verified" ? post.post.accountText : null}
+            author={read?.kind === "verified" ? read.post.accountText : null}
           />
         </>
       )}
@@ -384,7 +399,7 @@ function DecisionPanel({
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
-        {(kind === null ? [] : decisionNotes(decision, reversed, kind)).map(([id, values]) => (
+        {(kind === null ? [] : decisionNotes(t, decision, reversed, kind)).map(([id, values]) => (
           <Text key={id}>{t(id, values)}</Text>
         ))}
         <Quoted label={t("case.explanation")} text={decision.explanation} />

@@ -302,7 +302,15 @@ test("the account page marks a notification of a removal until the author opened
 
   const mine = { method: "GET", path: "/notifications/mine", signed: true };
   const link = (id: MessageId) => page.getByRole("link", { name: text(id), exact: true });
-  await openApp(page, "/profile");
+  // The page can be used before it asks for its posts and stories.
+  const openWholeProfile = async () => {
+    const asked = ["posts", "stories"].map((list) =>
+      page.waitForRequest((request) => request.url().includes(`/${list}/by-account/${account}`)),
+    );
+    await openApp(page, "/profile");
+    await Promise.all(asked);
+  };
+  await openWholeProfile();
   const onAccount = recordHubRequests(page);
   await openAccount(page);
   await expect(link("notifications.linkNew")).toBeVisible();
@@ -319,7 +327,7 @@ test("the account page marks a notification of a removal until the author opened
   await expect(page.getByTestId("statement")).toBeVisible();
 
   // The page moved the remembered id: the hub holds nothing newer.
-  await openApp(page, "/profile");
+  await openWholeProfile();
   const afterwards = recordHubRequests(page);
   // The link shows before the hub answers: `openAccount` waits for the answer.
   await openAccount(page);

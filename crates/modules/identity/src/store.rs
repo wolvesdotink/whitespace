@@ -1,5 +1,6 @@
 //! The hub's records: accounts, device keys, revocations, replay records
-//! and the hub clock. Every query of the module lives here.
+//! and the hub clock. Every query of the module lives here, but for those on
+//! the table of [`invitations`].
 //!
 //! # Isolation
 //!
@@ -33,6 +34,9 @@
 //! create, change or delete rows. Locks are taken in one order:
 //! reservation rows, then account rows, then device key rows, then the
 //! clock row, which [`hub_clock`] locks when it moves the clock forward.
+//! A creation then takes the row of its invitation, and last inserts the text
+//! of the accepted terms. It waits for either at most until another creation
+//! ends, which holds no lock that this one took before.
 //! Another module that reads a key's standing through [`lock_key_standing`]
 //! and then the hub clock, in its own transaction, takes the same two in
 //! the same order, and so does one that reads a key's envelopes through
@@ -110,14 +114,19 @@
 //! [`hub_clock_at_least`]. The deletion peeks to verify before it locks,
 //! and the export peeks for the time of its header.
 
+use std::sync::Arc;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{ExportHeaderSigner, LookupError};
+use ws_core::{ExportHeaderSigner, LookupError, Problem, Suspended};
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 
+use crate::clock::SystemClock;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
+use crate::invitations;
+use crate::terms::Accepted;
 
 /// How long a reserved account id waits for its first device certificate.
 pub const RESERVATION_LIFETIME_SECS: u64 = 600;
@@ -217,7 +226,7 @@ fn check_dated(inner: UnixTime, clock: UnixTime, what: &str) -> Result<(), Failu
     Ok(())
 }
 
-fn to_db(secs: u64) -> Result<i64, Failure> {
+pub(crate) fn to_db(secs: u64) -> Result<i64, Failure> {
     i64::try_from(secs).map_err(|_| Failure::Internal("time beyond the range of the database"))
 }
 
@@ -297,12 +306,14 @@ pub(crate) async fn peek_hub_clock(
     Ok(UnixTime::from_secs(from_db(value)?))
 }
 
-/// Hands out a fresh account id for `root_key` and keeps it open until the
-/// returned expiry. Also deletes a batch of expired reservations. The ids
-/// stay issued, so they are never handed out again.
+/// Hands out a fresh account id for `root_key`, which came with this
+/// `invitation` if it needed one, and keeps it open until the returned
+/// expiry. Also deletes a batch of expired reservations. The ids stay
+/// issued, so they are never handed out again.
 pub(crate) async fn reserve(
     pool: &PgPool,
     root_key: &[u8],
+    invitation: Option<Vec<u8>>,
     env: &Env,
 ) -> Result<(AccountId, UnixTime), Failure> {
     let mut tx = begin(pool).await?;
@@ -345,12 +356,13 @@ pub(crate) async fn reserve(
         .rows_affected();
         if inserted == 1 {
             sqlx::query(
-                "INSERT INTO identity.reservations (account, root_key, expires_at)
-                 VALUES ($1, $2, $3)",
+                "INSERT INTO identity.reservations (account, root_key, expires_at, invitation)
+                 VALUES ($1, $2, $3, $4)",
             )
             .bind(&bytes[..])
             .bind(root_key)
             .bind(to_db(expires_at.as_secs())?)
+            .bind(invitation)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -385,6 +397,27 @@ pub(crate) async fn root_key<'e>(
             .fetch_optional(executor)
             .await?,
     )
+}
+
+/// The account whose current root key is `root_key`, if there is one. The
+/// unique index `accounts_root_key` lets there be no second.
+pub(crate) async fn account_of_root_key(
+    pool: &PgPool,
+    root_key: &[u8],
+) -> Result<Option<AccountId>, Failure> {
+    let account: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)",
+    )
+    .bind(root_key)
+    .fetch_optional(pool)
+    .await?;
+    account
+        .map(|bytes| {
+            <[u8; 16]>::try_from(bytes)
+                .map(AccountId::from_bytes)
+                .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
+        })
+        .transpose()
 }
 
 /// What happened to a device key that could not be inserted.
@@ -602,12 +635,16 @@ pub(crate) enum Creation {
     NoReservation,
 }
 
-/// Creates `account` with `root_key` and its first device key, closes the
-/// reservation and accepts `request`, the enrolment request of section
-/// 10.8 signed by that device key, all in one transaction. A refusal
-/// leaves no account, device key or replay record of the request. A
-/// refusal after the hub clock reading commits that reading, as section
-/// 11 asks.
+/// Creates `account` with `root_key`, its first device key and the terms
+/// the person accepted, closes the reservation and accepts `request`, the
+/// enrolment request of section 10.8 signed by that device key, all in one
+/// transaction. Refuses with `account_exists` if the root key has another
+/// account. A refusal leaves no account, device key or replay record of
+/// the request. A refusal after the hub clock reading commits that reading,
+/// as section 11 asks. If `accepted` is the refusal of the terms, or if the
+/// invitation of the reservation, of which this spends one use, has none
+/// left, that closes the reservation too: an earlier copy of the request has
+/// finished by then, and a later one creates nothing.
 ///
 /// Locks the reservation, then inserts the account and the device key,
 /// then reads the hub clock and checks the reservation's expiry and the
@@ -617,13 +654,14 @@ pub(crate) async fn create_account(
     account: &AccountId,
     root_key: &[u8],
     device: &NewDevice<'_>,
+    mut accepted: Result<Option<Accepted<'_>>, Failure>,
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<Creation, Failure> {
     hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
-    let reservation: Option<i64> = sqlx::query_scalar(
-        "SELECT expires_at FROM identity.reservations
+    let reservation: Option<(i64, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT expires_at, invitation FROM identity.reservations
          WHERE account = $1 AND root_key = $2
          FOR UPDATE",
     )
@@ -631,20 +669,31 @@ pub(crate) async fn create_account(
     .bind(root_key)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(expires_at) = reservation else {
+    let Some((expires_at, invitation)) = reservation else {
         return Ok(Creation::NoReservation);
     };
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
 
-    sqlx::query(
+    // Waits for a creation or deletion of another account with this root
+    // key to end. Neither ever needs the reservation held here.
+    let inserted = sqlx::query(
         "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
-         VALUES ($1, $2, 0, $3)",
+         VALUES ($1, $2, 0, $3)
+         ON CONFLICT DO NOTHING",
     )
     .bind(&account.as_bytes()[..])
     .bind(root_key)
     .bind(&device.key_id.as_bytes()[..])
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Err(Failure::refuse(
+            Code::AccountExists,
+            Place::Content,
+            "This root key already has an account.",
+        ));
+    }
     if let Err(conflict) = insert_device(&mut tx, account, device).await? {
         // Dropping the transaction rolls it back: no account, and the
         // reservation stays open for another device key.
@@ -660,15 +709,36 @@ pub(crate) async fn create_account(
             .err()
             .map(Err)
     };
-    if let Some(answer) = refusal {
+    // Last, so that no other refusal costs a use.
+    if refusal.is_none()
+        && accepted.is_ok()
+        && let Some(hash) = invitation
+        && !invitations::spend(&mut tx, &hash).await?
+    {
+        accepted = Err(invitations::over());
+    }
+    if refusal.is_some() || accepted.is_err() {
         unstage_device(&mut tx, &device.key_id).await?;
         sqlx::query("DELETE FROM identity.accounts WHERE account = $1")
             .bind(&account.as_bytes()[..])
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(answer) = refusal {
         tx.commit().await?;
         return answer;
     }
+    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    let accepted = match accepted {
+        Ok(accepted) => accepted,
+        Err(refusal) => {
+            tx.commit().await?;
+            return Err(refusal);
+        }
+    };
 
     sqlx::query("UPDATE identity.accounts SET recorded_at = $2 WHERE account = $1")
         .bind(&account.as_bytes()[..])
@@ -676,14 +746,64 @@ pub(crate) async fn create_account(
         .execute(&mut *tx)
         .await?;
     stamp_device(&mut tx, &device.key_id, clock).await?;
-    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
-        .bind(&account.as_bytes()[..])
-        .execute(&mut *tx)
-        .await?;
     // The key is new, so its first nonce cannot be a replay.
     record_nonce(&mut tx, request, clock).await??;
+    if let Some(accepted) = accepted {
+        record_acceptance(&mut tx, account, &accepted, clock).await?;
+    }
     tx.commit().await?;
     Ok(Creation::Created)
+}
+
+/// Records what the person behind `account` accepted, and keeps its text.
+async fn record_acceptance(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    accepted: &Accepted<'_>,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let text = accepted.text.as_bytes();
+    sqlx::query(
+        "INSERT INTO identity.terms_texts (version, body) VALUES (sha256($1), $1)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(text)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO identity.terms_acceptances
+             (account, version, minimum_age, accepted_at, request_body, request_signature)
+         VALUES ($1, sha256($2), $3, $4, $5, $6)",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(text)
+    .bind(i16::from(accepted.minimum_age))
+    .bind(to_db(clock.as_secs())?)
+    .bind(accepted.request_body)
+    .bind(accepted.request_signature)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Version, text, age and time of an acceptance, then the body and the
+/// signature header of its request.
+pub(crate) type ExportedAcceptance = (Vec<u8>, String, i16, i64, Vec<u8>, Vec<u8>);
+
+/// The terms `account` accepted, `None` if the hub published none then.
+pub(crate) async fn exported_acceptance(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<ExportedAcceptance>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT a.version, convert_from(t.body, 'UTF8'), a.minimum_age, a.accepted_at,
+                a.request_body, a.request_signature
+         FROM identity.terms_acceptances a JOIN identity.terms_texts t ON t.version = a.version
+         WHERE a.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// The account's creation: its root key, the certificate that created it,
@@ -1091,13 +1211,13 @@ pub(crate) async fn record_revocation(
 /// `wrong_signer` if the key no longer acts for the account, delete the
 /// key's expired replay records, and insert the replay record or refuse
 /// with `replayed`. The transaction commits also when it refuses, so the
-/// clock reading it acted on is stored. Returns when the account's
-/// suspension ends, if it is suspended.
+/// clock reading it acted on is stored. Returns whether the account is
+/// suspended or closed.
 pub(crate) async fn accept_request(
     pool: &PgPool,
     request: &VerifiedRequest,
     env: &Env,
-) -> Result<Option<UnixTime>, Failure> {
+) -> Result<Option<Suspended>, Failure> {
     hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
     let owner: Option<Vec<u8>> = sqlx::query_scalar(
@@ -1119,7 +1239,7 @@ pub(crate) async fn accept_request(
     } else {
         record_nonce(&mut tx, request, clock).await?
     };
-    let suspended = suspended_until(&mut tx, &request.account(), clock).await?;
+    let suspended = suspended(&mut tx, &request.account(), clock).await?;
     if outcome.is_ok() {
         hook!(env, RequestAccepted);
     }
@@ -1127,26 +1247,31 @@ pub(crate) async fn accept_request(
     outcome.map(|()| suspended)
 }
 
-/// When the suspension of `account` ends, or `None` if none is in force at
-/// `clock`: of several, the last end counts. Read it after the lock on a key
-/// of the account, which [`suspend`] waits for.
-pub(crate) async fn suspended_until(
+/// Whether `account` is closed, or until when it is suspended, or `None` if
+/// neither is in force at `clock`: of several, the last end counts. Read it
+/// after the lock on a key of the account, which [`suspend`] waits for.
+pub(crate) async fn suspended(
     conn: &mut PgConnection,
     account: &AccountId,
     clock: UnixTime,
-) -> Result<Option<UnixTime>, Failure> {
-    let ends_at: Option<i64> = sqlx::query_scalar(
-        "SELECT max(ends_at) FROM identity.suspensions WHERE account = $1 AND ends_at > $2",
+) -> Result<Option<Suspended>, Failure> {
+    let (closed, ends_at): (bool, Option<i64>) = sqlx::query_as(
+        "SELECT coalesce(bool_or(ends_at IS NULL), false), max(ends_at)
+         FROM identity.suspensions WHERE account = $1 AND (ends_at IS NULL OR ends_at > $2)",
     )
     .bind(&account.as_bytes()[..])
     .bind(to_db(clock.as_secs())?)
     .fetch_one(&mut *conn)
     .await?;
-    Ok(ends_at.map(from_db).transpose()?.map(UnixTime::from_secs))
+    if closed {
+        return Ok(Some(Suspended::Closed));
+    }
+    let ends_at = ends_at.map(from_db).transpose()?;
+    Ok(ends_at.map(|at| Suspended::Until(UnixTime::from_secs(at))))
 }
 
-/// Suspends `account` for the case `case_id` until `ends_at`, or returns
-/// false if the hub has no such account.
+/// Suspends `account` for the case `case_id` until `ends_at`, or closes it
+/// with `None`. Returns false if the hub has no such account.
 ///
 /// The lock on the account row waits for a deletion, but not for an export,
 /// which holds the row for as long as a download takes. The locks on the
@@ -1158,7 +1283,7 @@ pub(crate) async fn suspend(
     conn: &mut PgConnection,
     account: &AccountId,
     case_id: [u8; 16],
-    ends_at: UnixTime,
+    ends_at: Option<UnixTime>,
 ) -> Result<bool, Failure> {
     let suspended = sqlx::query(
         "INSERT INTO identity.suspensions (account, case_id, ends_at)
@@ -1166,7 +1291,7 @@ pub(crate) async fn suspend(
     )
     .bind(&account.as_bytes()[..])
     .bind(&case_id[..])
-    .bind(to_db(ends_at.as_secs())?)
+    .bind(ends_at.map(|at| to_db(at.as_secs())).transpose()?)
     .execute(&mut *conn)
     .await?;
     sqlx::query(
@@ -1179,7 +1304,7 @@ pub(crate) async fn suspend(
     Ok(suspended.rows_affected() == 1)
 }
 
-/// Ends the suspension for the case `case_id`, if there is one.
+/// Ends the suspension or closing for the case `case_id`, if there is one.
 pub(crate) async fn lift(conn: &mut PgConnection, case_id: [u8; 16]) -> Result<(), Failure> {
     sqlx::query("DELETE FROM identity.suspensions WHERE case_id = $1")
         .bind(&case_id[..])
@@ -1188,11 +1313,12 @@ pub(crate) async fn lift(conn: &mut PgConnection, case_id: [u8; 16]) -> Result<(
     Ok(())
 }
 
-/// The case and the end of each suspension of `account`, ended ones too.
+/// The case and the end of each suspension of `account`, ended ones too, and
+/// without an end of each closing.
 pub(crate) async fn suspensions(
     conn: &mut PgConnection,
     account: &AccountId,
-) -> Result<Vec<(Vec<u8>, i64)>, Failure> {
+) -> Result<Vec<(Vec<u8>, Option<i64>)>, Failure> {
     Ok(sqlx::query_as(
         "SELECT case_id, ends_at FROM identity.suspensions WHERE account = $1
          ORDER BY ends_at, case_id",
@@ -1397,10 +1523,15 @@ pub(crate) async fn delete_account(
 ) -> Result<Deletion, Failure> {
     delete_locked(pool, account, deletion, audience, env)
         .await
-        .map_err(|failure| match failure {
-            Failure::Database(error) => busy_or_database(error),
-            other => other,
-        })
+        .map_err(or_busy)
+}
+
+/// `failure`, with a database error read by [`busy_or_database`].
+fn or_busy(failure: Failure) -> Failure {
+    match failure {
+        Failure::Database(error) => busy_or_database(error),
+        other => other,
+    }
 }
 
 async fn delete_locked(
@@ -1463,6 +1594,23 @@ async fn delete_locked(
             });
         }
     }
+    let in_time = |clock| verified.contents().check_not_expired(clock).is_ok();
+    let (tx, clock) = erase(tx, account, env, peeked, in_time).await?;
+    tx.commit().await?;
+    Ok(Deletion::Recorded(clock.as_secs()))
+}
+
+/// Deletes `account`, whose row `tx` holds locked, from its device key rows
+/// on, and returns the transaction to commit and the time of the deletion.
+/// Refuses it as expired unless `in_time` holds for that time.
+async fn erase(
+    mut tx: Transaction<'static, Postgres>,
+    account: &AccountId,
+    env: &Env,
+    peeked: UnixTime,
+    in_time: impl Fn(UnixTime) -> bool,
+) -> Result<(Transaction<'static, Postgres>, UnixTime), Failure> {
+    let bytes = &account.as_bytes()[..];
     let keys: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT key_id FROM identity.device_keys WHERE account = $1 ORDER BY key_id FOR UPDATE",
     )
@@ -1471,7 +1619,7 @@ async fn delete_locked(
     .await?;
     hook!(env, DeletionLocked);
     let clock = hub_clock_at_least(&mut tx, env, peeked).await?;
-    if verified.contents().check_not_expired(clock).is_err() {
+    if !in_time(clock) {
         // The reading this refusal acted on is stored, as for requests.
         tx.commit().await?;
         return Err(deletion_expired());
@@ -1501,6 +1649,7 @@ async fn delete_locked(
     for statement in [
         "DELETE FROM identity.suspensions WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
+        "DELETE FROM identity.terms_acceptances WHERE account = $1",
         "DELETE FROM identity.accounts WHERE account = $1",
         "UPDATE identity.account_ids SET issued_at = NULL WHERE account = $1",
     ] {
@@ -1510,8 +1659,71 @@ async fn delete_locked(
         .await
         .map_err(unpublished)?;
     hook!(env, DeletionRecorded);
-    tx.commit().await?;
-    Ok(Deletion::Recorded(clock.as_secs()))
+    Ok((tx, clock))
+}
+
+/// When the hub recorded `account`, in seconds since the Unix epoch, or
+/// `None` if it holds no such account.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn recorded_at(pool: &PgPool, account: &AccountId) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT recorded_at FROM identity.accounts WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .fetch_optional(pool)
+        .await
+}
+
+/// Deletes `account` as [`delete_account`] does, without its keys, for the
+/// operator, in the returned transaction: nothing happened until the caller
+/// commits it with its record of who deleted. `None` if the hub holds no
+/// such account. Takes the locks of [`delete_account`] in the same order.
+///
+/// # Errors
+///
+/// `account_busy` if an export or a write of the account holds it, or the
+/// problem of a database that failed.
+pub async fn delete_unsigned(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<Transaction<'static, Postgres>>, Problem> {
+    let env = &Env::new(Arc::new(SystemClock));
+    let erased = async {
+        let mut tx = begin(pool).await?;
+        set_deletion_lock_timeout(&mut tx, env).await?;
+        let found: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
+                .bind(&account.as_bytes()[..])
+                .fetch_optional(&mut *tx)
+                .await?;
+        if found.is_none() {
+            return Ok(None);
+        }
+        let peeked = peek_hub_clock(&mut tx, env).await?;
+        let (tx, _) = erase(tx, account, env, peeked, |_| true).await?;
+        Ok(Some(tx))
+    };
+    erased.await.map_err(|failure| or_busy(failure).into())
+}
+
+/// Stores `reason`, 1 to 200 characters, for the entry `entry` of the staff
+/// log, on the transaction that wrote it.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn give_reason(
+    conn: &mut PgConnection,
+    entry: i64,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO identity.operator_reasons (entry, reason) VALUES ($1, $2)")
+        .bind(entry)
+        .bind(reason)
+        .execute(conn)
+        .await
+        .map(drop)
 }
 
 /// Sets the deletion's lock timeout for the rest of the transaction: its
@@ -1607,6 +1819,23 @@ pub(crate) async fn deleted_among(
             .bind(&ids)
             .fetch_all(&mut *conn)
             .await?;
+    rows.iter().map(|b| account_id(b)).collect()
+}
+
+/// The accounts of `accounts` that are deleted or closed, without locking.
+pub(crate) async fn hidden_among(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<AccountId>, Failure> {
+    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.deleted_accounts WHERE account = ANY($1)
+         UNION SELECT account FROM identity.suspensions
+         WHERE account = ANY($1) AND ends_at IS NULL",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
     rows.iter().map(|b| account_id(b)).collect()
 }
 
@@ -1827,7 +2056,8 @@ pub(crate) enum ExportLock {
 /// configuration row shared, so a process whose hub key configuration is
 /// not the active one signs no export header. The route holds that row
 /// while it reads the clock and signs the header, and then releases it
-/// and makes the transaction read-only with [`release_export_fence`].
+/// and makes the transaction read-only with [`release_export_fence`]. An
+/// export for the operator signs nothing and passes no `signer`.
 ///
 /// The configuration row comes after the account rows here, while the
 /// other transactions take it before them. That makes no cycle: only the
@@ -1864,7 +2094,7 @@ pub(crate) enum ExportLock {
 /// The slot and the locks end with the session.
 pub(crate) async fn lock_for_export(
     conn: &mut PgConnection,
-    signer: &dyn ExportHeaderSigner,
+    signer: Option<&dyn ExportHeaderSigner>,
     account: &AccountId,
     env: &Env,
     deadline: tokio::time::Instant,
@@ -1988,6 +2218,9 @@ pub(crate) async fn lock_for_export(
         Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
+    let Some(signer) = signer else {
+        return Ok(ExportLock::Held);
+    };
     // The fence of every use of the directory key, inside the savepoint,
     // so [`release_export_fence`] lets go of its row lock once the header
     // is signed. Its row lock waits at most the export's lock timeout for

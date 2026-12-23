@@ -16,7 +16,8 @@
 //! [`About::OrganisationRemoved`] and `moderation.organisation_removed`
 //! ([`ws_core::OrganisationRemoved`]) for an organisation the account owns, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
-//! ([`ws_core::AccountSuspended`]) for a decision that suspended the account.
+//! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
+//! or [`About::AccountClosed`] for one that closed it.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -140,6 +141,11 @@ impl Module for Notifications {
                 8,
                 "push_targets",
                 include_str!("../migrations/0008_push_targets.sql"),
+            ),
+            Migration::new(
+                9,
+                "account_closed",
+                include_str!("../migrations/0009_account_closed.sql"),
             ),
             Migration::new(
                 10,

@@ -8,7 +8,9 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use super::decisions::{Decision, Restrictions, decision_of, log_decision, refuse_delisting};
+use super::decisions::{
+    Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
+};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{
     Content, PAGE, Written, begin, content, content_columns, db_now, id16, lock_active, owned,
@@ -87,7 +89,8 @@ pub(crate) async fn complain(
                 "SELECT d.case_id
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
                  WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3))
-                   AND (d.withheld OR d.suspended_until IS NOT NULL)",
+                   AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
+                        OR d.fields <> '{}')",
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
@@ -210,7 +213,8 @@ const ATTEMPTS: usize = 3;
 
 /// Decides the complaint `complaint_id` for `caller`, on one transaction:
 /// for a reversal of the author's complaint lifts the case's withholding
-/// of the content and its suspension of the author through `with`; for a
+/// of the content and its suspension or closure of the author's account through
+/// `with`; for a
 /// reversal of a
 /// reporter's complaint against no action removes the
 /// content as a case's decision does (see
@@ -296,6 +300,7 @@ async fn decide_complaint_once(
         (ComplaintOutcome::Reversed, Party::Reporter, Outcome::NoAction, removal) => {
             if let Some(removal) = removal {
                 refuse_delisting(&content, removal, "/removal/delist_media")?;
+                refuse_fields(&content, removal, "/removal/fields")?;
             }
             let reversal = Reversal {
                 complaint_id,
@@ -310,7 +315,7 @@ async fn decide_complaint_once(
             }
         }
         // An author's complaint is against a removal that withheld the
-        // content, suspended them, or both: each lift undoes what there is.
+        // content, suspended them or closed their account, or both: each lift undoes what there is.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
             with.suspension.lift(&mut tx, case_id).await?;
@@ -389,7 +394,7 @@ async fn decide_complaint_once(
             .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
     if let Some(made) = &removal {
-        log_decision(&mut tx, log, caller, made.case_id, made.delisted, false).await?;
+        log_decision(&mut tx, log, caller, made).await?;
     }
     let entry = StaffLogEntry {
         action: StaffAction::ComplaintDecide,

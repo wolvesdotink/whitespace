@@ -13,6 +13,7 @@ import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageRead } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { CommentsPage, Outcome } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import {
   B,
   C,
@@ -79,6 +80,33 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
     }),
   );
   expect(screen).toHavePathname("/u/noa");
+});
+
+it("leaves out the post and the comments of blocked accounts, and reads no name for them", async () => {
+  const memory = memoryApi({ ...world(), blocked: [B, C] });
+  await renderComments(memory);
+  expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+  expect(screen.queryByText("The light is lovely.")).toBeNull();
+  expect(screen.getByText(en["comments.postBlocked"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("comment-writer")).toBeNull();
+  for (const id of [B, C]) expect(memory.count(`GET /profiles/by-account/${id}`)).toBe(0);
+});
+
+it("takes the post away when its author is blocked from here, and brings it back after the lift", async () => {
+  const memory = memoryApi(world());
+  await renderComments(memory);
+  await screen.findByText("Morning light on the harbour.");
+  const changeAbove = async (on: boolean) => {
+    await act(() => router.push(`/hidden-comments/${P}`));
+    await act(() => storesFor(memory.api).blockStore.change(B, on));
+    await act(() => router.back());
+  };
+  await changeAbove(true);
+  expect(await screen.findByText(en["comments.postBlocked"])).toBeOnTheScreen();
+  expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
+  await changeAbove(false);
+  expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
+  expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
 });
 
 it("says that some comments could not be checked, without a number, and pages on past them", async () => {
@@ -240,7 +268,7 @@ it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([
 });
 
 it("lists the hidden comments, shows one again, and says when none is hidden", async () => {
-  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]) });
+  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]), blocked: [C] });
   await renderComments(memory, OWN_POST, OWN);
   await screen.findByText("Mine.");
   expect(screen.queryByText("Not nice.")).toBeNull();

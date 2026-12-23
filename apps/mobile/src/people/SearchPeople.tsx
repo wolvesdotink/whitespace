@@ -19,8 +19,8 @@ import { BylineView } from "../page/Timeline";
 import { useShowMore } from "../page/useShowMore";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf, refusesText } from "../session/problems";
-import { storesFor, useSnapshot } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
+import { storesFor, useLeaveOut, useSnapshot } from "../state/accountStores";
+import { PagedList, type PageReader } from "../state/pagedList";
 import { bylineOf } from "./PeopleList";
 import { pageHref } from "./routes";
 
@@ -32,6 +32,8 @@ const SORTS = [
 type Sort = (typeof SORTS)[number][0];
 
 type Found = { readonly id: string; readonly profile: PublicProfile };
+
+const accountOf = (found: Found) => found.id;
 
 type Search = {
   readonly query: string;
@@ -69,7 +71,7 @@ export function SearchPeople({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const { announcer } = storesFor(api);
+  const { announcer, blockStore } = storesFor(api);
 
   const [value, setValue] = useState("");
   const [fieldError, setFieldError] = useState<MessageId | null>(null);
@@ -79,6 +81,7 @@ export function SearchPeople({
   useEffect(() => () => running.current?.abort(), []);
 
   const list = search?.list ?? NO_RESULTS;
+  useLeaveOut(blockStore, list, accountOf);
   const { first, items, more } = useSnapshot(list);
   const { showMore, rowRef } = useShowMore(list);
   const problem = first.kind === "error" ? first.problem : null;
@@ -98,13 +101,14 @@ export function SearchPeople({
     running.current?.abort();
     const abort = new AbortController();
     running.current = abort;
-    const found = new PagedList<Found>(async (cursor) => {
+    const read: PageReader<Found> = async (cursor) => {
       const answer = await api.searchProfiles(query, order, cursor, abort.signal);
       if (!answer.ok) return answer;
       const { profiles, nextCursor } = answer.value;
       const people = profiles.map((profile) => ({ id: profile.account, profile }));
       return { ok: true, value: { items: people, nextCursor } };
-    });
+    };
+    const found = new PagedList(blockStore.leaveOut(accountOf, read));
     setSearch({ query, asked, list: found, resorted });
     void found.load().then(() => {
       const answer = found.getSnapshot();

@@ -164,7 +164,7 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
 
   // Onboarding ends on the home tab.
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
   expect(await heading("Flow Test")).toBeOnTheScreen();
   expect(screen.getByText("@flow.test")).toBeOnTheScreen();
   expect(await screen.findByText("0 people follow you · You follow 0", {}, WAIT)).toBeOnTheScreen();
@@ -208,12 +208,11 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   other.session.dispose();
 });
 
-it("signs in with the words on another device after a lost answer, and deletes the account with them", async () => {
+it("signs in with the words alone, without a profile and after a lost answer, and deletes the account with them", async () => {
   const first = await startedController(newBrowser());
   await first.create();
   const made = first.getState();
   if (made.status !== "signed_in") throw new Error(made.status);
-  await made.api.saveProfile({ handle: "walk.in", display_name: "Walk In", bio: null });
   const phrase = await first.readPhrase();
   if (!phrase.ok) throw new Error(phrase.problem.kind);
   const words = phrase.value.join(" ");
@@ -227,13 +226,16 @@ it("signs in with the words on another device after a lost answer, and deletes t
     return answer;
   });
   await fireEvent.press(await screen.findByRole("link", { name: en["welcome.signIn"] }, WAIT));
-  await fireEvent.changeText(await screen.findByTestId("sign-in-handle"), "walk.in");
-  await fireEvent.changeText(screen.getByTestId("phrase"), words);
+  await fireEvent.changeText(await screen.findByTestId("phrase"), words);
   await fireEvent.press(await button(en["signIn.submit"]));
   await heading(en["pending.signInTitle"]);
   await fireEvent.press(await button(en["pending.tryAgain"]));
-  // The account has its profile, so the app opens on the tabs.
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  // The account has no profile yet, so the app asks for one.
+  const handle = await screen.findByLabelText(en["profileForm.handle"], {}, WAIT);
+  await fireEvent.changeText(handle, "walk.in");
+  await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Walk In");
+  await fireEvent.press(await button(en["profileSetup.save"]));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
   expect(await heading("Walk In")).toBeOnTheScreen();
   const store = new IndexedDbSecretStore(browser.indexedDB);
   expect(await readAccountRecord(store)).toMatchObject({ rootKey: "phrase_only" });

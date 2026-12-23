@@ -13,9 +13,32 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
 | `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 409, 410, 429, 503 |
 
-Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. Certificates, revocations and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and revocations, which the root key signs in the body, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys` is `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookup of an account by its root key is `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates, revocations and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and revocations, which the root key signs in the body, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys` is `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
+
+## Who can create an account
+
+The operator's setting `WS_API_SIGN_UP` reaches the module as the extension `SignUp`: `everybody`, `invited` or `nobody`. `GET /identity/sign-up` tells the app. `POST /identity/reservations` applies it: with `invited` it takes `invitation`, the code as the person typed it, and refuses with 403 `invitation_unknown`, `invitation_over` or, with `nobody`, `sign_up_closed`. `ws-api --invite USES DAYS` makes a code for that many accounts and prints it.
+
+- **Codes from a command, each with a number of uses and an end.** One code serves a group of friends, and 200 codes of one use serve a list. Rejected: one shared code in the settings, which stands there in clear, spreads without a limit and changes only with a restart; codes made in the admin app, see [deploy.md](../../../docs/deploy.md#decisions).
+- **An invitation ends by its uses or its date, not by hand.** If a code gets around, it lets in at most the accounts it was made for, and `nobody` stops every code. Rejected for now: a command that ends one code, which the operator could name only by keeping the code.
+- **`invited` is the default.** An operator who forgets the setting gets no crowd, and can let people in without a restart. Rejected: `everybody`, which opens a hub by an oversight; `nobody`, where the first person let in costs a restart; no default, which stops every start for a choice that has a safe answer.
+- **The code comes with the reservation, not with the creation.** A person learns that a code is wrong before the app writes a key down, and the hub keeps the body of the creation as its proof of the accepted terms, where the code would stand in clear beside the account for good.
+- **The account spends the use, in the transaction that creates it.** A retry finds the account and spends nothing. If others took the last use since the reservation, the creation gets 403 `invitation_over` and the reservation closes, as after a refusal of the terms. The app creates the account right after the reservation and shows the recovery phrase only after that, so nobody writes down 24 words for nothing. Rejected: holding a use for each open reservation, where a lost answer would block a code of one use for ten minutes.
+- **Setting and end count at the reservation alone.** Who reserved before a change has ten minutes to finish.
+- **The hub stores the SHA-256 of a code, and not which account came with it.** The reservation holds the hash and goes when the account comes, or, if none does, with a later reservation once it expired. Nobody needs the link, and it would tell who knows whom. A code has 60 random bits, so a plain hash is enough: guessing goes through the rate limit, and who steals the database gains nothing worth 2^60 hashes.
+- **The hub reads a code generously:** in any case, without hyphens, with O for 0 and I or L for 1, or inside its link. The codes hold none of these letters.
+
+## The accepted terms
+
+When the operator publishes terms, the hub binary installs their texts as `CurrentTerms`. `POST /identity/accounts` then takes `terms`, `{"version": "<64 hex digits>", "minimum_age": 16}`, and refuses a new account without it, with a version it does not serve now or with another age: 409 `terms_not_current`. [What the operator must write](../../../docs/legal-texts.md#which-terms-a-person-accepted) defines the version. Without `CurrentTerms` the hub records nothing, and an acceptance is refused with the same code.
+
+- **The first copy of a creation decides, and its answer is final.** The hub checks the terms while it holds the reservation, after every other check, and a refusal closes the reservation. So a copy that comes after an account was made gets 200, also when the terms changed in between, and a copy that comes after a refusal gets 404 `unknown_account`. The client can then drop the keys. Rejected: leaving the reservation open, where an old copy on its way could still make an account whose keys are gone.
+- **A creation takes no query and a body of at most 32 KiB.** The hub keeps the body and the signature as its proof, and the signature covers the query too. Rejected: a column for a query that no client sends.
+- **One code for every mismatch.** The client does the same each time: it reads the terms again. Rejected: a code for each, with no reader.
+- **The age is a constant, 16, here and in the app.** Rejected: a setting of the operator, for a number the plan fixes.
+- **A table of its own, `identity.terms_acceptances`.** Rejected: columns on `identity.accounts`, which every lookup of a root key reads.
 
 ## Who may read what an account publishes
 
@@ -40,7 +63,7 @@ Decisions:
 - **One pass for everybody.** Rejected: a pass for each person, whose bytes would tie that person's reads together; blind signatures, of which none in use withstands a quantum computer; signed reads, which tell the hub who reads what.
 - **`sign_in_required` tells that the post or the account exists.** A person who opens a link learns that signing in helps. Rejected: the 404 of a missing post, which tells them that it is gone.
 - **A stranger's read is bounded.** A search ends for a reader without a pass once it looked at about 1,000 matches, and the list of a post's comments after about 1,000 comments, also if open ones follow. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. Rejected: a short page with a cursor, which would name a closed account.
-- **The account id of a handle stays public** (`GET /profiles/{handle}/account`). A new device finds its account by the handle before it has a key to sign with (section 6.3 of the identity protocol). Rejected: no sign-in with the recovery phrase for an account that closed its content.
+- **The lookup of an account by its root key answers for every account.** A new device asks it before it has a key to sign with (section 6.3 of the identity protocol). It names the account id alone, to somebody who has the root key.
 
 ## A new device
 
@@ -58,7 +81,7 @@ When the hub adds a device to an account that exists, it publishes `identity.acc
 
 1. records the account in `deleted_accounts` with the clock reading;
 2. copies the key ids into `retired_keys`, without the account;
-3. deletes the account's replay records, suspensions, revocations, device keys and account row, and clears when the id was handed out;
+3. deletes the account's replay records, suspensions, revocations, device keys, accepted terms and account row, and clears when the id was handed out;
 4. publishes `identity.account_deleted` and records the erasure in `ws_core.erasures`.
 
 The export reflects the snapshot of its successful export transaction. Once deletion commits, new origin reads of the account's profile, posts and follows withhold them. Reads already using an earlier snapshot and bytes already generated by an export can still finish delivery. Cached profiles from before the revalidation rule can remain fresh for their original lifetime. The worker resumes pending cleanup after restart. No request of its keys is accepted after the commit. The other modules remove their data in their handlers of the event: profiles, social, posts, directory, which removes the key standing answers and root key statements it stored about the account, and media, which removes the account's manifests, leases and grants and ends the account at the hub's storage provider. Each handler is idempotent. [`docs/data-export-and-deletion.md`](../../../docs/data-export-and-deletion.md) says what happens to the stored bytes. Once every handler is done with every event that names the account, the dispatcher deletes those events too, and the deletion is `complete`.
@@ -70,11 +93,14 @@ The export reflects the snapshot of its successful export transaction. Once dele
 | The account id | `identity.account_ids`, `identity.deleted_accounts` | The hub must never hand the id out again (section 5.1), and answers 410 and the deletion status from it | For good |
 | When the hub deleted it | `identity.deleted_accounts` | The deletion status and its retry answer | For good |
 | The key ids of its device keys, without the account | `identity.retired_keys` | A key id is never certified again (section 6) | For good |
+| The text of the terms it accepted, without the account | `identity.terms_texts` | It names no account, and other accounts may have accepted the same text | For good |
 | The ids of its upload grants, without the account | `storage.revoked_grants`, the hub's storage provider | No upload under such a grant completes after the deletion | Until the provider clock passes the grant's expiry plus 300 seconds; the provider's sweep then removes them |
 | The account id | `storage.ended_accounts`, the hub's storage provider | A lease or upload grant the hub signed before the deletion and that arrives after it is refused and leaves no hold | Until the provider's sweep reads a time 4200 seconds after the reading of the first sweep that finds the entry: 70 to 80 minutes with the default sweep interval, longer while the provider does not sweep |
 | Its handles, held for nobody: the handle in use and any it gave up less than 30 days before | `profiles.handles`, the handle text without the account | No one else can take the handle at once and pass for the person | The hold ends 30 days after the profiles handler ran, or sooner for a handle given up before. Later profile writes remove the row, as for any hold that ended |
 
 Post ids are not kept, deleted ones included: a publication needs an accepted request of the post's account, and the hub accepts no request of a deleted account again (posts section 12.1, identity section 9.5).
+
+**Without the keys.** The hub binary can export and delete an account for its operator (`ws_identity::operator`, used by `ws-api --export-account` and `--delete-account`): the code above without the signature, so the locks, the event and the bundle are the same. The table `identity.operator_reasons` holds why, 1 to 200 characters per entry of the staff log, by its seq. It stays after the deletion. Rejected: the reason in the log, where nobody could correct one that names a person.
 
 **A crash.** The deletion is one transaction: before it commits nothing changed, and after it the outbox holds the event and the erasure row. The export reflects the snapshot of its successful export transaction. Once deletion commits, new origin reads of the account's profile, posts and follows withhold them. Reads already using an earlier snapshot and bytes already generated by an export can still finish delivery. Cached profiles from before the revalidation rule can remain fresh for their original lifetime. The worker resumes pending cleanup after restart. A handler that crashes is retried. With the default settings, a delivery stops after 20 failed attempts, with about eight hours of scheduled backoff plus handler runtime and dispatcher delays, and is marked `dead`; the hub still refuses the account's requests and withholds its data from new reads, but the data that handler removes stays stored, and the deletion stays not `complete`. After fixing the cause, identify the delivery by event ID and handler, reset its attempt count, set its next attempt time to now, and return it to `pending`. The statements are in [`docs/data-export-and-deletion.md`](../../../docs/data-export-and-deletion.md#recovering-a-stopped-background-step), and a test runs them.
 
@@ -92,6 +118,21 @@ A request that passed the check just before the decision does not publish after 
 - **Encrypted conversations go on, and reach nobody new.** A suspended account starts no group, brings no other account into one and fetches no key packages of others, since that reaches people who did not ask for it. It still adds and removes its own devices, removes members and leaves. Rejected: closing messages too, which would cut a person off from the people they already talk to for something they published.
 - **`DELETE` is open in the classes that `LimitClass::open_to_suspended` names**, where it takes back what the account put there. In an organisation or a project the account ends its own membership, declines an invitation and withdraws one it sent, and touches no other member or invitation. Rejected: every `DELETE`, which let a suspended owner remove other people.
 - **`POST /{id}/leave` waits for the end of the suspension**, as it shares its class with inviting. Rejected: a class of its own, one more setting for a small gain.
+
+## Closed accounts
+
+A decision can also close an account for good. A closed account is one with a row in `suspensions` that has no end, so a closing takes the locks of a suspension, and one complaint, one export and one deletion cover both.
+
+- **What it may do.** The verifier refuses every signed request with 403 `account_closed`, unless the route is wrapped in `ws_core::open_to_closed`. These routes are: the person's own profile, notifications, statements of reasons and withheld posts and comments, a complaint, and the export. Signing in on a new device, signing out, revoking a device and deleting the account check the account's keys and never pass there.
+- **What others see.** `AccountStanding::hidden` answers the public reads which accounts are deleted or closed, in one query, and they leave both out. Keys stay readable, since a verifier needs them for what was signed before, and so does the account id behind a handle, since a sign-in with the recovery phrase starts there. The handle stays taken and media stays stored.
+- **New acts on what is hidden.** The hub refuses a report of it, a comment under and a like of a closed account's post, a follow of the account, its key packages and its adding to a chat, as for a deleted account. Taking back a like or a follow still works.
+- **An organisation or a project can be left with a closed owner alone.** Its last owner counts as an owner also while their account is closed, and nobody is told. It goes on without one until a complaint opens the account.
+
+Decisions:
+
+- **A closing is a suspension without an end.** Rejected: a state or a table of its own, which needs the same lock, reversal, export and deletion a second time, and an end far in the future, which reads as a date.
+- **A route is open to closed accounts only if it says so where it is defined.** Rejected: an answer per rate limit class, as for a suspension, with which a new route in an open class would be open without anyone deciding it.
+- **A closing hides, it does not delete.** Rejected: treating the account as deleted, which no complaint could undo.
 - **An ended row stays until the account is deleted**, for the export. Rejected: a task that removes it.
 
 ## The account export
@@ -164,8 +205,9 @@ The last line is the end line. A bundle without it is incomplete:
 | Kind | Data |
 |---|---|
 | `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id), `signed_in_only` (whether the account shows what it publishes only to people who are signed in) |
+| `terms` (one, or none if the hub published no terms) | `version`, `text` (the answer whose SHA-256 the version is), `minimum_age`, `accepted_at`, `request`: `body` and `signature` (the `Whitespace-Signature` header) of the request that created the account |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
-| `suspension` (one per suspension that no complaint ended) | `case_id`, `ends_at` |
+| `suspension` (one per suspension or closing that no complaint ended) | `case_id`, `ends_at`, null for a closing |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
 The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.

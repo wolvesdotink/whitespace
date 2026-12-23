@@ -5,7 +5,9 @@ use sqlx::{PgConnection, PgPool};
 use ws_core::{AccountStanding, Reader, SearchTextError, name_tsquery};
 use ws_protocol::AccountId;
 
-use super::{Profile, ProfileRow, lookup_failure, profile_from_row, shown, to_db};
+use super::{
+    Profile, ProfileRow, lookup_failure, profile_from_row, removed, shown, shown_columns, to_db,
+};
 use crate::error::{Code, Failure};
 use crate::fields::Handle;
 use crate::text;
@@ -129,7 +131,7 @@ fn can_be_handle_prefix(query: &str) -> bool {
 /// name contains every word of `query` as a word prefix, without regard
 /// to case. Returns a page and the cursor of the next one.
 ///
-/// Leaves out deleted accounts, and those that keep their profile from
+/// Leaves out deleted and closed accounts, and those that keep their profile from
 /// `reader`, before it chooses the page: it reads the
 /// matches in batches, each twice the one before, until it holds
 /// `limit + 1` live profiles or the matches end. So a page is short only
@@ -169,14 +171,14 @@ pub(crate) async fn search(
             after = Some(SearchCursor::of(last, sort)?);
         }
         let accounts: Vec<AccountId> = found.iter().map(|profile| profile.account).collect();
-        let deleted = standing
-            .deleted(&mut conn, &accounts)
+        let hidden = standing
+            .hidden(&mut conn, &accounts)
             .await
             .map_err(lookup_failure)?;
         let closed = reader.closed_to(&mut conn, &accounts).await;
         let closed = closed.map_err(lookup_failure)?;
         live.extend(found.into_iter().filter(|profile| {
-            !deleted.contains(&profile.account) && !closed.contains(&profile.account)
+            !hidden.contains(&profile.account) && !closed.contains(&profile.account)
         }));
         if live.len() > take || ended {
             break;
@@ -194,14 +196,16 @@ pub(crate) async fn search(
     Ok((live, next))
 }
 
-/// The query of one batch, without withheld profiles: the profiles whose
-/// handle starts with `$1` and those whose name matches the tsquery `$2`,
+/// The query of one batch, of profiles as others see them: those whose
+/// handle starts with `$1` and those whose shown name matches the tsquery `$2`,
 /// where an empty one matches none, after the place `$after`, in the order
 /// `$order`, at most `$3`.
 macro_rules! search_sql {
     ($after:literal, $order:literal) => {
         concat!(
-            "SELECT account, handle, display_name, bio, created_at, updated_at FROM (
+            "SELECT ",
+            shown_columns!(),
+            " FROM (
                  (SELECT * FROM profiles.profiles
                   WHERE $1 <> '' AND handle ^@ $1 AND ",
             shown!(),
@@ -212,14 +216,16 @@ macro_rules! search_sql {
             " LIMIT $3)
                  UNION
                  (SELECT * FROM profiles.profiles
-                  WHERE $2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery AND ",
+                  WHERE $2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery AND NOT ",
+            removed!("display_name"),
+            " AND ",
             shown!(),
             " AND ",
             $after,
             " ORDER BY ",
             $order,
             " LIMIT $3)
-             ) AS found ORDER BY ",
+             ) AS profiles ORDER BY ",
             $order,
             " LIMIT $3"
         )

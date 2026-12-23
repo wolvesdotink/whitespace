@@ -50,12 +50,10 @@ test("a person shows what they publish only to people who are signed in: somebod
   await walkScreen(page, "who can see");
 
   expect(await finds()).toEqual([false, 401]);
-  // The page says why it is empty, and a report of it is still possible.
+  // The page says why it is empty, and leads to no form that refuses its address.
   await openApp(stranger, `/u/${own.handle}`);
   await expect(stranger.getByText(text("visitor.signedInOnly"))).toBeVisible();
-  await stranger.getByRole("link", { name: text("visitor.report") }).click();
-  await stranger.getByRole("button", { name: text("openReport.addressSend") }).click();
-  await expect(stranger.getByTestId("report")).toBeVisible();
+  await expect(stranger.getByRole("link", { name: text("visitor.report") })).toHaveCount(0);
   await findByHandle(reader.page, own.handle);
   await expect(
     reader.page.getByTestId("account-header").getByText(`@${own.handle}`, { exact: true }),

@@ -260,3 +260,36 @@ async fn the_block_events_are_published(pool: PgPool) {
         .assert_status(StatusCode::NO_CONTENT);
     assert_eq!(site.events("social.unblocked").await, 1);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_block_removes_the_likes_between_the_two_and_refuses_new_ones(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (quill, moss) = (account(1), account(2));
+    let (quills, mosses) = (post(1), post(2));
+    TestPosts::publish(&site.pool, quills, quill).await;
+    TestPosts::publish(&site.pool, mosses, moss).await;
+    for (liker, liked) in [(moss, quills), (quill, mosses), (quill, quills)] {
+        site.like(liker, liked).await.assert_status(StatusCode::OK);
+    }
+    site.block(quill, moss)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // The author's own like stays.
+    assert_eq!(
+        site.walk_likers(quill, quills, 50).await,
+        (1, vec![id(quill)])
+    );
+    assert_eq!(site.walk_likers(moss, mosses, 50).await, (0, vec![]));
+    for (liker, liked) in [(moss, quills), (quill, mosses)] {
+        site.like(liker, liked)
+            .await
+            .assert_refused(StatusCode::CONFLICT, "like_not_allowed");
+    }
+
+    site.unblock(quill, moss)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.liked(moss, &[quills]).await, [false]);
+    site.like(moss, quills).await.assert_status(StatusCode::OK);
+}
