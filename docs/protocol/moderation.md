@@ -86,7 +86,7 @@ The answer, 201 for a new report and 200 when the hub took a report with this `r
 
 `code` is 32 lowercase hex digits: the first 16 bytes of the BLAKE3 key derivation with the context `whitespace/moderation/v1/report-code` over the 32 bytes. The hub stores the code's BLAKE3 digest and nothing else of it, so nobody can give it again. A client MUST take the code from the answer and not derive it: the answer is what says that the hub took the report. It MUST tell the person to keep the code, and that no email comes. The refusals are those of section 1 but `account_deleted`, and `malformed` also when `request_id` is missing or does not parse.
 
-`POST /moderation/open-reports/state`, not signed, with `{"code": "c07d...5b"}` reads what became of the report: the answer of section 7 with this one report in the list of its kind, and `next_cursor` null. In a decision `complaint` is `by_contact` (section 8.2). `report_not_found` (404) says that no report has this code, `malformed` (400) that the body or the code does not parse. Both routes take a secret in the body, so that no address or log holds it, and answer 413 to a body larger than any valid one: 30472 bytes for a report, 256 for a code.
+`POST /moderation/open-reports/state`, not signed, with `{"code": "c07d...5b"}` reads what became of the report: the answer of section 7 with this one report in the list of its kind, and `next_cursor` null. `report_not_found` (404) says that no report has this code, `malformed` (400) that the body or the code does not parse. Section 8.1 gives the complaint with the code. These routes take a secret in the body, so that no address or log holds it, and answer 413 to a body larger than any valid one: 30472 bytes for a report or a complaint, 256 for a code.
 
 ## 2. The queue
 
@@ -111,7 +111,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 
 ## 3. One case
 
-`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`, and null there too once the hub has cleared it, at the earliest 184 days after the last decision; `without_account` says whether the report came by section 1.2. No answer names a reporter's or a complainant's account.
+`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`, and null there too once the hub has cleared it, at the earliest 184 days after the last decision; `without_account` in a report or a complaint says whether it came without an account, by section 1.2 or with the code of such a report. No answer names a reporter's or a complainant's account.
 
 ```json
 {"case_id": "9a3e...0c",
@@ -407,6 +407,14 @@ The answer, 201 for a new complaint and 200 when the same account complained abo
 
 An account has one complaint per decision and party. Lodging writes no staff log entry.
 
+A reporter without an account sends `POST /moderation/open-reports/complaint`, not signed, with the code of their report (section 1.2), which stands for the decision too:
+
+```json
+{"code": "c07d...5b", "explanation": "The post still calls for violence."}
+```
+
+The rules and the answer are the same, and a code has one complaint: a repeat answers 200 with the first, whatever the new text says, so a client MAY send it again after a lost answer. The refusals are those below but `account_deleted`; `decision_not_found` says that no report has this code or that its report is not decided, and not which. No notification tells of the decision: `POST /moderation/open-reports/state` shows it.
+
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names both or neither of `case_id` and `report_id`, or the id does not parse |
@@ -418,15 +426,14 @@ An account has one complaint per decision and party. Lodging writes no staff log
 
 `complaint` in a statement (section 6) and in a decided report (section 7) is an object whose `state` is one of:
 
-- `possible`: the signer lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
-- `by_contact`: the reporter has no account, and the hub takes no complaint with a code. A client MUST say that the person can complain free of charge at the operator's contact point with the report's id, MUST point there, and MUST NOT offer to complain in the app.
+- `possible`: the signer, or whoever holds the code, lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
 - `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day and that a person, not a model, decides complaints. It MUST NOT promise that this complaint will be decided, or when, since the platform sets no time and a reporter's complaint against a removal can stay open, and MUST NOT say anything about an outcome.
 - `decided`, with `complaint_id`, `lodged_at`, `outcome`, `decided_at` and `reasons`. `outcome` is `upheld`, the decision stands, or `reversed`, the decision no longer applies; `decided_at` is when a moderator decided; `reasons` is the moderator's plain text, which a client shows as text. A client MUST say the outcome and show the reasons, and MUST say that the decision of the complaint is final on the platform: a person has one complaint per decision. It MUST NOT offer to complain again. A client MUST NOT say that the decision was made by automated means: a person decides every complaint.
 - `not_available`: the platform does not take a complaint against this decision. Today this is the decision of an appeal case: the appeal was the complaint against the reviewer's verdict. A client MUST NOT offer to complain.
 
 For every value except `not_available` a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say; a decided complaint closes only the platform's own path.
 
-Each read shows only the signer's own complaint as the party that read is for. The author's statement never says whether a reporter complained, and a reporter's entry never says whether the author or another reporter did. A complaint's text reaches staff only, in the case read (section 3). An account deletion takes the account off its complaints, which stay with their case with their text.
+Each read shows only the complaint of the signer, or of the code, as the party that read is for. The author's statement never says whether a reporter complained, and a reporter's entry never says whether the author or another reporter did. A complaint's text reaches staff only, in the case read (section 3). An account deletion takes the account off its complaints, which stay with their case with their text.
 
 ### 8.3 The open complaints
 
