@@ -53,14 +53,15 @@ export function useKeyboardCover() {
   return { covered, box, onLayout };
 }
 
-type Scroller = ComponentRef<typeof ScrollView>;
+export type Scroller = ComponentRef<typeof ScrollView>;
 
 /**
  * The scroller of every screen that can hold a field. On a phone it keeps the
  * field that has the focus above the keyboard, with its label over it and, if
  * there is room, its hint and the button after it. A field in full view
- * moves only when the keyboard comes or goes, not under the tap on it. iOS
- * does none of that by itself, and Android shows the field alone.
+ * moves only when the keyboard comes, not under the tap on it. iOS does none
+ * of that by itself, and Android shows the field alone. One that may not
+ * scroll (`scrollEnabled`) leaves the field to the scroller around it.
  */
 export function FieldScroll({
   ref,
@@ -81,26 +82,39 @@ export function FieldScroll({
   );
   const label = theme.touch.min;
   const after = theme.touch.min * 2 + theme.space.md;
-  const endBefore = useRef(0);
+  const before = useRef({ end: 0, keyboard: false });
+  const still = props.scrollEnabled === false;
   const look = useCallback(() => {
-    if (Platform.OS === "web") return;
+    if (Platform.OS === "web" || still) return;
     const field = TextInput.State.currentlyFocusedInput();
     const area = scroller.current?.getNativeScrollRef();
     if (!area) return;
     const { top, bottom } = area.getBoundingClientRect();
     const end = Math.min(bottom, Keyboard.metrics()?.screenY || bottom);
-    const same = end === endBefore.current;
-    endBefore.current = end;
+    // Another field can bring a keyboard of another height: that one was there already.
+    const came = end !== before.current.end && !before.current.keyboard;
+    before.current = { end, keyboard: Keyboard.isVisible() };
     if (!field || !area.contains(field)) return;
     const at = field.getBoundingClientRect();
-    if (same && at.bottom <= end) return;
+    if (!came && at.bottom <= end) return;
     const by = Math.min(at.bottom + after - end, at.top - label - top - inset);
     if (by > 0) scroller.current?.scrollTo({ y: area.scrollTop + by });
-  }, [inset, label, after]);
-  useEffect(() => {
-    const shown = Keyboard.addListener("keyboardDidShow", look);
-    return () => shown.remove();
+  }, [still, inset, label, after]);
+  // On a tap from one field into another, the iPhone's keyboard speaks before the new field has
+  // the focus here. A frame later it has: until then all but the focus itself would move the
+  // page to the field the person left.
+  const later = useCallback(() => {
+    requestAnimationFrame(look);
   }, [look]);
+  useEffect(() => {
+    const events = [
+      Keyboard.addListener("keyboardDidShow", later),
+      Keyboard.addListener("keyboardDidHide", later),
+    ];
+    return () => {
+      for (const event of events) event.remove();
+    };
+  }, [later]);
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="never"
@@ -111,11 +125,11 @@ export function FieldScroll({
       onFocus={look}
       onLayout={(event) => {
         onLayout?.(event);
-        look();
+        later();
       }}
       onContentSizeChange={(width, height) => {
         onContentSizeChange?.(width, height);
-        look();
+        later();
       }}
     />
   );

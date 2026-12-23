@@ -11,36 +11,25 @@ import { type CalendarDay, type CalendarMonth, type Money, utcDate } from "./mon
  * copied amount pastes as that amount. The screen keeps it on one line by
  * its layout.
  *
- * The platform formats the whole units as a `bigint`, which it groups
- * exactly at any size, and the fraction is the hub's own digits, put in the
- * place the platform gives them. So no `number` ever holds the amount: a
- * double rounds above 2^53 minor units, and a decimal string is read as a
- * double by engines without Intl.NumberFormat v3.
+ * The platform formats a stand-in with as many digits, a 5 and zeros, and
+ * the hub's own digits take their places one by one. So no `number` ever
+ * holds the amount: a double rounds above 2^53 minor units, a decimal string
+ * is read as a double by engines without Intl.NumberFormat v3, and Hermes,
+ * the engine of the phones, formats no `bigint`.
  */
 export function formatMoney(locale: string, money: Money): string {
   const { minor, currency, digits } = money;
   const negative = minor < 0n;
-  const magnitude = negative ? -minor : minor;
-  const scale = 10n ** BigInt(digits);
-  const units = magnitude / scale;
-  const fraction = (magnitude % scale).toString().padStart(digits, "0");
+  const all = (negative ? -minor : minor).toString().padStart(digits + 1, "0");
+  const standIn = Number(`5e${all.length - digits - 1}`);
   const format = new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
-  // A `bigint` has no negative zero, so a fall of less than one unit is
-  // formatted as -1 for the sign's place, and its integer then put back to 0.
-  const shown = negative ? -(units === 0n ? 1n : units) : units;
-  return format
-    .formatToParts(shown)
-    .map((part) => {
-      if (part.type === "fraction") return fraction;
-      if (part.type === "integer" && units === 0n) return "0";
-      return part.value;
-    })
-    .join("");
+  let place = 0;
+  return format.format(negative ? -standIn : standIn).replace(/\d/g, () => all.charAt(place++));
 }
 
 /**
