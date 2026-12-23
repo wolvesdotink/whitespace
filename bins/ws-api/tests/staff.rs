@@ -14,15 +14,14 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, publish, review, send};
-use common::devices::{Device, Setup, hex, now, request};
+use common::devices::{Setup, hex, request};
 use common::staff::{enrolled_owner, staff_call};
-use common::storage::{grant, start_hosted, upload_and_register};
+use common::storage::{photo_post, start_hosted};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
-use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{AccountId, ContentId};
 use ws_staff::{Chain, FirstOwner};
 
@@ -83,32 +82,6 @@ async fn staff_and_account_signatures_never_pass_for_each_other(pool: PgPool) {
             .await;
         assert_eq!(reply.status, expected, "{label}: {:?}", reply.body);
     }
-}
-
-/// Stores `photo` at the hub's provider for `device`, registers a
-/// manifest of it and publishes a post that shows it. Returns the post id.
-async fn photo_post(setup: &Setup, device: &Device, photo: &[u8]) -> String {
-    let (grant, _) = grant(setup, device, photo).await;
-    let manifest = upload_and_register(setup, device, &grant, photo).await;
-    let block = ImageBlock::new(ContentId::of(photo), AspectRatio::Square, "A photo.")
-        .unwrap_or_else(|err| panic!("{err}"));
-    let envelope = Post::new(
-        device.account,
-        now(),
-        ContentId::from_text(&manifest).ok(),
-        vec![Block::Image(block)],
-    )
-    .and_then(|post| post.sign(&device.key))
-    .unwrap_or_else(|err| panic!("{err}"))
-    .as_bytes()
-    .to_vec();
-    let post_id = ContentId::of(&envelope).to_text();
-    let body = json!({ "post": URL_SAFE_NO_PAD.encode(&envelope) }).to_string();
-    let reply = setup
-        .send(setup.signed(device, "PUT", &format!("/posts/{post_id}"), &body))
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-    post_id
 }
 
 #[sqlx::test(migrations = false)]
@@ -196,6 +169,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     let (_, held) = staff_call(&setup, by_moderator, "GET", &read, None).await;
     assert!(held["manifest"].is_string(), "{held}");
     assert_eq!(held["delisted"], json!([ContentId::of(&photo).to_text()]));
+    let image = format!("{read}/images/{}", ContentId::of(&photo).to_text());
+    let (status, _) = staff_call(&setup, by_moderator, "GET", &image, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     // The decision listed the photo in its own transaction: with no
     // delivery yet, the hub grants the bytes to nobody.
     let grant_body = json!({"content_id": ContentId::of(&photo).to_text(), "size": photo.len(),
@@ -292,8 +268,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     };
     assert_eq!(status, StatusCode::OK, "{log}");
     assert_eq!(
-        [entry(0), entry(1), entry(2), entry(3), entry(4)],
+        [0, 1, 2, 3, 4, 5].map(entry),
         [
+            (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("media_delist"), json!(case_id)),
             (json!(moderator_id), json!("case_decide"), json!(case_id)),

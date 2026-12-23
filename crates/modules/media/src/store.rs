@@ -84,7 +84,7 @@
 //!   takes only its post id's lock and the directory module's
 //!   configuration row, shared, neither of which a transaction of this
 //!   module ever waits for.
-//! - A deletion asks [`ws_core::ManifestUsers::names_manifest`] under 1
+//! - A deletion asks [`ws_core::ManifestUsers::manifest_use`] under 1
 //!   (exclusive): a read of the posts module's rows that locks nothing.
 //! - A moderation decision lists a removed post's media through
 //!   [`ws_core::MediaDelisting`] after the post id's lock and before its
@@ -370,7 +370,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
 use ws_core::{
     AccountStanding, Caller, DeviceKeyRecord, ImageHints, KeyDirectory, ManifestReceipt,
-    ManifestUsers, ObjectHints, Standing, publish as publish_event,
+    ManifestUse, ManifestUsers, ObjectHints, Standing, publish as publish_event,
 };
 use ws_imaging::{DisplayHints, ImageType};
 use ws_protocol::limits::{MAX_DELIST_PAGE, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_OBJECTS};
@@ -931,7 +931,8 @@ fn parse_row(row: Option<DbRow>) -> Result<Option<Row>, Failure> {
 }
 
 /// The receipts of the manifests of `manifest_ids` the hub accepted, read
-/// on `conn` without a lock. For [`ws_core::ManifestRecords`].
+/// on `conn` without a lock. For [`ws_core::ManifestRecords`]. One kept for a
+/// case has its envelope: nothing but the post of that case still names it.
 pub(crate) async fn receipts(
     conn: &mut PgConnection,
     manifest_ids: &[ContentId],
@@ -941,8 +942,9 @@ pub(crate) async fn receipts(
         .map(|id| id.to_bytes().to_vec())
         .collect();
     let rows: Vec<IdRow> = sqlx::query_as(
-        "SELECT manifest_id, account, signer_key_id, received_at, expires_at, envelope
-             FROM media.manifests WHERE manifest_id = ANY($1)",
+        "SELECT manifest_id, account, signer_key_id, received_at, expires_at,
+                coalesce(envelope, kept_envelope)
+         FROM media.manifests WHERE manifest_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -956,6 +958,34 @@ pub(crate) async fn receipts(
             Ok((id, row.receipt()))
         })
         .collect()
+}
+
+/// For [`ws_core::ManifestRecords::image_for_case`].
+pub(crate) async fn image_for_case(
+    pool: &PgPool,
+    hosted: &HostedMedia,
+    manifest_id: &ContentId,
+    object: ContentId,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let size: Option<i64> = sqlx::query_scalar(
+        "SELECT size FROM media.manifest_objects o WHERE manifest_id = $1 AND content_id = $2
+         AND NOT EXISTS (SELECT FROM media.delisted d WHERE d.content_id = o.content_id) LIMIT 1",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .bind(&object.to_bytes()[..])
+    .fetch_optional(pool)
+    .await?;
+    let Some(size) = size.map(text::u64_from_db).transpose()? else {
+        return Ok(None);
+    };
+    let Some(size) = ScanSize::new(size, &*hosted.scanner) else {
+        return Ok(None);
+    };
+    hosted
+        .storage
+        .kept_object(object, size)
+        .await
+        .map_err(|error| Failure::Storage(format!("{error:?}")))
 }
 
 /// The receipt of `manifest_id` under its shared lock. For
@@ -2015,7 +2045,11 @@ async fn record(
 /// A foreign or unknown manifest ID returns `manifest_not_found` without
 /// acquiring that lock. Under the lock the deletion reads the row again.
 /// `manifest_in_use` if a post the hub published and did not delete names
-/// the manifest, as `users` says under the lock.
+/// the manifest, as `users` says under the lock. The lease then follows
+/// whether the hub serves that post: it is kept while a removal withholds the
+/// post, and renewed again after a reversal. A manifest that only a case needs
+/// is deleted for everybody but moderators, and one that nobody needs any more
+/// goes whole.
 pub(crate) async fn delete(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -2048,34 +2082,58 @@ pub(crate) async fn delete(
     let Some(existing) = own_row(&mut tx, manifest_id, account).await? else {
         return Err(not_found());
     };
-    if existing.envelope.is_none() {
-        return Ok(false);
-    }
     // A post the hub serves keeps its media: the posts module publishes a
     // post under the manifest id's lock, shared, so with the lock held
     // here every such post has committed, and none comes after.
-    if users.names_manifest(&mut tx, manifest_id).await? {
+    let needed = users.manifest_use(&mut tx, manifest_id).await?;
+    let id = &manifest_id.to_bytes()[..];
+    if needed >= ManifestUse::Withheld {
+        // A kept lease promises nothing any more, so the next renewal
+        // delivers one, however soon it comes.
+        sqlx::query(
+            "UPDATE media.leases SET kept = $2, renew = NOT $2, next_attempt_at = 0,
+                 retain_until = issued_at + 1
+             WHERE manifest_id = $1 AND kept <> $2",
+        )
+        .bind(id)
+        .bind(needed == ManifestUse::Withheld)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         return Err(Failure::refuse(
             Code::ManifestInUse,
             "A post names this manifest. Delete the post first.",
         ));
     }
     let now = directory.hub_clock(&mut tx).await?;
-    let id = &manifest_id.to_bytes()[..];
+    let kept = needed == ManifestUse::Kept;
     sqlx::query(
-        "UPDATE media.manifests SET envelope = NULL, deleted_at = $2 WHERE manifest_id = $1",
+        "UPDATE media.manifests
+         SET envelope = NULL, deleted_at = coalesce(deleted_at, $2),
+             kept_envelope = CASE WHEN $3 THEN coalesce(envelope, kept_envelope) END
+         WHERE manifest_id = $1",
     )
     .bind(id)
     .bind(db_time(now)?)
+    .bind(kept)
     .execute(&mut *tx)
     .await?;
-    for sql in [
-        "UPDATE media.leases SET renew = false WHERE manifest_id = $1",
+    sqlx::query("UPDATE media.leases SET renew = false, kept = $2 WHERE manifest_id = $1")
+        .bind(id)
+        .bind(kept)
+        .execute(&mut *tx)
+        .await?;
+    if existing.envelope.is_none() {
+        tx.commit().await?;
+        return Ok(false);
+    }
+    sqlx::query(
         "UPDATE media.manifest_objects SET derivation = NULL
          WHERE manifest_id = $1 AND derivation IS NOT NULL",
-    ] {
-        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
-    }
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let event = ManifestDeleted {
         manifest_id: manifest_id.to_text(),
         account: text::hex(account.as_bytes()),
@@ -2087,9 +2145,9 @@ pub(crate) async fn delete(
     Ok(true)
 }
 
-/// Ends the holds of the account of `manifest_id`, which it deleted, on the
-/// manifest's objects at the hosted provider, each in a transaction of its
-/// own. An object that a manifest of the account under renewal names too is
+/// Ends the holds of the account of `manifest_id`, which it deleted or which
+/// moderators alone still need, on the manifest's objects at the hosted
+/// provider, each in a transaction of its own. An object that a manifest of the account under renewal names too is
 /// left alone, and one that only a story of the account names is kept until
 /// that story's lease ends. A repeated call changes nothing more. With no
 /// provider state in the database there is nothing to end.
@@ -2097,7 +2155,8 @@ pub(crate) async fn end_holds(pool: &PgPool, manifest_id: &ContentId) -> Result<
     let objects: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT DISTINCT m.account, o.content_id
          FROM media.manifests m JOIN media.manifest_objects o USING (manifest_id)
-         WHERE m.manifest_id = $1 AND m.envelope IS NULL ORDER BY o.content_id",
+         JOIN media.leases l USING (manifest_id)
+         WHERE m.manifest_id = $1 AND (m.envelope IS NULL OR l.kept) ORDER BY o.content_id",
     )
     .bind(&manifest_id.to_bytes()[..])
     .fetch_all(pool)
@@ -2117,7 +2176,7 @@ pub(crate) async fn end_holds(pool: &PgPool, manifest_id: &ContentId) -> Result<
             "SELECT coalesce(bool_or(l.renew), false), max(l.retain_until)
              FROM media.manifest_objects o
              JOIN media.manifests m USING (manifest_id) JOIN media.leases l USING (manifest_id)
-             WHERE o.content_id = $1 AND m.account = $2 AND m.envelope IS NOT NULL",
+             WHERE o.content_id = $1 AND m.account = $2 AND m.envelope IS NOT NULL AND NOT l.kept",
         )
         .bind(object)
         .bind(owner)
@@ -2388,8 +2447,8 @@ pub(crate) async fn renew_due(
 }
 
 /// Those of `ids` that a manifest names whose lease at `provider` the hub
-/// renews, for the hosted provider, which deletes no such object, however
-/// late the renewal comes ([`ws_storage::PgStateStore::renewed_by`]). The
+/// renews or keeps for moderators, for the hosted provider, which deletes no
+/// such object, however late the renewal comes ([`ws_storage::PgStateStore::renewed_by`]). The
 /// deletion of a manifest, the erasure of its account and a renewal that
 /// finds it no longer live end that, and a story never has it. A plain read
 /// on `conn`, the provider's own connection.
@@ -2403,7 +2462,7 @@ pub fn renewed_objects<'c>(
         let renewed: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT DISTINCT o.content_id FROM media.manifest_objects o
              JOIN media.leases l USING (manifest_id)
-             WHERE l.renew AND l.provider_id = $2 AND o.content_id = ANY($1)",
+             WHERE (l.renew OR l.kept) AND l.provider_id = $2 AND o.content_id = ANY($1)",
         )
         .bind(&keys)
         .bind(&provider.as_bytes()[..])

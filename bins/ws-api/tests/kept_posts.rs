@@ -5,9 +5,13 @@ mod common;
 
 use axum::http::StatusCode;
 use common::comments::publish;
-use common::reports::Site;
+use common::reports::{Site, removed, text};
+use common::staff::{enrolled_owner, staff_reply};
+use common::storage::{photo_post, start_hosted};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_protocol::ContentId;
 
 #[sqlx::test(migrations = false)]
 async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for_good(
@@ -127,4 +131,85 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
         };
         assert_eq!(withheld(&posts[2]).await, read, "{days} days");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool: PgPool) {
+    let moderator =
+        SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let (setup, _hosted, _dir) = start_hosted(&pool, Some(moderator.verifying_key())).await;
+    let site = Site {
+        moderator_id: enrolled_owner(&setup, &moderator).await,
+        owner: setup.device().await,
+        reporter: setup.device().await,
+        setup,
+        moderator,
+    };
+    let author = common::devices::hex(site.owner.account.as_bytes());
+    // PNGs of 64 by 64 pixels.
+    let photos = [1, 2].map(|seed| common::images::png(83 + 64 * 193 + 5, seed));
+    let mut posts = Vec::new();
+    let mut cases = Vec::new();
+    for photo in &photos {
+        let post = photo_post(&site.setup, &site.owner, photo).await;
+        let content = json!({"kind": "post", "post_id": post, "author": author});
+        cases.push(site.case_of(json!({ "post_id": post }), content).await);
+        posts.push(post);
+    }
+    let public = async |photo: &[u8]| {
+        let id = ContentId::of(photo).to_text();
+        let object = common::get(&format!("/hosted-storage/v1/objects/{id}"));
+        site.setup.send(object).await.status
+    };
+    let shown = async |case: &str, photo: &[u8]| {
+        let id = ContentId::of(photo).to_text();
+        let path = format!("/moderation/cases/{case}/post/images/{id}");
+        let by = (&site.moderator, site.moderator_id.as_str());
+        let reply = staff_reply(&site.setup, by, "GET", &path, None).await;
+        (reply.status == StatusCode::OK).then(|| reply.body.to_vec())
+    };
+
+    site.decide(&cases[0], removed()).await;
+    site.run_outbox().await;
+    assert_eq!(public(&photos[0]).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        shown(&cases[0], &photos[0]).await.as_ref(),
+        Some(&photos[0])
+    );
+    // A case shows the images of its own post alone.
+    assert_eq!(shown(&cases[0], &photos[1]).await, None);
+    site.reverse(&site.owner, json!({"case_id": cases[0]}), None)
+        .await;
+    site.run_outbox().await;
+    let renewal = ws_media::renew_leases(&site.setup.state).await;
+    assert!(renewal.is_ok_and(|report| report.failed == 0));
+    assert_eq!(public(&photos[0]).await, StatusCode::OK);
+
+    let path = format!("/posts/{}", posts[1]);
+    let deletion = site.setup.call(&site.owner, "DELETE", &path).await;
+    assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    site.run_outbox().await;
+    assert_eq!(public(&photos[1]).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        shown(&cases[1], &photos[1]).await.as_ref(),
+        Some(&photos[1])
+    );
+    let log = site.staff("GET", "/staff/log", None).await;
+    assert_eq!(
+        (&log["entries"][0]["action"], &log["entries"][0]["resource"]),
+        (&json!("case_read"), &json!(cases[1]))
+    );
+    // To its account, the manifest is as deleted as that of any deleted post.
+    let export = site.export(&site.owner).await;
+    for (case, listed) in cases.iter().zip([true, false]) {
+        let path = format!("/moderation/cases/{case}/post");
+        let manifest = text(&site.staff("GET", &path, None).await["manifest"]);
+        assert!(!manifest.is_empty());
+        assert_eq!(export.contains(&manifest), listed);
+    }
+    let cleared = json!({"outcome": "no_action", "explanation": "It shows nobody."});
+    site.decide(&cases[1], cleared).await;
+    let released = ws_posts::release_kept(&site.setup.state).await;
+    assert_eq!(released, Ok(()));
+    assert_eq!(shown(&cases[1], &photos[1]).await, None);
 }

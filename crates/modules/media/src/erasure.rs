@@ -92,10 +92,9 @@ pub(crate) fn delist_on_story_removal() -> Subscription {
     )
 }
 
-/// The handler of `media.manifest_released`: deletes the manifest that a
-/// deleted post or story named, as [`store::delete`] does for its account.
-/// One that something else still names stays, and one that is gone needs
-/// nothing.
+/// The handler of `media.manifest_released`: makes the manifest what posts
+/// and stories still need it to be, see [`store::delete`], and ends the holds
+/// that nothing served needs.
 pub(crate) fn delete_on_release() -> Subscription {
     Subscription::new(
         "delete_released_manifest",
@@ -129,7 +128,9 @@ pub(crate) fn delete_on_release() -> Subscription {
                 | Err(Failure::Refused {
                     code: Code::ManifestInUse | Code::ManifestNotFound | Code::AccountDeleted,
                     ..
-                }) => Ok(()),
+                }) => store::end_holds(state.pool(), &manifest)
+                    .await
+                    .map_err(handler_error),
                 Err(failure) => Err(handler_error(failure)),
             }
         },

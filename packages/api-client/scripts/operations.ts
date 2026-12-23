@@ -68,9 +68,9 @@ export function takesPass(operation: JsonObject): boolean {
 
 /**
  * How the client reads a success: JSON, a sealed export whose framing the
- * client checks (the account export), or no body.
+ * client checks (the account export), bytes it hands on unread, or no body.
  */
-export type SuccessBody = "json" | "sealed" | "none";
+export type SuccessBody = "json" | "sealed" | "bytes" | "none";
 
 export interface OperationEntry {
   signed: boolean;
@@ -160,6 +160,8 @@ function successBodies(operation: JsonObject, where: string): Record<string, Suc
       success[status] = "json";
     } else if (types.length === 1 && types[0] === "application/vnd.whitespace.sealed-export") {
       success[status] = "sealed";
+    } else if (types.length === 1 && types[0] === "application/octet-stream") {
+      success[status] = "bytes";
     } else {
       fail(where, `response ${status} of type ${types.join(", ")}`);
     }

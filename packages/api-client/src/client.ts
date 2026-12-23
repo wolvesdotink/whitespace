@@ -94,7 +94,7 @@ interface UntypedOptions {
 interface OperationEntry {
   readonly signed: boolean;
   readonly pass?: true;
-  readonly success: Readonly<Record<string, "json" | "sealed" | "none">>;
+  readonly success: Readonly<Record<string, "json" | "sealed" | "bytes" | "none">>;
 }
 
 type OperationTable = Readonly<
@@ -478,11 +478,14 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
     { url, body, signal, reload, onSealedBytes }: Prepared,
     pass?: string,
   ): Promise<Answer> {
-    // An operation that answers a sealed export, the account export, asks for
-    // one. Every other operation answers JSON.
-    const answers = Object.values(success).includes("sealed")
+    // An operation that answers a sealed export, the account export, or bytes
+    // asks for them. Every other operation answers JSON.
+    const bodies = Object.values(success);
+    const answers = bodies.includes("sealed")
       ? sealedExportType
-      : "application/json";
+      : bodies.includes("bytes")
+        ? "application/octet-stream"
+        : "application/json";
     const headers: Record<string, string> = {
       Accept: `${answers}, application/problem+json`,
     };
@@ -579,6 +582,9 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
         return failure(new ApiResponseError(status, "unexpected_status", response.headers));
       }
       if (kind === "none") return { ok: true, status, data: undefined, headers: response.headers };
+      if (kind === "bytes") {
+        return { ok: true, status, data: response, headers: response.headers };
+      }
       if (kind === "sealed") {
         if (mediaType(response.headers) !== sealedExportType) {
           return failure(new ApiResponseError(status, "unexpected_content_type", response.headers));

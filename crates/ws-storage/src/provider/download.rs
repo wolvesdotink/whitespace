@@ -194,6 +194,34 @@ where
         .await
     }
 
+    /// The bytes of the object `content_id` of `size` bytes, also when the
+    /// provider serves it to nobody, or `None` if it holds none of that size.
+    /// Not verified and not metered: only for the hub's own moderators, and
+    /// for a size the caller can hold in memory.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotRecovered`] before [`recover`](Self::recover), and
+    /// the errors of the state and of the backend.
+    pub async fn read_unserved(
+        &self,
+        content_id: ContentId,
+        size: u64,
+    ) -> Result<Option<Vec<u8>>, ProviderError> {
+        self.check_recovered()?;
+        let attached = self.inner.state.attached_generation(content_id).await?;
+        let Some((generation, _)) = attached.filter(|(_, stored)| *stored == size) else {
+            return Ok(None);
+        };
+        let len = usize::try_from(size).map_err(|_| StorageError::Corrupt("an object size"))?;
+        match self.inner.backend.read_range(generation, 0, len).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            // The sweep deleted it meanwhile.
+            Err(StorageError::MissingGeneration(_)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn open_with(
         &self,
         content_id: ContentId,
