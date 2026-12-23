@@ -35,6 +35,9 @@ export const NAMED_LABELS = {
   /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
   hideComment: { label: "comments.hide", name: "comments.hideName" },
   showComment: { label: "comments.showAgain", name: "comments.showAgainName" },
+  /** The buttons that pin a comment under the own post and take its pin away. */
+  pinComment: { label: "comments.pin", name: "comments.pinName" },
+  unpinComment: { label: "comments.unpin", name: "comments.unpinName" },
   /** The buttons on an own comment, with the start of its text in their names. */
   rephraseComment: { label: "comments.rephrase", name: "comments.rephraseName" },
   resendComment: { label: "comments.resend", name: "comments.resendName" },

@@ -23,6 +23,9 @@ export interface paths {
          *     The cursor holds the position of the last comment of the page: the
          *     number of comments the hub published under the post up to it, counting
          *     comments deleted or withheld since. No answer carries a count.
+         *
+         *     The first page also names the comment the post's author pinned, in
+         *     `pinned`, wherever it stands in the list.
          */
         get: operations["list_post_comments"];
         put?: never;
@@ -234,6 +237,37 @@ export interface paths {
          *     The same 404 as for hiding.
          */
         delete: operations["show_comment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comments/{comment_id}/pinned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pin a comment under one of the caller's posts.
+         * @description The post's author names one published comment, their own or another's,
+         *     that the first page of the post's list carries in `pinned`. It keeps its
+         *     place in the list. Pinning another one replaces it. The pin falls when
+         *     the comment is hidden, deleted or removed, and does not come back when it
+         *     is shown again. Nobody is told of a pin. Idempotent: 204 also when the
+         *     comment is pinned already. A comment that is not published, that answers
+         *     another account's post, or that the hub never received, gets the same 404.
+         */
+        put: operations["pin_comment"];
+        post?: never;
+        /**
+         * Take the pin of a comment away.
+         * @description Idempotent: 204 also when the comment is not pinned, and then another
+         *     comment's pin stays. The same 404 as for pinning.
+         */
+        delete: operations["unpin_comment"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5021,6 +5055,7 @@ export interface components {
              *     opaque.
              */
             next_cursor?: string | null;
+            pinned?: components["schemas"]["PublishedComment"] | null;
         };
         /**
          * @description Why the reviewer sent a comment back or held it: a code about the
@@ -10045,6 +10080,120 @@ export interface operations {
                 };
             };
             /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pin_comment: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The comment id, 66 lowercase hex digits. */
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment is pinned. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `comment_not_found`: no published comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unpin_comment: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The comment id, 66 lowercase hex digits. */
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment is not pinned. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `comment_not_found`: no published comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

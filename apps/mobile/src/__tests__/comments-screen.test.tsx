@@ -293,6 +293,79 @@ it.each([
   if (hides > 0) expect(screen.getByRole("button", { name: hideName(RTL_NAME) })).toBeOnTheScreen();
   expect(screen.queryAllByTestId("hidden-comments-link")).toHaveLength(hides);
   expect(screen.queryAllByTestId("toggle-closed")).toHaveLength(hides);
+  // The author pins their own comment too.
+  expect(screen.queryAllByRole("button", { name: /^Pin/ })).toHaveLength(hides * 2);
+});
+
+const pinName = (key: "comments.pinName" | "comments.unpinName", name: string) => ({
+  name: en[key].replace("{name}", inSentence(name)),
+});
+/** The texts of the comments on the screen in their order, the pinned one marked. */
+const rows = () =>
+  screen
+    .getAllByText(/^(The pinned comment|One|Two|Three)\.$|^Pinned by/)
+    .map((row) => String(row.props["children"]));
+
+it("shows the pinned comment first and once, on every page and after another is pinned", async () => {
+  const comments = [
+    comment("k1", C, "One."),
+    comment("k2", C, "Two."),
+    comment("k3", B, "Three."),
+    comment("k4", B, "The pinned comment."),
+  ];
+  const memory = memoryApi(
+    {
+      ...world(),
+      comments: new Map([[OWN_POST, comments]]),
+      pinnedComments: new Set(["k4"]),
+    },
+    { pageSize: 2 },
+  );
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("The pinned comment.");
+  const first = [en["comments.pinned"], "The pinned comment.", "One.", "Two."];
+  expect(rows()).toEqual(first);
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.loadMore"] }));
+  await screen.findByText("Three.");
+  expect(rows()).toEqual([...first, "Three."]);
+  await fireEvent.press(screen.getByRole("button", pinName("comments.pinName", LONG_NAME)));
+  await waitFor(() =>
+    expect(rows()).toEqual([
+      en["comments.pinned"],
+      "Three.",
+      "One.",
+      "Two.",
+      "The pinned comment.",
+    ]),
+  );
+});
+
+it("pins a comment in place of another and takes the pin away, and says so", async () => {
+  const comments = [comment("k1", C, "One."), comment("k2", B, "Two.")];
+  const memory = memoryApi({ ...world(), comments: new Map([[OWN_POST, comments]]) });
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("One.");
+  const change = async (name: ReturnType<typeof pinName>, said: string) => {
+    await fireEvent.press(screen.getByRole("button", name));
+    await waitFor(() => expect(screen.getByTestId("announcements")).toHaveTextContent(said));
+  };
+  // The mark and the button say so even when the list cannot be read again.
+  memory.queue("readComments", refused({ kind: "unreachable" }));
+  await change(pinName("comments.pinName", RTL_NAME), en["comments.pinnedNow"]);
+  expect(rows()).toEqual([en["comments.pinned"], "One.", "Two."]);
+  await change(pinName("comments.pinName", LONG_NAME), en["comments.pinnedNow"]);
+  expect(rows()).toEqual([en["comments.pinned"], "Two.", "One."]);
+  await change(pinName("comments.unpinName", LONG_NAME), en["comments.unpinned"]);
+  expect(rows()).toEqual(["One.", "Two."]);
+  expect(memory.requests.filter((request) => request.endsWith("/pinned"))).toEqual([
+    "PUT /comments/k1/pinned",
+    "PUT /comments/k2/pinned",
+    "DELETE /comments/k2/pinned",
+  ]);
+  // One that left meanwhile is not called pinned.
+  memory.queue("setCommentPinned", { ok: true, value: "gone" });
+  await change(pinName("comments.pinName", RTL_NAME), en["comments.notFound"]);
+  expect(rows()).toEqual(["Two."]);
 });
 
 it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([

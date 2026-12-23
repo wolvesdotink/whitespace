@@ -54,6 +54,11 @@ export type CommentPage<C> =
        */
       readonly failedIds: readonly string[];
       readonly nextCursor: string | null;
+      /**
+       * The comment the post's author pinned, if it passed. The hub names it on
+       * the first page of a post's list, and lists it at its place as well.
+       */
+      readonly pinned?: C;
       /** Whether the post's author turned comments off, from the hub's answer. */
       readonly closed?: boolean;
     }
@@ -259,6 +264,24 @@ export async function setCommentHidden(options: {
 }
 
 /**
+ * Pins a published comment under one of the caller's posts, in place of the
+ * one pinned before, or with `pinned: false` takes its pin away. Doing it
+ * twice converges.
+ */
+export async function setCommentPinned(options: {
+  readonly client: ApiClient;
+  /** Hex. */
+  readonly commentId: string;
+  readonly pinned: boolean;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
+  const request = { path: { comment_id: options.commentId } };
+  const answer = options.pinned
+    ? await options.client.put("/comments/{comment_id}/pinned", request)
+    : await options.client.delete("/comments/{comment_id}/pinned", request);
+  return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+}
+
+/**
  * Turns comments off for one of the caller's posts, or with `closed: false`
  * turns them on again. Doing it twice converges: the hub answers 204 also
  * when comments are already in that state.
@@ -302,15 +325,22 @@ async function verifyPostPage(
     seen.add(entry.comment_id);
     return true;
   });
+  // The pinned one is checked once, as the entry of the page if it is there too.
+  const pinnedId = page.pinned?.comment_id;
+  if (page.pinned && !seen.has(page.pinned.comment_id)) entries.push(page.pinned);
   const checked = await verifyComments({ ...options, directory: page.directory, entries });
   if (!checked.ok) return checked;
-  const { comments, failedIds } = checked;
+  const { failedIds } = checked;
+  const idOf = ({ comment }: PublishedComment) => comment.commentIdText;
+  const comments = checked.comments.filter((comment) => seen.has(idOf(comment)));
+  const pinned = checked.comments.find((comment) => idOf(comment) === pinnedId);
   return {
     ok: true,
     comments,
     failed: failedIds.length + repeats.length,
     failedIds: [...failedIds, ...repeats],
     nextCursor: page.next_cursor ?? null,
+    ...(pinned !== undefined && { pinned }),
     ...(page.closed === true && { closed: true }),
   };
 }

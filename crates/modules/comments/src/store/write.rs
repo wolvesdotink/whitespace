@@ -479,6 +479,60 @@ pub(crate) async fn set_hidden(
     Ok(())
 }
 
+/// Pins the published comment `id` under a post of the account that `signed`
+/// acts for ([`acting_account`]), its author, in place of the one pinned
+/// before, or with `pinned` false takes its pin away. Converges. Refuses with
+/// `comment_not_found` unless the comment is published under a post of
+/// `author`, and with `account_deleted` for a deleted author.
+///
+/// The row of the comment stays locked until the commit, so whatever takes it
+/// out of the list comes before, and then the pin is refused, or after, and
+/// then the trigger of `migrations/0008_pins.sql` takes the pin.
+pub(crate) async fn set_pinned(
+    state: &AppState,
+    standing: &dyn AccountStanding,
+    signed: &SignedRequest,
+    id: &ContentId,
+    pinned: bool,
+) -> Result<(), Failure> {
+    let mut tx = begin(state.pool()).await?;
+    let author = &acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(author))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    let post_id: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM comments.comments
+         WHERE comment_id = $1 AND post_account = $2 AND state = 'published'
+         FOR NO KEY UPDATE",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(post_id) = post_id else {
+        return Err(Failure::refuse(
+            Code::CommentNotFound,
+            "No published comment with this id answers a post of the caller.",
+        ));
+    };
+    let sql = if pinned {
+        "INSERT INTO comments.pins (post_id, comment_id) VALUES ($1, $2)
+         ON CONFLICT (post_id) DO UPDATE SET comment_id = excluded.comment_id"
+    } else {
+        "DELETE FROM comments.pins WHERE post_id = $1 AND comment_id = $2"
+    };
+    sqlx::query(sql)
+        .bind(post_id)
+        .bind(&id.to_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Hides every published comment of `writer` under the posts of `author`
 /// while `author` blocks `writer`, as [`set_hidden`] does one. A withheld
 /// one is hidden once its withholding is lifted. Each batch asks for the

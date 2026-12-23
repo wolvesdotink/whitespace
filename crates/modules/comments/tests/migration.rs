@@ -50,7 +50,7 @@ async fn the_hidden_and_withheld_states_migrate_comments_in_every_state(pool: Pg
     let applied = ws_core::migrate(&pool, "comments", &migrations)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(applied, [2, 3, 4, 5, 6, 7]);
+    assert_eq!(applied, [2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(states(&pool).await, before);
     // A published comment can be hidden; a comment never published cannot,
     // as it has no position.

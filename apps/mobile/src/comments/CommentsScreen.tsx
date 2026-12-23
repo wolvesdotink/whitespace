@@ -50,7 +50,12 @@ import { PostAbove } from "./PostAbove";
  * replaces the marks too.
  */
 type Entry = (CommentRow & { readonly byline: Byline }) | FailedRow;
-type CommentRow = { readonly id: string; readonly kind: "comment"; readonly comment: PostComment };
+type CommentRow = {
+  readonly id: string;
+  readonly kind: "comment";
+  readonly comment: PostComment;
+  readonly pinned: boolean;
+};
 type FailedRow = { readonly id: string; readonly kind: "failed" };
 
 const writerOf = (entry: CommentRow | FailedRow) =>
@@ -72,7 +77,8 @@ type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry | nul
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
  * The page's `closed` flag is stored in the list's metadata, so only
- * accepted pages can set it. With `post`, the first page reads that post
+ * accepted pages can set it. The pinned comment stands first and not a
+ * second time at its place. With `post`, the first page reads that post
  * too, so what the screen shows of both loads, fails and refreshes as one.
  * With `blocks` it leaves out what blocked accounts wrote, that post included.
  */
@@ -86,8 +92,18 @@ export function commentList(
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
-    const { comments, failed, nextCursor, closed } = answer.value;
-    const rows = comments.map((comment) => ({ id: comment.id, kind: "comment", comment }) as const);
+    const { comments, pinned, failed, nextCursor, closed } = answer.value;
+    // The list keeps the first row of an id, so the pinned comment does not
+    // stand at its place as well.
+    const rows = [...(pinned === undefined ? [] : [pinned]), ...comments].map(
+      (comment) =>
+        ({
+          id: comment.id,
+          kind: "comment",
+          comment,
+          pinned: comment.id === pinned?.id,
+        }) as const,
+    );
     return {
       ok: true,
       value: {
@@ -166,8 +182,8 @@ export function commentList(
 
 const UNKNOWN: Byline = { kind: "unknown" };
 
-/** What a list offers for one comment, given its writer's name. */
-type RowAction = (comment: PostComment, writer: string) => ReactNode;
+/** What a list offers for one comment, given its writer's name and whether it is pinned. */
+type RowAction = (comment: PostComment, writer: string, pinned: boolean) => ReactNode;
 
 /**
  * One comment: its writer's line, its date, what `action` offers for it,
@@ -175,10 +191,12 @@ type RowAction = (comment: PostComment, writer: string) => ReactNode;
  */
 const CommentRow = memo(function CommentRow({
   comment,
+  pinned,
   byline,
   action,
 }: {
   comment: PostComment;
+  pinned: boolean;
   byline: Byline;
   action: RowAction;
 }) {
@@ -188,6 +206,11 @@ const CommentRow = memo(function CommentRow({
   const line = bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, comment.writer)));
   return (
     <Panel gap="sm">
+      {pinned && (
+        <Text variant="label" testID="pinned">
+          {intl.formatMessage({ id: "comments.pinned" })}
+        </Text>
+      )}
       <BylineView byline={line} />
       <View
         style={{
@@ -197,12 +220,12 @@ const CommentRow = memo(function CommentRow({
           gap: theme.space.sm,
         }}
       >
-        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <Text variant="caption" tone="muted">
             {intl.formatDate(new Date(comment.receivedAt * 1000), { dateStyle: "medium" })}
           </Text>
         </View>
-        {action(comment, line.name)}
+        {action(comment, line.name, pinned)}
       </View>
       <Text variant="body">{comment.text}</Text>
     </Panel>
@@ -225,7 +248,12 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
         kind: "row" as const,
         row:
           entry.kind === "comment" ? (
-            <CommentRow comment={entry.comment} byline={entry.byline} action={action} />
+            <CommentRow
+              comment={entry.comment}
+              pinned={entry.pinned}
+              byline={entry.byline}
+              action={action}
+            />
           ) : (
             <Notice testID="comments-failed" text={intl.formatMessage({ id: "comments.failed" })} />
           ),
@@ -234,8 +262,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
 }
 
 /**
- * The published comments under one post, oldest first as the hub orders
- * them, in pages. Each shows only once the client core verified it, so the
+ * The published comments under one post, the pinned one first and then
+ * oldest first as the hub orders them, in pages. Each shows only once the client core verified it, so the
  * hub cannot put words in a writer's mouth; a comment that fails is left
  * out, and the screen says that some were. Leaving the screen stops what it
  * reads. The post itself stands above them, since a shared address leads here.
@@ -245,7 +273,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * publishes meanwhile moves into the list by itself, or stands above it,
  * marked as published, until the pages read so far hold it. For the post's
  * `author`, when it is this account, each comment of another account
- * offers "Hide" beside "Report", and `AuthorControls` stands above. After
+ * offers "Hide" beside "Report", every one "Pin" or "Unpin", and
+ * `AuthorControls` stands above. After
  * an action that takes a comment or its control off the screen, focus goes
  * to the start of the list and the announcements say what happened.
  */
@@ -394,26 +423,57 @@ export function CommentsScreen({
     [api, list, announcer],
   );
 
+  const pinComment = useCallback(
+    async (id: string, on: boolean) => {
+      const answer = await api.setCommentPinned(id, on);
+      if (!answer.ok) return answer;
+      focus(start.current);
+      if (answer.value === "gone") {
+        list.filter((entry) => entry.id !== id);
+        announcer.say("comments.notFound");
+        return { ok: true } as const;
+      }
+      for (const entry of list.getSnapshot().items) {
+        const pinned = on && entry.id === id;
+        list.update(entry.id, (now) => (now.kind === "comment" ? { ...now, pinned } : now));
+      }
+      announcer.say(on ? "comments.pinnedNow" : "comments.unpinned");
+      // The hub's list puts it in its place. The marks stand if that read fails.
+      void list.refresh();
+      return { ok: true } as const;
+    },
+    [api, list, announcer],
+  );
+
   const items = useCommentRows(
     snapshot.items,
     useCallback(
-      (comment: PostComment, writer: string) =>
-        comment.writer === api.account ? (
-          <PostMenu subject="comment" onDelete={() => deleteComment(comment.id)} />
-        ) : (
-          <>
+      (comment: PostComment, writer: string, pinned: boolean) => (
+        <>
+          {comment.writer === api.account ? (
+            <PostMenu subject="comment" onDelete={() => deleteComment(comment.id)} />
+          ) : (
             <ReportLink postId={post} commentId={comment.id} author={writer} />
-            {authored && (
-              <CommentAction
-                labels={NAMED_LABELS.hideComment}
-                values={{ name: isolate(writer) }}
-                question="comments.hideConfirm"
-                run={() => hideComment(comment.id)}
-              />
-            )}
-          </>
-        ),
-      [api, post, authored, deleteComment, hideComment],
+          )}
+          {authored && comment.writer !== api.account && (
+            <CommentAction
+              labels={NAMED_LABELS.hideComment}
+              values={{ name: isolate(writer) }}
+              question="comments.hideConfirm"
+              run={() => hideComment(comment.id)}
+            />
+          )}
+          {authored && (
+            <CommentAction
+              key={pinned ? "unpin" : "pin"}
+              labels={pinned ? NAMED_LABELS.unpinComment : NAMED_LABELS.pinComment}
+              values={{ name: isolate(writer) }}
+              run={() => pinComment(comment.id, !pinned)}
+            />
+          )}
+        </>
+      ),
+      [api, post, authored, deleteComment, hideComment, pinComment],
     ),
   );
   const first = snapshot.first;

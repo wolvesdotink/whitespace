@@ -204,6 +204,8 @@ export type World = {
   comments: Map<string, PostComment[]>;
   /** The ids of the comments in `comments` that the post's author hid, which its list leaves out. */
   hiddenComments: Set<string>;
+  /** The ids of the pinned comments, at most one of a post. */
+  pinnedComments: Set<string>;
   /**
    * The own account's comments that are not published, newest first, by
    * post id. A comment sent here waits; a test moves it on.
@@ -359,6 +361,7 @@ export function memoryApi(
     likes: world.likes ?? new Map(),
     comments: world.comments ?? new Map(),
     hiddenComments: world.hiddenComments ?? new Set(),
+    pinnedComments: world.pinnedComments ?? new Set(),
     ownComments: world.ownComments ?? new Map(),
     closedPosts: world.closedPosts ?? new Set(),
     stories: world.stories ?? new Map(),
@@ -954,12 +957,14 @@ export function memoryApi(
       );
       const { items, nextCursor } = page(shown, cursor);
       const isClosed = state.closedPosts.has(postId);
+      const pinned = shown.find(({ id }) => cursor === null && state.pinnedComments.has(id));
       return {
         ok: true,
         value: {
           comments: items,
           failed: false,
           nextCursor,
+          ...(pinned !== undefined && { pinned }),
           ...(isClosed && { closed: true }),
         },
       };
@@ -981,6 +986,17 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       if (hidden) state.hiddenComments.add(commentId);
       else state.hiddenComments.delete(commentId);
+      return { ok: true, value: "done" };
+    },
+    setCommentPinned: async (commentId, pinned) => {
+      requests.push(`${pinned ? "PUT" : "DELETE"} /comments/${commentId}/pinned`);
+      const answer = queued<"done" | "gone">("setCommentPinned");
+      if (answer !== undefined) return answer;
+      for (const comments of state.comments.values()) {
+        if (!comments.some(({ id }) => id === commentId)) continue;
+        for (const { id } of comments) state.pinnedComments.delete(id);
+        if (pinned) state.pinnedComments.add(commentId);
+      }
       return { ok: true, value: "done" };
     },
     setCommentsClosed: async (postId, closed) => {

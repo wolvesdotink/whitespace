@@ -89,6 +89,20 @@ export const operationTable = {
       }
     }
   },
+  "/comments/{comment_id}/pinned": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/costs/entries": {
     "get": {
       "signed": true,

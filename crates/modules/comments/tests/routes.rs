@@ -812,6 +812,162 @@ async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool:
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_post_s_author_pins_one_comment_which_the_first_page_names(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    let author = account(9);
+    site.publish_post(post, author).await;
+    let ada = site.writer(account(1), 1).await;
+    let ben = site.writer(account(2), 2).await;
+    let (first, last) = (ada.comment(post, "First."), ben.comment(post, "Last."));
+    for (at, who, envelope) in [(START, &ada, &first), (START + 1, &ben, &last)] {
+        site.set_time(at).await;
+        site.comment(who.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+        site.review().await;
+    }
+    let waiting = ada.comment(post, "Waiting.");
+    site.comment(ada.account, &waiting)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let [first, last, waiting] = [&first, &last, &waiting].map(|e| comment_id(e));
+    let path = |id: &str| format!("/comments/{id}/pinned");
+    let pinned = async || {
+        let page = site.page(post, "limit=1").await;
+        page.assert_status(StatusCode::OK)["pinned"].clone()
+    };
+    assert_eq!(pinned().await, json!(null));
+
+    // Pinning another replaces it, and a repeat changes nothing.
+    for id in [&first, &last, &last] {
+        site.call("PUT", &path(id), Some(author))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    // The page has it although the comment itself comes later, with what a
+    // reader needs to verify it, and it keeps its place in the list.
+    let page = site.page(post, "limit=1").await;
+    let second = site
+        .page(post, &format!("limit=1&cursor={}", page.cursor().unwrap()))
+        .await;
+    let (page, second) = (
+        page.assert_status(StatusCode::OK),
+        second.assert_status(StatusCode::OK),
+    );
+    assert_eq!(page["pinned"], second["comments"][0]);
+    assert_eq!(page["pinned"]["comment_id"], last);
+    assert_eq!(second["pinned"], json!(null));
+    let standings =
+        |page: &serde_json::Value| page["directory"]["key_standings"].as_array().unwrap().len();
+    assert_eq!((standings(page), standings(second)), (2, 1));
+    assert_eq!(
+        site.all_published(post, 1).await,
+        [first.clone(), last.clone()]
+    );
+
+    // Nobody but the post's author pins, and only what is published there.
+    let never = ContentId::of(b"never sent").to_text();
+    for (caller, id) in [
+        (ada.account, &first),
+        (ben.account, &last),
+        (author, &waiting),
+        (author, &never),
+    ] {
+        for method in ["PUT", "DELETE"] {
+            site.call(method, &path(id), Some(caller))
+                .await
+                .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+        }
+    }
+
+    // Taking away a pin that is not there leaves the other one.
+    for (id, left) in [(&first, json!(last)), (&last, json!(null))] {
+        site.call("DELETE", &path(id), Some(author))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        assert_eq!(pinned().await["comment_id"], left);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_pin_falls_with_its_comment_and_does_not_come_back(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    let author = account(9);
+    site.publish_post(post, author).await;
+    let ada = site.writer(account(1), 1).await;
+    let ben = site.writer(account(2), 2).await;
+    let texts = ["Hidden.", "Withheld.", "Blocked.", "Deleted."];
+    let envelopes = texts.map(|text| ada.comment(post, text));
+    let bens = ben.comment(post, "Of an account that goes.");
+    for (who, envelope) in envelopes.iter().map(|e| (&ada, e)).chain([(&ben, &bens)]) {
+        site.comment(who.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    site.review_until_idle().await;
+    let pin = async |id: &str| {
+        site.call("PUT", &format!("/comments/{id}/pinned"), Some(author))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let page = site.page(post, "").await;
+        assert_eq!(
+            page.assert_status(StatusCode::OK)["pinned"]["comment_id"],
+            id
+        );
+    };
+    let fallen = async |why: &str| {
+        let page = site.page(post, "").await;
+        assert_eq!(
+            page.assert_status(StatusCode::OK)["pinned"],
+            json!(null),
+            "{why}"
+        );
+    };
+    let [hidden, withheld, blocked, deleted] = envelopes.each_ref().map(|e| comment_id(e));
+
+    pin(&hidden).await;
+    for (method, why) in [("PUT", "hidden"), ("DELETE", "shown again")] {
+        site.call(method, &format!("/comments/{hidden}/hidden"), Some(author))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        fallen(why).await;
+    }
+    pin(&withheld).await;
+    assert!(site.withhold(&withheld, [7; 16]).await);
+    fallen("withheld").await;
+    site.lift(&withheld, [7; 16]).await;
+    fallen("lifted").await;
+    pin(&deleted).await;
+    site.delete(ada.account, &deleted)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    fallen("deleted").await;
+    pin(&blocked).await;
+    TestBlockCheck::block(&site.pool, author, ada.account).await;
+    let event = ws_core::AccountBlocked {
+        blocker: hex(author.as_bytes()),
+        blocked: hex(ada.account.as_bytes()),
+    };
+    let mut tx = site.pool.begin().await.unwrap();
+    ws_core::publish(&mut tx, &event).await.unwrap();
+    tx.commit().await.unwrap();
+    site.run_outbox().await;
+    fallen("blocked").await;
+    // Before the erasure ran, too, although the pin still stands then.
+    pin(&comment_id(&bens)).await;
+    site.delete_account_keeping_its_keys(ben.account).await;
+    fallen("of a deleted account").await;
+    site.run_outbox().await;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM comments.pins")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_lifts(
     pool: sqlx::PgPool,
 ) {

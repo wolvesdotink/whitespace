@@ -16,7 +16,7 @@
           "comments"
         ],
         "summary": "The published comments of a post.",
-        "description": "The comments the hub published under a post, oldest first by the order\nin which the hub published them, with the key directory's answers a\nviewer needs to verify them. The same answer for every caller: the\nrequest is not signed, and nothing in it names an account.\n\nPages are read with `cursor`. A walk shows each comment at most once,\nand a comment published during the walk comes after every comment the\nwalk has seen, so the walk reaches it. A page holds `limit` comments\nunless the list ends, also when the hub withholds comments in between.\nThe cursor holds the position of the last comment of the page: the\nnumber of comments the hub published under the post up to it, counting\ncomments deleted or withheld since. No answer carries a count.",
+        "description": "The comments the hub published under a post, oldest first by the order\nin which the hub published them, with the key directory's answers a\nviewer needs to verify them. The same answer for every caller: the\nrequest is not signed, and nothing in it names an account.\n\nPages are read with `cursor`. A walk shows each comment at most once,\nand a comment published during the walk comes after every comment the\nwalk has seen, so the walk reaches it. A page holds `limit` comments\nunless the list ends, also when the hub withholds comments in between.\nThe cursor holds the position of the last comment of the page: the\nnumber of comments the hub published under the post up to it, counting\ncomments deleted or withheld since. No answer carries a count.\n\nThe first page also names the comment the post's author pinned, in\n`pinned`, wherever it stands in the list.",
         "operationId": "list_post_comments",
         "parameters": [
           {
@@ -1268,6 +1268,206 @@
           },
           "404": {
             "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      }
+    },
+    "/comments/{comment_id}/pinned": {
+      "put": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Pin a comment under one of the caller's posts.",
+        "description": "The post's author names one published comment, their own or another's,\nthat the first page of the post's list carries in `pinned`. It keeps its\nplace in the list. Pinning another one replaces it. The pin falls when\nthe comment is hidden, deleted or removed, and does not come back when it\nis shown again. Nobody is told of a pin. Idempotent: 204 also when the\ncomment is pinned already. A comment that is not published, that answers\nanother account's post, or that the hub never received, gets the same 404.",
+        "operationId": "pin_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is pinned."
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: no published comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      },
+      "delete": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Take the pin of a comment away.",
+        "description": "Idempotent: 204 also when the comment is not pinned, and then another\ncomment's pin stays. The same 404 as for pinning.",
+        "operationId": "unpin_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is not pinned."
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: no published comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21855,6 +22055,17 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "pinned": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublishedComment",
+                "description": "The comment the post's author pinned, on the first page only. It also\nstands at its own place in the list."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

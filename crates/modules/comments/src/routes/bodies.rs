@@ -199,6 +199,10 @@ pub struct CommentPage {
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+    /// The comment the post's author pinned, on the first page only. It also
+    /// stands at its own place in the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<PublishedComment>,
     /// Whether the post's author turned comments off for this post.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,

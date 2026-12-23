@@ -51,31 +51,29 @@ async fn directory_answers(
     state: &AppState,
     page: &store::Page,
 ) -> Result<Option<CommentDirectory>, Failure> {
-    if page.comments.is_empty() && page.following.is_none() {
+    if page.sent().next().is_none() && page.following.is_none() {
         return Ok(Some(CommentDirectory::default()));
     }
     let hub = hub(state)?;
     let mut signers: Vec<KeyId> = page
-        .comments
-        .iter()
+        .sent()
         .chain(&page.following)
         .map(|c| c.signer_key_id)
         .collect();
     signers.sort_unstable();
     signers.dedup();
-    let mut media: Vec<KeyId> = page.comments.iter().map(|c| c.media_key_id).collect();
+    let mut media: Vec<KeyId> = page.sent().map(|c| c.media_key_id).collect();
     media.sort_unstable();
     media.dedup();
     let answers = hub.answers(state, &signers, &media).await?;
     if !page
-        .comments
-        .iter()
+        .sent()
         .chain(&page.following)
         .all(|c| eligible(&answers.standings, c))
     {
         return Ok(None);
     }
-    let sent: Vec<KeyId> = page.comments.iter().map(|c| c.signer_key_id).collect();
+    let sent: Vec<KeyId> = page.sent().map(|c| c.signer_key_id).collect();
     let key_standings = answers
         .standings
         .iter()
@@ -83,7 +81,7 @@ async fn directory_answers(
         .filter(|(standing, _)| sent.contains(&standing.key_id))
         .map(|(_, bytes)| text::base64(bytes))
         .collect();
-    let hub_key_certificates = if page.comments.is_empty() {
+    let hub_key_certificates = if sent.is_empty() {
         Vec::new()
     } else {
         answers
@@ -351,6 +349,9 @@ pub(super) async fn list_mine(
 /// The cursor holds the position of the last comment of the page: the
 /// number of comments the hub published under the post up to it, counting
 /// comments deleted or withheld since. No answer carries a count.
+///
+/// The first page also names the comment the post's author pinned, in
+/// `pinned`, wherever it stands in the list.
 #[utoipa::path(
     get,
     path = "/by-post/{post_id}",
@@ -447,6 +448,7 @@ async fn post_page(
                 comments: page.comments.iter().map(published_view).collect(),
                 directory: answers,
                 next_cursor,
+                pinned: page.pinned.as_ref().map(published_view),
                 closed: page.closed,
             }));
         }

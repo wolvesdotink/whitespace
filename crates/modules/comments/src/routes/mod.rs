@@ -2,7 +2,7 @@
 //!
 //! Sending, deleting and reading one's own comments are signed, and act or
 //! read for the account that signed. So are hiding a comment under one's
-//! own post, showing it again, and listing what one hid. Reading the published comments of a
+//! own post, showing it again, pinning one, and listing what one hid. Reading the published comments of a
 //! post is not signed: they are public, as posts are, and an unsigned read
 //! carries no account or device, so nothing links a reader to what it
 //! read.
@@ -67,6 +67,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::CommentHide,
             routes!(write::hide_comment, write::show_comment),
+        ))
+        .routes(limited(
+            LimitClass::CommentHide,
+            routes!(write::pin_comment, write::unpin_comment),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(read::list_hidden)))
         .routes(limited(

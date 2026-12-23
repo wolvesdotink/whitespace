@@ -108,6 +108,11 @@ impl Module for Comments {
                 "how often the reviewer gave each verdict",
                 include_str!("../migrations/0007_review_counts.sql"),
             ),
+            Migration::new(
+                8,
+                "the comment a post's author pinned",
+                include_str!("../migrations/0008_pins.sql"),
+            ),
         ]
     }
 

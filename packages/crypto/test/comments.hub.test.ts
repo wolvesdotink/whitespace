@@ -54,6 +54,7 @@ function sign(writer: Account, postId: string, text: string) {
 
 interface Listed {
   comments: { comment: string; comment_id: string }[];
+  pinned?: { comment: string; comment_id: string } | undefined;
   directory: { key_standings: string[] };
 }
 
@@ -142,14 +143,13 @@ test("a comment is published and another account reads it back verified, and not
   expect(stopped).toMatchObject({ ok: false, error: { kind: "network", aborted: true } });
 
   // The same page with one letter of the text changed on the way.
-  const tampered = reader(hub, (page) => {
-    for (const entry of page.comments) {
-      const bytes = fromBase64(entry.comment);
-      const at = Buffer.from(bytes).indexOf("lovely");
-      bytes[at] = "L".charCodeAt(0);
-      entry.comment = toBase64Url(bytes);
-    }
-  });
+  const change = (entry: Listed["comments"][number]) => {
+    const bytes = fromBase64(entry.comment);
+    const at = Buffer.from(bytes).indexOf("lovely");
+    bytes[at] = "L".charCodeAt(0);
+    entry.comment = toBase64Url(bytes);
+  };
+  const tampered = reader(hub, (page) => page.comments.forEach(change));
   const refused = await readPostComments({ client: tampered, viewer, postId });
   expect(refused).toMatchObject({
     ok: true,
@@ -157,6 +157,20 @@ test("a comment is published and another account reads it back verified, and not
     failed: 1,
     failedIds: [comment.commentIdText],
   });
+
+  // Named as pinned by a page that lists it further down, it is verified too
+  // and stands beside the page's comments, not among them.
+  const pinned = async (edit: (entry: Listed["comments"][number]) => void) => {
+    const further = reader(hub, (page) => {
+      [page.pinned] = page.comments.splice(0);
+      if (page.pinned) edit(page.pinned);
+    });
+    const page = await readPostComments({ client: further, viewer, postId });
+    if (!page.ok) throw new Error(page.error.message);
+    return [page.comments, page.pinned?.comment.commentIdText, page.failed];
+  };
+  expect(await pinned(() => {})).toEqual([[], comment.commentIdText, 0]);
+  expect(await pinned(change)).toEqual([[], undefined, 1]);
 
   // Deleted, the comment leaves the list.
   const id = comment.commentIdText;
