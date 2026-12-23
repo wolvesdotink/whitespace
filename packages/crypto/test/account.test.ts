@@ -1303,10 +1303,13 @@ async function lostRecord(later: Answer[] = []) {
   return { store, bytes, hub };
 }
 
-/** `bytes` with byte `at` set to `value`. */
-function withByte(bytes: Uint8Array, at: number, value: number): Uint8Array {
+/**
+ * `bytes` with every bit of byte `at` flipped, so it always differs. A fixed
+ * value would not: the phones store keys sealed, and each byte is random.
+ */
+function flipped(bytes: Uint8Array, at: number): Uint8Array {
   const copy = bytes.slice();
-  copy[at] = value;
+  copy[at] = (copy[at] ?? 0) ^ 0xff;
   return copy;
 }
 
@@ -1327,7 +1330,7 @@ describe("damaged-record removal", () => {
     const { store, bytes: good } = await lostRecord();
     const [root] = partsOf(good) as [Uint8Array];
     const seedAt = root.byteOffset - good.byteOffset + root.length - 1;
-    const snapshot = withByte(good, seedAt, (good[seedAt] ?? 0) ^ 1);
+    const snapshot = flipped(good, seedAt);
     // A store that compares only after the caller has run on.
     const reached = gate();
     const compare = gate();
@@ -1529,7 +1532,7 @@ describe("finalizing an already finalized record", () => {
     const finalized = await finalizedBytes(bytes);
     const [root, device, json] = partsOf(finalized) as [Uint8Array, Uint8Array, Uint8Array];
     const store = new MemorySecretStore();
-    await store.set("account", withParts(finalized, [withByte(root, 0, 0), device, json]));
+    await store.set("account", withParts(finalized, [flipped(root, 0), device, json]));
     const record = await readAccountRecord(store);
     if (record === null) throw new Error("no record");
     await expect(finalizeAccount(crypto, store, f.hubRootKey, record)).rejects.toBeInstanceOf(
@@ -1550,7 +1553,7 @@ describe("finalizing an already finalized record", () => {
     const cases: [Uint8Array, Uint8Array, unknown][] = [
       [
         f.hubRootKey,
-        withParts(finalized, [withByte(root, 0, 0), device, json]),
+        withParts(finalized, [flipped(root, 0), device, json]),
         expect.any(AccountRecordDamagedError),
       ],
       [f.hubRootKey, finalized, null],
