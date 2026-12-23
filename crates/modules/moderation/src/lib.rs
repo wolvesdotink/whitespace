@@ -62,6 +62,7 @@
 //! | `GET /moderation/cases/{case_id}/profile` | The words a case about a profile is about, beside what it says now |
 //! | `GET /moderation/cases/{case_id}/organisation` | The words a case about an organisation is about, beside what its page says now |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
+//! | `POST /moderation/cases/{case_id}/suspension-end` | Ends the suspension the decision made, before its time |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |

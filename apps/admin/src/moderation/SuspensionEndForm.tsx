@@ -50,8 +50,8 @@ export function SuspensionEndForm({
         words={{
           submit: "suspension.end",
           confirm: "suspension.confirm",
-          sending: "decide.sending",
-          lost: "decide.lost",
+          sending: "suspension.sending",
+          lost: "suspension.lost",
         }}
         values={{}}
         onSubmit={() => (explanationFits(reasons) ? sending.ask({ reasons }) : setWrong(true))}

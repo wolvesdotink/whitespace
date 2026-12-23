@@ -20,8 +20,10 @@
 //! 5. the case row, and of several the one that opened first;
 //! 6. the case's report rows, by report id;
 //! 7. the complaint row, and of several by complaint id;
-//! 8. the author's device keys, through
-//!    [`ws_core::AccountSuspension::suspend`], and then the hub clock;
+//! 8. the author's account and device keys, through
+//!    [`ws_core::AccountSuspension::suspend`] or
+//!    [`lock`](ws_core::AccountSuspension::lock), then the suspension that
+//!    [`lift`](ws_core::AccountSuspension::lift) ends, and then the hub clock;
 //! 9. the staff log, last, held until the commit.
 //!
 //! | Transaction | Locks |
@@ -32,8 +34,8 @@
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | 2 the complainant; 7, by inserting it |
 //! | [`complain_with_code`] | 7, by inserting it |
-//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; 9 |
-//! | [`end_suspension`] | 5 with its decision; the suspension, through [`ws_core::AccountSuspension::lift`]; the hub clock; 9 |
+//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; of 8 the suspension alone, for the author's; 9 |
+//! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`], [`read_case_organisation`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7 |
 //! | [`clear_contacts`], one batch | 6 |

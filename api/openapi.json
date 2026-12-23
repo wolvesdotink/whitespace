@@ -6068,7 +6068,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16577,7 +16577,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "The same for an earlier suspension that stands, also one that is over,\nso that `close_account` can rest on `after_suspension`."
+            "description": "The same for an earlier suspension that stands, also one that is over\nby itself, but none that a moderator ended,\nso that `close_account` can rest on `after_suspension`."
           },
           "removals": {
             "type": "array",
@@ -19743,7 +19743,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Closing",
-                "description": "For `removed` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands and was decided before they sent this content. `grave`, for\nthe ground `illegal` only, is the moderator's word that the content is\nso grave that no warning is due, which the author reads. Absent or null means the\naccount stays open."
+                "description": "For `removed` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands, that no moderator ended early and that was decided before\nthey sent this content. `grave`, for\nthe ground `illegal` only, is the moderator's word that the content is\nso grave that no warning is due, which the author reads. Absent or null means the\naccount stays open."
               },
               {
                 "type": "null"

@@ -456,8 +456,9 @@ const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 /// and stores and returns how many removals counted if it rests on them;
 /// closing [`Closing::AfterSuspension`] an earlier suspension, or refuses with
 /// `no_prior_suspension`; and [`Closing::Grave`] nothing. The author's open
-/// complaints stay locked from before that look, so a reversal of the earlier
-/// decision commits first and counts, or waits.
+/// complaints and the account are locked before that look, so a reversal of
+/// the earlier decision, or a moderator's end of its suspension, commits first
+/// and counts, or waits.
 async fn sanction_author(
     tx: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
@@ -501,6 +502,10 @@ async fn sanction_author(
         Failure::invalid_decision(pointer, detail)
     };
     let account = author(stored)?.ok_or_else(gone)?;
+    let suspension = with.suspension;
+    if !suspension.suspend(tx, &account, case_id, ends_at).await? {
+        return Err(gone());
+    }
     let earlier = earlier(tx, case_id).await?;
     let mut counted = None;
     let ground = match basis {
@@ -535,7 +540,7 @@ async fn sanction_author(
         {
             return Err(Failure::refuse(
                 Code::NoPriorSuspension,
-                "No earlier suspension that stands began before the author sent this content. \
+                "No earlier suspension that stands, not ended early by a moderator, began before the author sent this content. \
                  Suspend the author, or close the account as grave if illegal content is so \
                  grave that no warning is due.",
             ));
@@ -548,10 +553,6 @@ async fn sanction_author(
             .bind(counted)
             .execute(&mut **tx)
             .await?;
-    }
-    let suspension = with.suspension;
-    if !suspension.suspend(tx, &account, case_id, ends_at).await? {
-        return Err(gone());
     }
     let event = AccountSuspended {
         case_id: hex(&case_id),

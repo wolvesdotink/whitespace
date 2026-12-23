@@ -467,7 +467,8 @@ pub struct AuthorRecord {
     /// `illegal` then rests on it. For a profile it holds the fields sent
     /// after it, of which the removal must name one, and else nothing.
     pub after_illegal: Option<Vec<ProfileField>>,
-    /// The same for an earlier suspension that stands, also one that is over,
+    /// The same for an earlier suspension that stands, also one that is over
+    /// by itself, but none that a moderator ended,
     /// so that `close_account` can rest on `after_suspension`.
     pub after_suspension: Option<Vec<ProfileField>>,
     /// The same for the last of `removals`, if they are enough to suspend.
@@ -678,7 +679,8 @@ pub struct NewDecision {
     /// For `removed` only, and not beside `suspend_until`: also
     /// close the account of the content's author, which does not end by
     /// itself. `after_suspension` takes an earlier suspension of the author
-    /// that stands and was decided before they sent this content. `grave`, for
+    /// that stands, that no moderator ended early and that was decided before
+    /// they sent this content. `grave`, for
     /// the ground `illegal` only, is the moderator's word that the content is
     /// so grave that no warning is due, which the author reads. Absent or null means the
     /// account stays open.

@@ -237,6 +237,29 @@ async fn waiting(pool: &PgPool, n: i64) {
     }
 }
 
+/// Runs `first` up to its write to `table`, which the test holds, then
+/// `second` until it waits too, and lets both finish.
+async fn while_under_way<A, B>(
+    pool: &PgPool,
+    table: &str,
+    first: impl Future<Output = A>,
+    second: impl Future<Output = B>,
+) -> (A, B) {
+    let mut held = ok(pool.begin().await);
+    let lock = sqlx::AssertSqlSafe(format!("LOCK TABLE {table} IN EXCLUSIVE MODE"));
+    ok(sqlx::query(lock).execute(&mut *held).await);
+    let second = async {
+        waiting(pool, 1).await;
+        second.await
+    };
+    let release = async {
+        waiting(pool, 2).await;
+        ok(held.commit().await);
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    (first, second)
+}
+
 fn id(device: &Device) -> String {
     hex(device.account.as_bytes())
 }
@@ -750,8 +773,8 @@ async fn an_account_closes_after_a_suspension_or_as_grave_until_its_complaint_is
     assert_eq!(closings, BTreeSet::from(expected));
 }
 
-/// The reversal took its complaint and waits for the staff log, which the
-/// test holds, when the closing looks for the earlier suspension.
+/// The reversal took its complaint and waits for the staff log when the
+/// closing looks for the earlier suspension.
 #[sqlx::test(migrations = false)]
 async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
@@ -763,42 +786,67 @@ async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(poo
     );
     site.clock.set(until);
     let (_, third) = site.reported("The third call for violence.").await;
-    let mut held = ok(pool.begin().await);
-    let log = sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE");
-    ok(log.execute(&mut *held).await);
-    let closing = async {
-        waiting(&pool, 1).await;
-        site.close(&third, "after_suspension").await
-    };
-    let release = async {
-        waiting(&pool, 2).await;
-        ok(held.commit().await);
-    };
-    let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), closing, release);
+    let closing = site.close(&third, "after_suspension");
+    let ((), (_, refused)) =
+        while_under_way(&pool, "staff.log", site.reverse(&second), closing).await;
     assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
 }
 
-/// The reversal lifted the suspension and waits for the staff log, which the
-/// test holds, when the moderator ends it.
+/// The reversal lifted the suspension and waits for the staff log when the
+/// moderator ends it.
 #[sqlx::test(migrations = false)]
 async fn a_suspension_whose_reversal_is_under_way_is_not_ended_too(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let until = site.setup.now().as_secs() + 7 * DAY;
     let (_, second) = site.warned().await;
     site.remove(&second, Some(until)).await;
-    let mut held = ok(pool.begin().await);
-    let log = sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE");
-    ok(log.execute(&mut *held).await);
-    let end = async {
-        waiting(&pool, 1).await;
-        site.end(&second, "The warning was wrong.").await
-    };
-    let release = async {
-        waiting(&pool, 2).await;
-        ok(held.commit().await);
-    };
-    let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), end, release);
+    let end = site.end(&second, "The warning was wrong.");
+    let ((), (_, refused)) = while_under_way(&pool, "staff.log", site.reverse(&second), end).await;
     assert_eq!(refused["code"], "suspension_not_running", "{refused}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_end_and_a_closing_see_what_the_other_did_while_they_waited(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    let (_, third) = site.reported("The third call for violence.").await;
+    let (_, fourth) = site.reported("The fourth call for violence.").await;
+    site.remove(&second, Some(until)).await;
+    // As if the third had been sent while this decision waited for a lock.
+    let earlier = "UPDATE moderation.decisions SET decided_at = decided_at - 60";
+    ok(sqlx::query(earlier).execute(&pool).await);
+    let end = site.end(&second, "The warning was wrong.");
+    let closing = site.close(&third, "after_suspension");
+    let (ended, (_, refused)) = while_under_way(&pool, "staff.log", end, closing).await;
+    assert_eq!(ended.0, StatusCode::CREATED, "{}", ended.1);
+    assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
+
+    site.remove(&third, Some(until)).await;
+    let closing = site.close(&fourth, "grave");
+    let end = site.end(&third, "The warning was wrong.");
+    let (closed, (_, refused)) = while_under_way(&pool, "staff.log", closing, end).await;
+    assert_eq!(closed.0, StatusCode::CREATED, "{}", closed.1);
+    assert_eq!(refused["code"], "suspension_not_running", "{refused}");
+}
+
+/// The end waits for the outbox when the deletion begins.
+#[sqlx::test(migrations = false)]
+async fn an_end_and_the_deletion_of_the_account_do_not_block_each_other(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    site.remove(&second, Some(until)).await;
+    let end = site.end(&second, "The warning was wrong.");
+    let deletion = async {
+        // Whoever moves the hub clock on locks it.
+        let back = "UPDATE identity.clock SET value = value - 60";
+        ok(sqlx::query(back).execute(&pool).await);
+        site.setup.send(site.setup.deletion(&site.author)).await
+    };
+    let (ended, deleted) = while_under_way(&pool, "ws_core.events", end, deletion).await;
+    assert_eq!(ended.0, StatusCode::CREATED, "{}", ended.1);
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{:?}", deleted.body);
 }
 
 /// Fails also when a new signed route is open to a closed account.

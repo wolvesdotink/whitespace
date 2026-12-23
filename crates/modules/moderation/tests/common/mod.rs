@@ -603,6 +603,9 @@ pub struct NoSuspensions;
 
 #[expect(clippy::unimplemented, reason = "no test of the module suspends")]
 impl ws_core::AccountSuspension for NoSuspensions {
+    fn lock<'a>(&'a self, _: &'a mut PgConnection, _: &'a AccountId) -> LookupFuture<'a, bool> {
+        unimplemented!()
+    }
     fn suspend<'a>(
         &'a self,
         _: &'a mut PgConnection,
