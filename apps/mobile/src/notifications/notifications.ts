@@ -5,7 +5,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
 import { MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
-import { ORGANISATIONS_PATH } from "../organisations/routes";
+import { ORGANISATIONS_PATH, organisationHref } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
 import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
@@ -328,6 +328,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "organisation"]),
       sentence: "notifications.organisationInvited",
       links: [{ label: "organisations.link", href: ORGANISATIONS_PATH }],
+    },
+  ],
+  [
+    "key_shared",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.keyShared",
+      links: [{ label: "notifications.openOrganisation", href: (id) => organisationHref(id) }],
     },
   ],
   [

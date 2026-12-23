@@ -13,8 +13,8 @@ use ws_protocol::AccountId;
 
 use crate::error::Failure;
 
-/// How many notifications of decisions about an account and of projects that
-/// go public the hub keeps, the newest by `seq`: more pages than anybody reads.
+/// How many notifications of decisions about an account, of projects that go
+/// public and of keys that new devices got the hub keeps, the newest by `seq`: more pages than anybody reads.
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`FREQUENT`] the hub keeps for an
@@ -37,6 +37,10 @@ const FREQUENT: [&str; 7] = [
 /// The kind of a project that goes public. None may go unread, since a member
 /// has a week to leave, and one project makes one, of a member who joined it.
 const ANNOUNCED: &str = "project_announced";
+
+/// The kind of a key of an organisation that went to a new device. None may go
+/// unread, since the device can be a thief's, and one organisation makes one.
+const KEY_SHARED: &str = "key_shared";
 
 /// How many notifications one page of the route holds: more than
 /// [`ACTIVITY_KEPT`] of each of the seven kinds.
@@ -105,6 +109,8 @@ pub(crate) enum Subject {
     MonthlyCommissionChanged([u8; 16]),
     /// The bank returned the payout with this id.
     PayoutFailed([u8; 16]),
+    /// A new device of a member got a key of the organisation with this id.
+    KeyShared([u8; 16]),
 }
 
 impl Subject {
@@ -134,6 +140,7 @@ impl Subject {
             Self::MonthlyTermsChanged(_) => "monthly_terms_changed",
             Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
             Self::PayoutFailed(_) => "payout_failed",
+            Self::KeyShared(_) => KEY_SHARED,
         }
     }
 
@@ -160,7 +167,8 @@ impl Subject {
             | Self::MonthlyEnded(id)
             | Self::MonthlyTermsChanged(id)
             | Self::MonthlyCommissionChanged(id)
-            | Self::PayoutFailed(id) => id,
+            | Self::PayoutFailed(id)
+            | Self::KeyShared(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -197,6 +205,7 @@ impl Subject {
             "monthly_terms_changed" => Self::MonthlyTermsChanged,
             "monthly_commission_changed" => Self::MonthlyCommissionChanged,
             "payout_failed" => Self::PayoutFailed,
+            KEY_SHARED => Self::KeyShared,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
@@ -238,8 +247,9 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 
 /// Adds the notification of `subject` for `account`, made at `made_at`, or
 /// moves the one of a post up for a later comment, the one of a comment for
-/// the decision of its appeal, and the one of a project that is announced
-/// again after its owner called it off. Then removes what is
+/// the decision of its appeal, the one of a project that is announced
+/// again after its owner called it off, and the one of an organisation when
+/// another new device gets a key. Then removes what is
 /// beyond the bounds, [`ACTIVITY_KEPT`] and [`KEPT`]. A redelivery changes
 /// nothing. Neither does an event for an account that is neither of a person
 /// nor of an organisation, or of a follower that is not active. An
@@ -273,7 +283,7 @@ pub(crate) async fn add(
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
          WHERE n.kind IN ('post_commented', 'comment_decided', 'project_announced',
                           'monthly_charge_failed', 'monthly_terms_changed',
-                          'monthly_commission_changed')
+                          'monthly_commission_changed', 'key_shared')
              AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())
@@ -302,7 +312,7 @@ pub(crate) async fn add(
 }
 
 /// The notifications that a list leaves out once what they say has ended, of
-/// the kinds of [`FREQUENT`] and [`ANNOUNCED`], with a `seq` above `newer_than`
+/// the kinds of [`FREQUENT`], [`ANNOUNCED`] and [`KEY_SHARED`], with a `seq` above `newer_than`
 /// and below `older_than`.
 pub(crate) async fn activity(
     conn: &mut PgConnection,
@@ -312,13 +322,13 @@ pub(crate) async fn activity(
 ) -> Result<Vec<Stored>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT seq, kind, subject, made_at FROM notifications.notifications
-         WHERE account = $1 AND seq > $2 AND (kind = ANY($3) OR kind = $5) AND seq < $4",
+         WHERE account = $1 AND seq > $2 AND (kind = ANY($3) OR kind = ANY($5)) AND seq < $4",
     )
     .bind(account.as_bytes().as_slice())
     .bind(newer_than)
     .bind(FREQUENT)
     .bind(older_than.unwrap_or(i64::MAX))
-    .bind(ANNOUNCED)
+    .bind([ANNOUNCED, KEY_SHARED])
     .fetch_all(conn)
     .await?;
     stored(rows)

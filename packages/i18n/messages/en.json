@@ -1066,6 +1066,8 @@
   "notifications.monthlyTermsChanged": "The terms for support changed. One of your monthly supports ends before its next payment unless you agree to the new terms.",
   "notifications.monthlyCommissionChanged": "The commission that Whitespace keeps from one of your monthly supports changed. What you pay stays the same.",
   "notifications.payoutFailed": "Your bank returned money that was on its way to you. Correct your bank details, so that you get it.",
+  "notifications.keyShared": "A new device of a member can now publish in the name of an organisation you help run. Ask the members with a new device whether they signed in there themselves. If somebody did not, they should not stay in the organisation until their account is safe again.",
+  "notifications.openOrganisation": "Open the organisation",
   "notifications.openProject": "Open the project",
   "notifications.unknown": "Something happened that this version of the app cannot show. A newer version shows it.",
   "messages.title": "Messages",

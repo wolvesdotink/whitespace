@@ -188,7 +188,7 @@ mod transaction;
 mod usage;
 
 pub use activity::{
-    AccountInvited, CommentDecided, CommentPublished, Followed, MonthlyChange,
+    AccountInvited, CommentDecided, CommentPublished, Followed, KeyShared, MonthlyChange,
     MonthlySupportChanged, OpenInvitations, PayoutFailed, ProjectAnnounced, ProjectPlace,
     ProjectPlaceOffered, ProjectPlaces, SupportReceived,
 };

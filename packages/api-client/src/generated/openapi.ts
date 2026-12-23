@@ -2252,11 +2252,11 @@ export interface paths {
          *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_announced`, `support_received`,
+         *     `project_owned`, `project_announced`, `key_shared`, `support_received`,
          *     `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
          *     `monthly_commission_changed`. Those from `comment_not_published` to
-         *     `project_announced` are left out while the comments, the follow, the
-         *     invitation, the ownership or the announcement do not stand, a follow and an
+         *     `key_shared` are left out while the comments, the follow, the
+         *     invitation, the ownership, the announcement or the role do not stand, a follow and an
          *     invitation also while a block stands between the caller and the other
          *     account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -4524,6 +4524,11 @@ export interface components {
             kind: "payout_failed";
             /** @description The payout's id, 32 lowercase hex digits. */
             payout: string;
+        } | {
+            /** @enum {string} */
+            kind: "key_shared";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
         };
         /** @description The share a member read and accepts. */
         AcceptInput: {

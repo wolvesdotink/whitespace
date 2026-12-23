@@ -105,7 +105,7 @@ Rejected: a key id for the organisation that is not an account. Posts, media, bl
 
 Who may share the voice key: a device of an owner or admin, after that person confirmed the new member by name. After that, other devices of the same member get their shares without a prompt, because their certificates come from the root key the sharing device pinned.
 
-So somebody who signed in with a member's stolen recovery words gets the voice key as soon as an owner's or admin's app shares it. Two things answer that. The list of receiving devices says since when each is there, and the app names a new one to the person before it shares (step 15). And the hub is to tell the owners and admins when a new device of a member received the key, before step 18 opens the voice; that is not built yet. Rejected: a prompt for every further device, which people learn to confirm without reading.
+So somebody who signed in with a member's stolen recovery words gets the voice key as soon as an owner's or admin's app shares it. Two things answer that. The list of receiving devices says since when each is there, and the app names a new one to the person before it shares (step 15). And the hub tells every owner and admin when a device got a key in its first 14 days, with the notification `key_shared`. Later than that the holder of the words had the time to block it. Rejected: a prompt for every further device, which people learn to confirm without reading.
 
 The prompt matters. A dishonest hub could list an invented editor, or give a false root key for a real one, and so be sent the voice key. The prompt offers a code to compare in person. Without the comparison, trust rests on first contact, as elsewhere in version 1 (directory section 8.4).
 

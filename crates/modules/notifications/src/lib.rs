@@ -95,10 +95,10 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
-    CommentRemoved, ComplaintDecided, Followed, Migration, Module, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved, Subscription,
-    SupportReceived, SuspensionEnded, Task,
+    CommentRemoved, ComplaintDecided, Followed, KeyShared, Migration, Module,
+    MonthlySupportChanged, OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved,
+    ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved,
+    Subscription, SupportReceived, SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -218,6 +218,11 @@ impl Module for Notifications {
                 "payout_failed",
                 include_str!("../migrations/0019_payout_failed.sql"),
             ),
+            Migration::new(
+                20,
+                "key_shared",
+                include_str!("../migrations/0020_key_shared.sql"),
+            ),
         ]
     }
 
@@ -246,6 +251,7 @@ impl Module for Notifications {
             events::notify::<SupportReceived>("notify_support_received"),
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),
             events::notify::<PayoutFailed>("notify_payout_failed"),
+            events::notify::<KeyShared>("notify_key_shared"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

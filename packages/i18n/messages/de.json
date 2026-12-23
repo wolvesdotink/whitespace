@@ -1066,6 +1066,8 @@
   "notifications.monthlyTermsChanged": "Die Bedingungen für Unterstützung haben sich geändert. Eine deiner monatlichen Unterstützungen endet vor der nächsten Zahlung, wenn du den neuen Bedingungen nicht zustimmst.",
   "notifications.monthlyCommissionChanged": "Die Provision, die Whitespace von einer deiner monatlichen Unterstützungen behält, hat sich geändert. Was du zahlst, bleibt gleich.",
   "notifications.payoutFailed": "Deine Bank hat Geld zurückgeschickt, das zu dir unterwegs war. Berichtige deine Bankdaten, damit du es bekommst.",
+  "notifications.keyShared": "Ein neues Gerät eines Mitglieds kann jetzt im Namen einer Organisation veröffentlichen, die du mitleitest. Frag die Mitglieder mit einem neuen Gerät, ob sie sich dort selbst angemeldet haben. Wenn nicht, sollte das Mitglied nicht in der Organisation bleiben, bis das Konto wieder sicher ist.",
+  "notifications.openOrganisation": "Organisation öffnen",
   "notifications.openProject": "Projekt öffnen",
   "notifications.unknown": "Etwas ist geschehen, das diese Version der App nicht zeigen kann. Eine neuere Version zeigt es.",
   "messages.title": "Nachrichten",

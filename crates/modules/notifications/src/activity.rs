@@ -3,7 +3,7 @@
 //! from the modules that own them.
 
 use sqlx::PgConnection;
-use ws_core::{AppState, DecidedComment, ProjectPlace, without_blocked};
+use ws_core::{ActingRole, AppState, DecidedComment, ProjectPlace, without_blocked};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -24,7 +24,8 @@ pub(crate) struct Known {
 /// leaves out now, and what is [`Known`] of the others. It leaves out a comment of `account` that is gone, a post without a
 /// published comment of another account, a follow that ended, an invitation
 /// that is no longer open, a project that `account` no longer owns, one
-/// that does not go public any more or that `account` left, comments
+/// that does not go public any more or that `account` left, a key of an
+/// organisation of which `account` is no owner or admin any more, comments
 /// and a follow of accounts that are deleted or closed, and a follow and an
 /// invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
@@ -51,6 +52,14 @@ pub(crate) async fn ended(
             | Subject::ProjectAnnounced(id) => projects.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
+            Subject::KeyShared(id) => {
+                let roles = state.acts_for().ok_or(UNWIRED)?;
+                let organisation = AccountId::from_bytes(id);
+                let role = roles.holds_role(conn, account, &organisation, ActingRole::Admin);
+                if role.await? {
+                    stands.push((row.subject, None));
+                }
+            }
             // A decision always stands.
             _ => {}
         }

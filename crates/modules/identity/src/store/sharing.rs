@@ -9,7 +9,7 @@
 //! of `key_shares` in one order.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{ActingRole, AppState, Caller, may_act};
+use ws_core::{ActingRole, AppState, Caller, KeyShared, hex, may_act};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::identity::{KeyShare, SharedKey, SignedReceivingKey};
 use ws_protocol::post::KeyStatus;
@@ -17,8 +17,8 @@ use ws_protocol::{AccountId, KeyId};
 
 use super::organisations::{NO_ROLES, lookup_failure};
 use super::{
-    KeyState, account_id, begin, from_db, key_id, key_state, lock_key_standing, peek_hub_clock,
-    signer_ended, to_db,
+    KeyState, account_id, begin, from_db, is_new, key_id, key_state, lock_key_standing,
+    peek_hub_clock, signer_ended, to_db, unpublished,
 };
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -194,7 +194,8 @@ pub(crate) async fn current_keys(
 
 /// Stores `share` for `device`, in place of an earlier one of the same key. An
 /// admin or owner passes on the voice key, to whoever publishes in the voice,
-/// and an owner the root key, to an owner.
+/// and an owner the root key, to an owner. Tells the owners and admins when a new
+/// device gets a key it had no share of.
 pub(crate) async fn put_share(
     state: &AppState,
     caller: &Caller,
@@ -257,8 +258,22 @@ pub(crate) async fn put_share(
     let person = std::slice::from_ref(person);
     let found = recipients(&mut tx, &organisation, person, None, Some(device), env).await?;
     let names = Some(share.recipient());
-    if found.is_empty() || recipient(&mut tx, device, env).await? != names {
-        return refuse(Code::NotARecipient, not_a_recipient);
+    let found = match found.first() {
+        Some(found) if recipient(&mut tx, device, env).await? == names => found,
+        _ => return refuse(Code::NotARecipient, not_a_recipient),
+    };
+    let clock = peek_hub_clock(&mut tx, env).await?;
+    let first = !found.shares.contains(&number(share.kind()));
+    if first && is_new(&mut tx, device, clock).await? {
+        let told = acts_for.holders(&mut tx, &organisation, ActingRole::Admin);
+        let told = told.await.map_err(lookup_failure)?;
+        let events = told.iter().map(|account| KeyShared {
+            organisation: hex(organisation.as_bytes()),
+            account: hex(account.as_bytes()),
+        });
+        ws_core::publish_all(&mut tx, &events.collect::<Vec<_>>())
+            .await
+            .map_err(unpublished)?;
     }
     sqlx::query(
         "INSERT INTO identity.key_shares (device, organisation, kind, share)
