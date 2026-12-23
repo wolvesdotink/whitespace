@@ -31,6 +31,7 @@ import { useText } from "../i18n";
 import { openImage } from "./images";
 import { type ImageFrames, type Open, PostImages } from "./PostImages";
 import {
+  accountOf,
   appealCommentNotice,
   authorOf,
   type CaseView,
@@ -190,7 +191,7 @@ export function ReportedPost({
   frames: ImageFrames;
   /** The reported post, or the post a reported comment stands under. */
   heading: "case.post" | "case.comment_post";
-  /** The author's account as `authorOf` gives it, or `null` while the post has not verified. */
+  /** The author's account as `accountOf` gives it, or `null` while the post has not verified. */
   author: string | null;
   retry?: () => void;
 }) {
@@ -418,7 +419,7 @@ export function ReportedComment({
         {t(appeal ? "case.appeal_comment" : "case.comment")}
       </Text>
       <Panel>
-        <Text>{t("case.writer", { author: authorOf(view.content) })}</Text>
+        <Text>{t("case.writer", { author: accountOf(view) })}</Text>
         {shown === null && <Text>{t("loading")}</Text>}
         {shown?.kind === "text" && (
           <>
@@ -472,7 +473,7 @@ export function ReportedStory({
         {t("case.story")}
       </Text>
       <Panel>
-        <Text>{t("case.author", { author: authorOf(view.content) })}</Text>
+        <Text>{t("case.author", { author: accountOf(view) })}</Text>
         {shown === null && <Text>{t("loading")}</Text>}
         {shown?.kind === "story" && (
           <>

@@ -125,6 +125,9 @@ pub(crate) async fn queue(
 pub(crate) struct Case {
     pub(crate) case_id: [u8; 16],
     pub(crate) content: Content,
+    /// The handle the author has now, also a withheld one. `None` without a
+    /// profile, without an author and once their account is deleted.
+    pub(crate) author_handle: Option<String>,
     pub(crate) started_by: StartedBy,
     pub(crate) state: CaseState,
     pub(crate) opened_at: i64,
@@ -193,6 +196,8 @@ pub(super) fn case_report(row: &PgRow) -> Result<CaseReport, Failure> {
 pub(crate) async fn read_case(
     pool: &PgPool,
     log: &dyn StaffLog,
+    profiles: &dyn PublishedProfiles,
+    standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
 ) -> Result<Option<Case>, Failure> {
@@ -220,6 +225,7 @@ pub(crate) async fn read_case(
     let mut case = Case {
         case_id,
         content: content(&row)?,
+        author_handle: None,
         started_by: started_by(&row)?,
         state: CaseState::parse(row.try_get("state")?)
             .ok_or(Failure::Internal("a stored state is unknown"))?,
@@ -230,6 +236,12 @@ pub(crate) async fn read_case(
         read_by_other: None,
         earlier: None,
     };
+    if let Some(author) = case.content.author
+        && standing.deleted(&mut tx, &[author]).await?.is_empty()
+    {
+        let held = profiles.held_profile(&mut tx, &author).await?;
+        case.author_handle = held.map(|held| held.words.handle);
+    }
     if case.state == CaseState::Open
         && case.started_by == StartedBy::Report
         && case.content.author.is_some()
@@ -252,15 +264,32 @@ fn case_read(case_id: [u8; 16]) -> StaffLogEntry {
     }
 }
 
-/// Appends the entry `case_read` with `caller` to the staff log and commits
-/// it with the read.
+/// How long after someone's `case_read` their read of the case's content
+/// belongs to the same opening. The page asks for the content once it has the
+/// case, and a minute leaves room for a slow connection.
+const SAME_OPENING_SECS: i64 = 60;
+
+/// Nobody's staff id, since ids are random: leaving it out leaves out no one.
+const NOBODY: StaffId = StaffId::from_bytes([0; 16]);
+
+/// Commits a read of the case's content with an entry `case_read` for
+/// `caller`, unless the last such entry of the case is theirs, at most
+/// [`SAME_OPENING_SECS`] old and written since the decision. That entry has
+/// committed, so of two reads at the same moment both write one.
 async fn commit_read(
     mut tx: Transaction<'static, Postgres>,
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
 ) -> Result<(), Failure> {
-    log.append(&mut tx, caller, case_read(case_id)).await?;
+    let entry = case_read(case_id);
+    let decided = StaffAction::CaseDecide;
+    let last = log
+        .last_by_other(&mut tx, NOBODY, entry, decided, SAME_OPENING_SECS)
+        .await?;
+    if last.is_none_or(|(staff, _)| staff != caller.staff()) {
+        log.append(&mut tx, caller, entry).await?;
+    }
     Ok(tx.commit().await?)
 }
 
@@ -306,8 +335,8 @@ pub(crate) async fn read_case_post(
 /// The comment the case `case_id` names, with its writer, as the comments
 /// module holds it now, each `None` when it is gone. The comment of a
 /// deleted account is gone. A held or sent-back comment is answered for an appeal alone.
-/// Writes the entry `case_read` with `caller` to the staff log in
-/// the same transaction, as [`read_case`] does. Refuses an unknown case
+/// Writes the entry `case_read` in the same transaction unless the same
+/// opening of the case wrote it, see [`commit_read`]. Refuses an unknown case
 /// with `case_not_found` and a case of other content with `comment_not_found`,
 /// and then writes nothing.
 pub(crate) async fn read_case_comment(
@@ -382,8 +411,9 @@ pub(crate) async fn read_case_story(
 }
 
 /// The manifest of the post or the story the case `case_id` is about, `None`
-/// for one without, when it is gone and for a case of other content. Writes
-/// the entry `case_read` as [`read_case_comment`] does.
+/// for one without, when it is gone and for a case of other content. It
+/// serves the read of one image, a look of its own, so it always writes the
+/// entry `case_read`.
 pub(crate) async fn read_case_manifest(
     pool: &PgPool,
     log: &dyn StaffLog,
@@ -412,7 +442,8 @@ pub(crate) async fn read_case_manifest(
         }
         Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. } => None,
     };
-    commit_read(tx, log, caller, case_id).await?;
+    log.append(&mut tx, caller, case_read(case_id)).await?;
+    tx.commit().await?;
     Ok(manifest)
 }
 

@@ -380,12 +380,11 @@ test.each<[string, NewDecision, string, Kind?]>([
     "Decide: the reviewer's verdict stands. The writer reads the decision and your explanation among their decisions.",
     "comment",
   ],
-  ["no action", { outcome: "no_action", explanation: why }, "Decide: no action. The post stays."],
+  // The content may be gone already, so it never says that it stays.
   [
-    "no action on a comment",
+    "no action",
     { outcome: "no_action", explanation: why },
-    "Decide: no action. The comment stays.",
-    "comment",
+    "Decide: no action. This removes nothing.",
   ],
   [
     "a comment's removal against the guideline",
@@ -790,6 +789,13 @@ test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
     unseen,
   );
+});
+
+test("the words on what a removal does go once no action is chosen", () => {
+  const content = { kind: "profile", shown: profileShown(profile("shown", old)) } as const;
+  const hint = (chosen: "removed" | "no_action" | null) =>
+    outcomeHintOf(t, "removed", content, false, chosen);
+  expect([hint("removed"), hint("no_action")]).toEqual([hint(null), null]);
 });
 
 // The same for the reported organisation, whose removal holds whatever its page says by then.

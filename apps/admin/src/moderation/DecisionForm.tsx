@@ -114,7 +114,7 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
-              hint: outcomeHintOf(t, value, content, suspend || closings.length > 0),
+              hint: outcomeHintOf(t, value, content, suspend || closings.length > 0, outcome),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}

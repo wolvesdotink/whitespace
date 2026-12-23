@@ -11,6 +11,7 @@ import { View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import { entrySentence, type LogEntry, logTime, olderThan } from "../log/words";
+import { CopyButton } from "../screens/CopyButton";
 import { Heading } from "../screens/Heading";
 import { type Refusal, refusalOf } from "../staff/refusal";
 import { sectionsFor } from "../staff/sections";
@@ -146,13 +147,6 @@ function Entries({ client }: { client: StaffClient }) {
 function Head({ hash }: { hash: string }) {
   const t = useText();
   const theme = useTheme();
-  const { announce } = useDevice();
-  const copy = () => {
-    navigator.clipboard.writeText(hash).then(
-      () => announce("log.head_copied"),
-      () => announce("log.head_copy_failed"),
-    );
-  };
   return (
     <Panel>
       <View style={{ gap: theme.space.md }}>
@@ -165,9 +159,12 @@ function Head({ hash }: { hash: string }) {
           </Text>
         </View>
         <Text>{t("log.head_why")}</Text>
-        <View style={{ alignItems: "flex-start" }}>
-          <PillButton label={t("log.head_copy")} onPress={copy} />
-        </View>
+        <CopyButton
+          text={hash}
+          action="log.head_copy"
+          copied="log.head_copied"
+          failed="log.head_copy_failed"
+        />
       </View>
     </Panel>
   );

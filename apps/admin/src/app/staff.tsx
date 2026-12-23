@@ -7,6 +7,7 @@ import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
 import { type Me, useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import { CopyButton } from "../screens/CopyButton";
 import { Heading } from "../screens/Heading";
 import { ChangeForm, type ChangeResult } from "../staff/ChangeForm";
 import {
@@ -258,17 +259,10 @@ function Members({ me, client, keyId }: { me: Me; client: StaffClient; keyId: st
 function Result({ staff, held }: { staff: string; held?: string }) {
   const t = useText();
   const theme = useTheme();
-  const { announce } = useDevice();
   const heading = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     webElement(heading.current)?.focus();
   }, []);
-  const copy = () => {
-    navigator.clipboard.writeText(staff).then(
-      () => announce("enrol.copied"),
-      () => announce("enrol.copy_failed"),
-    );
-  };
   return (
     <>
       <View ref={heading} tabIndex={-1}>
@@ -283,9 +277,12 @@ function Result({ staff, held }: { staff: string; held?: string }) {
           </Text>
           <Text>{t("enrol.hand_over")}</Text>
           {held !== undefined && <Notice text={t("enrol.roles_differ", { roles: held })} />}
-          <View style={{ alignItems: "flex-start" }}>
-            <PillButton label={t("enrol.copy")} onPress={copy} />
-          </View>
+          <CopyButton
+            text={staff}
+            action="enrol.copy"
+            copied="enrol.copied"
+            failed="enrol.copy_failed"
+          />
         </View>
       </Panel>
     </>

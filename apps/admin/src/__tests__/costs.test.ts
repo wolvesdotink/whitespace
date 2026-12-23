@@ -2,7 +2,7 @@ import { ApiNetworkError, ApiProblem, ApiResponseError } from "@whitespace/api-c
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import openapi from "../../../../api/openapi.json";
-import { bodyOf, CATEGORIES, type Draft, missingOf, questionOf, sentOf } from "../costs/entry";
+import { bodyOf, CATEGORIES, type Draft, errorsOf, questionOf, sentOf } from "../costs/entry";
 import type { Format } from "../moderation/decision";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
@@ -30,8 +30,9 @@ const CORRECTION: Draft = {
   corrects: "2026-11-servers",
 };
 
-test("a cost entry body holds the amount as typed", () => {
+test("a cost entry body holds the amount with the hub's point, typed with either", () => {
   const body = bodyOf(COST);
+  expect(bodyOf({ ...COST, amount: " 182,40 " })).toEqual(body);
   expect(body).toEqual({
     id: "2026-11-servers",
     month: "2026-11",
@@ -74,7 +75,9 @@ test("the question without a note leaves it out", () => {
   );
 });
 
-test("every required field that is empty or blank is missing, in the form's order", () => {
+test("every required field that is empty or blank is asked for, in the form's order", () => {
+  const missingOf = (draft: Draft) =>
+    errorsOf(draft).map(([field, error]) => (error === "costs.required" ? field : error));
   expect(missingOf({ ...COST, id: "", month: " ", amount: "\t" })).toEqual([
     "id",
     "month",
@@ -84,6 +87,20 @@ test("every required field that is empty or blank is missing, in the form's orde
   // A cost needs no corrected entry and a correction no month; a note is never required.
   expect(missingOf({ ...COST, note: "" })).toEqual([]);
   expect(missingOf(CORRECTION)).toEqual([]);
+});
+
+test.each([
+  ["182.40", true],
+  ["182,40", true],
+  ["-20,00", true],
+  ["182", false],
+  ["182.4", false],
+  ["1.234", false],
+  ["1.234,56", false],
+  ["1,234.56", false],
+  ["182,40 EUR", false],
+])("an amount written %s is taken before the question: %s", (amount, taken) => {
+  expect(errorsOf({ ...COST, amount })).toEqual(taken ? [] : [["amount", "costs.error.amount"]]);
 });
 
 function problem(status: number, code: string | null, pointer: string | null = null): ApiProblem {

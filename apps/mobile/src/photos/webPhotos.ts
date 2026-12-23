@@ -50,9 +50,9 @@ export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> 
  * transparent part shows as on a light page, and encodes it with the
  * browser's JPEG encoder at `PUBLISH_QUALITY`. A canvas holds pixels only,
  * so the copy carries nothing of the picked file's metadata, and what the
- * encoder adds goes too, apart from the header and the colour profile. The
- * pixels are upright already, so the copy needs no orientation. Animated
- * PNG and WebP files give their first frame.
+ * encoder adds goes too, apart from the header, the colour profile and the
+ * colour transform. The pixels are upright already, so the copy needs no
+ * orientation. Animated PNG and WebP files give their first frame.
  */
 export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
   let bitmap: ImageBitmap;

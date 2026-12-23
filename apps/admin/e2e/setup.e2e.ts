@@ -476,6 +476,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await recordRevoked(page);
   const staffId = await signInMember(page, admin, ["owner", "moderator"]);
 
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
   // A post reported as illegal opens a case, which the member reads from the queue.
   const alt = "Green hills under a pale sun.";
   const { caseId, author, postId, complain } = await admin.report("A post to report.", notice, [
@@ -501,6 +503,9 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await page.keyboard.press("Enter");
   await expect(heading(page, en["case.title"])).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/moderation/${caseId}`);
+  await page.getByRole("button", { name: en["case.copy"] }).click();
+  await expectAnnounced(page, "announcement", en["case.copied"]);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(caseId);
   await expect(page.getByText(notice.name, { exact: true })).toBeVisible();
   await expect(page.getByText(notice.email, { exact: true })).toBeVisible();
   await expect(page.getByText("<b>Bold</b> https://example.org [U+202E]esrever")).toBeVisible();
@@ -560,7 +565,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     log.data.entries
       .filter(({ action }) => action === "case_read")
       .map(({ actor, resource }) => ({ actor, resource })),
-  ).toEqual(Array(3).fill({ actor: staffId, resource: caseId }));
+  ).toEqual(Array(2).fill({ actor: staffId, resource: caseId }));
   const kept = await stored(page);
   expect([kept.keys, kept.entries, kept.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
@@ -759,16 +764,19 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // The member, an owner now, reads the staff log: the entries of this
   // walk, newest first, and the head hash. Paging is left to the logic's
   // tests: a page boundary takes 100 entries.
-  // The page reads the case and its post each time it opens, the photo when
-  // it is shown, and the post once more after the reversal.
+  // One entry stands for the case and its post each time it opens, another
+  // for the photo shown. The post read once more after the reversal has one
+  // only if the steps since the case opened took over a minute.
   const opened = `Member ${staffId} opened case ${caseId}.`;
+  const newest = await admin.owner.log();
+  const late = newest.ok && newest.data.entries[0]?.action === "case_read";
   const head = await expectLogged(page, admin, [
-    opened,
+    ...(late ? [opened] : []),
     `Member ${staffId} decided a complaint about case ${caseId}.`,
-    ...[opened, opened, opened, opened],
+    ...[opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
-    ...[opened, opened, opened, opened, opened],
+    ...[opened, opened, opened],
   ]);
   const entries = page.getByTestId("entries").getByRole("listitem");
   await expect(entries.last()).toHaveText(
@@ -1267,7 +1275,7 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   await costsId.fill(costRunId);
   await costsMonth.fill("2026-11");
   await page.getByRole("button", { name: en["costs.cat.infrastructure"] }).click();
-  await costsAmount.fill("182.40");
+  await costsAmount.fill("182,40");
   await costsNote.fill("invoice R-4711");
   await checkStep(page, "costs form", shoot);
   await page.getByRole("button", { name: en["costs.submit"] }).click();
@@ -1301,6 +1309,7 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   releaseCosts();
   await expectAnnounced(page, "announcement", en["costs.added"]);
   await expect(page.getByTestId("costs-success")).toHaveText(en["costs.added"]);
+  await expect(page.getByText(en["costs.keep_id"].replace("{id}", costRunId))).toBeVisible();
   expect(costsSent).toBe(1);
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.

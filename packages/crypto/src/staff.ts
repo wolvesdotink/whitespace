@@ -210,8 +210,8 @@ export class StaffClient {
    * while a removal withholds it, verified with `viewer` as the post
    * `postId` of `author`, both hex, as the case names them; a case whose
    * author's account was deleted names none, and its post is gone.
-   * `directory` reads the author's root key statement, unsigned. The hub
-   * writes each read to the staff log as `case_read`.
+   * `directory` reads the author's root key statement, unsigned. The staff log
+   * holds one `case_read` for each opening of the case.
    */
   async casePost(options: {
     readonly caseId: string;
@@ -259,8 +259,8 @@ export class StaffClient {
    * list is (`verifyComments`), and only as the comment `commentId` of the
    * writer `writer` under the post `postId`, all hex, as the case names
    * them; a case whose writer's account was deleted names none, and its
-   * comment is gone. `directory` reads the writer's root key statement, unsigned. The
-   * hub writes each read to the staff log as `case_read`.
+   * comment is gone. `directory` reads the writer's root key statement, unsigned. The staff log
+   * holds one `case_read` for each opening of the case.
    */
   async caseComment(options: {
     readonly caseId: string;
@@ -301,8 +301,8 @@ export class StaffClient {
    * in any state, verified with `viewer` as the story `storyId` of
    * `author`, both hex, as the case names them; a case whose author's
    * account was deleted names none, and its story is gone. `directory`
-   * reads the author's root key statement, unsigned. The hub writes each
-   * read to the staff log as `case_read`.
+   * reads the author's root key statement, unsigned. The staff log
+   * holds one `case_read` for each opening of the case.
    */
   async caseStory(options: {
     readonly caseId: string;
@@ -345,8 +345,8 @@ export class StaffClient {
   /**
    * `GET /moderation/cases/{case_id}/profile`: the words a profile's case
    * is about, beside what the profile says now. A profile is not signed, so
-   * there is nothing to verify: both are the hub's word. The hub writes
-   * each read to the staff log as `case_read`.
+   * there is nothing to verify: both are the hub's word. The staff log
+   * holds one `case_read` for each opening of the case.
    */
   caseProfile(
     caseId: string,
@@ -361,8 +361,8 @@ export class StaffClient {
   /**
    * `GET /moderation/cases/{case_id}/organisation`: the words an
    * organisation's case is about, beside what its page says now. Nothing
-   * signs them, as with a profile. The hub writes each read to the staff
-   * log as `case_read`.
+   * signs them, as with a profile. The staff log
+   * holds one `case_read` for each opening of the case.
    */
   caseOrganisation(
     caseId: string,

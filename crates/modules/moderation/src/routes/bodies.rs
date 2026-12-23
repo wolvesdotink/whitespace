@@ -439,6 +439,10 @@ pub struct CaseView {
     pub case_id: String,
     /// What the case names.
     pub content: ContentRef,
+    /// The handle the content's author has now, also one a removal hides.
+    /// Null without a profile, for an organisation and once the author's
+    /// account is deleted.
+    pub author_handle: Option<String>,
     /// What started the case: `report` or `appeal`.
     pub started_by: StartedBy,
     /// Where the case stands.

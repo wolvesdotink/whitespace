@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { type Step, useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import { parseStaffId } from "../staff/staffId";
+import { CopyButton } from "./CopyButton";
 import { ForgetDevice } from "./ForgetDevice";
 import { Heading } from "./Heading";
 
@@ -57,7 +58,7 @@ function KeyStep() {
 function StaffIdStep({ step }: { step: Extract<Step, { kind: "staff_id" }> }) {
   const t = useText();
   const theme = useTheme();
-  const { signIn, announce } = useDevice();
+  const { signIn } = useDevice();
   const [text, setText] = useState(step.tried);
   const [invalid, setInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,20 +70,17 @@ function StaffIdStep({ step }: { step: Extract<Step, { kind: "staff_id" }> }) {
     await signIn(staffId);
     setBusy(false);
   };
-  const copy = () => {
-    navigator.clipboard.writeText(step.keyText).then(
-      () => announce("key.copied"),
-      () => announce("key.copy_failed"),
-    );
-  };
   return (
     <>
       <Heading>{t("staff_id.title")}</Heading>
       <Panel>
         <Text>{t("staff_id.hand_over")}</Text>
-        <View style={{ alignItems: "flex-start" }}>
-          <PillButton label={t("key.copy")} onPress={copy} />
-        </View>
+        <CopyButton
+          text={step.keyText}
+          action="key.copy"
+          copied="key.copied"
+          failed="key.copy_failed"
+        />
       </Panel>
       {step.refusal !== null && !busy && <Notice text={t(step.refusal)} />}
       <View style={{ gap: theme.space.md }}>

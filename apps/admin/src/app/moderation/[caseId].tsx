@@ -6,7 +6,7 @@
 
 import type { ApiError } from "@whitespace/api-client";
 import { type StaffClient, systemClock } from "@whitespace/crypto";
-import { Notice, Panel, PillButton, Text, webElement } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { router, useLocalSearchParams } from "expo-router";
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -43,6 +43,7 @@ import { useImageFrames } from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
 import { SuspensionEndForm } from "../../moderation/SuspensionEndForm";
 import {
+  accountOf,
   authorOf,
   type CaseView,
   closed,
@@ -58,6 +59,7 @@ import {
   when,
   word,
 } from "../../moderation/words";
+import { CopyButton } from "../../screens/CopyButton";
 import { Heading } from "../../screens/Heading";
 import { type Refusal, readsMeAgain, refusalOf } from "../../staff/refusal";
 
@@ -260,6 +262,7 @@ function CaseBody({
   complaints: (content: Shown | null) => readonly ReactNode[];
 }) {
   const t = useText();
+  const theme = useTheme();
   const intl = useIntl();
   const reversed = reversedOf(view);
   const other = otherReader(view);
@@ -310,6 +313,22 @@ function CaseBody({
   })();
   return (
     <>
+      <View style={{ gap: theme.space.sm }}>
+        <View>
+          <Text variant="caption" tone="muted">
+            {t("moderation.reference")}
+          </Text>
+          <Text selectable testID="reference">
+            {view.case_id}
+          </Text>
+        </View>
+        <CopyButton
+          text={view.case_id}
+          action="case.copy"
+          copied="case.copied"
+          failed="case.copy_failed"
+        />
+      </View>
       {isAppeal && kind === "comment" && <Text>{t("case.about_appeal", { author })}</Text>}
       {!isAppeal && kind === "comment" && <Text>{t("case.about_comment", { author })}</Text>}
       {kind === null && <Notice text={t("case.about_unknown")} />}
@@ -365,7 +384,7 @@ function CaseBody({
           outdated={post.outdated}
           frames={frames}
           heading="case.post"
-          author={author}
+          author={accountOf(view)}
           retry={post.retry}
         />
       )}
