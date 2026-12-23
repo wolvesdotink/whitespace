@@ -109,6 +109,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - What is welcome, and what a moderator removes.
 - That repeated breaches lead to a suspension and then to a closed account, with a reference to the terms, which hold the numbers. The hub does not check that either text says it.
 - The five reasons of the comment review, in the sense of [the comment guideline](comment-guideline.md), which is what the model reads: personal attack, mockery, demeaning language, threat, sexual remark. A change there needs the same change here.
+- That the review is a model and gets sarcasm wrong now and then: it can send back a joke that was fair, and let mockery through that sounds kind. Whoever's comment was stopped can ask for a person, and anyone can report one that got through.
 - The categories the app offers in a report, and what happens after one.
 - That the person reported does not learn who reported.
 
