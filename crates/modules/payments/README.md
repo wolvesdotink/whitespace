@@ -2,15 +2,16 @@
 
 The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app; the page after a payment does not exist yet), the two caps on support, and the reserve that stays of the platform's share.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share.
 
 | Route | Does | Answers |
 |---|---|---|
 | `POST /payments/onboarding` | Stores the statement, creates the connected account and answers a link to the provider's pages | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `POST /payments/onboarding/link` | Answers a new link. It takes no statement, so none is stored for a person who only goes on | 200, 400, 401, 409, 410, 413, 429, 503 |
-| `GET /payments/onboarding` | Whether the caller can receive money | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/onboarding` | Whether the caller can receive money, and the countries in which a person can | 200, 400, 401, 410, 413, 429, 503 |
 | `POST /payments/support` | Stores a payment to a person and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
 | `GET /payments/cases/{id}` | Any payment, for staff | 200, 400, 401, 403, 404, 429 |
 | `POST /payments/cases/{id}/actions` | Does what a staff member decided about a payment | 200, 400, 401, 403, 404, 409, 413, 429 |
@@ -31,7 +32,7 @@ It takes no session and no signed request, reads at most 256 KiB, and has the ra
 
 ## Setting up to receive money
 
-The three routes under `/payments/onboarding` are signed, answer about the caller only and are never cached. No route tells anybody else that a person set this up. The log says that the provider failed, and never for whom.
+The three routes under `/payments/onboarding` are signed, answer about the caller only and are never cached. Others learn only whether they can support somebody, from `GET /payments/recipients/{account}`. The log says that the provider failed, and never for whom.
 
 **The statement** is `adult`, `legal_notice_read`, the version of the `words` and the `country`. The hub takes only `true` for the first two, and keeps the first statement with its time, whatever comes again. It says, in version 1:
 
@@ -44,6 +45,8 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 **The state** is `null` before the statement, then `pending` (a link leads to the provider's questions, at first or again), `in_review` (wait), `enabled` (money can arrive) or `disabled` (the provider closed the account). The app has a sentence for each; nothing of the provider's text passes through. The hub reads the account when the provider says that it changed. Each read takes a number before it asks, and an answer older than the stored one is dropped, so an account that was disabled does not come back as able.
 
 **One account for one person.** The row of `payments.payees` is stored before the first call, and its id is the account's `reference` at the provider. While no account is stored, a request first looks for one with this reference. If there is none, it calls under the key of the attempt in its first 30 minutes, waits until 90 minutes have passed, and then begins a new attempt, for the same reasons as the transfer worker. A refusal waits the same time, so one rule covers every failure. The account stored first stays, and every link is for the stored one, so an account too many would be one that no person and no transfer ever reaches.
+
+**The countries** come with the state, so the app holds no list of its own and a new one is added in `COUNTRIES` alone.
 
 **The country** cannot change after the first statement, because the provider fixes it at creation and an account may exist whose answer got lost: `country_fixed`. A person who chose the wrong one needs staff, for whom no action exists yet.
 
@@ -71,9 +74,11 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **`cannot_receive` never says why.** It is one answer for an unknown, deleted or closed account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists and is not closed: anyone can look at the hub and find a deleted or closed account gone.
 
+**Whether somebody can be supported** is `can_receive`, which is `false` for each of those reasons but the cap, and never says which. A cap that is reached stays unsaid here, because it would tell everybody how much somebody got today. The answer holds the terms of a payment made now: the smallest amount, the giver's cap and the commission. Rejected: the state in the public profile, which would show it to people without an account and to those somebody blocked.
+
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads: the amount, `opened_at`, `expires_at`, `paid_at` and the state. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads: the recipient, `null` once that account is deleted, the visibility, the amount, `opened_at`, `expires_at`, `paid_at` and the state. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|

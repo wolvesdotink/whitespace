@@ -157,7 +157,13 @@ const PAYMENT_MESSAGES = {
   country_not_supported: "money.error.country",
   country_fixed: "money.error.countryFixed",
   provider_unavailable: "money.error.provider",
-} as const satisfies Partial<Record<PaymentProblemCode, MessageId>>;
+  cannot_receive: "money.error.cannotReceive",
+  support_limit_reached: "money.error.limit",
+  support_closed: "money.payment.over",
+  // The app's own, for giving: see `pay` in money/api.ts and the form.
+  no_page: "money.give.noPage",
+  not_kept: "money.give.notKept",
+} as const satisfies Partial<Record<PaymentProblemCode | "no_page" | "not_kept", MessageId>>;
 
 export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;
 

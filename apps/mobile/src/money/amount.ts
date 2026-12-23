@@ -1,0 +1,23 @@
+import { formatCurrency } from "@whitespace/i18n";
+import type { IntlShape } from "react-intl";
+
+/**
+ * The euro cents of an amount as a person types it, such as "10", "10,50" or
+ * "10.50 €", or `null`. A thousands separator is refused, never guessed at:
+ * "1.000" is a thousand to one reader and one to another.
+ */
+export function centsOf(text: string): number | null {
+  const [, units, tenths = "", cents = ""] =
+    /^\s*€?\s*(\d{1,6})(?:[.,](\d)(\d)?)?\s*€?\s*$/.exec(text) ?? [];
+  if (units === undefined) return null;
+  return Number(units) * 100 + Number(`${tenths || 0}${cents || 0}`);
+}
+
+/** Euro cents as a price in the reader's language. */
+export const euros = (intl: IntlShape, cents: number) => formatCurrency(intl, cents / 100, "EUR");
+
+/** What the platform keeps of `amount`, rounded down as the hub does, and what it leaves, both in cents. */
+export function shares(amount: number, commission: number) {
+  const kept = Math.floor((amount * commission) / 10_000);
+  return { kept, left: amount - kept };
+}

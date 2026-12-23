@@ -5,7 +5,7 @@
 // refused. It serves whatever post pages and root key statements a test
 // gives it, so a test can play a hub that lies.
 
-import type { FetchFunction } from "@whitespace/api-client";
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import { fromBase64, toHex, type WhitespaceCrypto } from "@whitespace/crypto";
 
 /** What the hub answers to one request of a kind: a status and body, or a lost answer. */
@@ -26,6 +26,18 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
     headers: { "Content-Type": type, ...headers },
   });
 }
+
+/** A client whose hub gives `answers` to its requests, in order, and none after them. */
+export const clientAnswering = (...answers: { status: number; body: unknown }[]) =>
+  createApiClient({
+    baseUrl: "https://hub.test",
+    fetch: async () => {
+      const answer = answers.shift();
+      if (answer === undefined) throw new TypeError("Failed to fetch");
+      return json(answer.status, answer.body);
+    },
+    signer: () => "AAAA",
+  });
 
 export function problem(
   status: number,

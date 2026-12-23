@@ -25,7 +25,13 @@ import {
   storedDismissed,
 } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
-import type { MoneyApi, Receiving } from "../money/api";
+import {
+  type MoneyApi,
+  type PaymentView,
+  type Receiving,
+  storedPayment,
+  type Terms,
+} from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -81,6 +87,7 @@ type Method = Exclude<
   keyof AccountApi | keyof MoneyApi | PagesMethod,
   | "account"
   | "money"
+  | "underWay"
   | "organisations"
   | "projects"
   | "photos"
@@ -304,6 +311,7 @@ export function memoryApi(
   const seen = storedSeen(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
+  const payment = storedPayment(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -430,7 +438,10 @@ export function memoryApi(
     projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
     money: {
       readReceiving: async () =>
-        (await queued<Receiving>("readReceiving")) ?? { ok: true, value: "closed" },
+        (await queued<Receiving>("readReceiving")) ?? {
+          ok: true,
+          value: { state: "closed", countries: [] },
+        },
       startReceiving: async (country) => {
         requests.push(`POST /payments/onboarding ${country}`);
         return (await queued<string>("startReceiving")) ?? { ok: false, problem: OFF };
@@ -439,6 +450,20 @@ export function memoryApi(
         requests.push("POST /payments/onboarding/link");
         return (await queued<string>("continueReceiving")) ?? { ok: false, problem: OFF };
       },
+      readTerms: async (account) => {
+        requests.push(`GET /payments/recipients/${account}`);
+        return (await queued<Terms | null>("readTerms")) ?? { ok: true, value: null };
+      },
+      pay: async ({ id, recipient, amount, visibility }) => {
+        requests.push(`POST /payments/support ${id} ${recipient} ${amount} ${visibility}`);
+        payment.of(OWN).write(id);
+        return (await queued<string>("pay")) ?? { ok: false, problem: OFF };
+      },
+      readPayment: async (id) => {
+        requests.push(`GET /payments/support/${id}`);
+        return (await queued<PaymentView | null>("readPayment")) ?? { ok: true, value: null };
+      },
+      underWay: payment.of(OWN).read,
     },
     account: OWN,
     readProfile: async () =>

@@ -17,6 +17,7 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
@@ -304,6 +305,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         <>
           {!blocked && <StateNotice store={followStore} account={profile.account} />}
           <StateNotice store={blockStore} account={profile.account} />
+          {!blocked && <SupportLink api={api} profile={profile} />}
         </>
       }
     >

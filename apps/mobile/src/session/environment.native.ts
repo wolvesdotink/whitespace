@@ -5,6 +5,7 @@
 import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
 import { requireNativeModule } from "expo";
 import { storedDismissed } from "../devices/devices";
+import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import {
   clearImages,
@@ -40,6 +41,7 @@ export function defaultEnvironment(): SessionEnvironment {
     seen: storedSeen(values),
     dismissed: storedDismissed(values),
     pushChoice: storedPushChoice(values),
+    payment: storedPayment(values),
     hub: hub.config,
     fetch: timedFetch(),
     saveFile,

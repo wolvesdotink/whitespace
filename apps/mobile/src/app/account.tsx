@@ -37,8 +37,8 @@ const MEMBERSHIPS = [
 
 /**
  * The account, in the order people come for something: what is new, the
- * devices and the words, who sees what, organisations and projects, money,
- * decisions and reports, the data, costs and the legal texts. Signing out
+ * devices and the words, who sees what, organisations and projects,
+ * decisions and reports, the data, costs, the legal texts and money. Signing out
  * follows the identity protocol: the hub records the sign-out, then the
  * device deletes its key.
  */
@@ -201,7 +201,6 @@ function SignedInDevice({
             />
           </Panel>
         ))}
-      {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
       <Panel gap="lg">
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "statements.accountTitle" })}
@@ -254,6 +253,8 @@ function SignedInDevice({
         <Text>{intl.formatMessage({ id: "legal.accountBody" })}</Text>
         <LegalLinks />
       </Panel>
+      {/* Last, since it shows once the hub has answered: it moves nothing a person reads. */}
+      {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
     </ActionScreen>
   );
 }

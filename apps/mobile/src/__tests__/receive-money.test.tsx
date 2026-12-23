@@ -1,15 +1,14 @@
 // Setting up to receive money: what a person has to state first, the way to
 // the payment provider and back, and what each answer of the hub leads to.
 
-import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AppState, Linking } from "react-native";
 import FromProviderRoute from "../app/from-provider/receiving";
-import { moneyApi } from "../money/api";
+import { moneyApi, storedPayment } from "../money/api";
 import { MoneyPanel, ReceiveScreen } from "../money/ReceiveScreen";
-import { problem } from "../testing/fakeHub";
-import { memoryApi, refused } from "../testing/memoryApi";
+import { clientAnswering, problem } from "../testing/fakeHub";
+import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 // The browser that a phone opened: nobody is signed in there.
@@ -21,6 +20,7 @@ const START = "POST /payments/onboarding DE";
 const LINK = "POST /payments/onboarding/link";
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
+const receiving = (state: string) => answer({ state, countries: ["FR", "DE"] });
 const button = (name: string) => screen.findByRole("button", { name });
 const saying = (words: string) =>
   waitFor(() => expect(screen.getByTestId("receiving")).toHaveTextContent(words));
@@ -32,7 +32,7 @@ beforeEach(() => {
 
 async function open(...states: string[]) {
   const memory = memoryApi();
-  memory.queue("readReceiving", ...states.map(answer));
+  memory.queue("readReceiving", ...states.map(receiving));
   await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
   await screen.findByTestId("receiving");
   return memory;
@@ -72,29 +72,35 @@ it("goes on without a second statement after the provider gave no page", async (
   expect(memory.requests).toEqual([START, LINK]);
 });
 
-it("reads how far the account is again when the person comes back from the browser", async () => {
+it("reads how far the account is again when the person comes back, and drops an error about before", async () => {
   const listen = jest.mocked(AppState.addEventListener);
   listen.mockClear();
-  await open("pending", "enabled");
+  const memory = await open("pending", "pending", "enabled");
+  memory.queue("continueReceiving", refused({ kind: "unreachable" }));
+  memory.queue("readProfile", answer(null), answer(profileOf(OWN, "quill", "Quill")));
+  await fireEvent.press(await button(en["money.toProvider"]));
+  expect(await screen.findByTestId("money-problem")).toBeOnTheScreen();
   await act(async () => {
     for (const [event, listener] of listen.mock.calls) if (event === "change") listener("active");
   });
   await saying(en["money.receive.enabled"]);
+  expect(screen.queryByTestId("money-problem")).toBeNull();
+  expect(screen.getByText("@quill")).toBeOnTheScreen();
 });
 
 it.each(["in_review", "enabled", "disabled", "closed"] as const)(
   "says what %s means and leads nowhere",
-  async (receiving) => {
-    await open(receiving);
-    await saying(en[`money.receive.${receiving}`]);
+  async (state) => {
+    await open(state);
+    await saying(en[`money.receive.${state}`]);
     expect(screen.queryByText(en["money.toProvider"])).toBeNull();
   },
 );
 
 it("shows no way to money on the account screen of a hub that takes no payments", async () => {
   const [closed, open] = [memoryApi(), memoryApi()];
-  closed.queue("readReceiving", answer("closed"));
-  open.queue("readReceiving", answer("not_begun"));
+  closed.queue("readReceiving", receiving("closed"));
+  open.queue("readReceiving", receiving("not_begun"));
   await renderScreens(closed.api, {
     index: () => (
       <>
@@ -112,24 +118,15 @@ it("sends somebody back to the app from a browser that has no account", async ()
 });
 
 it("tells a closed hub from no statement, and opens no page but an https one", async () => {
-  const asked = ({ status, body }: { status: number; body: unknown }) =>
-    moneyApi(
-      createApiClient({
-        baseUrl: "https://hub.test",
-        fetch: async () =>
-          new Response(JSON.stringify(body), {
-            status,
-            headers: {
-              "Content-Type": status < 400 ? "application/json" : "application/problem+json",
-            },
-          }),
-        signer: () => "AAAA",
-      }),
-    );
-  expect(await asked({ status: 200, body: { state: null } }).readReceiving()).toEqual(
-    answer("not_begun"),
+  const asked = (...answers: Parameters<typeof clientAnswering>) =>
+    moneyApi(clientAnswering(...answers), storedPayment(undefined).of(OWN));
+  const none = { status: 200, body: { state: null, countries: ["DE"] } };
+  expect(await asked(none).readReceiving()).toEqual(
+    answer({ state: "not_begun", countries: ["DE"] }),
   );
-  expect(await asked(problem(503, "payments_off")).readReceiving()).toEqual(answer("closed"));
+  expect(await asked(problem(503, "payments_off")).readReceiving()).toEqual(
+    answer({ state: "closed", countries: [] }),
+  );
   expect(await asked({ status: 200, body: { url: PAGE } }).startReceiving("DE")).toEqual(
     answer(PAGE),
   );

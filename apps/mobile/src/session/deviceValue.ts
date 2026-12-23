@@ -6,6 +6,8 @@ export type AccountValue<T> = {
   readonly read: () => T | null;
   /** Replaces the value, and says whether the storage took it. */
   readonly write: (value: T) => boolean;
+  /** Forgets the value. */
+  readonly clear: () => void;
 };
 
 /** The same for whichever account is signed in: it holds the value of one account at most. */
@@ -43,8 +45,12 @@ export function storedValue<T>(
       return false;
     }
   };
-  return {
-    of: (account) => ({ read: () => read(account), write: (value) => write(account, value) }),
+  const device: DeviceValue<T> = {
+    of: (account) => ({
+      read: () => read(account),
+      write: (value) => write(account, value),
+      clear: () => device.clear(account),
+    }),
     clear: (account) => {
       if (read(account) === null) return;
       try {
@@ -54,4 +60,5 @@ export function storedValue<T>(
       }
     },
   };
+  return device;
 }

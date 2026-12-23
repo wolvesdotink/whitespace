@@ -3,6 +3,7 @@
 
 import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { storedDismissed } from "../devices/devices";
+import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
@@ -39,6 +40,7 @@ export function defaultEnvironment(): SessionEnvironment {
     seen: storedSeen(storage),
     dismissed: storedDismissed(storage),
     pushChoice: storedPushChoice(storage),
+    payment: storedPayment(storage),
     hub: hub.config,
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),

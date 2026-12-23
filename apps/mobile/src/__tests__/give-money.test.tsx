@@ -1,0 +1,191 @@
+// Giving money: who can be supported, what the form asks and sends, and what
+// a person learns of a payment, at once, later, or after a lost answer.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { router } from "expo-router";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Linking } from "react-native";
+import { centsOf } from "../money/amount";
+import { moneyApi, type PaymentView, storedPayment } from "../money/api";
+import { PaymentScreen } from "../money/PaymentPart";
+import { SupportLink, SupportScreen } from "../money/SupportScreen";
+import type { Outcome } from "../session/controller";
+import { clientAnswering, problem } from "../testing/fakeHub";
+import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import { memoryStorage } from "../testing/memoryStorage";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const MIRA = "b".repeat(32);
+const ID = "1".repeat(32);
+const PAGE = "https://provider.example/pay/1";
+const TERMS = { minimum: 200, maximum: 25_000, commission: 825 };
+
+const answer = <T,>(value: T) => ({ ok: true, value }) as const;
+const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed" } as const;
+const view = (state: PaymentView["state"], until = 4_000_000_000) =>
+  answer<PaymentView>({ ...GIVEN, state, until });
+const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
+const type = (text: string) => fireEvent.changeText(screen.getByTestId("amount"), text);
+
+type Memory = ReturnType<typeof memoryApi>;
+const posts = ({ requests }: Memory) => requests.filter((sent) => sent.startsWith("POST"));
+const kept = () => storedPayment(memoryStorage()).of(OWN);
+
+const opened = jest.spyOn(Linking, "openURL");
+beforeEach(() => {
+  opened.mockReset().mockResolvedValue(undefined);
+});
+
+/** A hub on which Mira can receive money, and, with `id`, the payment this device has under way. */
+function hub(id?: string, storage = memoryStorage()) {
+  if (id !== undefined) storedPayment(storage).of(OWN).write(id);
+  const profiles = new Map([[MIRA, profileOf(MIRA, "mira", "Mira")]]);
+  const memory = memoryApi({ profiles }, { storage });
+  memory.queue("readTerms", answer(TERMS));
+  return memory;
+}
+
+async function open(memory: Memory) {
+  await renderScreens(memory.api, {
+    index: () => <SupportScreen api={memory.api} handle="mira" />,
+  });
+  await fireEvent.press(await screen.findByRole("checkbox", { name: en["money.adult"] }));
+}
+
+it("offers support where the hub says that this account can give it, and nowhere else", async () => {
+  const memory = hub();
+  const profile = profileOf(MIRA, "mira", "Mira");
+  await renderScreens(memory.api, {
+    index: () =>
+      ["1", "2"].map((key) => <SupportLink key={key} api={memory.api} profile={profile} />),
+  });
+  expect(await screen.findAllByRole("link", { name: en["money.support"] })).toHaveLength(1);
+  const refusing = clientAnswering({ status: 200, body: { can_receive: false } });
+  expect(await moneyApi(refusing, kept()).readTerms(MIRA)).toEqual(answer(null));
+});
+
+it("takes an amount within the limits, says who keeps what, and leaves for the provider", async () => {
+  const memory = hub();
+  await open(memory);
+  for (const text of ["1.99", "250.01", "ten"]) {
+    await type(text);
+    expect(screen.getByText(/^Write an amount from €2\.00 to €250\.00/)).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["money.toProvider"] })).toBeDisabled();
+  }
+  await type("10,50");
+  // 8.25 percent of 10.50 euros are 86.6 cents; the hub rounds down too.
+  expect(screen.getByTestId("shares")).toHaveTextContent(/keeps €0\.86.*8\.25%.*€9\.64/);
+  await press(en["money.give.unnamed"]);
+  memory.queue("pay", answer(PAGE));
+  memory.queue("readPayment", view("open"));
+  await press(en["money.toProvider"]);
+  expect(await screen.findByText(/not confirmed/)).toBeOnTheScreen();
+  expect(opened.mock.calls).toEqual([[PAGE]]);
+  expect(posts(memory)).toEqual([
+    expect.stringMatching(`^POST /payments/support [0-9a-f]{32} ${MIRA} 1050 unnamed$`),
+  ]);
+});
+
+it("repeats a lost request as the same payment, and another amount as a new one", async () => {
+  const [memory, lost] = [hub(), refused({ kind: "unreachable" })];
+  memory.queue("pay", lost, lost, lost);
+  await open(memory);
+  for (const text of ["10", "10", "20"]) {
+    await type(text);
+    await press(en["money.toProvider"]);
+    await screen.findByTestId("money-problem");
+  }
+  const [first, second, third] = posts(memory).map((request) => request.split(" ")[2]);
+  expect(second).toBe(first);
+  expect(third).not.toBe(first);
+});
+
+it("says before it leaves that a browser which stores nothing cannot tell of the payment", async () => {
+  const memory = hub(undefined, memoryStorage(true));
+  memory.queue("pay", answer(PAGE), answer(PAGE));
+  await open(memory);
+  await type("10");
+  await press(en["money.toProvider"]);
+  expect(await screen.findByText(en["money.give.notKept"])).toBeOnTheScreen();
+  expect(opened).not.toHaveBeenCalled();
+  await press(en["money.toProvider"]);
+  await waitFor(() => expect(opened.mock.calls).toEqual([[PAGE]]));
+  const [first, second] = posts(memory);
+  expect(second).toBe(first);
+});
+
+it("starts no payment beside one that another tab began since", async () => {
+  const storage = memoryStorage();
+  const memory = hub(undefined, storage);
+  memory.queue("readPayment", view("open"));
+  await open(memory);
+  await type("10");
+  storedPayment(storage).of(OWN).write(ID);
+  await press(en["money.toProvider"]);
+  expect(await screen.findByText(/not confirmed/)).toBeOnTheScreen();
+  expect(posts(memory)).toEqual([]);
+});
+
+it("leaves for no page once the person left the form", async () => {
+  const memory = hub();
+  const page = deferred<Outcome<string>>();
+  memory.queue("pay", page.promise);
+  await open(memory);
+  await type("10");
+  await press(en["money.toProvider"]);
+  await act(async () => router.replace("/profile"));
+  await act(async () => page.resolve(answer(PAGE)));
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it("says once that nobody can pay any more, and leads on no further", async () => {
+  const memory = hub(ID);
+  memory.queue("readPayment", view("open"), view("open"));
+  memory.queue("pay", refused({ kind: "payment", code: "support_closed" }));
+  await renderScreens(memory.api, { index: () => <PaymentScreen api={memory.api} /> });
+  await press(en["money.payment.goOn"]);
+  expect(await screen.findAllByText(en["money.payment.over"])).toHaveLength(1);
+  expect(screen.queryByText(en["money.payment.goOn"])).toBeNull();
+});
+
+it.each([
+  [answer(null), "unknown"],
+  [view("open", 1), "over"],
+  [view("ended"), "ended"],
+] as const)(
+  "says what became of a payment, and leads on to pay no other than an open one: %#",
+  async (read, words) => {
+    const memory = hub(ID);
+    memory.queue("readPayment", read);
+    await renderScreens(memory.api, { index: () => <PaymentScreen api={memory.api} /> });
+    expect(await screen.findByText(en[`money.payment.${words}`])).toBeOnTheScreen();
+    expect(screen.queryByText(en["money.payment.goOn"])).toBeNull();
+  },
+);
+
+it("keeps the id of a payment only from before its request until its end is known", async () => {
+  const id = kept();
+  const money = (...answers: Parameters<typeof clientAnswering>) =>
+    moneyApi(clientAnswering(...answers), id);
+  const pay = (payment: string, ...answers: Parameters<typeof clientAnswering>) =>
+    money(...answers).pay({ ...GIVEN, id: payment });
+  const read = (body: object) => money({ status: 200, body }).readPayment(ID);
+  await pay(ID, problem(409, "cannot_receive"));
+  expect(id.read()).toBeNull();
+  await pay(ID);
+  expect(await pay(ID, problem(503, "provider_unavailable"))).toEqual(
+    refused({ kind: "payment", code: "no_page" }),
+  );
+  await pay("2".repeat(32), problem(409, "support_limit_reached"));
+  await pay(ID, problem(409, "support_limit_reached"));
+  await read({ state: "open", recipient: MIRA });
+  expect(id.read()).toBe(ID);
+  await read({ state: "paid", recipient: MIRA });
+  expect(id.read()).toBeNull();
+});
+
+it("reads an amount as people type it, and guesses at no thousands", () => {
+  const typed = ["10", " 10,5 €", "€10.05", "1.000", "1,2,3", "-5", ""];
+  expect(typed.map(centsOf)).toEqual([1000, 1050, 1005, null, null, null, null]);
+});

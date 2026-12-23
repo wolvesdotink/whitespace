@@ -4,6 +4,7 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
 import { storedDismissed } from "../devices/devices";
+import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedPushChoice } from "../push/push";
 import { SessionController, type SessionState } from "../session/controller";
@@ -16,7 +17,7 @@ type Environment = Extract<SessionEnvironment, { kind: "available" }>;
 
 export type TestDevice = Pick<
   Environment,
-  "store" | "progress" | "opened" | "seen" | "dismissed" | "pushChoice"
+  "store" | "progress" | "opened" | "seen" | "dismissed" | "pushChoice" | "payment"
 >;
 
 /** A device: its key store and what it remembers, which outlive one controller. */
@@ -28,6 +29,7 @@ export function newDevice(): TestDevice {
     seen: storedSeen(memoryStorage()),
     dismissed: storedDismissed(memoryStorage()),
     pushChoice: storedPushChoice(memoryStorage()),
+    payment: storedPayment(memoryStorage()),
   };
 }
 

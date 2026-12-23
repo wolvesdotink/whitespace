@@ -22,7 +22,7 @@ use crate::error::{Code, Failure};
 use crate::payees::{self, Payee};
 use crate::store::clock;
 use crate::transfers::ask;
-use crate::{PaymentService, cases, log_word, support};
+use crate::{PaymentService, cases, log_word, support, terms};
 
 /// The version of the words a person states now. The README holds them.
 const WORDS: i32 = 1;
@@ -40,6 +40,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PaymentSetup, routes!(renew_link)))
         .routes(limited(LimitClass::AccountRead, routes!(read)))
         .merge(support::routes())
+        .merge(terms::routes())
         .merge(cases::routes())
         .layer(DefaultBodyLimit::max(4096)) // For a few members and a reason.
         .layer(map_response(no_store))
@@ -74,6 +75,8 @@ struct OnboardingLink {
 struct OnboardingView {
     /// Whether money can arrive, or what is missing. `null`: no statement yet.
     state: Option<AccountStatus>,
+    /// Where a person can live to receive money, ISO 3166-1 alpha-2.
+    countries: Vec<&'static str>,
 }
 
 /// What every signed route can refuse.
@@ -193,7 +196,8 @@ async fn read(
 ) -> Result<Json<OnboardingView>, Failure> {
     service(&state)?;
     let state = own(&state, &signed).await?.map(|payee| payee.state);
-    Ok(Json(OnboardingView { state }))
+    let countries = COUNTRIES.split(' ').collect();
+    Ok(Json(OnboardingView { state, countries }))
 }
 
 pub(crate) fn service(state: &AppState) -> Result<&PaymentService, Failure> {

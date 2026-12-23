@@ -8,21 +8,16 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { leaveFor } from "./leaveFor";
 import { RECEIVE_PATH } from "./routes";
-import { leaveFor, useRead } from "./useRead";
-
-/** Where the hub lets a person receive money (`COUNTRIES` in the payments module, which decides). */
-const COUNTRIES =
-  "AT BE BG CA CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IT LI LT LU LV MT NL NO PL PT RO SE SI SK US".split(
-    " ",
-  );
+import { useRead } from "./useRead";
 
 /** The account screen's way to money. A hub that takes no payments, or did not say, shows none of it. */
 export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boolean }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const [answer] = useRead(api.money.readReceiving);
-  if (!answer?.ok || answer.value === "closed") return null;
+  if (!answer?.ok || answer.value.state === "closed") return null;
   return (
     <Panel gap="lg">
       <Text variant="title" level={2}>
@@ -34,6 +29,13 @@ export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boole
         {...linkTo(RECEIVE_PATH)}
         disabled={disabled}
       />
+      {api.money.underWay() !== null && (
+        <PillButton
+          label={intl.formatMessage({ id: "money.payment.title" })}
+          {...linkTo("/from-provider/support")}
+          disabled={disabled}
+        />
+      )}
     </Panel>
   );
 }
@@ -46,23 +48,33 @@ export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boole
 export function ReceiveScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const leave = useLeave("/account");
-  const [answer, again] = useRead(api.money.readReceiving);
+  const read = useCallback(async () => {
+    const [receiving, own] = await Promise.all([api.money.readReceiving(), api.readProfile()]);
+    if (!receiving.ok) return receiving;
+    return { ok: true as const, value: { ...receiving.value, own: own.ok ? own.value : null } };
+  }, [api]);
+  const [answer, again] = useRead(read);
   const [country, setCountry] = useState<string | null>(null);
   const [adult, setAdult] = useState(false);
   const [notice, setNotice] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const state = answer?.ok ? answer.value : null;
+  // What the button led to, for as long as the hub gives the same state.
+  const [failed, setFailed] = useState<{ problem: Problem; at: string | null } | null>(null);
+  const { state, countries } = answer?.ok ? answer.value : { state: null, countries: [] };
+  const problem = failed?.at === state ? failed?.problem : undefined;
   const ready = country !== null && adult && notice;
 
   const go = async (ask: () => Promise<Outcome<string>>) => {
     setAsking(true);
-    setProblem(null);
+    setFailed(null);
     const page = await ask();
-    if (!page.ok) setProblem(page.problem);
-    else if (!(await leaveFor(page.value))) setProblem({ kind: "unexpected" });
+    const left = page.ok && (await leaveFor(page.value));
     // The statement is stored, also where the provider gave no page.
-    await again();
+    const next = await again();
+    if (!left) {
+      const problem = page.ok ? ({ kind: "unexpected" } as const) : page.problem;
+      setFailed({ problem, at: next.ok ? next.value.state : null });
+    }
     setAsking(false);
   };
 
@@ -100,9 +112,19 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
             {intl.formatMessage({ id: "money.receive.reading" })}
           </Text>
         ) : answer.ok ? (
-          <Text testID="receiving">
-            {intl.formatMessage({ id: `money.receive.${answer.value}` })}
-          </Text>
+          <>
+            {answer.value.own !== null && (
+              <Text tone="muted">
+                {intl.formatMessage(
+                  { id: "ownProfile.handle" },
+                  { handle: answer.value.own.handle },
+                )}
+              </Text>
+            )}
+            <Text testID="receiving">
+              {intl.formatMessage({ id: `money.receive.${answer.value.state}` })}
+            </Text>
+          </>
         ) : (
           <ProblemNotice
             problem={answer.problem}
@@ -112,11 +134,16 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
             }}
           />
         )}
-        {problem !== null && <ProblemNotice problem={problem} testID="money-problem" />}
+        {problem !== undefined && <ProblemNotice problem={problem} testID="money-problem" />}
       </Panel>
       {state === "not_begun" && (
         <Panel gap="lg">
-          <CountryChoice country={country} onChoose={setCountry} disabled={asking} />
+          <CountryChoice
+            countries={countries}
+            country={country}
+            onChoose={setCountry}
+            disabled={asking}
+          />
           <Checkbox
             label={intl.formatMessage({ id: "money.adult" })}
             checked={adult}
@@ -139,19 +166,21 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
           <Text>{intl.formatMessage({ id: "money.receive.meansGift" })}</Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansProvider" })}</Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansShares" })}</Text>
-          <Text>{intl.formatMessage({ id: "money.receive.meansPrivate" })}</Text>
+          <Text>{intl.formatMessage({ id: "money.receive.meansPublic" })}</Text>
         </Panel>
       )}
     </ActionScreen>
   );
 }
 
-/** Where the person lives, from the countries the hub opened, by their names in the reader's language. */
+/** Where the person lives, from the countries the hub names, by their names in the reader's language. */
 function CountryChoice({
+  countries,
   country,
   onChoose,
   disabled,
 }: {
+  countries: readonly string[];
   country: string | null;
   onChoose: (country: string) => void;
   disabled: boolean;
@@ -163,7 +192,7 @@ function CountryChoice({
     (code: string) => intl.formatDisplayName(code, { type: "region" }) ?? code,
     [intl],
   );
-  const sorted = [...COUNTRIES].sort((a, b) => nameOf(a).localeCompare(nameOf(b), intl.locale));
+  const sorted = [...countries].sort((a, b) => nameOf(a).localeCompare(nameOf(b), intl.locale));
   return (
     <View style={{ gap: theme.space.sm, alignItems: "flex-start" }}>
       <Text>{intl.formatMessage({ id: "money.receive.country" })}</Text>

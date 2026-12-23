@@ -2514,6 +2514,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/recipients/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read whether an account can be supported.
+         * @description `can_receive` is one answer for an unknown, deleted or closed account, the
+         *     caller's own, one that cannot receive money, and one with a block in either
+         *     direction. A recipient who reached the limit of a day still counts as able.
+         */
+        get: operations["read_recipient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/support": {
         parameters: {
             query?: never;
@@ -6224,6 +6246,8 @@ export interface components {
             url: string;
         };
         OnboardingView: {
+            /** @description Where a person can live to receive money, ISO 3166-1 alpha-2. */
+            countries: string[];
             state?: components["schemas"]["AccountStatus"] | null;
         };
         /** @description One invitation from the organisation's side. */
@@ -7266,6 +7290,26 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description Whether the caller can support an account now, and on which terms. */
+        RecipientView: {
+            /** @description Whether the caller can support this account. `false` never says why. */
+            can_receive: boolean;
+            /**
+             * Format: int32
+             * @description The commission a payment made now carries, in hundredths of a percent.
+             */
+            commission_basis_points: number;
+            /**
+             * Format: int32
+             * @description The most an account can give in 24 hours, in euro cents.
+             */
+            maximum: number;
+            /**
+             * Format: int32
+             * @description The smallest amount in euro cents.
+             */
+            minimum: number;
+        };
         /** @description A field of the caller's profile that a moderation decision removed. */
         RemovedFieldView: {
             /** @description The case of the decision, 32 lowercase hex digits. */
@@ -7814,7 +7858,10 @@ export interface components {
              *     which can be a short time after the giver paid.
              */
             paid_at?: number | null;
+            /** @description The account it is for, 32 lowercase hex digits, or `null` if it is deleted. */
+            recipient?: string | null;
             state: components["schemas"]["SupportState"];
+            visibility: components["schemas"]["Visibility"];
         };
         /** @description How a moderator, whom the staff log names, ended a suspension early. */
         SuspensionEnd: {
@@ -14205,6 +14252,62 @@ export interface operations {
              * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
              *     it answered no link. A statement is stored: ask for a link later.
              */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_recipient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer and the terms. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["RecipientView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

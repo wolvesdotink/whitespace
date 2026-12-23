@@ -55,7 +55,7 @@ impl Hub {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         let service = PaymentService {
             provider: provider.clone(),
-            rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
+            rates: Arc::new(FixedRate::new(BasisPoints::new(825).unwrap())),
             onboarding_page: String::new(),
             support_page: "https://app.example/given".to_owned(),
             giver_cap: 2500,
@@ -97,6 +97,12 @@ impl Hub {
     async fn read(&self, who: AccountId, id: u8) -> Reply {
         let path = format!("/support/{}", hex(&[id; 16]));
         self.site.ask("GET", who, &path).await
+    }
+
+    /// What Ada learns before she gives something to `seed`.
+    async fn terms(&self, seed: u8) -> Reply {
+        let path = format!("/recipients/{}", hex(&[seed; 16]));
+        self.site.ask("GET", ADA, &path).await
     }
 
     async fn state(&self, id: u8) -> Value {
@@ -243,7 +249,7 @@ async fn a_refusal_stores_nothing_and_does_not_say_what_is_with_the_recipient(po
     }
     let states = "INSERT INTO payments.payees (account, state) \
          SELECT account, CASE get_byte(account, 0) WHEN 7 THEN 'in_review' ELSE 'enabled' END \
-         FROM test_identity.accounts WHERE get_byte(account, 0) IN (5, 7, 8, 9, 10)";
+         FROM test_identity.accounts WHERE get_byte(account, 0) IN (1, 5, 7, 8, 9, 10)";
     let suspend = "UPDATE payments.payees SET suspended = get_byte(account, 0) = 10";
     hub.site.run(&[states, suspend]).await;
     TestStanding::delete(&hub.site.pool, account(5)).await;
@@ -252,8 +258,13 @@ async fn a_refusal_stores_nothing_and_does_not_say_what_is_with_the_recipient(po
     // Cleo can receive, but not from herself.
     let own = hub.give(CLEO, &to(3)).await;
     is(&own, 409, "cannot_receive");
+    let mut terms = json!({
+        "can_receive": false, "minimum": 200, "maximum": 2500, "commission_basis_points": 825,
+    });
+    assert_eq!(hub.terms(1).await.assert_status(OK), &terms, "herself");
     for seed in 4..=10 {
         assert_eq!(hub.give(ADA, &to(seed)).await, own, "account {seed}");
+        assert_eq!(hub.terms(seed).await.body, terms, "account {seed}");
     }
     assert_eq!(hub.stored().await, 0);
 
@@ -263,6 +274,9 @@ async fn a_refusal_stores_nothing_and_does_not_say_what_is_with_the_recipient(po
         hub.give(giver, &given).await.assert_status(OK);
     }
     assert_eq!(hub.give(ADA, &gift(1)).await, own, "his cap");
+    // This refusal tells of the cap only to somebody who gives.
+    terms["can_receive"] = json!(true);
+    assert_eq!(hub.terms(2).await.body, terms);
     assert_eq!(hub.stored().await, 2);
 }
 
@@ -320,10 +334,11 @@ async fn only_the_giver_reads_what_became_of_a_payment(pool: PgPool) {
 
     let view = hub.read(ADA, 2).await;
     let view = view.assert_status(OK);
-    assert_eq!(view["state"], "open");
+    let shown = ["state", "recipient", "visibility", "amount", "paid_at"].map(|name| &view[name]);
+    let ben = hex(&[2; 16]);
     assert_eq!(
-        (&view["amount"], &view["paid_at"]),
-        (&json!(1000), &Value::Null)
+        json!(shown),
+        json!(["open", ben, gift(2)["visibility"], 1000, null])
     );
     let unknown = hub.read(ADA, 9).await;
     is(&unknown, 404, "payment_not_found");

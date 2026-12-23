@@ -125,6 +125,8 @@ export type SessionEnvironment =
       readonly dismissed: DeviceValue<readonly string[]>;
       /** What the person chose about pushes on this device (`push/push.ts`). */
       readonly pushChoice: DeviceValue<string>;
+      /** The id of the payment that the signed-in account has under way (`money/api.ts`). */
+      readonly payment: DeviceValue<string>;
       /** How this device takes a push. Without it, it takes none. */
       readonly push?: PushPlatform;
       readonly hub: HubConfig;

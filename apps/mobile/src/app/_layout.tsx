@@ -475,6 +475,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "money.receive.title" }) }}
         />
         <Stack.Screen
+          name="support/[handle]"
+          options={{ title: intl.formatMessage({ id: "money.give.tabTitle" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
@@ -561,6 +565,10 @@ function Routes({
       />
       <Stack.Screen
         name="from-provider/receiving"
+        options={{ title: intl.formatMessage({ id: "money.title" }) }}
+      />
+      <Stack.Screen
+        name="from-provider/support"
         options={{ title: intl.formatMessage({ id: "money.title" }) }}
       />
       <Stack.Screen
