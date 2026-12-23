@@ -23,6 +23,9 @@ export type ReportEntry = {
 /** What `report` names. */
 export function subjectOf(report: OwnReport): Subject {
   if ("story_id" in report) return { kind: "story", story: report.story_id };
+  if ("organisation_id" in report) {
+    return { kind: "organisation", organisation: report.organisation_id };
+  }
   // Without its account once the hub deleted it, which "" stands for.
   if (!("post_id" in report)) return { kind: "profile", account: report.account ?? "" };
   const comment = report.comment_id ?? null;
@@ -32,8 +35,9 @@ export function subjectOf(report: OwnReport): Subject {
 }
 
 /**
- * Reads one page of the account's reports of posts, comments, stories and
- * profiles, as one list in the hub's order, newest first and by report id within a second.
+ * Reads one page of the account's reports of posts, comments, stories,
+ * profiles and organisations, as one list in the hub's order, newest first
+ * and by report id within a second.
  */
 export async function readReportsPage(
   api: AccountApi,
@@ -41,9 +45,10 @@ export async function readReportsPage(
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor);
   if (!answer.ok) return answer;
-  const { reports, commentReports, storyReports, profileReports, nextCursor } = answer.value;
+  const { reports, commentReports, storyReports, profileReports, organisationReports, nextCursor } =
+    answer.value;
   const items = newestFirst(
-    [reports, commentReports, storyReports, profileReports],
+    [reports, commentReports, storyReports, profileReports, organisationReports],
     (report) => report.received_at,
     (report) => report.report_id,
   ).map((report) => ({ id: report.report_id, report }));

@@ -10,7 +10,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import type { LegalNotice, Organisation, WebsiteCode } from "./api";
+import { isPublic, type LegalNotice, type Organisation, type WebsiteCode } from "./api";
 import { CopyButton } from "./CopyButton";
 import { organisationPageHref } from "./routes";
 import { NoticeText } from "./WebsiteMark";
@@ -25,19 +25,23 @@ type PartProps = {
 
 /**
  * What a member sees of the public page: the way to it once there is one,
- * and for an owner what makes it public, with what is still missing.
+ * that a moderator removed it, and for an owner what makes it public, with
+ * what is still missing.
  */
 export function PublicPart(props: PartProps) {
   const { page } = props;
   const intl = useIntl();
   const linkTo = useLinkTo();
   const start = useRef<FocusTarget>(null);
-  const verified = page.verifiedAt !== null;
   const owner = page.role === "owner";
-  if (!verified && !owner) return null;
+  if (!isPublic(page) && !owner && !page.pageRemoved) return null;
   return (
     <Section title={intl.formatMessage({ id: "organisation.publicPage" })} start={start}>
-      {verified ? (
+      {page.pageRemoved ? (
+        <Text testID="organisation-removed">
+          {intl.formatMessage({ id: "organisation.pageRemoved" })}
+        </Text>
+      ) : isPublic(page) ? (
         <>
           <Text>{intl.formatMessage({ id: "organisation.isPublic" })}</Text>
           <View style={{ flexDirection: "row" }}>
@@ -73,7 +77,7 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
   const intl = useIntl();
   // The form takes the place of its button, as a question does.
   const { confirming: editing, ask, cancel, trigger } = useConfirmation();
-  const { legalNotice, verifiedAt } = page;
+  const { legalNotice } = page;
   const save = (notice: LegalNotice) =>
     change.run(
       () => api.organisations.setLegalNotice(page.id, notice),
@@ -92,7 +96,7 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
         <>
           <Warning
             testID="notice-warning"
-            id={verifiedAt === null ? "organisation.noticeWillShow" : "organisation.noticeShows"}
+            id={isPublic(page) ? "organisation.noticeShows" : "organisation.noticeWillShow"}
           />
           <NoticeForm
             notice={legalNotice ?? { entity: "", address: "", contact: "" }}
@@ -268,7 +272,7 @@ function WebsitePanel({
       },
       (checked) => {
         edit(() => checked);
-        if (checked.verifiedAt === null) return;
+        if (!isPublic(checked)) return;
         toStart();
         announcer.say("organisation.nowPublic");
       },
@@ -289,7 +293,7 @@ function WebsitePanel({
       </Text>
       {naming ? (
         <WebsiteForm
-          verified={verifiedAt !== null}
+          shown={isPublic(page)}
           change={change}
           send={(wanted) => void name(wanted)}
           cancel={cancel}
@@ -319,7 +323,9 @@ function WebsitePanel({
             <Text>{intl.formatMessage({ id: "organisations.error.noticeMissing" })}</Text>
           ) : (
             <>
-              <Text>{intl.formatMessage({ id: "organisation.checkMeans" })}</Text>
+              {!page.pageRemoved && (
+                <Text>{intl.formatMessage({ id: "organisation.checkMeans" })}</Text>
+              )}
               <PillButton
                 label={intl.formatMessage({
                   id: checking ? "organisation.checking" : "organisation.check",
@@ -356,12 +362,12 @@ function Proof({ proof: { file, code } }: { proof: WebsiteCode }) {
 }
 
 function WebsiteForm({
-  verified,
+  shown,
   change,
   send,
   cancel,
 }: {
-  verified: boolean;
+  shown: boolean;
   change: Change;
   send: (website: string) => void;
   cancel: () => void;
@@ -370,11 +376,11 @@ function WebsiteForm({
   const [typed, setTyped] = useState("");
   const { ref, ...field } = useRefusedField(change, ["invalid_website"]);
   useEffect(() => {
-    if (!verified) focus(ref.current);
-  }, [verified, ref]);
+    if (!shown) focus(ref.current);
+  }, [shown, ref]);
   return (
     <>
-      {verified && <Warning testID="website-warning" id="organisation.websiteTakesDown" />}
+      {shown && <Warning testID="website-warning" id="organisation.websiteTakesDown" />}
       <TextField
         {...field}
         ref={ref}

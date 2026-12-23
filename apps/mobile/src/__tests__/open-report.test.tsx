@@ -69,6 +69,8 @@ it.each([
   [`${AT}/u/@Ada`, { kind: "handle", handle: "ada" }],
   [`${AT}/post-comments/${COMMENT.slice(1)}`, null],
   [`${AT}/explore/${POST}`, null],
+  // Its page shows only to people who are signed in.
+  [`${AT}/organisation-page/${"0f".repeat(16)}`, null],
   ["ada", null],
 ])("%s names %j", (address, named) => {
   expect(namedBy(address)).toEqual(named);
@@ -117,23 +119,30 @@ it("gives the code only from the hub's answer, and repeats a lost report as the 
   expect(sent.some(({ signed }) => signed)).toBe(false);
 });
 
-it("shows what became of the report of a code, however it is typed, and says when there is none", async () => {
-  const complaint = { state: "by_contact" };
-  const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
-  const lists = { reports: [], comment_reports: [], story_reports: [] };
-  const body = { ...lists, profile_reports: [{ ...RECEIVED, account: null, decision }] };
-  const sent = hub({ status: 200, body }, problem(404, "report_not_found"));
-  await open();
-  const field = screen.getByLabelText(en["openReport.code"]);
-  await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
-  await press(en["openReport.codeSend"]);
-  expect(await screen.findByText(/decided to remove something from the profile/)).toBeOnTheScreen();
-  expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
-  expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
-  expect(screen.queryByText(/^Reported profile/)).toBeNull();
-  expect(sent[0]?.body).toEqual({ code: CODE });
-  await fireEvent.changeText(field, "f".repeat(32));
-  await press(en["openReport.codeSend"]);
-  expect(await screen.findByText(en["openReport.codeNothing"])).toBeOnTheScreen();
-  expect(screen.queryByText(/decided to remove something from the profile/)).toBeNull();
-});
+it.each([
+  ["profile", /decided to remove something from the profile/],
+  ["organisation", /decided to remove the organisation's page/],
+])(
+  "shows what became of the report of a code of %s, however it is typed, and says when there is none",
+  async (kind, removed) => {
+    const complaint = { state: "by_contact" };
+    const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
+    const lists = { reports: [], comment_reports: [], story_reports: [], profile_reports: [] };
+    const named = kind === "profile" ? { account: null } : { organisation_id: "0f".repeat(16) };
+    const body = { ...lists, [`${kind}_reports`]: [{ ...RECEIVED, ...named, decision }] };
+    const sent = hub({ status: 200, body }, problem(404, "report_not_found"));
+    await open();
+    const field = screen.getByLabelText(en["openReport.code"]);
+    await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
+    await press(en["openReport.codeSend"]);
+    expect(await screen.findByText(removed)).toBeOnTheScreen();
+    expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
+    expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
+    expect(screen.queryByText(/^Reported profile/)).toBeNull();
+    expect(sent[0]?.body).toEqual({ code: CODE });
+    await fireEvent.changeText(field, "f".repeat(32));
+    await press(en["openReport.codeSend"]);
+    expect(await screen.findByText(en["openReport.codeNothing"])).toBeOnTheScreen();
+    expect(screen.queryByText(removed)).toBeNull();
+  },
+);

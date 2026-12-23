@@ -48,6 +48,7 @@ import type { Device } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
+import { isPageId } from "../members/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -159,6 +160,8 @@ export type StatementsPage = {
   readonly storyStatements: readonly Statement[];
   /** The statements about this account's profile on the same page, newest first. */
   readonly profileStatements: readonly Statement[];
+  /** The statements about the pages of this account's organisations on the same page, newest first. */
+  readonly organisationStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -170,7 +173,8 @@ export type StatementsPage = {
 export type OwnReport =
   | components["schemas"]["OwnReport"]
   | components["schemas"]["OwnStoryReport"]
-  | components["schemas"]["OwnProfileReport"];
+  | components["schemas"]["OwnProfileReport"]
+  | components["schemas"]["OwnOrganisationReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -181,6 +185,8 @@ export type ReportsPage = {
   readonly storyReports: readonly OwnReport[];
   /** The reports of profiles on the same page, newest first, each with `account`. */
   readonly profileReports: readonly OwnReport[];
+  /** The reports of organisations on the same page, newest first, each with `organisation_id`. */
+  readonly organisationReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -2065,6 +2071,7 @@ export class SessionController {
           comment_statements,
           story_statements,
           profile_statements,
+          organisation_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2072,9 +2079,10 @@ export class SessionController {
           value: {
             statements,
             commentStatements: comment_statements,
-            // A hub from before reports of stories or profiles sends no such list.
+            // A hub from before reports of stories, profiles or organisations sends no such list.
             storyStatements: story_statements ?? [],
             profileStatements: profile_statements ?? [],
+            organisationStatements: organisation_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2084,16 +2092,23 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, story_reports, profile_reports, next_cursor } =
-          answer.data;
+        const {
+          reports,
+          comment_reports,
+          story_reports,
+          profile_reports,
+          organisation_reports,
+          next_cursor,
+        } = answer.data;
         return {
           ok: true,
           value: {
             reports,
             commentReports: comment_reports,
-            // As for the statements about stories and profiles.
+            // As for the statements.
             storyReports: story_reports ?? [],
             profileReports: profile_reports ?? [],
+            organisationReports: organisation_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2126,13 +2141,18 @@ export class SessionController {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
         const profile = report.account ?? null;
+        const organisation = report.organisation_id ?? null;
         if (story !== null && !isPostId(story)) {
           return { ok: false, problem: { kind: "story_gone" } };
         }
         if (profile !== null && !isAccountId(profile)) {
           return { ok: false, problem: { kind: "profile_gone" } };
         }
-        if (story === null && profile === null && !isPostId(report.post_id ?? "")) {
+        if (organisation !== null && !isPageId(organisation)) {
+          return { ok: false, problem: { kind: "organisation_gone" } };
+        }
+        const other = story ?? profile ?? organisation;
+        if (other === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
         const comment = report.comment_id ?? null;

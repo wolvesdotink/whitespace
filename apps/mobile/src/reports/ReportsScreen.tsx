@@ -27,6 +27,7 @@ const HEADINGS: Readonly<Record<Subject["kind"], MessageId>> = {
   comment: "reports.commentHeading",
   story: "reports.storyHeading",
   profile: "reports.profileHeading",
+  organisation: "reports.organisationHeading",
 };
 
 /** What a report names, by its ids. */
@@ -45,6 +46,8 @@ function namedBy(subject: Subject): readonly Line[] {
       return subject.account === ""
         ? []
         : [{ id: "reports.profile", values: { account: subject.account } }];
+    case "organisation":
+      return [{ id: "reports.organisation", values: { organisationId: subject.organisation } }];
   }
 }
 

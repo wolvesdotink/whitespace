@@ -8,7 +8,13 @@ import { Platform } from "react-native";
 import { handleOf } from "../people/resolvePage";
 import { checkHandle } from "../profile/rules";
 import type { ReportEntry } from "../reports/reports";
-import { isPostId, type NewReport, type Outcome, type ReportReceipt } from "../session/controller";
+import {
+  isPostId,
+  type NewReport,
+  type Outcome,
+  type OwnReport,
+  type ReportReceipt,
+} from "../session/controller";
 import { problemOf } from "../session/problems";
 import { publicHubUrl } from "../session/publicHub";
 import { timedFetch } from "../session/transport";
@@ -32,8 +38,11 @@ function openHub() {
 
 const NO_HUB = { ok: false, problem: { kind: "unexpected" } } as const;
 
-/** What a page of the app has an address for: a story has none of its own. */
-export type Addressed = Exclude<Subject, { kind: "story" }>;
+/**
+ * What an address reports without an account: a story has none of its own, and
+ * the page of an organisation shows only to people who are signed in.
+ */
+export type Addressed = Exclude<Subject, { kind: "story" | "organisation" }>;
 
 /** The content the address of one of the app's pages names, or null. */
 export function namedBy(
@@ -110,7 +119,15 @@ export async function readOpenReport(typed: string): Promise<Outcome<ReportEntry
   const answer = await hub.post("/moderation/open-reports/state", { body: { code } });
   if (!answer.ok) return nothing(answer.error);
   const { reports, comment_reports, story_reports, profile_reports } = answer.data;
-  const [report] = [...reports, ...comment_reports, ...story_reports, ...profile_reports];
+  // A hub from before reports of organisations sends no such list.
+  const ofOrganisations: readonly OwnReport[] = answer.data.organisation_reports ?? [];
+  const [report] = [
+    ...reports,
+    ...comment_reports,
+    ...story_reports,
+    ...profile_reports,
+    ...ofOrganisations,
+  ];
   return report === undefined
     ? { ok: false, problem: { kind: "server" } }
     : { ok: true, value: { id: report.report_id, report } };

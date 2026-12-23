@@ -85,6 +85,15 @@ const ABOUT_PROFILE = {
   withheld_fields: ["display_name", "bio"],
   media_delisted: false,
 };
+const ABOUT_PAGE = {
+  content: { kind: "organisation", author: null, organisation_id: "0f".repeat(16) },
+  organisation: {
+    name: "Fern Works",
+    description: "Sells ferns.",
+    website: "https://fern.example",
+  },
+  media_delisted: false,
+};
 /** A statement about a removed comment. */
 const aboutComment = (change: Change = {}) =>
   statement({ case_id: "7".repeat(32), content: COMMENT_REF, media_delisted: false, ...change });
@@ -404,6 +413,24 @@ describe("the page", () => {
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);
     expect(says(/The rest of your profile stays public/)).toEqual([1, 0, 0]);
+  });
+
+  it("shows the reported words of an organisation's page, and what brings it back until it was reversed", async () => {
+    const reversed = { ...REVERSED, case_id: "8".repeat(32), decided_at: 1 };
+    const memory = memoryApi({
+      statements: [statement(ABOUT_PAGE), statement({ ...ABOUT_PAGE, ...reversed })],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    for (const words of Object.values(ABOUT_PAGE.organisation)) expect(says(words)).toEqual([1, 1]);
+    expect(says(en["statements.organisationNotice"])).toEqual([1, 1]);
+    expect(says(/^Whitespace removed your organisation's public page on/)).toEqual([1, 1]);
+    expect(says(en["statements.organisationWayBack"])).toEqual([1, 0]);
+    expect(says(/^The reversal showed the page again/)).toEqual([0, 1]);
+    expect(says(en["statements.incomplete"])).toEqual([0, 0]);
+    expect(memory.requests).toEqual(["GET /moderation/statements"]);
   });
 
   it.each<[string, WithheldComment | null, Problem | null, string]>([
