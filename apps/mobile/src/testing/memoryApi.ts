@@ -91,6 +91,7 @@ type Method = Exclude<
   | "account"
   | "money"
   | "underWay"
+  | "versionOf"
   | "saveFile"
   | "organisations"
   | "projects"
@@ -464,8 +465,8 @@ export function memoryApi(
         requests.push(`GET /payments/recipients/${account}`);
         return (await queued<Terms | null>("readTerms")) ?? { ok: true, value: null };
       },
-      pay: async ({ id, recipient, amount, visibility }) => {
-        requests.push(`POST /payments/support ${id} ${recipient} ${amount} ${visibility}`);
+      pay: async ({ id, recipient, amount, visibility, terms }) => {
+        requests.push(`POST /payments/support ${id} ${recipient} ${amount} ${visibility} ${terms}`);
         payment.of(OWN).write(id);
         return (await queued<string>("pay")) ?? { ok: false, problem: OFF };
       },
@@ -481,6 +482,7 @@ export function memoryApi(
           value: page([], null),
         },
       underWay: payment.of(OWN).read,
+      versionOf: (text) => JSON.stringify(text),
     },
     account: OWN,
     readProfile: async () =>

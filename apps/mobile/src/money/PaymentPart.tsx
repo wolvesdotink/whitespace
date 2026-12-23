@@ -102,8 +102,8 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
           variant="primary"
           label={intl.formatMessage({ id: asking ? "money.opening" : "money.payment.goOn" })}
           onPress={() => {
-            const { amount, visibility } = held;
-            void pay({ id, recipient, amount, visibility });
+            const { amount, visibility, terms } = held;
+            void pay({ id, recipient, amount, visibility, terms });
           }}
         />
       )}

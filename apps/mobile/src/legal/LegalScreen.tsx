@@ -28,7 +28,11 @@ export function LegalScreen({ document, title }: { document: LegalDocument; titl
         {state.kind === "loading" && (
           <Text aria-live="polite">{intl.formatMessage({ id: "legal.loading" })}</Text>
         )}
-        {state.kind === "none" && <Text>{intl.formatMessage({ id: "legal.none" })}</Text>}
+        {state.kind === "none" && (
+          <Text>
+            {intl.formatMessage({ id: document === "support" ? "legal.noSupport" : "legal.none" })}
+          </Text>
+        )}
         {state.kind === "error" && (
           <ProblemNotice
             problem={state.problem}

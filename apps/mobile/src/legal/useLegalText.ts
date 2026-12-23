@@ -24,9 +24,12 @@ export async function readLegalText(
   const baseUrl = publicHubUrl();
   if (baseUrl === null) return { kind: "error", problem: { kind: "unexpected" } };
   const send = timedFetch();
-  // Whoever accepts the terms accepts the ones of now, so no old copy will do.
+  // Whoever accepts terms accepts the ones of now, so no old copy will do.
   const now: typeof send = (input, init) => send(input, { ...init, cache: "no-cache" });
-  const hub = createApiClient({ baseUrl, fetch: document === "terms" ? now : send });
+  const hub = createApiClient({
+    baseUrl,
+    fetch: document === "terms" || document === "support" ? now : send,
+  });
   const answer = await hub.get("/legal/{document}/{language}", { path: { document, language } });
   if (answer.ok) return { kind: "ready", text: answer.data };
   const { error } = answer;

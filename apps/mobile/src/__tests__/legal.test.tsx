@@ -128,6 +128,11 @@ it("never leaves a page empty: a failed read can be tried again, and no texts ar
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   await fireEvent.press(await button(en["common.tryAgain"]));
   expect(await screen.findByText(en["legal.none"])).toBeOnTheScreen();
+  await screen.unmount();
+  // A server without these terms can have all the others.
+  hub(NONE);
+  await open("/legal-texts/support");
+  expect(await screen.findByText(en["legal.noSupport"])).toBeOnTheScreen();
 });
 
 it("offers to create an account only once the terms can be read, beside the words that accept them", async () => {

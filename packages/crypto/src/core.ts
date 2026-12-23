@@ -1871,6 +1871,15 @@ export class WhitespaceCrypto {
     return call(() => this.#module.sha256Text(data));
   }
 
+  /**
+   * The version of a legal text, by which the hub knows what a person agreed
+   * to: the SHA-256 of the whole answer that brought the text. The hub writes
+   * compact JSON, so writing the parsed text again gives the same bytes.
+   */
+  legalTextVersion(text: object): string {
+    return this.sha256Text(new TextEncoder().encode(JSON.stringify(text)));
+  }
+
   /** The post id of a post envelope, 66 lowercase hex digits. */
   postIdText(envelope: Uint8Array): string {
     return call(() => this.#module.postIdText(envelope));

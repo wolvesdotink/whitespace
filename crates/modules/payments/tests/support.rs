@@ -12,6 +12,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
@@ -20,7 +21,9 @@ use ws_core::{
     CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund,
     RefundStatus, WebhookEvent,
 };
-use ws_payments::{PaymentService, Payments, closing_step, refund_step, transfer_step};
+use ws_payments::{
+    PaymentService, Payments, SupportTerms, closing_step, refund_step, transfer_step,
+};
 use ws_protocol::{AccountId, UnixTime};
 
 /// The giver, the recipient, and somebody else who can receive.
@@ -28,7 +31,13 @@ const ADA: AccountId = AccountId::from_bytes([1; 16]);
 const BEN: AccountId = AccountId::from_bytes([2; 16]);
 const CLEO: AccountId = AccountId::from_bytes([3; 16]);
 
+/// The operator's text for supporters.
+const TERMS: &str = "Your support is a gift.";
 const DAY: i64 = 24 * 60 * 60;
+
+fn version(terms: &str) -> String {
+    hex(&Sha256::digest(terms))
+}
 
 struct Hub {
     site: Site,
@@ -42,7 +51,7 @@ struct Hub {
 fn gift(id: u8) -> Value {
     json!({
         "id": hex(&[id; 16]), "recipient": hex(BEN.as_bytes()), "amount": 1000,
-        "visibility": "recipient", "adult": true, "words": 1,
+        "visibility": "recipient", "adult": true, "words": 1, "terms": version(TERMS),
     })
 }
 
@@ -66,7 +75,8 @@ impl Hub {
             platform_reserve: 0,
         };
         let state = service.clone();
-        let state = |app: ws_core::AppState| app.with_extension(state);
+        let terms = SupportTerms::new([TERMS.to_owned()]);
+        let state = |app: ws_core::AppState| app.with_extension(state).with_extension(terms);
         let site = Site::with_state(pool, Payments::new(), state).await;
         for seed in 1..=3 {
             site.person(seed).await;
@@ -252,6 +262,7 @@ async fn a_refusal_stores_nothing_and_does_not_say_what_is_with_the_recipient(po
         ("adult", json!(false), 400, "malformed"),
         ("visibility", json!("friends"), 400, "malformed"),
         ("words", json!(2), 409, "words_outdated"),
+        ("terms", json!(version("")), 409, "terms_not_current"),
         ("amount", json!(199), 422, "amount_too_small"),
         ("amount", json!(2501), 409, "support_limit_reached"),
     ] {
@@ -436,6 +447,7 @@ async fn a_list_names_a_giver_only_as_they_chose_and_the_export_says_the_same(po
     ]);
     assert_eq!(json!(shown(&members, &list)), expected);
     assert_eq!(hub.read(ADA, 4).await.body, list[0]);
+    assert!(list.iter().all(|row| row["terms"] == version(TERMS)));
 
     for (who, route, whole) in [(ADA, "support", &list), (BEN, "received", &received)] {
         let route = format!("/{route}");
@@ -571,6 +583,29 @@ async fn a_recipient_is_told_once_of_money_that_stays(pool: PgPool) {
         json!(newest),
         json!(["going_back", "account_deleted", null])
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_repeat_keeps_the_terms_of_its_first_request(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let first = hub.give(ADA, &gift(1)).await;
+    let text: String = sqlx::query_scalar("SELECT body FROM payments.terms_texts")
+        .fetch_one(&hub.site.pool)
+        .await
+        .unwrap();
+    assert_eq!(text, TERMS);
+    // The operator changes the text.
+    let service = hub.service.clone();
+    let terms = SupportTerms::new(["It is no purchase.".to_owned()]);
+    let add = |app: ws_core::AppState| app.with_extension(service).with_extension(terms);
+    let site = Site::with_state(pool, Payments::new(), add).await;
+    let hub = Hub { site, ..hub };
+    assert_eq!(hub.give(ADA, &gift(1)).await.body, first.body);
+    is(&hub.give(ADA, &gift(2)).await, 409, "terms_not_current");
+    let now = json!(version("It is no purchase."));
+    let other = with(gift(1), "terms", now.clone());
+    is(&hub.give(ADA, &other).await, 409, "payment_id_taken");
+    hub.open(&with(gift(2), "terms", now)).await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -715,13 +750,32 @@ async fn a_closed_account_gets_no_money_until_the_closing_is_reversed(pool: PgPo
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_hub_without_a_provider_says_so(pool: PgPool) {
-    let site = Site::with(pool, Payments::new()).await;
-    let ada = site.person(1).await;
-    let gives = site.tell("POST", ada, "/support", gift(1)).await;
-    is(&gives, 503, "payments_off");
-    let one = format!("/support/{}", hex(&[1; 16]));
-    for path in [&one, "/support", "/received"] {
-        is(&site.ask("GET", ada, path).await, 503, "payments_off");
+async fn a_hub_without_a_provider_or_without_terms_takes_no_support(pool: PgPool) {
+    let service = Hub::start(pool.clone()).await.service;
+    let terms = SupportTerms::new([TERMS.to_owned()]);
+    let only_terms = |app: ws_core::AppState| app.with_extension(terms);
+    let only_provider = |app: ws_core::AppState| app.with_extension(service);
+    let off = async |site: Site, method, path: &str| {
+        let body = if method == "GET" {
+            Value::Null
+        } else {
+            gift(1)
+        };
+        let reply = site.tell(method, ADA, path, body).await;
+        is(&reply, 503, "payments_off");
+    };
+    let recipient = format!("/recipients/{}", hex(BEN.as_bytes()));
+    let site = Site::with_state(pool.clone(), Payments::new(), only_provider).await;
+    off(site.clone(), "POST", "/support").await;
+    off(site, "GET", &recipient).await;
+    let site = Site::with_state(pool, Payments::new(), only_terms).await;
+    off(site.clone(), "POST", "/support").await;
+    for path in [
+        &recipient,
+        "/support",
+        "/received",
+        &format!("/support/{}", hex(&[1; 16])),
+    ] {
+        off(site.clone(), "GET", path).await;
     }
 }

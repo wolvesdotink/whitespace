@@ -4,7 +4,8 @@
 //!
 //! A hub publishes every document or none: it does not start while one has
 //! no file in any language, so no page has to say that only its text is
-//! missing.
+//! missing. Only the terms for supporters can be missing, and then the hub
+//! takes no support.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -18,6 +19,7 @@ use utoipa::ToSchema;
 use ws_app::config::{ConfigError, Vars};
 use ws_core::{AppState, Problem};
 use ws_identity::CurrentTerms;
+use ws_payments::SupportTerms;
 
 /// The setting that names the folder.
 pub const LEGAL_TEXTS_DIR: &str = "WS_API_LEGAL_TEXTS_DIR";
@@ -31,7 +33,7 @@ const NO_TEXTS: &str = "none";
 const CACHE: HeaderValue = HeaderValue::from_static("public, max-age=300");
 
 /// Never from a cache unasked: whoever accepts terms that changed gets no
-/// account, and has to see the new ones next.
+/// account, or cannot give, and has to see the new ones next.
 const TERMS_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
 const APPLIES_FROM: &str = "Applies from: ";
@@ -46,15 +48,19 @@ pub(crate) enum LegalDocument {
     Guidelines,
     /// The contact points for users and for authorities.
     Contact,
+    /// What a person agrees to who gives money. Only a hub that takes
+    /// payments needs it, so it alone can be missing beside the others.
+    Support,
 }
 
 impl LegalDocument {
-    const ALL: [(Self, &'static str); 5] = [
+    const ALL: [(Self, &'static str); 6] = [
         (Self::LegalNotice, "legal-notice"),
         (Self::Privacy, "privacy"),
         (Self::Terms, "terms"),
         (Self::Guidelines, "guidelines"),
         (Self::Contact, "contact"),
+        (Self::Support, "support"),
     ];
 }
 
@@ -109,6 +115,7 @@ pub(crate) struct LegalRun {
 pub struct LegalTexts {
     texts: BTreeMap<(LegalDocument, LegalLanguage), LegalText>,
     terms: CurrentTerms,
+    support: Option<SupportTerms>,
 }
 
 impl LegalTexts {
@@ -148,7 +155,8 @@ impl LegalTexts {
                     texts.insert((document, language), text);
                 }
             }
-            if !texts.keys().any(|(found, _)| *found == document) {
+            let is_owed = document != LegalDocument::Support;
+            if is_owed && !texts.keys().any(|(found, _)| *found == document) {
                 return Err(format!(
                     "{stem} is missing: write {stem}.en.md, {stem}.de.md or both"
                 ));
@@ -159,21 +167,32 @@ impl LegalTexts {
             Some(name) => Err(format!("{name} is not the name of a legal text")),
             None => Ok(()),
         }?;
-        let terms = texts
-            .iter()
-            .filter(|((document, _), _)| *document == LegalDocument::Terms)
-            // The body `legal_text` answers with, byte for byte.
-            .map(|(_, text)| serde_json::to_string(text).map_err(|err| err.to_string()))
-            .collect::<Result<Vec<_>, _>>()?;
+        // The bodies `legal_text` answers with, byte for byte.
+        let bodies = |of: LegalDocument| {
+            let texts = texts.iter().filter(|((document, _), _)| *document == of);
+            let bodies = texts.map(|(_, text)| serde_json::to_string(text));
+            bodies
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())
+        };
+        let (terms, support) = (
+            bodies(LegalDocument::Terms)?,
+            bodies(LegalDocument::Support)?,
+        );
         Ok(Self {
             texts,
             terms: CurrentTerms::new(terms),
+            support: (!support.is_empty()).then(|| SupportTerms::new(support)),
         })
     }
 
-    /// `state` with these texts to serve, and with their terms as the ones a
-    /// new account accepts.
-    pub fn publish(self, state: AppState) -> AppState {
+    /// `state` with these texts to serve, with their terms as the ones a new
+    /// account accepts, and those for supporters, if there are any, as the
+    /// ones a payment needs.
+    pub fn publish(self, mut state: AppState) -> AppState {
+        if let Some(support) = self.support.clone() {
+            state = state.with_extension(support);
+        }
         state
             .with_extension(self.terms.clone())
             .with_extension(self)
@@ -307,9 +326,10 @@ fn names_a_host(rest: &str) -> bool {
 /// A legal text of the operator.
 ///
 /// The legal notice, the privacy statement, the terms, the community
-/// guidelines or the contact points, in the language asked for, or in the
-/// other one where the operator publishes only that. The same for every
-/// caller, without a signature. A hub publishes all five or none.
+/// guidelines, the contact points or the terms for people who give money, in
+/// the language asked for, or in the other one where the operator publishes
+/// only that. The same for every caller, without a signature. A hub publishes
+/// the first five or none, and the last only where it takes payments.
 #[utoipa::path(
     get,
     path = "/legal/{document}/{language}",
@@ -319,10 +339,11 @@ fn names_a_host(rest: &str) -> bool {
         ("language" = LegalLanguage, Path, description = "The reader's language."),
     ),
     responses(
-        (status = 200, description = "The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms.", body = LegalText),
+        (status = 200, description = "The text. `Cache-Control: public, max-age=300`, and `no-cache` for both terms.", body = LegalText),
         (
             status = 404,
-            description = "`no_legal_texts`: the operator of this hub publishes none. Without a \
+            description = "`no_legal_texts`: the operator of this hub publishes none, or no \
+                           terms for people who give money. Without a \
                            code: there is no such document or language.",
             body = Problem,
             content_type = "application/problem+json",
@@ -341,9 +362,9 @@ pub(crate) async fn legal_text(
         .ok_or_else(|| {
             not_found()
                 .with_code("no_legal_texts")
-                .with_detail("The operator of this hub publishes no legal texts.")
+                .with_detail("The operator of this hub publishes no such text.")
         })?;
-    let cache = if document == LegalDocument::Terms {
+    let cache = if matches!(document, LegalDocument::Terms | LegalDocument::Support) {
         TERMS_CACHE
     } else {
         CACHE

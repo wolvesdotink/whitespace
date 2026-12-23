@@ -2277,7 +2277,10 @@ export class SessionController {
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
-      money: moneyApi(hub, whileLive(env.payment.of(account)), env.saveFile),
+      money: moneyApi(hub, whileLive(env.payment.of(account)), {
+        versionOf: (text) => crypto.legalTextVersion(text),
+        saveFile: env.saveFile,
+      }),
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");

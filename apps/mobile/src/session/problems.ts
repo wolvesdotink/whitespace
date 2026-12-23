@@ -154,6 +154,7 @@ const PAGE_MESSAGES = {
 const PAYMENT_MESSAGES = {
   payments_off: "money.receive.closed",
   words_outdated: "money.error.words",
+  terms_not_current: "money.error.terms",
   country_not_supported: "money.error.country",
   country_fixed: "money.error.countryFixed",
   provider_unavailable: "money.error.provider",

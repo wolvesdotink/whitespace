@@ -72,10 +72,12 @@ async fn what_no_webhook_told_is_entered(pool: PgPool) {
     // A session that ended unpaid.
     let unpaid = site.pay().await;
     let session = site.checkout("", eur(1000)).await;
-    let support = "INSERT INTO payments.support \
-                       (payment, giver, visibility, words, checkout_id, expires_at) \
-                   SELECT id, payee, 'recipient', 1, $2, opened_at + 3600 \
-                   FROM payments.payments WHERE id = $1";
+    let support = "WITH terms AS (INSERT INTO payments.terms_texts VALUES ('v', '') \
+                       RETURNING version) \
+                   INSERT INTO payments.support \
+                       (payment, giver, visibility, words, checkout_id, expires_at, terms) \
+                   SELECT id, payee, 'recipient', 1, $2, opened_at + 3600, version \
+                   FROM payments.payments, terms WHERE id = $1";
     let support = sqlx::query(support).bind(unpaid.id).bind(session.as_str());
     support.execute(&site.pool).await.unwrap();
     move_balance(&site, BalanceTransactionKind::Fee, -300);

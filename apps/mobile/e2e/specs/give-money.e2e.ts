@@ -2,6 +2,7 @@
 // later, and the payment's end. No hub has a provider yet, so the spec stands
 // in for the hub's answers about money and for the provider's page.
 
+import { createHash } from "node:crypto";
 import { expect, test } from "../fixtures";
 import { findByHandle, openApp, secondAccount, signedInAccount } from "../support/app";
 import { expectAccessible } from "../support/checks";
@@ -27,9 +28,8 @@ test("a person gives money, closes the page, and learns later what became of it,
       sent.push(route.request().postDataJSON());
       return route.fulfill({ json: { url: PROVIDER, expires_at: 4_000_000_000 } });
     }
-    const { recipient, amount, visibility } = sent[0] ?? {};
     const times = { opened_at: 1, expires_at: 4_000_000_000, paid_at: null };
-    return route.fulfill({ json: { recipient, amount, visibility, state, ...times } });
+    return route.fulfill({ json: { ...sent[0], state, ...times } });
   });
   const { profile } = await secondAccount(newContext);
   await signedInAccount(page);
@@ -38,7 +38,12 @@ test("a person gives money, closes the page, and learns later what became of it,
     route.fulfill({ contentType: "text/html", body: `<a href="${back}">Back</a>` }),
   );
   await findByHandle(page, profile.handle);
+  // The hub's own text, as its bytes came.
+  const legal = page.waitForResponse("**/legal/support/en");
   await page.getByRole("link", { name: text("money.support") }).click();
+  const agreed = createHash("sha256")
+    .update(await (await legal).body())
+    .digest("hex");
   await page.getByTestId("amount").fill("10.50");
   await page.getByRole("checkbox", { name: text("money.adult") }).click();
   await shoot(page, "the form");
@@ -46,6 +51,7 @@ test("a person gives money, closes the page, and learns later what became of it,
   await expectAccessible(page, "the form");
   await page.getByRole("button", { name: text("money.toProvider") }).click();
   await page.waitForURL(PROVIDER);
+  expect(sent[0]?.["terms"]).toBe(agreed);
 
   // The person closed that page, and comes back to the form's address.
   await openApp(page, `/support/${profile.handle}`);

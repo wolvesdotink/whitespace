@@ -1,19 +1,51 @@
 //! Whether a person can support another, and on which terms.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, PathId, Problem, SignedRequest, begin_read_as, limited, no_query, path_id,
+    AppState, LimitClass, PathId, Problem, SignedRequest, begin_read_as, hex, limited, no_query,
+    path_id,
 };
 use ws_protocol::AccountId;
 
+use crate::PaymentService;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
 use crate::support::MINIMUM;
+
+/// The operator's texts for people who give money, by their version, which is
+/// the SHA-256 of the text. The binary puts them into the [`AppState`]. A hub
+/// without this extension takes no support.
+#[derive(Debug, Clone)]
+pub struct SupportTerms(BTreeMap<String, String>);
+
+impl SupportTerms {
+    /// `bodies` are those of the answers to `GET /legal/support/{language}`.
+    pub fn new(bodies: impl IntoIterator<Item = String>) -> Self {
+        let versioned = |body: String| (hex(&Sha256::digest(&body)), body);
+        Self(bodies.into_iter().map(versioned).collect())
+    }
+
+    /// The text that has this version now.
+    pub(crate) fn text(&self, version: &str) -> Option<&str> {
+        self.0.get(version).map(String::as_str)
+    }
+}
+
+/// What a hub needs to take support: the provider, and the terms to agree to.
+pub(crate) fn giving(state: &AppState) -> Result<(&PaymentService, &SupportTerms), Failure> {
+    let detail = "This hub has no terms for supporters.";
+    let terms = state.extension::<SupportTerms>();
+    let terms = terms.ok_or(Failure::refuse(Code::PaymentsOff, detail))?;
+    Ok((service(state)?, terms))
+}
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::default().routes(limited(LimitClass::AccountRead, routes!(read_recipient)))
@@ -43,7 +75,8 @@ struct RecipientView {
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The answer and the terms.", body = RecipientView),
-        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+        (status = 503, description = "`payments_off`: the hub has no payment provider, or no \
+            terms for supporters.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
     ),
@@ -53,7 +86,7 @@ async fn read_recipient(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<Json<RecipientView>, Failure> {
-    let service = service(&state)?;
+    let (service, _) = giving(&state)?;
     no_query::<Code>(&signed)?;
     let recipient = path_id(path, "An account id is 32 lowercase hex digits.")?;
     let recipient = AccountId::from_bytes(recipient);

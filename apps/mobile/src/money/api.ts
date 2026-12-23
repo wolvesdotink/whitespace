@@ -3,6 +3,7 @@
 // opens its pages.
 
 import type { ApiClient, ApiFailure, components } from "@whitespace/api-client";
+import type { LegalText } from "../legal/useLegalText";
 import type { ExportFile } from "../session/accountExport";
 import type { Outcome } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
@@ -38,15 +39,23 @@ export type Payment = {
   /** In euro cents. */
   readonly amount: number;
   readonly visibility: Visibility;
+  /** The version of the terms the person agreed to, see `versionOf`. */
+  readonly terms: string;
 };
 
 /** What the hub says of a payment this account gave, and of one it got. */
 export type GivenPayment = components["schemas"]["SupportView"];
 export type ReceivedPayment = components["schemas"]["SupportReceivedView"];
 
-export interface MoneyApi {
+/** What this device does for a payment. */
+type Device = {
+  /** The version of a legal text, by which the hub knows what a person agreed to. */
+  versionOf(text: LegalText): string;
   /** Hands the person a file, where the platform can. */
   readonly saveFile?: ((file: ExportFile) => Promise<unknown>) | undefined;
+};
+
+export interface MoneyApi extends Device {
   readReceiving(): Promise<Outcome<Receiving>>;
   /**
    * States what the form says, once, and answers the provider's page to open.
@@ -108,13 +117,9 @@ function pageOfPayments<T>(
 
 const after = (cursor: string | null) => (cursor === null ? {} : { query: { cursor } });
 
-export function moneyApi(
-  hub: ApiClient,
-  kept: AccountValue<string>,
-  saveFile?: MoneyApi["saveFile"],
-): MoneyApi {
+export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Device): MoneyApi {
   return {
-    saveFile,
+    ...device,
     readReceiving: async () => {
       const answer = await hub.get("/payments/onboarding");
       if (answer.ok) {
