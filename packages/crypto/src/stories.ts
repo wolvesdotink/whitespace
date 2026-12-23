@@ -1,5 +1,5 @@
 // Stories over the hub's API (crates/modules/stories/README.md): publish a
-// text or image story, delete one's own, read an account's live stories, and
+// text, image or video story, delete one's own, read an account's live stories, and
 // read which followed accounts have one. Every story this returns passed its
 // checks first; one that fails is left out and counted, and one that ended
 // by the viewer's clock is left out.
@@ -14,7 +14,18 @@ import {
   storyProblemCodes,
 } from "@whitespace/api-client";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
-import type { DraftImage, SignedStory, UnixSeconds, VerifiedStory, ViewerState } from "./core.ts";
+import type {
+  DerivedObject,
+  DraftBlock,
+  DraftImage,
+  DraftVideo,
+  Session,
+  SignedManifest,
+  SignedStory,
+  UnixSeconds,
+  VerifiedStory,
+  ViewerState,
+} from "./core.ts";
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
@@ -35,10 +46,15 @@ import {
 /** A verified story with the hub's metadata for its media. */
 export interface ShownStory {
   readonly story: VerifiedStory;
-  /** Display hints from the hub, for an image story (storage section 11). */
+  /** Display hints from the hub for its image or its poster (storage section 11). */
   readonly displayHints: HubHints | null;
-  /** Content ids the hub delisted, for an image story (storage section 16). */
+  /** Content ids the hub delisted (storage section 16). */
   readonly delisted: readonly string[];
+  /** What a player may load for a video story, and the provider ids to load it from. */
+  readonly playback: {
+    readonly objects: readonly DerivedObject[];
+    readonly locations: readonly string[];
+  } | null;
 }
 
 /**
@@ -70,7 +86,7 @@ export async function publishStory(options: {
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
-/** The publication request of a text or an image story. */
+/** The publication request of a story. */
 function sendStory(client: ApiClient, story: SignedStory, signal: AbortSignal | undefined) {
   return client.put("/stories/{story_id}", {
     path: { story_id: story.storyIdText },
@@ -114,11 +130,13 @@ function isHexString(id: unknown): id is string {
  * stops 300 seconds before it by its own. Store `viewer` afterwards: the
  * call can advance its floor and add keys, pins and evidence.
  *
- * A delisted image story is withheld and counted in `delisted`, not in
- * `failed`: the caller can tell "taken down" from "could not be checked".
+ * An image or a video story of which the hub delisted a part is withheld and
+ * counted in `delisted`, not in `failed`: the caller can tell "taken down"
+ * from "could not be checked".
  * So is a story whose one block this version cannot show, in `unsupported`:
  * the client core reads the block only after the signature verified
- * (section 9, steps 6 and 7).
+ * (section 9, steps 6 and 7). A video whose derivation does not verify
+ * failed.
  */
 export async function readAccountStories(options: {
   readonly client: ApiClient;
@@ -163,30 +181,48 @@ function checkStories(
       if (seen.has(entry.story_id)) throw new Error("a repeated story");
       seen.add(entry.story_id);
       standings ??= list.directory.key_standings.map(fromBase64);
-      const story = viewer.verifyStory({
+      const input = {
         record: fromBase64(entry.publication),
         story: fromBase64(entry.story),
-        ...(entry.manifest != null && { manifest: fromBase64(entry.manifest) }),
         standings,
         requestedAccount: account,
-      });
+      };
+      const manifest = entry.manifest == null ? undefined : fromBase64(entry.manifest);
+      const story = viewer.verifyStory({ ...input, ...(manifest !== undefined && { manifest }) });
       if (story.storyIdText !== entry.story_id) throw new Error("another story id");
-      // Withhold a delisted image story and count it apart.
       const { content } = story;
-      if (content.kind === "image") {
+      const originals =
+        content.kind === "text"
+          ? []
+          : [content.imageOriginal, "recordingOriginal" in content && content.recordingOriginal];
+      const derived =
+        content.kind === "video"
+          ? entry.derivations?.find(({ source }) => source === content.recordingOriginal)
+          : undefined;
+      // Withhold a delisted story and count it apart.
+      if (content.kind !== "text") {
         const rawDelisted: unknown = entry.delisted;
         if (!Array.isArray(rawDelisted) || !rawDelisted.every((id) => typeof id === "string")) {
           failed++;
           continue;
         }
-        const original = content.imageOriginal;
-        if (rawDelisted.some((id: string) => id.toLowerCase() === original)) {
+        const gone = rawDelisted.some((id: string) => originals.includes(id.toLowerCase()));
+        if (gone || (derived?.delisted.length ?? 0) > 0) {
           delistedCount++;
           continue;
         }
       }
+      let playback: ShownStory["playback"] = null;
+      if (content.kind === "video") {
+        if (derived === undefined || manifest === undefined) throw new Error("nothing to play");
+        const whole = { ...input, manifest, requestedStory: fromHex(entry.story_id) };
+        playback = Object.freeze({
+          objects: viewer.verifyStoryDerivation(whole, fromBase64(derived.derivation), false),
+          locations: Object.freeze(derived.locations.map(({ provider_id: id }) => id)),
+        });
+      }
       let displayHints: HubHints | null = null;
-      if (content.kind === "image") {
+      if (content.kind !== "text") {
         const raw: unknown = entry.display_hints;
         if (Array.isArray(raw)) {
           const match = raw.find(
@@ -202,6 +238,7 @@ function checkStories(
           delisted: Object.freeze(
             Array.isArray(entry.delisted) ? entry.delisted.filter(isHexString) : [],
           ),
+          playback,
         }),
       );
     } catch (error: unknown) {
@@ -263,19 +300,20 @@ const STORY_LIFETIME = 86400;
 const MAX_SKEW = 300;
 
 /**
- * What a retry of one image story needs. The app's story composer owns it:
- * it holds the latest one in memory and passes it back with the same image
+ * What a retry of one story with media needs. The app's story composer owns it:
+ * it holds the latest one in memory and passes it back with the same files
  * and options, one call at a time. While `story` is null, a draft the
  * person changed starts without one. Once `story` is set, the next call
  * sends that story as it was signed, whatever the options say by then, and
  * a call without this value can publish a second story.
  */
-export interface ImageStoryResumable {
-  /** Of the original, hex. A value of another image is ignored. */
+export interface MediaStoryResumable {
+  /** Of each original, hex, joined. A value of other files is ignored. */
   readonly contentId: string;
   /** The device key that signs, hex. A value of another key is ignored. */
   readonly signer: string;
-  readonly upload: UploadState;
+  /** By the content id of each original, hex. */
+  readonly uploads: Readonly<Record<string, UploadState>>;
   /** The provider of the latest grant. */
   readonly provider: GrantProvider | null;
   readonly manifest: {
@@ -291,14 +329,14 @@ export interface ImageStoryResumable {
 }
 
 /**
- * Why an image story was refused: a fault of the draft (`ErrorCode`), or a
+ * Why a story with media was refused: a fault of the draft (`ErrorCode`), or a
  * code of the upload, the registration or the publication. A picture that
  * is not 9:16 is `aspect_mismatch`, one that is no image of its type
  * `image_malformed`, whether this package or the hub found it.
  */
-export type ImageStoryRefusalCode = ErrorCode | UploadRefusalCode | StoryProblemCode;
+export type MediaStoryRefusalCode = ErrorCode | UploadRefusalCode | StoryProblemCode;
 
-export type ImageStoryResult =
+export type MediaStoryResult =
   /** The hub published the story. `publication` is the record it signed. */
   | {
       readonly kind: "published";
@@ -306,20 +344,50 @@ export type ImageStoryResult =
       readonly publication: Uint8Array;
     }
   /** Not published by this call, see `Halt`. Pass `resumable` to the next call. */
-  | (Halt<ImageStoryRefusalCode> & { readonly resumable: ImageStoryResumable });
+  | (Halt<MediaStoryRefusalCode> & { readonly resumable: MediaStoryResumable });
 
-export interface ImageStoryOptions
+interface MediaStoryOptions
   extends Pick<PublishOptions, "crypto" | "session" | "client" | "fetch" | "clock" | "signal"> {
+  readonly language?: string;
+  readonly paidPartnership?: boolean;
+  /** What the call before returned. Its signed story, if set, goes out as it is. */
+  readonly resumable?: MediaStoryResumable;
+}
+
+export interface ImageStoryOptions extends MediaStoryOptions {
   readonly image: DraftImage;
   /**
    * The bytes of the original, upright: a JPEG whose orientation tag turns
    * it by a quarter does not have the size `image` states.
    */
   readonly bytes: () => Promise<Uint8Array | Pick<Blob, "arrayBuffer">>;
-  readonly language?: string;
-  readonly paidPartnership?: boolean;
-  /** What the call before returned. Its signed story, if set, goes out as it is. */
-  readonly resumable?: ImageStoryResumable;
+}
+
+export interface VideoStoryOptions extends MediaStoryOptions {
+  readonly video: DraftVideo;
+  /** The bytes of the clean copy or of the poster, by content id, as `publishPost` takes them. */
+  readonly bytes: PublishOptions["bytes"];
+}
+
+/** What differs between the two kinds of story with media. */
+interface StoryMedia {
+  readonly block: DraftBlock;
+  /** Whether it is stated to fill the frame of 9:16. */
+  readonly fits: boolean;
+  readonly bytes: PublishOptions["bytes"];
+  readonly originals: readonly { contentId: string; size: number; mediaType: string }[];
+  /** The one that is a picture, whose header must state this size. */
+  readonly picture: {
+    readonly contentId: string;
+    readonly mediaType: string;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly manifest: (provider: Uint8Array, createdAt: UnixSeconds) => SignedManifest;
+  readonly story: (
+    manifest: Uint8Array,
+    options: Parameters<Session["signImageStory"]>[2],
+  ) => SignedStory;
 }
 
 /**
@@ -328,26 +396,65 @@ export interface ImageStoryOptions
  * says why not. It never waits: `retry` names the seconds. The README
  * ("Stories") states the time rule and what a retry sends again.
  */
-export async function publishImageStory(options: ImageStoryOptions): Promise<ImageStoryResult> {
-  const { crypto, session, client, clock, image, language, paidPartnership, signal } = options;
-  const contentId = toHex(image.contentId);
+export async function publishImageStory(options: ImageStoryOptions): Promise<MediaStoryResult> {
+  const { session, image } = options;
+  const original = { ...image, contentId: toHex(image.contentId) };
+  return publishMedia(options, {
+    block: { kind: "image", image },
+    fits: image.aspectRatio === STORY_RATIO,
+    bytes: options.bytes,
+    originals: [original],
+    picture: original,
+    manifest: (...at) => session.signStoryManifest(image, ...at),
+    story: (...named) => session.signImageStory(image, ...named),
+  });
+}
+
+/** Publishes a video story with its poster, as `publishImageStory` does an image story. */
+export async function publishVideoStory(options: VideoStoryOptions): Promise<MediaStoryResult> {
+  const { session, video } = options;
+  const { size, width, height, posterSize } = video;
+  const poster = { contentId: toHex(video.poster), mediaType: "image/jpeg" };
+  return publishMedia(options, {
+    block: { kind: "video", video },
+    // Posts protocol section 10.5, for 9:16.
+    fits: 2 * Math.abs(width * 16 - height * 9) <= 16,
+    bytes: options.bytes,
+    originals: [
+      { contentId: toHex(video.contentId), size, mediaType: "video/mp4" },
+      { ...poster, size: posterSize },
+    ],
+    picture: { ...poster, width, height },
+    manifest: (...at) => session.signVideoStoryManifest(video, ...at),
+    story: (...named) => session.signVideoStory(video, ...named),
+  });
+}
+
+async function publishMedia(
+  options: MediaStoryOptions,
+  media: StoryMedia,
+): Promise<MediaStoryResult> {
+  const { crypto, session, client, clock, language, paidPartnership, signal } = options;
+  const { originals, picture } = media;
+  const contentId = originals.map((original) => original.contentId).join("");
   const signer = toHex(session.deviceKeyId);
   const earlier = options.resumable;
-  let state: ImageStoryResumable =
+  const uploads = Object.freeze(
+    Object.fromEntries(
+      originals.map((one): [string, UploadState] => [
+        one.contentId,
+        { step: "needs_grant", altered: 0 },
+      ]),
+    ),
+  );
+  let state: MediaStoryResumable =
     earlier?.contentId === contentId && earlier.signer === signer
       ? earlier
-      : {
-          contentId,
-          signer,
-          upload: { step: "needs_grant", altered: 0 },
-          provider: null,
-          manifest: null,
-          story: null,
-        };
-  const set = (next: Partial<ImageStoryResumable>) => {
+      : { contentId, signer, uploads, provider: null, manifest: null, story: null };
+  const set = (next: Partial<MediaStoryResumable>) => {
     state = Object.freeze({ ...state, ...next });
   };
-  const end = (halt: Halt<ImageStoryRefusalCode>): ImageStoryResult => ({
+  const end = (halt: Halt<MediaStoryRefusalCode>): MediaStoryResult => ({
     ...halt,
     resumable: state,
   });
@@ -356,17 +463,20 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
   let renewed = false;
   let uploadedAgain = false;
   /** Gives up what was signed: null to sign anew in this run, or the end of the run. */
-  const renew = (): ImageStoryResult | null => {
+  const renew = (): MediaStoryResult | null => {
     set({ manifest: null, story: null });
     if (renewed) return end(refused("expired"));
     renewed = true;
     return null;
   };
   /** After a failed registration or publication: null to go on from the new state. */
-  const failed = (error: ApiError): ImageStoryResult | null => {
-    if (lostOriginals(error).length > 0 && !uploadedAgain) {
+  const failed = (error: ApiError): MediaStoryResult | null => {
+    const named = lostOriginals(error);
+    const lost = Object.entries(uploads).filter(([id]) => named.includes(id));
+    if (lost.length > 0 && !uploadedAgain) {
       uploadedAgain = true;
-      set({ upload: { step: "needs_grant", altered: 0 } });
+      // The provider holds the others.
+      set({ uploads: Object.freeze({ ...state.uploads, ...Object.fromEntries(lost) }) });
       return null;
     }
     // A story of a day ago may have been published by a copy whose answer
@@ -381,7 +491,7 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
       set({ manifest: null, story: null });
       // The account uploads to another provider now, which does not hold the picture.
       if (error instanceof ApiProblem && error.is("unsupported_location")) {
-        set({ upload: { step: "needs_grant", altered: 0 }, provider: null });
+        set({ uploads, provider: null });
         if (!uploadedAgain) {
           uploadedAgain = true;
           return null;
@@ -391,45 +501,49 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     return end(halt);
   };
 
-  if (image.aspectRatio !== STORY_RATIO) return end(refused("aspect_mismatch", [contentId]));
+  if (!media.fits) return end(refused("aspect_mismatch", [picture.contentId]));
   const fault = crypto.checkPostDraft({
-    blocks: [{ kind: "image", image }],
+    blocks: [media.block],
     ...(language !== undefined && { language }),
   });
   if (fault !== null) return end(refused(fault.code));
   let bytes: Uint8Array | null = null;
-  if (state.upload.step !== "held") {
-    const given = await options.bytes();
+  if (state.uploads[picture.contentId]?.step !== "held") {
+    const given = await media.bytes(picture.contentId);
     bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
-    const header = headerSize(bytes, image.mediaType);
-    if (header === null) return end(refused("image_malformed", [contentId]));
-    if (!withinScanLimit(header)) return end(refused("image_over_limit", [contentId]));
-    if (header.width !== image.width || header.height !== image.height) {
-      return end(refused("aspect_mismatch", [contentId]));
+    const header = headerSize(bytes, picture.mediaType);
+    if (header === null) return end(refused("image_malformed", [picture.contentId]));
+    if (!withinScanLimit(header)) return end(refused("image_over_limit", [picture.contentId]));
+    if (header.width !== picture.width || header.height !== picture.height) {
+      return end(refused("aspect_mismatch", [picture.contentId]));
     }
   }
-  const upload = new OriginalUpload({
-    ...options,
-    contentId,
-    size: image.size,
-    mediaType: image.mediaType,
-    // Not read yet if an earlier call uploaded them and the provider lost them since.
-    bytes: async () => bytes ?? options.bytes(),
-    state: () => state.upload,
-    setState: async (next) => set({ upload: next }),
-    provider: () => state.provider,
-    // A manifest names the provider of its grant.
-    setProvider: async (provider) =>
-      set({ provider, ...(provider.id !== state.provider?.id && { manifest: null }) }),
-  });
+  const senders = originals.map(
+    (original) =>
+      new OriginalUpload({
+        ...options,
+        ...original,
+        // Not read yet if an earlier call uploaded them and the provider lost them since.
+        bytes: async (id) => (id === picture.contentId ? bytes : null) ?? (await media.bytes(id)),
+        state: () => state.uploads[original.contentId] ?? { step: "needs_grant", altered: 0 },
+        setState: async (next) =>
+          set({ uploads: Object.freeze({ ...state.uploads, [original.contentId]: next }) }),
+        provider: () => state.provider,
+        // A manifest names the provider of its grant.
+        setProvider: async (provider) =>
+          set({ provider, ...(provider.id !== state.provider?.id && { manifest: null }) }),
+      }),
+  );
 
   for (;;) {
-    const halt = await upload.run();
-    if (halt !== null) return end(halt);
+    for (const sender of senders) {
+      const halt = await sender.run();
+      if (halt !== null) return end(halt);
+    }
     let manifest = state.manifest;
     if (manifest === null) {
       if (state.provider === null) return end(refused("unexpected"));
-      const signed = session.signStoryManifest(image, fromHex(state.provider.id), clock());
+      const signed = media.manifest(fromHex(state.provider.id), clock());
       const envelope = toBase64Url(signed.envelope);
       manifest = { id: signed.manifestIdText, envelope, registered: false };
       set({ manifest });
@@ -447,7 +561,7 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     if (story === null) {
       const createdAt = clock();
       try {
-        const signed = session.signImageStory(image, fromBase64(manifest.envelope), {
+        const signed = media.story(fromBase64(manifest.envelope), {
           ...(language !== undefined && { language }),
           ...(paidPartnership !== undefined && { paidPartnership }),
           createdAt,

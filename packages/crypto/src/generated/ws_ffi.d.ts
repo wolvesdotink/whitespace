@@ -432,6 +432,16 @@ export class Session {
      * Signs a text story.
      */
     signStory(text: string, language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
+    /**
+     * Signs the media manifest of a video story. The draft holds the video
+     * alone.
+     */
+    signVideoStoryManifest(draft: PostDraft, provider: Uint8Array | number[], created_at: number): SignedManifest;
+    /**
+     * Signs a video story that names the manifest. The draft holds the video
+     * alone.
+     */
+    signVideoStory(draft: PostDraft, manifest: Uint8Array | number[], created_at: number): SignedStory;
 }
 
 /**
@@ -1043,6 +1053,8 @@ export interface InitOutput {
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly session_signStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly session_signStoryManifest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
+    readonly session_signVideoStory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly session_signVideoStoryManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sha256Text: (a: number, b: number) => [number, number];
     readonly signedcomment_body: (a: number) => [number, number];
     readonly signedcomment_commentId: (a: number) => [number, number];

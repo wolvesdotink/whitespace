@@ -25,8 +25,8 @@ import type {
   DraftBlock,
   DraftImage,
   ExportRequest,
-  ImageStoryResult,
-  ImageStoryResumable,
+  MediaStoryResult,
+  MediaStoryResumable,
   MemoryPendingStore,
   PendingPost,
   PostBlock,
@@ -465,7 +465,7 @@ export type ImageStoryRun = {
   readonly language: string | null;
   readonly paidPartnership: boolean;
   /** What the run before of the same story returned, or null for a new story. */
-  readonly resumable: ImageStoryResumable | null;
+  readonly resumable: MediaStoryResumable | null;
   readonly signal: AbortSignal;
 };
 
@@ -474,11 +474,11 @@ export type ImageStoryRun = {
  * refusal as the problem it means, or `aborted` as the session ended.
  */
 export type ImageStoryOutcome =
-  | Extract<ImageStoryResult, { kind: "published" | "retry" }>
+  | Extract<MediaStoryResult, { kind: "published" | "retry" }>
   | {
       readonly kind: "refused";
       readonly problem: Problem;
-      readonly resumable: ImageStoryResumable | null;
+      readonly resumable: MediaStoryResumable | null;
     }
   | { readonly kind: "aborted" };
 
@@ -3390,8 +3390,10 @@ export class SessionController {
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
       const stories = list.stories
-        .map((shown): Story => {
+        .flatMap((shown): Story[] => {
           const { content } = shown.story;
+          // The app plays none yet.
+          if (content.kind === "video") return [];
           let storyContent: StoryContent;
           if (content.kind === "image") {
             storyContent = {
@@ -3411,21 +3413,27 @@ export class SessionController {
           } else {
             storyContent = { kind: "text", text: content.text };
           }
-          return {
-            id: shown.story.storyIdText,
-            account: shown.story.accountText,
-            content: storyContent,
-            language: shown.story.language,
-            paidPartnership: shown.story.paidPartnership,
-            publishedAt: shown.story.publishedAt,
-            expiresAt: shown.story.expiresAt,
-          };
+          return [
+            {
+              id: shown.story.storyIdText,
+              account: shown.story.accountText,
+              content: storyContent,
+              language: shown.story.language,
+              paidPartnership: shown.story.paidPartnership,
+              publishedAt: shown.story.publishedAt,
+              expiresAt: shown.story.expiresAt,
+            },
+          ];
         })
         // The hub lists them newest first; a person reads them as they came.
         .reverse();
       return {
         ok: true,
-        value: { stories, failed: list.failed > 0, unsupported: list.unsupported > 0 },
+        value: {
+          stories,
+          failed: list.failed > 0,
+          unsupported: list.unsupported > 0 || stories.length < list.stories.length,
+        },
       };
     } catch {
       return unexpected;

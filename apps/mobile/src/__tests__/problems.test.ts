@@ -3,7 +3,7 @@
 // app reads answers.
 
 import { createApiClient, organisationProblemCodes } from "@whitespace/api-client";
-import type { ImageStoryRefusalCode } from "@whitespace/crypto";
+import type { MediaStoryRefusalCode } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { problemOfImageStory } from "../compose/refusals";
 import {
@@ -181,7 +181,7 @@ describe("publishing a story", () => {
 });
 
 describe("publishing a photo story", () => {
-  it.each<[ImageStoryRefusalCode, Problem]>([
+  it.each<[MediaStoryRefusalCode, Problem]>([
     ["invalid_characters", { kind: "story_text", code: "invalid_characters" }],
     ["image_location_metadata", { kind: "story_photo", fault: "metadata" }],
     ["image_malformed", { kind: "story_photo", fault: "unreadable" }],

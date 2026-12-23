@@ -306,8 +306,14 @@ export interface VerifiedImageContent {
   readonly imageLocations: readonly string[];
 }
 
-/** The content of a verified story: a text card, or one image. */
-export type VerifiedStoryContent = VerifiedTextContent | VerifiedImageContent;
+/** What a verified video story shows, as the video block of a post. */
+export type VerifiedVideoContent = PostBlock & { readonly kind: "video" };
+
+/** The content of a verified story: a text card, one image, or one video. */
+export type VerifiedStoryContent =
+  | VerifiedTextContent
+  | VerifiedImageContent
+  | VerifiedVideoContent;
 
 /**
  * A story that passed every check of stories protocol section 9. It ends
@@ -326,14 +332,14 @@ export interface VerifiedStory {
   readonly publishedAt: UnixSeconds;
   /**
    * When the story ends: `publishedAt` plus 86400 seconds. Sooner for an
-   * image whose manifest stops verifying while the story would still show:
+   * image or a video whose manifest stops verifying while the story would still show:
    * then 300 seconds after that moment, so that a viewer who stops 300
    * seconds before the end stops with the manifest.
    */
   readonly expiresAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;
-  /** What the story shows: a text card or one image. */
+  /** What the story shows. */
   readonly content: VerifiedStoryContent;
 }
 
@@ -343,7 +349,7 @@ export interface StoryToVerify {
   readonly record: Uint8Array;
   /** The story envelope, decoded. */
   readonly story: Uint8Array;
-  /** The manifest envelope, for an image story. */
+  /** The manifest envelope, for a story with media. */
   readonly manifest?: Uint8Array;
   /** The key standing answers the hub served beside the list. */
   readonly standings: readonly Uint8Array[];
@@ -595,12 +601,22 @@ function signedStory(made: wasm.SignedStory): SignedStory {
   }
 }
 
+function derivedObjects(made: readonly wasm.DerivedObject[]): readonly DerivedObject[] {
+  return Object.freeze(
+    made.map((object) => {
+      const { contentId, size, playlist, locations } = object;
+      object.free();
+      return Object.freeze({ contentId, size, playlist, locations: Object.freeze(locations) });
+    }),
+  );
+}
+
 function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory {
   try {
     let content: VerifiedStoryContent;
-    // No app plays one yet, so each says that it cannot show this story.
-    if (made.kind === "video") throw new CryptoError("unsupported_block");
-    if (made.kind === "image") {
+    if (made.video !== undefined) {
+      content = Object.freeze({ ...postBlock(module, made.video), kind: "video" as const });
+    } else if (made.kind === "image") {
       const manifestIdText = made.manifestIdText;
       const imageOriginal = made.imageOriginal;
       const aspectRatio = made.aspectRatio;
@@ -772,32 +788,34 @@ function blockKind(kind: string): PostBlock["kind"] {
   }
 }
 
+/** What the module says of one block. Frees it. */
+function postBlock(module: Module, block: wasm.PostBlock): PostBlock {
+  try {
+    const mediaType = block.imageMediaType;
+    return Object.freeze({
+      kind: blockKind(block.kind),
+      typeCode: block.typeCode,
+      text: block.text ?? null,
+      imageOriginal: block.imageOriginal ?? null,
+      aspectRatio: block.aspectRatio ?? null,
+      altText: block.altText ?? null,
+      imageSize: block.imageSize ?? null,
+      imageMediaType: mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
+      imageLocations: Object.freeze([...block.imageLocations]),
+      recordingOriginal: block.recordingOriginal ?? null,
+      durationMs: block.durationMs ?? null,
+      width: block.width ?? null,
+      height: block.height ?? null,
+      title: block.title ?? null,
+    });
+  } finally {
+    block.free();
+  }
+}
+
 function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
   try {
-    const blocks = made.blocks.map((block) => {
-      try {
-        const mediaType = block.imageMediaType;
-        return Object.freeze({
-          kind: blockKind(block.kind),
-          typeCode: block.typeCode,
-          text: block.text ?? null,
-          imageOriginal: block.imageOriginal ?? null,
-          aspectRatio: block.aspectRatio ?? null,
-          altText: block.altText ?? null,
-          imageSize: block.imageSize ?? null,
-          imageMediaType:
-            mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
-          imageLocations: Object.freeze([...block.imageLocations]),
-          recordingOriginal: block.recordingOriginal ?? null,
-          durationMs: block.durationMs ?? null,
-          width: block.width ?? null,
-          height: block.height ?? null,
-          title: block.title ?? null,
-        });
-      } finally {
-        block.free();
-      }
-    });
+    const blocks = made.blocks.map((block) => postBlock(module, block));
     return Object.freeze({
       postId: made.postId,
       postIdText: made.postIdText,
@@ -1287,6 +1305,40 @@ export class Session {
   }
 
   /**
+   * Signs the manifest of a video and its poster for a video story at
+   * `provider`, as `signStoryManifest` does for an image.
+   */
+  signVideoStoryManifest(
+    video: DraftVideo,
+    provider: Uint8Array,
+    createdAt: UnixSeconds,
+  ): SignedManifest {
+    const time = unixSeconds(createdAt);
+    const id = plainCopy(provider);
+    return withDraft(this.#module, { blocks: [{ kind: "video", video }] }, (draft) =>
+      signedManifest(call(() => this.#session.signVideoStoryManifest(draft, id, time))),
+    );
+  }
+
+  /**
+   * Signs a video story that names `manifest`, which must be from
+   * `signVideoStoryManifest` of this session, as `signImageStory` does for
+   * an image.
+   */
+  signVideoStory(
+    video: DraftVideo,
+    manifest: Uint8Array,
+    options: Parameters<Session["signImageStory"]>[2],
+  ): SignedStory {
+    const { createdAt, ...words } = options;
+    const time = unixSeconds(createdAt);
+    const bytes = plainCopy(manifest);
+    return withDraft(this.#module, { blocks: [{ kind: "video", video }], ...words }, (draft) =>
+      signedStory(call(() => this.#session.signVideoStory(draft, bytes, time))),
+    );
+  }
+
+  /**
    * Signs a text story, after the hub's publish rule. The hub publishes it
    * only while its clock is less than 300 seconds past `createdAt`, so
    * sign when sending, keep the result for a resend after a lost answer,
@@ -1500,13 +1552,7 @@ export class ViewerState {
         now,
       ),
     );
-    return Object.freeze(
-      made.map((object) => {
-        const { contentId, size, playlist, locations } = object;
-        object.free();
-        return Object.freeze({ contentId, size, playlist, locations: Object.freeze(locations) });
-      }),
-    );
+    return derivedObjects(made);
   }
 
   /** Verifies a published comment (comments protocol section 9). */
@@ -1589,6 +1635,33 @@ export class ViewerState {
       ),
     );
     return verifiedStory(this.#module, made);
+  }
+
+  /**
+   * Verifies the derivation the hub signed for the video of the story of
+   * `input`, as `verifyDerivation` does for a post. With `forCase` it takes
+   * the story as `verifyStoryForCase` does, for its moderator alone.
+   */
+  verifyStoryDerivation(
+    input: Required<StoryToVerify> & { readonly requestedStory: Uint8Array },
+    derivation: Uint8Array,
+    forCase: boolean,
+  ): readonly DerivedObject[] {
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyStoryDerivation(
+        input.record,
+        input.story,
+        input.manifest,
+        [...input.standings],
+        input.requestedStory,
+        input.requestedAccount,
+        derivation,
+        now,
+        forCase,
+      ),
+    );
+    return derivedObjects(made);
   }
 
   /**

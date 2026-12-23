@@ -470,7 +470,9 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         Some(texts) => texts.publish(state),
         None => state,
     };
-    let state = ws_app::config::PushSenders::from_vars(&vars)?.install(state);
+    let state = ws_app::config::PushSenders::from_vars(&vars)?
+        .install(state)
+        .with_extension(ws_stories::VideoStories::On);
     let state = with_nodes(state, hub_root.verifying_key())?;
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are

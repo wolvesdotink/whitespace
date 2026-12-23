@@ -627,6 +627,16 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_session_sign_video_story": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.Int8, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_session_sign_video_story_manifest": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_constructor_viewerstate_new": {
       args: [FfiType.RustBuffer],
       ret: FfiType.Handle,
@@ -1032,6 +1042,16 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_session_sign_video_story": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_constructor_viewerstate_new": {
       args: [],
       ret: FfiType.UInt16,
@@ -1289,6 +1309,8 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_session_sign_request(uniffiSelf: bigint, method: Uint8Array, path: Uint8Array, query: Uint8Array, body: Uint8Array, deviceTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_story(uniffiSelf: bigint, text: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_story_manifest(uniffiSelf: bigint, image: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_session_sign_video_story(uniffiSelf: bigint, video: Uint8Array, manifest: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_session_sign_video_story_manifest(uniffiSelf: bigint, video: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_viewerstate_new(hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_constructor_viewerstate_restore(hubRootKey: Uint8Array, stored: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_viewerstate_add_hub_key_certificate(uniffiSelf: bigint, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): void;
@@ -1370,6 +1392,8 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_session_sign_request(): number;
     uniffi_ws_ffi_checksum_method_session_sign_story(): number;
     uniffi_ws_ffi_checksum_method_session_sign_story_manifest(): number;
+    uniffi_ws_ffi_checksum_method_session_sign_video_story(): number;
+    uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest(): number;
     uniffi_ws_ffi_checksum_constructor_viewerstate_new(): number;
     uniffi_ws_ffi_checksum_constructor_viewerstate_restore(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_add_hub_key_certificate(): number;

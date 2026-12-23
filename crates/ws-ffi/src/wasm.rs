@@ -300,6 +300,16 @@ impl PostDraft {
     }
 }
 
+impl PostDraft {
+    /// The video that is the draft's one block.
+    fn one_video(&self) -> JsResult<&crate::DraftVideo> {
+        match self.0.blocks.as_slice() {
+            [crate::DraftBlock::Video { video }] => Ok(video),
+            _ => wrap(Err(ErrorCode::InvalidInput.into())),
+        }
+    }
+}
+
 /// Why a draft cannot be published.
 #[wasm_bindgen]
 pub struct DraftFault(crate::DraftFault);
@@ -823,6 +833,42 @@ impl Session {
             manifest,
             language,
             paid_partnership,
+            time(created_at)?,
+        ))
+        .map(SignedStory)
+    }
+
+    /// Signs the media manifest of a video story. The draft holds the video
+    /// alone.
+    #[wasm_bindgen(js_name = signVideoStoryManifest)]
+    pub fn sign_video_story_manifest(
+        &self,
+        draft: &PostDraft,
+        provider: &[u8],
+        created_at: f64,
+    ) -> JsResult<SignedManifest> {
+        let video = draft.one_video()?;
+        wrap(
+            self.0
+                .sign_video_story_manifest(video, provider, time(created_at)?),
+        )
+        .map(SignedManifest)
+    }
+
+    /// Signs a video story that names the manifest. The draft holds the video
+    /// alone.
+    #[wasm_bindgen(js_name = signVideoStory)]
+    pub fn sign_video_story(
+        &self,
+        draft: &PostDraft,
+        manifest: &[u8],
+        created_at: f64,
+    ) -> JsResult<SignedStory> {
+        wrap(self.0.sign_video_story(
+            draft.one_video()?,
+            manifest,
+            draft.0.language.clone(),
+            draft.0.paid_partnership,
             time(created_at)?,
         ))
         .map(SignedStory)

@@ -387,7 +387,7 @@ fn original(content_id: &[u8], size: u64, media_type: MediaType) -> Result<Objec
 }
 
 /// The two originals of `video`, the file and the poster, and the block.
-fn video_entries(video: &DraftVideo) -> Result<([ObjectEntry; 2], VideoBlock)> {
+pub(crate) fn video_entries(video: &DraftVideo) -> Result<([ObjectEntry; 2], VideoBlock)> {
     let side = |pixels: u32| {
         let pixels = u16::try_from(pixels).ok().and_then(NonZeroU16::new);
         pixels.ok_or(ErrorCode::InvalidInput)

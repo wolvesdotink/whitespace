@@ -240,7 +240,10 @@ export function storyShown(read: CaseStoryRead): StoryShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
   const { state, story, delisted } = read;
   if (state === "gone") return { kind: "gone" };
-  if (story !== null) return { kind: "story", story, state, delisted };
+  // The page plays none yet.
+  if (story !== null && story.content.kind !== "video") {
+    return { kind: "story", story, state, delisted };
+  }
   return { kind: "unverified" };
 }
 

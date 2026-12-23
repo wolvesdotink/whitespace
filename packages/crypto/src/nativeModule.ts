@@ -4,7 +4,8 @@
 // Two things differ from WebAssembly on purpose. A root key and a session go
 // out and come in sealed under a key that only native code holds, so their
 // stored form is no JavaScript value here. And what the phone app does not
-// use is missing: staff keys and the clean copy of a video.
+// use is missing: staff keys, the clean copy of a video, signing a video
+// story and what plays of one (`verifyStoryDerivation`).
 
 import { type Given, type Messenger, type Module, unixSeconds } from "./core.ts";
 import { errorCodes } from "./errors.ts";
@@ -232,6 +233,8 @@ function session(key: native.Session): wasm.Session {
         const tag = language ?? undefined;
         return owned(run(() => key.signImageStory(image, manifest, tag, paid, BigInt(at))));
       },
+      signVideoStoryManifest: missing,
+      signVideoStory: missing,
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
       messengerKeys: missing,
     },
@@ -281,6 +284,8 @@ function block(made: native.PostBlock): wasm.PostBlock {
 
 function story(made: native.VerifiedStory): wasm.VerifiedStory {
   const { content } = made;
+  // No phone app plays one yet, so each says that it cannot show this story.
+  if (content.tag === native.VerifiedStoryContent_Tags.Video) throw new Error("unsupported_block");
   const image = content.tag === native.VerifiedStoryContent_Tags.Image ? content.inner[0] : null;
   return owned({
     storyIdText: made.storyIdText,
@@ -291,7 +296,7 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     expiresAt: Number(made.expiresAt),
     language: made.language,
     paidPartnership: made.paidPartnership,
-    kind: { Text: "text", Image: "image", Video: "video" }[content.tag],
+    kind: image === null ? "text" : "image",
     text: content.tag === native.VerifiedStoryContent_Tags.Text ? content.inner.text : "",
     manifestIdText: image?.manifestIdText,
     imageOriginal: image?.imageOriginal,
@@ -300,8 +305,7 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     imageSize: image === null ? undefined : Number(image.imageSize),
     imageMediaType: image?.imageMediaType,
     imageLocations: image?.imageLocations ?? [],
-    video:
-      content.tag === native.VerifiedStoryContent_Tags.Video ? block(content.inner[0]) : undefined,
+    video: undefined,
   });
 }
 

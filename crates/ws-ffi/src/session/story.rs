@@ -2,12 +2,12 @@
 
 use ws_protocol::post::{AspectRatio, ImageBlock, LanguageTag, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::{Manifest, ProviderId, UnixTime};
+use ws_protocol::{ContentId, Manifest, ObjectEntry, ProviderId, UnixTime};
 
 use super::Session;
 use crate::encoding::{self, base64url};
 use crate::error::{ErrorCode, Result};
-use crate::media::{self, DraftImage};
+use crate::media::{self, DraftImage, DraftVideo};
 use crate::{SignedManifest, SignedStory};
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -69,23 +69,28 @@ impl Session {
         provider: &[u8],
         created_at: u64,
     ) -> Result<SignedManifest> {
-        let provider = ProviderId::from_bytes(encoding::array(provider)?);
-        let created_at = UnixTime::from_secs(created_at);
-        let expires_secs = created_at
-            .as_secs()
-            .checked_add(ws_protocol::limits::STORY_LIFETIME_SECS)
-            .filter(|&s| s < UnixTime::NEVER.as_secs())
-            .ok_or(ErrorCode::InvalidInput)?;
-        let expires_at = UnixTime::from_secs(expires_secs);
         let (entry, block) = media::image_entry(image)?;
         require_story_ratio(&block)?;
-        let manifest = Manifest::new(
-            self.account,
-            created_at,
-            media::at_provider(vec![entry], provider)?,
-        )?
-        .with_expiry(expires_at)?;
-        self.signed_manifest(&manifest)
+        self.story_manifest(vec![entry], provider, created_at)
+    }
+
+    /// Signs the media manifest of a video and its poster for a video story,
+    /// as [`sign_story_manifest`](Self::sign_story_manifest) does for an
+    /// image. Pass it to [`sign_video_story`](Self::sign_video_story).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`sign_story_manifest`](Self::sign_story_manifest), with
+    /// [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
+    /// may show either.
+    pub fn sign_video_story_manifest(
+        &self,
+        video: &DraftVideo,
+        provider: &[u8],
+        created_at: u64,
+    ) -> Result<SignedManifest> {
+        let (entries, _) = media::video_entries(video)?;
+        self.story_manifest(entries.to_vec(), provider, created_at)
     }
 
     /// Builds and signs an image story (stories protocol, section 7) and
@@ -120,31 +125,101 @@ impl Session {
         paid_partnership: bool,
         created_at: u64,
     ) -> Result<SignedStory> {
-        let created_at = UnixTime::from_secs(created_at);
-        let (entry, block) = media::image_entry(image)?;
-        require_story_ratio(&block)?;
-        let verified = self.own_manifest(manifest, created_at)?;
-        if verified.contents().expires_at().is_none() {
-            return Err(ErrorCode::LastingManifest.into());
-        }
-        if !media::lists_exactly(verified.contents(), &[entry]) {
-            return Err(ErrorCode::ManifestMismatch.into());
-        }
-        verified.contents().check_publishable(created_at)?;
-        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
-        let content = StoryContent::Image {
-            manifest: verified.id(),
-            image: block,
-        };
-        let story = Story::new(self.account, created_at, content)?
-            .with_language(language)
-            .with_paid_partnership(paid_partnership);
-        self.signed_story(&story)
+        let (entry, image) = media::image_entry(image)?;
+        require_story_ratio(&image)?;
+        let of = |manifest| StoryContent::Image { manifest, image };
+        self.media_story(
+            &[entry],
+            of,
+            manifest,
+            language,
+            paid_partnership,
+            created_at,
+        )
+    }
+
+    /// Builds and signs a video story (stories protocol, section 7.4), as
+    /// [`sign_image_story`](Self::sign_image_story) does for an image.
+    /// `manifest` is the envelope
+    /// [`sign_video_story_manifest`](Self::sign_video_story_manifest)
+    /// returned for the same video.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`sign_image_story`](Self::sign_image_story), with
+    /// [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
+    /// may show either.
+    pub fn sign_video_story(
+        &self,
+        video: &DraftVideo,
+        manifest: &[u8],
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: u64,
+    ) -> Result<SignedStory> {
+        let (entries, video) = media::video_entries(video)?;
+        let of = |manifest| StoryContent::Video { manifest, video };
+        self.media_story(
+            &entries,
+            of,
+            manifest,
+            language,
+            paid_partnership,
+            created_at,
+        )
     }
 }
 
 // Not for bindings: UniFFI exports every method of a block it is on.
 impl Session {
+    /// The manifest of `originals` at `provider`, which ends with the story.
+    fn story_manifest(
+        &self,
+        originals: Vec<ObjectEntry>,
+        provider: &[u8],
+        created_at: u64,
+    ) -> Result<SignedManifest> {
+        let provider = ProviderId::from_bytes(encoding::array(provider)?);
+        let expires_at = created_at
+            .checked_add(ws_protocol::limits::STORY_LIFETIME_SECS)
+            .filter(|&s| s < UnixTime::NEVER.as_secs())
+            .ok_or(ErrorCode::InvalidInput)?;
+        let manifest = Manifest::new(
+            self.account,
+            UnixTime::from_secs(created_at),
+            media::at_provider(originals, provider)?,
+        )?
+        .with_expiry(UnixTime::from_secs(expires_at))?;
+        self.signed_manifest(&manifest)
+    }
+
+    /// The story of what `content` makes of the id of `manifest`, which must
+    /// list exactly `originals`.
+    fn media_story(
+        &self,
+        originals: &[ObjectEntry],
+        content: impl FnOnce(ContentId) -> StoryContent,
+        manifest: &[u8],
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: u64,
+    ) -> Result<SignedStory> {
+        let created_at = UnixTime::from_secs(created_at);
+        let verified = self.own_manifest(manifest, created_at)?;
+        if verified.contents().expires_at().is_none() {
+            return Err(ErrorCode::LastingManifest.into());
+        }
+        if !media::lists_exactly(verified.contents(), originals) {
+            return Err(ErrorCode::ManifestMismatch.into());
+        }
+        verified.contents().check_publishable(created_at)?;
+        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
+        let story = Story::new(self.account, created_at, content(verified.id()))?
+            .with_language(language)
+            .with_paid_partnership(paid_partnership);
+        self.signed_story(&story)
+    }
+
     /// Signs `story` once it passes the hub's publish rule.
     fn signed_story(&self, story: &Story) -> Result<SignedStory> {
         story.check_publishable()?;
