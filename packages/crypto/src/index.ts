@@ -49,6 +49,7 @@ export {
   type AspectRatioCode,
   type Clock,
   type CommentToVerify,
+  type DerivedObject,
   type DraftBlock,
   type DraftFault,
   type DraftImage,
@@ -106,6 +107,7 @@ export {
   imagesOf,
   type ProviderAddresses,
   type ProviderGate,
+  pictureOf,
   storyImageOf,
   type Timers,
   type VerifiedImage,
@@ -129,6 +131,12 @@ export {
   replacePhrase,
   resumeReplacement,
 } from "./phrase.ts";
+export {
+  type Playback,
+  type PlaybackResult,
+  type PlaybackSegment,
+  readPlayback,
+} from "./playback.ts";
 export { type PostRead, readPost } from "./post.ts";
 export {
   type Abandoned,

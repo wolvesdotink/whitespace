@@ -409,12 +409,16 @@ export type PhraseReading =
 
 /** One block of a verified post. */
 export interface PostBlock {
-  readonly kind: "text" | "image" | "unsupported";
+  readonly kind: "text" | "image" | "video" | "audio" | "unsupported";
   readonly typeCode: number;
   readonly text: string | null;
-  /** The content id of an image's original, hex. */
+  /**
+   * The content id, hex, of the original of an image, of a video's poster
+   * or of a recording's cover. The other `image` fields are of the same one.
+   */
   readonly imageOriginal: string | null;
   readonly aspectRatio: number | null;
+  /** The description of an image, of a whole video or of a recording's cover. */
   readonly altText: string | null;
   /** The size in bytes of an image's original, from the verified manifest. */
   readonly imageSize: number | null;
@@ -428,6 +432,26 @@ export interface PostBlock {
    * locations, in its order. Empty for other blocks.
    */
   readonly imageLocations: readonly string[];
+  /** The content id of a video's or a recording's original, hex. */
+  readonly recordingOriginal: string | null;
+  /** How long a video or a recording plays, as its creator signed it. */
+  readonly durationMs: number | null;
+  /** The size a video is shown at. */
+  readonly width: number | null;
+  readonly height: number | null;
+  /** The title of a recording. */
+  readonly title: string | null;
+}
+
+/** One object a player may load, from a derivation the hub signed. */
+export interface DerivedObject {
+  /** The content id, hex. */
+  readonly contentId: string;
+  readonly size: number;
+  /** Whether it is a playlist, and no segment. */
+  readonly playlist: boolean;
+  /** The provider ids to fetch it from, hex, in order. Empty where the hub names them beside the derivation. */
+  readonly locations: readonly string[];
 }
 
 /** A post that passed the checks of posts protocol section 11. */
@@ -670,7 +694,15 @@ function withDraft<T>(module: Module, draft: PostDraft, use: (made: wasm.PostDra
 }
 
 function blockKind(kind: string): PostBlock["kind"] {
-  return kind === "text" || kind === "image" ? kind : "unsupported";
+  switch (kind) {
+    case "text":
+    case "image":
+    case "video":
+    case "audio":
+      return kind;
+    default:
+      return "unsupported";
+  }
 }
 
 function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
@@ -689,6 +721,11 @@ function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
           imageMediaType:
             mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
           imageLocations: Object.freeze([...block.imageLocations]),
+          recordingOriginal: block.recordingOriginal ?? null,
+          durationMs: block.durationMs ?? null,
+          width: block.width ?? null,
+          height: block.height ?? null,
+          title: block.title ?? null,
         });
       } finally {
         block.free();
@@ -1355,6 +1392,38 @@ export class ViewerState {
       ),
     );
     return verifiedPost(this.#module, made);
+  }
+
+  /**
+   * Verifies the derivation the hub signed for `original`, hex, a video or a
+   * recording of the post of `input` (storage protocol section 9.2), and
+   * returns the playlists and segments a player may load for it.
+   */
+  verifyDerivation(
+    input: Required<Omit<PostToVerify, "requestedAccount">>,
+    original: string,
+    derivation: Uint8Array,
+  ): readonly DerivedObject[] {
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyDerivation(
+        input.record,
+        input.post,
+        input.manifest,
+        [...input.standings],
+        input.requestedPost,
+        fromHex(original),
+        derivation,
+        now,
+      ),
+    );
+    return Object.freeze(
+      made.map((object) => {
+        const { contentId, size, playlist, locations } = object;
+        object.free();
+        return Object.freeze({ contentId, size, playlist, locations: Object.freeze(locations) });
+      }),
+    );
   }
 
   /** Verifies a published comment (comments protocol section 9). */

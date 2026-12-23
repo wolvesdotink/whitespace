@@ -215,6 +215,8 @@ function block(made: native.PostBlock): wasm.PostBlock {
   const kinds = {
     [native.BlockKind.Text]: "text",
     [native.BlockKind.Image]: "image",
+    [native.BlockKind.Video]: "video",
+    [native.BlockKind.Audio]: "audio",
     [native.BlockKind.Unsupported]: "unsupported",
   };
   return owned({
@@ -227,6 +229,11 @@ function block(made: native.PostBlock): wasm.PostBlock {
     imageSize: made.imageSize === undefined ? undefined : Number(made.imageSize),
     imageMediaType: made.imageMediaType,
     imageLocations: made.imageLocations,
+    recordingOriginal: made.recordingOriginal,
+    durationMs: made.durationMs,
+    width: made.width,
+    height: made.height,
+    title: made.title,
   });
 }
 
@@ -331,6 +338,25 @@ class ViewerState extends Owned implements wasm.ViewerState {
     const verify = () =>
       this.#state.verifyPost(record, envelope, media, standings, asked, author, BigInt(at));
     return post(run(verify));
+  }
+
+  verifyDerivation(
+    ...given: Given<Parameters<wasm.ViewerState["verifyDerivation"]>>
+  ): wasm.DerivedObject[] {
+    const [record, envelope, media, standings, id, original, derivation, at] = given;
+    const time = BigInt(at);
+    const verify = () =>
+      this.#state.verifyDerivation(
+        record,
+        envelope,
+        media,
+        standings,
+        id,
+        original,
+        derivation,
+        time,
+      );
+    return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
   }
 
   verifyComment(

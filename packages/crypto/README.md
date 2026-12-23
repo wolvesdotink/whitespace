@@ -275,6 +275,9 @@ This package holds the client side of media below the app's screens: signing man
 | `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
 | `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
+| `pictureOf(block, displayHints)` | The same of one block: an image, the poster of a video or the cover of a recording. |
+| `ViewerState.verifyDerivation(input, original, derivation)` | The playlists and segments a player may load for a video or a recording, from the derivation the hub signed for its original and no other. |
+| `readPlayback(objects, load)` | What to play of them: the codecs, where playing starts, and the segments with their times. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
 | `MemoryPendingStore` | Holds one `PendingPost` in memory: `put` and `clear` set it, `value` reads it, and `save` is the compare and set `publishPost` and `abandonPost` take. For one tab. |
@@ -532,6 +535,10 @@ Decision: the worker holds a Web Lock on its copy for as long as the page wants 
 
 Decision: the worker runs the module the page has compiled, in an instance of its own. So nothing is downloaded twice, and the parser of a stranger's file does not share its memory with the account's keys. Rejected: a second WebAssembly module for videos, because the parser adds 67 KB with gzip to what the app loads, less than a second build is worth.
 
+To play one, verify its derivation, hand the objects to `readPlayback` with a `load` that goes through `downloadImage`, and load the segments it answers the same way. No player gets a playlist or an address: only bytes whose size and content id match. `readPlayback` answers `rejected` for a playlist that names anything but an entry of the derivation.
+
+Decision: `readPlayback` refuses more than section 9.3 of the storage protocol does. Byte ranges, discontinuities, gaps and further renditions are allowed there, and `ws-video` writes none of them. Rejected: accepting them unread, after which a wrong part of a file would play. The reader has to learn them before the hub writes them.
+
 ## Comments
 
 `src/comments.ts` moves comments over the hub's API (`crates/modules/comments/README.md`) with the generated client:
@@ -663,6 +670,7 @@ The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, 
 
 `pnpm test` runs the unit tests in Node 24 with Jest:
 
+- The playback tests use `test/fixtures/recordings.json`, a post with two videos and a recording, their derivations and every object a provider holds. The test that writes `viewer.json` writes it too.
 - The viewer tests use `test/fixtures/viewer.json`, a post and the directory answers a viewer needs, signed deterministically from test seeds. `crates/ws-ffi/tests/viewer.rs` builds it and fails if the committed copy differs. Regenerate it with `WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer`.
 - The signer tests run the signer through `createApiClient` with a fake transport. They check that the method, path, raw query and body it signed are the bytes the transport sent (a percent-encoded query, an empty body and a JSON body), and read the fields of the header.
 - The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements (negative, fractional and unsafe `recorded_at` included), finalizing, signing out, forgetting the root key and opening it from the phrase, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, a discard that stops a create or a resume before it sends, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects before or after the claim, attempt and acknowledgement writes, before finalize and discard writes, and before or after the sign-out and damaged-record removal writes, damaged records with and without a valid checksum, removing a damaged record (also against a store that compares late), module failures that leave an intact record in place (`expired`, and decoder or parser errors of another kind, included), a `not_yet_valid` error injected into the stored-certificate check that uses the latest time, a root key export that is wiped when the session export fails, finalizing an already finalized record with keys that fail their checks, the revision limit, the 32-write limit, and an invalid hub key.

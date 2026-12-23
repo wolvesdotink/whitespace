@@ -359,7 +359,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
 - Search of posts.
-- Making and playing posts with video and sound in the app, which shows the fallback card for them. Build steps 14 to 17 of [the decision](../../../docs/decisions/0004-video-and-audio.md).
+- Making posts with video and sound in the app, and playing them on the phones, which show the fallback card. Build steps 14 to 17 of [the decision](../../../docs/decisions/0004-video-and-audio.md).
 - Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
 - A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.

@@ -8,6 +8,8 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
+use core::num::{NonZeroU16, NonZeroU32};
+
 use serde_json::{Value, json};
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::directory::{
@@ -18,13 +20,15 @@ use ws_protocol::identity::{
     DeviceCertificate, DeviceRevocation, SignedDeviceCertificate, SignedDeviceRevocation,
 };
 use ws_protocol::post::{
-    AspectRatio, Block, ImageBlock, LanguageTag, Post, Publication, Receipts, TextBlock,
+    AspectRatio, AudioBlock, Block, ImageBlock, LanguageTag, Post, Publication, Receipts,
+    TextBlock, VideoBlock,
 };
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{
-    AccountId, ContentId, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
+    AccountId, ContentId, Derivation, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
     ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime,
 };
+use ws_video::ObjectKind;
 
 /// The time the fixture is made for.
 pub const NOW: u64 = 1_800_000_000;
@@ -325,39 +329,46 @@ impl Keys {
         standing: Vec<u8>,
         manifest: &ManifestOf<'_>,
     ) -> Published {
-        let ManifestOf {
-            signer: manifest_signer,
-            account: manifest_account,
-            locations,
-        } = manifest;
-        let [created, received, published] = times;
         let original = ContentId::of(b"the fixture's image");
         let entry = ObjectEntry::new(
             original,
             1000,
             MediaType::Jpeg,
             ObjectRole::Original,
-            locations.clone(),
+            manifest.locations.clone(),
         )
         .unwrap();
-        let manifest = Manifest::new(*manifest_account, at(now, -700), vec![entry]).unwrap();
+        let blocks = vec![
+            Block::Text(TextBlock::new(text).unwrap()),
+            Block::Image(ImageBlock::new(original, AspectRatio::Square, alt_text).unwrap()),
+        ];
+        self.publish_media(now, device, blocks, vec![entry], times, standing, manifest)
+    }
+
+    /// A post of `blocks` that name the originals `entries`.
+    #[expect(clippy::too_many_arguments, reason = "a test helper")]
+    fn publish_media(
+        &self,
+        now: u64,
+        device: &SigningKey,
+        blocks: Vec<Block>,
+        entries: Vec<ObjectEntry>,
+        times: [i64; 3],
+        standing: Vec<u8>,
+        manifest: &ManifestOf<'_>,
+    ) -> Published {
+        let [created, received, published] = times;
+        let manifest_signer = manifest.signer;
+        let manifest = Manifest::new(manifest.account, at(now, -700), entries).unwrap();
         let manifest = envelope(
             StructureType::MediaManifest,
             &manifest.to_payload_bytes().unwrap(),
             manifest_signer,
         );
         let manifest_id = ContentId::of(&manifest);
-        let post = Post::new(
-            self.account,
-            at(now, created),
-            Some(manifest_id),
-            vec![
-                Block::Text(TextBlock::new(text).unwrap()),
-                Block::Image(ImageBlock::new(original, AspectRatio::Square, alt_text).unwrap()),
-            ],
-        )
-        .unwrap()
-        .with_language(Some(LanguageTag::parse("en").unwrap()));
+        let post = Post::new(self.account, at(now, created), Some(manifest_id), blocks)
+            .unwrap()
+            .with_language(Some(LanguageTag::parse("en").unwrap()));
         let post = envelope(
             StructureType::Post,
             &post.to_payload_bytes().unwrap(),
@@ -644,6 +655,157 @@ impl Fixture {
             },
             "provider": provider_json(),
             "boundary": boundary.to_json(),
+        })
+    }
+}
+
+/// A post with a video, its poster, a recording and a video of a minute, what
+/// `ws-video` makes of the three for streaming, and the derivations that list
+/// it.
+pub struct Recordings {
+    pub published: Published,
+    pub video: ContentId,
+    pub audio: ContentId,
+    /// The hub's derivations of the video, the recording and the long video.
+    pub derivations: [Vec<u8>; 3],
+    /// As the first, signed by the hub directory key.
+    pub by_another_key: Vec<u8>,
+    /// Every object a provider holds: the poster and the derived ones.
+    pub objects: Vec<Vec<u8>>,
+}
+
+impl Recordings {
+    pub fn build() -> Self {
+        // ffmpeg -f lavfi -i testsrc=duration=60:size=160x90:rate=2
+        //   -c:v libx264 -profile:v high -preset veryslow -crf 45 -g 12 -bf 0
+        //   -pix_fmt yuv420p -map_metadata -1 -fflags +bitexact
+        //   -movflags +faststart long.mp4
+        const LONG: &[u8] = include_bytes!("long.mp4");
+        const POSTER: &[u8] = include_bytes!("../../../ws-imaging/tests/fixtures/baseline.jpg");
+        let k = Keys::new();
+        let (provider, _) = Fixture::provider_entry(0x51, &PROVIDER_ADDRESSES, 60, false);
+        let entry = |bytes: &[u8], media_type, role| {
+            let (id, size) = (ContentId::of(bytes), bytes.len() as u64);
+            // The hub signs no locations into a derivation.
+            let locations = match role {
+                ObjectRole::Original => vec![ProviderId::from_bytes(provider)],
+                _ => Vec::new(),
+            };
+            ObjectEntry::new(id, size, media_type, role, locations).unwrap()
+        };
+        let (mut video, mut audio, mut long) = (Vec::new(), Vec::new(), Vec::new());
+        ws_video::clean_copy(LONG, 600, &mut long).unwrap();
+        let source = include_bytes!("../../../ws-video/tests/fixtures/good.mp4").as_slice();
+        ws_video::clean_copy(source, 600, &mut video).unwrap();
+        let source = include_bytes!("../../../ws-video/tests/fixtures/sound.m4a").as_slice();
+        ws_video::audio::clean_copy(source, &mut audio).unwrap();
+        let originals = [
+            entry(&video, MediaType::Mp4, ObjectRole::Original),
+            entry(POSTER, MediaType::Jpeg, ObjectRole::Original),
+            entry(&audio, MediaType::AudioMp4, ObjectRole::Original),
+            entry(&long, MediaType::Mp4, ObjectRole::Original),
+        ];
+        let [video_id, poster, audio_id, long_id] = [0, 1, 2, 3].map(|i| originals[i].id());
+        let [second, minute] = [1000, 60_000].map(|ms| NonZeroU32::new(ms).unwrap());
+        let size = |sides: [u16; 2]| sides.map(|side| NonZeroU16::new(side).unwrap());
+        let blocks = vec![
+            Block::Video(
+                VideoBlock::new(
+                    video_id,
+                    size([320, 240]),
+                    second,
+                    Some(poster),
+                    "A test pattern.",
+                )
+                .unwrap(),
+            ),
+            Block::Audio(AudioBlock::new(audio_id, second, "A test tone").unwrap()),
+            Block::Video(
+                VideoBlock::new(
+                    long_id,
+                    size([160, 90]),
+                    minute,
+                    None,
+                    "A clock that counts.",
+                )
+                .unwrap(),
+            ),
+        ];
+        let manifest = ManifestOf {
+            signer: &k.device,
+            account: k.account,
+            locations: Vec::new(),
+        };
+        let published = k.publish_media(
+            NOW,
+            &k.device,
+            blocks,
+            originals.to_vec(),
+            [-600, -500, -400],
+            k.standing(NOW, &k.device, None),
+            &manifest,
+        );
+        let mut objects = vec![POSTER.to_vec()];
+        let manifest = ContentId::of(published.manifest.as_ref().unwrap());
+        let mut derive = |source: ContentId, file: &[u8], segments| {
+            let mut entries = Vec::new();
+            let mut store = |kind, bytes: Vec<u8>| {
+                let (role, media_type) = match kind {
+                    ObjectKind::InitialisationSegment | ObjectKind::MediaSegment => {
+                        (ObjectRole::HlsSegment, segments)
+                    }
+                    ObjectKind::MediaPlaylist | ObjectKind::MultivariantPlaylist => {
+                        (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist)
+                    }
+                };
+                entries.push(entry(&bytes, media_type, role));
+                let id = ContentId::of(&bytes).to_bytes();
+                objects.push(bytes);
+                Ok(id)
+            };
+            let original = source.to_bytes();
+            macro_rules! repackaged {
+                () => {
+                    |object| {
+                        let mut bytes = Vec::new();
+                        object.write_to(&mut bytes)?;
+                        store(object.kind(), bytes)
+                    }
+                };
+            }
+            if segments == MediaType::Mp4 {
+                ws_video::repackage(file, &original, 600, repackaged!()).unwrap();
+            } else {
+                ws_video::audio::repackage(file, &original, repackaged!()).unwrap();
+            }
+            Derivation::new(manifest, source, at(NOW, -640), entries)
+                .unwrap()
+                .to_payload_bytes()
+                .unwrap()
+        };
+        let payloads = [
+            derive(video_id, &video, MediaType::Mp4),
+            derive(audio_id, &audio, MediaType::AudioMp4),
+            derive(long_id, &long, MediaType::Mp4),
+        ];
+        let sign = |payload: &Vec<u8>, key| envelope(StructureType::Derivation, payload, key);
+        Self {
+            derivations: payloads.each_ref().map(|payload| sign(payload, &k.media)),
+            by_another_key: sign(&payloads[0], &k.directory),
+            published,
+            video: video_id,
+            audio: audio_id,
+            objects,
+        }
+    }
+
+    /// The fixture as JSON, every byte string in hex.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
+            "post": published(&self.published),
+            "derivations": self.derivations.each_ref().map(|d| hex(d)),
+            "objects": self.objects.iter().map(|o| hex(o)).collect::<Vec<_>>(),
         })
     }
 }

@@ -2,6 +2,8 @@ import { Image } from "expo-image";
 import { type ComponentRef, type Ref, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, Pressable, StyleSheet, View } from "react-native";
 import { bmpDataUri, decodeBlurhash } from "../blurhash";
+import { Icon } from "../icons/Icon";
+import type { IconName } from "../icons/icon-list";
 import { partID } from "../test-id";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
@@ -64,6 +66,12 @@ export type PhotoProps = {
     readonly onPress: () => void;
     readonly onPressIn?: () => void;
     readonly ref?: Ref<ComponentRef<typeof Pressable>>;
+    /**
+     * Drawn in the middle of the photo. The press then repeats a button that
+     * stands beside the photo, so it is for the finger and the mouse only:
+     * screen readers and the Tab key pass over it.
+     */
+    readonly icon?: IconName;
   };
   testID?: string;
 };
@@ -209,8 +217,29 @@ export function Photo({
           aria-label={press.label}
           onPress={press.onPress}
           {...(press.onPressIn !== undefined && { onPressIn: press.onPressIn })}
-          style={[StyleSheet.absoluteFill, { borderRadius: theme.radius.card }]}
-        />
+          {...(press.icon !== undefined && {
+            accessible: false,
+            "aria-hidden": true,
+            focusable: false,
+            tabIndex: -1,
+          })}
+          style={[
+            StyleSheet.absoluteFill,
+            { borderRadius: theme.radius.card, alignItems: "center", justifyContent: "center" },
+          ]}
+        >
+          {press.icon !== undefined && (
+            <View
+              style={{
+                padding: theme.space.lg,
+                borderRadius: theme.radius.pill,
+                backgroundColor: theme.colors.frame,
+              }}
+            >
+              <Icon name={press.icon} active color="onFrame" decorative />
+            </View>
+          )}
+        </Pressable>
       )}
       {message !== undefined && (
         <View

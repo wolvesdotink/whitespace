@@ -133,6 +133,10 @@ function blocksOf(parts: readonly PostPart[], intl: IntlShape): TimelineBlock[] 
       });
       continue;
     }
+    if (part.kind === "recording") {
+      blocks.push(part);
+      continue;
+    }
     const last = blocks.at(-1);
     if (last?.kind === "images")
       blocks[blocks.length - 1] = { kind: "images", images: [...last.images, part.image] };

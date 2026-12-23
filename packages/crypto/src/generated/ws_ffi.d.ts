@@ -58,6 +58,31 @@ export class CleanVideo {
 }
 
 /**
+ * An object a player may load.
+ */
+export class DerivedObject {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The content id in hex.
+     */
+    readonly contentId: string;
+    /**
+     * The provider ids, in hex.
+     */
+    readonly locations: string[];
+    /**
+     * Whether it is a playlist, and no segment.
+     */
+    readonly playlist: boolean;
+    /**
+     * The size in bytes.
+     */
+    readonly size: number;
+}
+
+/**
  * Why a draft cannot be published.
  */
 export class DraftFault {
@@ -158,6 +183,14 @@ export class PostBlock {
      */
     readonly aspectRatio: number | undefined;
     /**
+     * How long a video or a recording plays, in milliseconds.
+     */
+    readonly durationMs: number | undefined;
+    /**
+     * The height a video is shown at.
+     */
+    readonly height: number | undefined;
+    /**
      * The provider ids of an image's original, in hex.
      */
     readonly imageLocations: string[];
@@ -174,17 +207,29 @@ export class PostBlock {
      */
     readonly imageSize: number | undefined;
     /**
-     * `"text"`, `"image"` or `"unsupported"`.
+     * `"text"`, `"image"`, `"video"`, `"audio"` or `"unsupported"`.
      */
     readonly kind: string;
+    /**
+     * The content id of the original of a video or a recording.
+     */
+    readonly recordingOriginal: string | undefined;
     /**
      * The text of a text block.
      */
     readonly text: string | undefined;
     /**
+     * The title of a recording.
+     */
+    readonly title: string | undefined;
+    /**
      * The block type code.
      */
     readonly typeCode: number;
+    /**
+     * The width a video is shown at.
+     */
+    readonly width: number | undefined;
 }
 
 /**
@@ -745,6 +790,10 @@ export class ViewerState {
      */
     verifyComment(record: Uint8Array | number[], comment: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], system_time: number): VerifiedComment;
     /**
+     * Verifies the derivation of a video or a recording of a post.
+     */
+    verifyDerivation(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], original: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number): DerivedObject[];
+    /**
      * Verifies a comment of the viewer's own account.
      */
     verifyOwnComment(comment: Uint8Array | number[], standings: Uint8Array[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedComment;
@@ -842,6 +891,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_cleanfile_free: (a: number, b: number) => void;
     readonly __wbg_cleanvideo_free: (a: number, b: number) => void;
+    readonly __wbg_derivedobject_free: (a: number, b: number) => void;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
@@ -872,6 +922,10 @@ export interface InitOutput {
     readonly cleanvideo_width: (a: number) => number;
     readonly contentId: (a: number, b: number) => [number, number];
     readonly contentIdText: (a: number, b: number) => [number, number];
+    readonly derivedobject_contentId: (a: number) => [number, number];
+    readonly derivedobject_locations: (a: number) => [number, number];
+    readonly derivedobject_playlist: (a: number) => number;
+    readonly derivedobject_size: (a: number) => number;
     readonly draftfault_block: (a: number) => number;
     readonly draftfault_code: (a: number) => [number, number];
     readonly errorCodes: () => [number, number];
@@ -892,13 +946,18 @@ export interface InitOutput {
     readonly postIdText: (a: number, b: number) => [number, number, number, number];
     readonly postblock_altText: (a: number) => [number, number];
     readonly postblock_aspectRatio: (a: number) => number;
+    readonly postblock_durationMs: (a: number) => number;
+    readonly postblock_height: (a: number) => number;
     readonly postblock_imageLocations: (a: number) => [number, number];
     readonly postblock_imageMediaType: (a: number) => number;
     readonly postblock_imageOriginal: (a: number) => [number, number];
     readonly postblock_imageSize: (a: number) => [number, number];
     readonly postblock_kind: (a: number) => [number, number];
+    readonly postblock_recordingOriginal: (a: number) => [number, number];
     readonly postblock_text: (a: number) => [number, number];
+    readonly postblock_title: (a: number) => [number, number];
     readonly postblock_typeCode: (a: number) => number;
+    readonly postblock_width: (a: number) => number;
     readonly postdraft_addImage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_new: (a: number, b: number, c: number) => number;
@@ -1008,6 +1067,7 @@ export interface InitOutput {
     readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
+    readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

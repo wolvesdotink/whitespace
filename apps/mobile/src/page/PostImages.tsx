@@ -88,6 +88,8 @@ function useLabel(image: PostImage): string {
 type PhotoProps = {
   store: ImageStore;
   image: PostImage;
+  /** Its name for screen readers, where its alt text alone does not say it. */
+  label?: string;
   /** The tallest the frame may be, where the place it stands in does not say. */
   maxHeight?: number;
   /** What a tap on the image does. */
@@ -101,10 +103,10 @@ type PhotoProps = {
  * a failure drops them and says what happened, with "Try again" where
  * another try can help.
  */
-export function PostPhoto({ store, image, maxHeight, press, testID }: PhotoProps) {
+export function PostPhoto({ store, image, label, maxHeight, press, testID }: PhotoProps) {
   const intl = useIntl();
   const state = useImageState(store, image);
-  const label = useLabel(image);
+  const name = useLabel(image);
   const hints = image.hints;
   const placeholder =
     hints === null || (state.kind === "shown" && !state.hintsFit)
@@ -115,7 +117,7 @@ export function PostPhoto({ store, image, maxHeight, press, testID }: PhotoProps
       ratio={image.ratio}
       {...(maxHeight !== undefined && { maxHeight })}
       {...(press !== undefined && { press })}
-      label={label}
+      label={label ?? name}
       fit="cover"
       {...(placeholder !== undefined && { placeholder })}
       {...(state.kind === "shown" && {
@@ -201,7 +203,8 @@ export function PostImages({ store, images, near, testID }: PostImagesProps) {
   );
 }
 
-function Wanted({
+/** `children`, with `image` fetched while it is `wanted`. */
+export function Wanted({
   store,
   image,
   wanted,

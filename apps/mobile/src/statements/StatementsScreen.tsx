@@ -1,9 +1,10 @@
 import { Panel, Text } from "@whitespace/ui";
-import { useIntl } from "react-intl";
+import { type IntlShape, useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import type { PostRecording } from "../player/read";
 import type { AccountApi, Statement } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
@@ -224,12 +225,14 @@ function RemovedContent({
           <Text key={index} tone="muted">
             {part.kind === "unsupported"
               ? intl.formatMessage({ id: "timeline.unsupported" })
-              : part.image.altText === ""
-                ? intl.formatMessage({ id: "statements.imageNoAlt" })
-                : intl.formatMessage(
-                    { id: "statements.image" },
-                    { alt: isolate(part.image.altText) },
-                  )}
+              : part.kind === "recording"
+                ? recordingWords(part.recording, intl)
+                : part.image.altText === ""
+                  ? intl.formatMessage({ id: "statements.imageNoAlt" })
+                  : intl.formatMessage(
+                      { id: "statements.image" },
+                      { alt: isolate(part.image.altText) },
+                    )}
           </Text>
         ),
       )}
@@ -247,4 +250,14 @@ function RemovedContent({
       </Text>
     </>
   );
+}
+
+/** What stands for a video or a recording, which this page does not play. */
+function recordingWords({ medium, title, altText }: PostRecording, intl: IntlShape): string {
+  if (medium === "sound") {
+    return intl.formatMessage({ id: "statements.sound" }, { title: isolate(title) });
+  }
+  return altText === ""
+    ? intl.formatMessage({ id: "statements.videoNoAlt" })
+    : intl.formatMessage({ id: "statements.video" }, { alt: isolate(altText) });
 }

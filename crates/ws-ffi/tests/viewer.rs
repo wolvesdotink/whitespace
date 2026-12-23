@@ -6,9 +6,10 @@ mod support;
 use std::path::PathBuf;
 
 use serde_json::Value;
-use support::{Boundary, CommentAnswers, Fixture, MAX_JS_TIME, NOW, unhex};
+use support::{Boundary, CommentAnswers, Fixture, MAX_JS_TIME, NOW, Recordings, unhex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_ffi::{BlockKind, ErrorCode, RootKey, ViewerState};
+use ws_protocol::ContentId;
 
 fn code<T: core::fmt::Debug>(result: ws_ffi::Result<T>) -> ErrorCode {
     result.unwrap_err().code()
@@ -43,21 +44,27 @@ fn verify(
 }
 
 #[test]
-fn the_committed_fixture_is_the_one_this_test_builds() {
+fn the_committed_fixtures_are_the_ones_this_test_builds() {
     // Compiled in, so the test also runs on wasm32-wasip1 without file access.
-    const COMMITTED: &str = include_str!("../../../packages/crypto/test/fixtures/viewer.json");
-    let mut built = serde_json::to_string_pretty(&Fixture::build().to_json()).unwrap();
-    built.push('\n');
-    if std::env::var_os("WS_FFI_WRITE_FIXTURES").is_some() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../packages/crypto/test/fixtures/viewer.json");
-        std::fs::write(&path, &built).unwrap();
-        return;
+    const VIEWER: &str = include_str!("../../../packages/crypto/test/fixtures/viewer.json");
+    const RECORDINGS: &str = include_str!("../../../packages/crypto/test/fixtures/recordings.json");
+    for (name, committed, fixture) in [
+        ("viewer.json", VIEWER, Fixture::build().to_json()),
+        ("recordings.json", RECORDINGS, Recordings::build().to_json()),
+    ] {
+        let mut built = serde_json::to_string_pretty(&fixture).unwrap();
+        built.push('\n');
+        if std::env::var_os("WS_FFI_WRITE_FIXTURES").is_some() {
+            let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packages/crypto/test/fixtures");
+            std::fs::write(folder.join(name), &built).unwrap();
+            continue;
+        }
+        assert!(
+            committed == built,
+            "packages/crypto/test/fixtures/{name} is out of date. Regenerate it with WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer"
+        );
     }
-    assert!(
-        COMMITTED == built,
-        "packages/crypto/test/fixtures/viewer.json is out of date. Regenerate it with WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer"
-    );
 }
 
 #[test]
@@ -498,6 +505,76 @@ fn a_post_with_an_image_verifies_with_its_manifest_only() {
         NOW,
     );
     assert!(without.is_err());
+}
+
+#[test]
+fn a_derivation_says_what_to_play_only_for_its_own_original_and_signer() {
+    let r = Recordings::build();
+    let state = ready(&Fixture::build());
+    let post = verify(&state, &r.published, NOW).unwrap();
+    let shown = post.blocks.iter().map(|block| {
+        let original = block.recording_original.clone().unwrap();
+        (block.kind, original, block.duration_ms, block.width)
+    });
+    let shown: Vec<_> = shown.collect();
+    let video = (BlockKind::Video, r.video.to_text(), Some(1000), Some(320));
+    let audio = (BlockKind::Audio, r.audio.to_text(), Some(1000), None);
+    assert_eq!(shown[..2], [video, audio]);
+    assert_eq!(post.blocks[0].height, Some(240));
+    assert_eq!(post.blocks[0].image_size, Some(r.objects[0].len() as u64));
+    assert_eq!(post.blocks[0].alt_text.as_deref(), Some("A test pattern."));
+    assert_eq!(post.blocks[1].title.as_deref(), Some("A test tone"));
+    assert_eq!(post.blocks[1].image_original, None);
+
+    let play = |original: ContentId, derivation: &[u8]| {
+        state.verify_derivation(
+            &r.published.record,
+            &r.published.post,
+            r.published.manifest.as_ref().unwrap(),
+            vec![r.published.standing.clone()],
+            &r.published.post_id.to_bytes(),
+            &original.to_bytes(),
+            derivation,
+            NOW,
+        )
+    };
+    let [of_video, of_audio, _] = &r.derivations;
+    let objects = [play(r.video, of_video), play(r.audio, of_audio)].map(Result::unwrap);
+    // Two segments and two playlists of each, after the poster.
+    let listed = objects.iter().flatten().map(|object| {
+        assert!(object.locations.is_empty());
+        (object.content_id.clone(), object.size, object.playlist)
+    });
+    let stored = r.objects[1..9]
+        .iter()
+        .zip([false, false, true, true].repeat(2));
+    let stored = stored
+        .map(|(bytes, playlist)| (ContentId::of(bytes).to_text(), bytes.len() as u64, playlist));
+    assert!(listed.eq(stored));
+
+    let mut altered = of_video.clone();
+    altered[200] ^= 1;
+    let poster = ContentId::of(&r.objects[0]);
+    for (what, result, expected) in [
+        (
+            "of another original",
+            play(r.video, of_audio),
+            ErrorCode::UnknownSource,
+        ),
+        (
+            "for a poster",
+            play(poster, of_video),
+            ErrorCode::UnknownSource,
+        ),
+        (
+            "by another key",
+            play(r.video, &r.by_another_key),
+            ErrorCode::WrongSigner,
+        ),
+        ("altered", play(r.video, &altered), ErrorCode::BadSignature),
+    ] {
+        assert_eq!(code(result), expected, "{what}");
+    }
 }
 
 /// One case of the record vectors of the comments protocol: what the hub
