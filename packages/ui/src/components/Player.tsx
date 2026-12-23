@@ -20,6 +20,7 @@ import { IconButton } from "./IconButton";
 import { Notice } from "./Notice";
 import { PillButton } from "./PillButton";
 import { Text } from "./Text";
+import { Waveform } from "./Waveform";
 
 /** Why nothing plays. Only `unreachable` offers another try, and `removed` takes the picture away. */
 export type PlayerFailure =
@@ -99,6 +100,8 @@ export type PlayerProps = {
   maxHeight: number;
   /** How long it plays, until the element knows. */
   seconds: number;
+  /** How loud each part of a sound is, from 0 to 255, drawn in place of the plain bar. */
+  peaks?: Uint8Array | null;
   words: PlayerWords;
   /** The poster or the cover, with what starts it until it plays, or `null` for none. */
   picture: ((start?: () => void) => ReactNode) | null;
@@ -143,6 +146,7 @@ export function Player({
   ratio,
   maxHeight,
   seconds,
+  peaks = null,
   words,
   picture,
   attach,
@@ -348,33 +352,42 @@ export function Player({
                 </Text>
               ) : (
                 <>
-                  <input
-                    type="range"
-                    aria-label={words.position}
-                    aria-valuetext={time}
-                    min={0}
-                    max={now.length}
-                    // An arrow key moves by one step.
-                    step={now.length < 20 ? 0.1 : 1}
-                    value={now.at}
-                    onChange={({ currentTarget }) => {
-                      const to = Number(currentTarget.value);
-                      if (begin.current === null) resume.current = to;
-                      else if (element.current !== null) {
-                        element.current.currentTime = begin.current + to;
-                      }
-                      read();
-                    }}
-                    // The feed takes Page Down for itself, and the browser moves the slider with it.
-                    onKeyDown={(event) => event.stopPropagation()}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      height: theme.touch.min,
-                      margin: 0,
-                      accentColor: full ? theme.colors.onFrame : theme.colors.onPanel,
-                    }}
-                  />
+                  <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+                    {peaks !== null && <Waveform peaks={peaks} played={now.at / now.length} />}
+                    <input
+                      type="range"
+                      aria-label={words.position}
+                      aria-valuetext={time}
+                      min={0}
+                      max={now.length}
+                      // An arrow key moves by one step.
+                      step={now.length < 20 ? 0.1 : 1}
+                      value={now.at}
+                      onChange={({ currentTarget }) => {
+                        const to = Number(currentTarget.value);
+                        if (begin.current === null) resume.current = to;
+                        else if (element.current !== null) {
+                          element.current.currentTime = begin.current + to;
+                        }
+                        read();
+                      }}
+                      // The feed takes Page Down for itself, and the browser moves the slider with it.
+                      onKeyDown={(event) => event.stopPropagation()}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        height: theme.touch.min,
+                        margin: 0,
+                        // Over the peaks, the handle and the focus ring alone show.
+                        ...(peaks !== null && {
+                          position: "relative",
+                          appearance: "none",
+                          background: "none",
+                        }),
+                        accentColor: full ? theme.colors.onFrame : theme.colors.onPanel,
+                      }}
+                    />
+                  </div>
                   <Text variant="caption" tone="muted" aria-live={now.waiting ? "polite" : "off"}>
                     {now.waiting ? words.loading : time}
                   </Text>

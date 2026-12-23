@@ -150,6 +150,7 @@ export {
   type Playback,
   type PlaybackResult,
   type PlaybackSegment,
+  peaksOf,
   readPlayback,
 } from "./playback.ts";
 export { type PostRead, readPost } from "./post.ts";

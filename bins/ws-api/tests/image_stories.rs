@@ -90,7 +90,10 @@ impl Hub {
                 assert!(asked.status.is_success(), "{:?}", asked.body);
             }
         }
-        while matches!(ws_media::scan_next_video(&self.setup.state).await, Ok(true)) {}
+        while matches!(
+            ws_media::scan_next_video(&self.setup.state).await,
+            Ok(Some(_))
+        ) {}
         let at = self.setup.now();
         let expiry = Some(at.saturating_add(DAY));
         storage::register_files(&self.setup, device, files, at, expiry).await

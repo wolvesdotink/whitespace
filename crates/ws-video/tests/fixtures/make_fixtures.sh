@@ -50,6 +50,12 @@ ffmpeg -y -f lavfi -i sine=duration=1:frequency=440:sample_rate=48000 \
   -metadata artist="a marked name" -metadata location="+52.5+013.4/" \
   sound.m4a
 
+# loud_quiet.m4a: a second each at nine tenths of the full height, silent, at
+# one tenth and at a half. No encoder's name, so each frame begins with its sound.
+ffmpeg -y -f lavfi \
+  -i "aevalsrc='sin(880*PI*t)*(0.9*lt(t,1)+0.1*between(t,2,3)+0.5*gte(t,3))':d=4:s=48000" \
+  -c:a aac -b:a 32k -ac 1 -map_metadata -1 -fflags +bitexact -flags:a +bitexact loud_quiet.m4a
+
 ffmpeg -y -f lavfi -i testsrc=duration=1:size=320x240:rate=30 \
   -c:v libx264 -profile:v high -pix_fmt yuv420p \
   -movflags +frag_keyframe+empty_moov fragmented.mp4
@@ -299,7 +305,7 @@ PYEOF
 
 echo ""
 echo "Verifying valid fixtures decode:"
-for f in good.mp4 no_audio.mp4 quicktime.mov rotated.mp4 co64.mp4 over_dimension.mp4 sound.m4a portrait.mp4 rendition.mp4; do
+for f in good.mp4 no_audio.mp4 quicktime.mov rotated.mp4 co64.mp4 over_dimension.mp4 sound.m4a loud_quiet.m4a portrait.mp4 rendition.mp4; do
   printf "  %s: " "$f"
   if ffmpeg -v error -i "$f" -f null - 2>&1; then
     echo "ok"

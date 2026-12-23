@@ -159,6 +159,7 @@ mod hooks;
 mod hosted;
 mod keys;
 mod nodes;
+mod peaks;
 mod records;
 mod renditions;
 mod routes;
@@ -316,6 +317,11 @@ impl Module for Media {
                 "leases a node refused",
                 include_str!("../migrations/0016_refused_leases.sql"),
             ),
+            Migration::new(
+                17,
+                "peaks of sounds",
+                include_str!("../migrations/0017_peaks.sql"),
+            ),
         ]
     }
 
@@ -355,8 +361,9 @@ impl std::fmt::Display for RenewError {
 impl std::error::Error for RenewError {}
 
 /// Renews the leases that are due, see the store's module docs, and
-/// removes the rows of expired grants and of scans of videos that ended a
-/// day ago without a verdict. The binary calls it every
+/// removes the rows of expired grants, those of scans of videos that ended a
+/// day ago without a verdict, and the peaks of sounds that no live manifest
+/// names. The binary calls it every
 /// [`RENEW_INTERVAL_SECS`], also while hosted storage is off. Several
 /// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
 /// Renews nothing while hosted storage is off, and still removes expired
@@ -376,7 +383,9 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     let grants_reclaimed = store::reclaim_grants(state.pool(), directory)
         .await
         .map_err(failed)?;
-    store::reclaim_scans(state.pool()).await.map_err(failed)?;
+    store::reclaim_scans(state.pool(), directory)
+        .await
+        .map_err(failed)?;
     let Some(hosted) = state.extension::<HostedMedia>() else {
         return Ok(RenewReport {
             grants_reclaimed,

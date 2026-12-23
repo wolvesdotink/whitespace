@@ -429,7 +429,7 @@ use crate::video::VIDEO_TYPES;
 
 pub(crate) use derivation::{Attach, Hub, ServedDerivation};
 pub(crate) use video::{
-    CLAIM_SECS, Job, KeptScan, MAX_ATTEMPTS, claim, reclaim_scans, recordings, settle,
+    CLAIM_SECS, Job, KeptScan, MAX_ATTEMPTS, claim, keep_peaks, reclaim_scans, recordings, settle,
 };
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.

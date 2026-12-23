@@ -1217,8 +1217,8 @@ async fn check_nodes(state: AppState) {
 pub async fn scan_videos(state: AppState) {
     loop {
         match ws_media::scan_next_video(&state).await {
-            Ok(true) => continue,
-            Ok(false) => {}
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
             Err(error) => warn!(%error, "scanning a video failed"),
         }
         tokio::time::sleep(Duration::from_secs(ws_media::VIDEO_SCAN_POLL_SECS)).await;

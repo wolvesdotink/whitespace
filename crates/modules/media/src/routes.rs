@@ -293,6 +293,7 @@ pub(crate) fn derivation_views(
                 .collect(),
             lost: ids(&derivation.lost),
             delisted: ids(&derivation.delisted),
+            peaks: derivation.peaks.as_deref().map(text::base64),
         })
         .collect()
 }

@@ -31,6 +31,8 @@ interface ReadyRecording {
   readonly kind: "ready";
   readonly versions: Versions;
   readonly load: LoadObject;
+  /** How loud each part of a sound is, from 0 to 255, if the hub says so. Nobody signed them. */
+  readonly peaks: Uint8Array | null;
 }
 
 export type RecordingRead =
@@ -53,10 +55,14 @@ function downloadFailure(result: Extract<DownloadResult, { ok: false }>): Record
 }
 
 /** What `readPlayback` answered, with `load` for what it names. */
-export function recordingRead(result: PlaybackResult, load: LoadObject): RecordingRead {
+export function recordingRead(
+  result: PlaybackResult,
+  load: LoadObject,
+  peaks: Uint8Array | null = null,
+): RecordingRead {
   switch (result.kind) {
     case "ready":
-      return { kind: "ready", versions: result.versions, load };
+      return { kind: "ready", versions: result.versions, load, peaks };
     case "failed":
       return { kind: "failed", failure: downloadFailure(result.result) };
     case "rejected":

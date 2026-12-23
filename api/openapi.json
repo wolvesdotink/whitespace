@@ -21279,6 +21279,13 @@
             },
             "description": "The content ids of the derived objects that the latest recorded\nacknowledgement reported absent."
           },
+          "peaks": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How loud each two hundredth of a file of sound is, for a waveform:\n200 bytes in base64url without padding, each the loudest sample of its\npart, from 0 for silence to 255. The hub's own data, which nobody\nsigned. Absent for a video, and for a sound the hub has none of."
+          },
           "source": {
             "type": "string",
             "description": "The content id of the original, 66 lowercase hex digits."

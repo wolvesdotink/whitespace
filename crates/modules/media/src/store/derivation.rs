@@ -284,6 +284,8 @@ pub(crate) struct ServedDerivation {
     pub(crate) lost: Vec<ContentId>,
     /// Its objects that the hub delisted, by themselves or by the source.
     pub(crate) delisted: Vec<ContentId>,
+    /// Those of a file of sound, unless the hub has none or delisted it.
+    pub(crate) peaks: Option<Vec<u8>>,
 }
 
 /// The derivations of `manifest_id`, whose own objects are `originals`, in
@@ -308,6 +310,7 @@ pub(super) async fn served(
             provider_id: None,
             lost: Vec::new(),
             delisted: Vec::new(),
+            peaks: None,
         });
     }
     if derivations.is_empty() {
@@ -323,7 +326,7 @@ pub(super) async fn served(
     )
     .bind(&manifest_id.to_bytes()[..])
     .bind(delisted_sources)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
     for (source, id, lost, delisted) in rows {
         let source = text::content_id_from_db(&source)?;
@@ -336,6 +339,22 @@ pub(super) async fn served(
         }
         if delisted {
             derivation.delisted.push(id);
+        }
+    }
+    let sources: Vec<ContentId> = derivations.iter().map(|d| d.source).collect();
+    let peaks: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT content_id, peaks FROM media.video_scans v
+         WHERE content_id = ANY($1) AND peaks IS NOT NULL AND NOT EXISTS
+             (SELECT 1 FROM media.delisted d WHERE d.content_id = v.content_id)
+         ORDER BY queued_at",
+    )
+    .bind(db_ids(&sources))
+    .fetch_all(conn)
+    .await?;
+    for (source, peaks) in peaks {
+        let source = text::content_id_from_db(&source)?;
+        if let Some(derivation) = derivations.iter_mut().find(|d| d.source == source) {
+            derivation.peaks = Some(peaks);
         }
     }
     Ok(derivations)

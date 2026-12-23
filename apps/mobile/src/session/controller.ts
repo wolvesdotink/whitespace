@@ -2269,6 +2269,7 @@ export class SessionController {
       return recordingRead(
         await env.core.readPlayback(objects, (object) => load(object, signal)),
         load,
+        env.core.peaksOf(derived.peaks),
       );
     };
     const mediaOf = (viewer: ViewerState): PostMedia => ({

@@ -9,7 +9,9 @@ import {
   type DownloadResult,
   fromHex,
   loadCrypto,
+  peaksOf,
   readPlayback,
+  toBase64Url,
 } from "../src/index.ts";
 import { loadFixture } from "./helpers.ts";
 
@@ -162,4 +164,12 @@ describe("a video with an original and three smaller versions", () => {
     const lost = await converted((place, text) => (place === 3 ? null : text));
     expect(await lost.widths("original")).toBe("failed");
   });
+});
+
+test("takes 200 values for the peaks of a sound, and anything else for none", () => {
+  const peaks = new Uint8Array(200).fill(7);
+  expect(peaksOf(toBase64Url(peaks))).toEqual(peaks);
+  for (const other of [null, "", toBase64Url(peaks.subarray(1)), "no base64!"]) {
+    expect(peaksOf(other)).toBeNull();
+  }
 });

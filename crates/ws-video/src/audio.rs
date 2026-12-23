@@ -6,7 +6,9 @@
 //! track of pictures is one of another kind here, which [`clean_copy`] leaves
 //! out and [`inspect`] refuses.
 
-use crate::parse::{Medium, parse_file};
+use std::ops::Range;
+
+use crate::parse::{Codec, Medium, Sample, parse_file};
 use crate::segments::{self, Version};
 use crate::{AudioInfo, Object, Refusal, VideoInput, judge, write_copy};
 
@@ -53,6 +55,19 @@ pub fn clean_copy(
 /// [`clean_copy`] did not write, or that exceeds a limit.
 pub fn inspect(input: &(impl VideoInput + ?Sized)) -> Result<AudioDesc, Refusal> {
     judge(input, Medium::Audio, ANY_DURATION)?.0.audio()
+}
+
+/// What a decoder needs of a file that [`inspect`] accepts: the kind of its
+/// sound, and where in `input` each frame lies, in order.
+pub fn frames(input: &(impl VideoInput + ?Sized)) -> Result<(AudioInfo, Vec<Range<u64>>), Refusal> {
+    let track = parse_file(input, Medium::Audio)?.movie.main;
+    let Codec::Sound(sound) = track.codec else {
+        return Err(Refusal::NoAudioTrack);
+    };
+    Ok((
+        sound.info,
+        track.samples.iter().map(Sample::source).collect(),
+    ))
 }
 
 /// Write the objects a player streams the sound from, as [`crate::repackage`]

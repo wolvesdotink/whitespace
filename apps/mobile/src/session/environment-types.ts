@@ -52,6 +52,7 @@ export type CryptoCore = Pick<
   | "imagesOf"
   | "pictureOf"
   | "readPlayback"
+  | "peaksOf"
   | "directoryAddresses"
   | "downloadImage"
   | "hintsFit"

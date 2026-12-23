@@ -52,7 +52,7 @@ async fn publish(site: &Site, recording: &'static [u8], seed: u8) -> Published {
         let scan = format!("/media/scans/{code}/{file}");
         assert!(setup.call(author, "PUT", &scan).await.status.is_success());
     }
-    while matches!(ws_media::scan_next_video(&setup.state).await, Ok(true)) {}
+    while matches!(ws_media::scan_next_video(&setup.state).await, Ok(Some(_))) {}
     let manifest = register_files(setup, author, &files, now(), None).await;
     let post = publish_blocks(setup, author, &manifest.to_text(), vec![shows, plays]).await;
     let objects: Result<Vec<Vec<u8>>, _> = sqlx::query_scalar(

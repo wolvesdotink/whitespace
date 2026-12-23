@@ -2516,10 +2516,14 @@ impl World {
     }
 
     /// Lets a task of the hub take one scan, and says whether it found one.
+    /// The peaks of a sound are there then.
     async fn scan(&self) -> bool {
-        scan_next_video(&self.site.state)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"))
+        let scanned = scan_next_video(&self.site.state).await;
+        let Some(peaks) = scanned.unwrap_or_else(|err| panic!("{err}")) else {
+            return false;
+        };
+        peaks.await.unwrap_or_else(|err| panic!("{err}"));
+        true
     }
 
     async fn sql(&self, sql: &'static str) {
@@ -2767,6 +2771,148 @@ async fn a_registration_starts_a_stopped_scan_again(pool: PgPool) {
     let delisted = world.site.register(&quill, &envelope).await;
     delisted.assert_refused(StatusCode::FORBIDDEN, "delisted");
 }
+
+/// The answer about a sound says how loud each part of it is, as the hub hears
+/// it, until the hub delists it. A sound the hub cannot decode is accepted
+/// without that.
+#[sqlx::test(migrations = false)]
+async fn a_sound_says_how_loud_its_parts_are(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let copy = clean_copy("loud_quiet.m4a");
+    let mut noise = copy.clone();
+    let (_, frames) = ws_video::audio::frames(&copy).unwrap_or_else(|err| panic!("{err}"));
+    for frame in frames {
+        // The scan reads which element a frame begins with, and no further.
+        noise[frame.start as usize + 1..frame.end as usize].fill(0xff);
+    }
+    let mut peaks = Vec::new();
+    for bytes in [copy, noise] {
+        world.upload(&quill, &bytes).await;
+        let envelope = quill.manifest_with(&[original(&bytes, MediaType::AudioMp4)], START, None);
+        world.site.register(&quill, &envelope).await;
+        assert!(world.scan().await);
+        let registered = world.site.register(&quill, &envelope).await;
+        registered.assert_status(StatusCode::CREATED);
+        peaks.push(world.derivation(&envelope).await["peaks"].clone());
+        world.sql(DELIST).await;
+        assert_eq!(world.derivation(&envelope).await["peaks"], Value::Null);
+        world.sql("DELETE FROM media.delisted").await;
+    }
+    let values = unb64(peaks[0].as_str().unwrap_or_default());
+    assert_eq!(values.len(), 200);
+    // A second each: loud, silent, a tenth and a half of the full height.
+    for (at, range) in [
+        (25, 220..=255),
+        (75, 0..=2),
+        (125, 20..=35),
+        (175, 115..=145),
+    ] {
+        assert!(range.contains(&values[at]), "{at}: {}", values[at]);
+    }
+    assert_eq!(peaks[1], Value::Null);
+}
+
+/// While the hub looks for the peaks of a sound, its account has no slot any
+/// more: the next scan is free for the account and for everybody else.
+#[sqlx::test(migrations = false)]
+async fn a_search_for_peaks_holds_up_no_scan(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    // Peaks wait for this transaction before they are kept.
+    world
+        .sql(
+            "CREATE FUNCTION media.hold() RETURNS trigger LANGUAGE plpgsql AS
+             'BEGIN PERFORM pg_advisory_xact_lock_shared(7); RETURN new; END'",
+        )
+        .await;
+    world
+        .sql(
+            "CREATE TRIGGER hold BEFORE UPDATE OF peaks ON media.video_scans
+             FOR EACH ROW WHEN (new.peaks IS NOT NULL) EXECUTE FUNCTION media.hold()",
+        )
+        .await;
+    let mut held = world
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT pg_advisory_xact_lock(7)")
+        .execute(&mut *held)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let mut searches = Vec::new();
+    for fixture in ["loud_quiet.m4a", "sound.m4a"] {
+        let bytes = clean_copy(fixture);
+        world.upload(&quill, &bytes).await;
+        let envelope = quill.manifest_with(&[original(&bytes, MediaType::AudioMp4)], START, None);
+        let pending = world.site.register(&quill, &envelope).await;
+        pending.assert_refused_objects(
+            StatusCode::CONFLICT,
+            "scan_pending",
+            &[ContentId::of(&bytes)],
+        );
+        let scanned = tokio::time::timeout(WAIT_LIMIT, scan_next_video(&world.site.state)).await;
+        let Ok(Ok(Some(search))) = scanned else {
+            panic!("the scan of {fixture} waits for peaks");
+        };
+        searches.push(search);
+    }
+    held.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    for search in searches {
+        search.await.unwrap_or_else(|err| panic!("{err}"));
+    }
+    assert_eq!(world.count(PEAKS).await, 2);
+}
+
+/// The peaks of a sound go with the last live manifest that names it, and
+/// those of a sound that never got one with its upload.
+#[sqlx::test(migrations = false)]
+async fn the_peaks_of_a_sound_go_with_its_last_manifest(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let bytes = clean_copy("sound.m4a");
+    let sound = [original(&bytes, MediaType::AudioMp4)];
+    for creator in [&quill, &wren] {
+        world.upload(creator, &bytes).await;
+    }
+    let mine = quill.manifest_with(&sound, START, None);
+    let theirs = wren.manifest_with(&sound, START, None);
+    world.site.register(&quill, &mine).await;
+    assert!(world.scan().await);
+    for (creator, envelope) in [(&quill, &mine), (&wren, &theirs)] {
+        let registered = world.site.register(creator, envelope).await;
+        registered.assert_status(StatusCode::CREATED);
+    }
+    world.sql(HOURS_PASS).await;
+
+    let gone = world.site.delete(quill.account, &manifest_id(&mine)).await;
+    gone.assert_status(StatusCode::NO_CONTENT);
+    world.site.renew().await;
+    assert_eq!(world.count(PEAKS).await, 1, "another post plays it");
+    let gone = world.site.delete(wren.account, &manifest_id(&theirs)).await;
+    gone.assert_status(StatusCode::NO_CONTENT);
+    world.site.renew().await;
+    assert_eq!(world.count(PEAKS).await, 0);
+
+    let unposted = clean_copy("loud_quiet.m4a");
+    world.upload(&quill, &unposted).await;
+    let never = quill.manifest_with(&[original(&unposted, MediaType::AudioMp4)], START, None);
+    world.site.register(&quill, &never).await;
+    assert!(world.scan().await);
+    world.site.renew().await;
+    assert_eq!(world.count(PEAKS).await, 1, "its manifest may still come");
+    world.sql(HOURS_PASS).await;
+    world.site.renew().await;
+    assert_eq!(world.count(PEAKS).await, 0);
+}
+
+const PEAKS: &str = "SELECT count(*) FROM media.video_scans WHERE peaks IS NOT NULL";
+
+/// Lets more time go by for each scan than an upload waits for its manifest.
+const HOURS_PASS: &str = "UPDATE media.video_scans SET queued_at = queued_at - interval '7 hours'";
 
 /// Delists every video a scan names, before the provider hears of it.
 const DELIST: &str =

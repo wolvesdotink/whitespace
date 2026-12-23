@@ -77,6 +77,10 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack, con
       derivation: encoded(derivations[i] ?? ""),
       locations: [{ provider_id: viewer.provider.id, base_url: "https://media.example" }],
       delisted: [],
+      // The recording alone has peaks: a second that gets louder.
+      ...(i === 1 && {
+        peaks: Buffer.from(Array.from({ length: 200 }, (_, at) => at)).toString("base64url"),
+      }),
     })),
   });
   const hub: Record<string, () => unknown> = {

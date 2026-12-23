@@ -2,6 +2,7 @@
 // playlists, checked line by line before anything they name is fetched
 // (storage protocol section 9.3), as the list of segments to play.
 
+import { fromBase64 } from "./bytes.ts";
 import type { DerivedObject } from "./core.ts";
 import type { DownloadResult } from "./download.ts";
 
@@ -128,6 +129,22 @@ function unlessRejected<T>(read: () => T): T | null {
 
 const timesOf = ({ start, segments }: Playback) =>
   [start, ...segments.map(({ end }) => end)].join();
+
+/** How many values the peaks of a sound have. */
+const PEAKS = 200;
+
+/**
+ * The `peaks` the hub gave for a sound, or `null` for none and for anything
+ * else than peaks: they are a decoration, without which the sound still plays.
+ */
+export function peaksOf(text: string | null | undefined): Uint8Array | null {
+  try {
+    const peaks = fromBase64(text ?? "");
+    return peaks.length === PEAKS ? peaks : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Reads the playlists among `objects`, which `ViewerState.verifyDerivation`
