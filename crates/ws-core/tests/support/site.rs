@@ -108,6 +108,7 @@ impl TestStanding {
             "CREATE SCHEMA IF NOT EXISTS test_identity",
             "CREATE TABLE IF NOT EXISTS test_identity.accounts (account bytea PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS test_identity.closed (account bytea PRIMARY KEY)",
         ] {
             sqlx::query(sql).execute(pool).await.unwrap();
         }
@@ -201,6 +202,39 @@ impl ws_core::AccountStanding for TestStanding {
                 .map(AccountId::from_bytes)
                 .collect())
         })
+    }
+
+    fn hidden<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> ws_core::LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = accounts.iter().map(|a| &a.as_bytes()[..]).collect();
+            let rows: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT account FROM (TABLE test_identity.deleted UNION TABLE test_identity.closed) a
+                 WHERE account = ANY($1)",
+            )
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+            Ok(rows.into_iter().map(AccountId::from_bytes).collect())
+        })
+    }
+}
+
+impl TestStanding {
+    /// Closes an account, as a moderator does.
+    pub async fn close(pool: &PgPool, account: AccountId) {
+        let close = sqlx::query("INSERT INTO test_identity.closed VALUES ($1)");
+        let close = close.bind(&account.as_bytes()[..]).execute(pool);
+        close.await.unwrap();
+    }
+
+    /// Lifts every closing.
+    pub async fn reopen(pool: &PgPool) {
+        let lift = sqlx::query("DELETE FROM test_identity.closed");
+        lift.execute(pool).await.unwrap();
     }
 }
 
@@ -347,7 +381,7 @@ impl Site {
     /// Works off the outbox.
     pub async fn run_outbox(&self) {
         let dispatcher = ws_core::Dispatcher::new(
-            AppState::new(self.pool.clone()),
+            AppState::new(self.pool.clone()).with_account_standing(TestStanding),
             &self.registry,
             ws_core::DispatcherConfig::default(),
         )
