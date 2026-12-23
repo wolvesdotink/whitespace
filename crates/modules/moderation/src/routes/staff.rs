@@ -182,6 +182,7 @@ pub(super) async fn get_case(
                 party: complaint.party,
                 received_at: complaint.received_at,
                 explanation: complaint.explanation,
+                without_account: complaint.without_account,
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),

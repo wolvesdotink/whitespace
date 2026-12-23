@@ -4,7 +4,7 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{Reply, Site, account};
+use common::{Reply, Site, TestStanding, account};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -75,6 +75,25 @@ async fn a_search_matches_the_start_of_every_word_and_reads_on(pool: PgPool) {
     assert_eq!(first.column("organisations", "name"), ["Mossy Works"]);
     assert_eq!(second.column("organisations", "name"), ["Moss North"]);
     assert!(second.body["next_cursor"].is_null());
+
+    // The pages whose only owner's account is closed go, and no cursor tells of
+    // them. An open owner beside a closed one keeps the page.
+    for owner in [2, 3] {
+        TestStanding::close(&site.pool, account(owner)).await;
+    }
+    site.run(&["UPDATE organisations.organisations SET name = 'Moss' WHERE name = 'Würth'"])
+        .await;
+    let only = search(&site, "q=moss&limit=1").await;
+    assert_eq!(only.column("organisations", "name"), ["Moss North"]);
+    assert!(only.body["next_cursor"].is_null());
+    site.run(&[
+        "INSERT INTO organisations.members (organisation, account, role)
+         SELECT id, decode(repeat('01', 16), 'hex'), 3
+         FROM organisations.organisations WHERE name = 'Mossy Works'",
+    ])
+    .await;
+    let both = search(&site, "q=moss").await;
+    assert_eq!(both.column("organisations", "name").len(), 2);
 
     for (query, code) in [
         ("q=m", "query_too_short"),

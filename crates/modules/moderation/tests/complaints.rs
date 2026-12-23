@@ -127,10 +127,10 @@ async fn the_author_and_a_reporter_complain_about_their_own_decision_and_only_st
         [
             json!({"complaint_id": authors["complaint_id"], "party": "author",
                    "received_at": authors["received_at"], "explanation": "I disagree.",
-                   "decision": null}),
+                   "without_account": false, "decision": null}),
             json!({"complaint_id": bobs_complaint["complaint_id"], "party": "reporter",
                    "received_at": bobs_complaint["received_at"], "explanation": "Wrong.",
-                   "decision": null}),
+                   "without_account": false, "decision": null}),
         ]
     );
 }

@@ -12,10 +12,13 @@
 //! 4. Rows of verified websites, after the row of the organisation that
 //!    takes or gives up the website.
 
+use std::collections::HashSet;
+
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, LegalNotice, Page, Position, begin_read_as, begin_write, begin_write_as,
+    AccountStanding, LegalNotice, LookupError, Page, Position, begin_read_as, begin_write,
+    begin_write_as,
 };
 use ws_protocol::AccountId;
 
@@ -333,7 +336,27 @@ pub(crate) async fn load(
     }))
 }
 
-/// Reads one organisation for a member, or for anyone once it is verified.
+/// Those of `orgs` with an owner whose account the hub neither deleted nor
+/// closed. Nobody else can correct a page or take it down, so the page of any
+/// other is its members' alone.
+pub(crate) async fn with_open_owner(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    orgs: &[[u8; 16]],
+) -> Result<HashSet<[u8; 16]>, LookupError> {
+    let orgs: Vec<&[u8]> = orgs.iter().map(|org| &org[..]).collect();
+    let owners = "SELECT organisation, account FROM organisations.members
+                  WHERE organisation = ANY($1) AND role = $2";
+    let owners = sqlx::query_as(owners).bind(orgs).bind(ROLE_OWNER);
+    let owners: Vec<([u8; 16], [u8; 16])> = owners.fetch_all(&mut *conn).await?;
+    let accounts: Vec<_> = owners.iter().map(|o| AccountId::from_bytes(o.1)).collect();
+    let hidden = standing.hidden(conn, &accounts).await?;
+    let open = |o: &&([u8; 16], _)| !hidden.contains(&AccountId::from_bytes(o.1));
+    Ok(owners.iter().filter(open).map(|o| o.0).collect())
+}
+
+/// Reads one organisation for a member, or for anyone once it is verified and
+/// while an owner's account is open.
 pub(crate) async fn get(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -341,7 +364,15 @@ pub(crate) async fn get(
     org: &[u8; 16],
 ) -> Result<Organisation, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
-    read(&mut tx, caller, org).await?.ok_or_else(not_a_member)
+    let found = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    if found.role.is_none()
+        && with_open_owner(&mut tx, standing, &[*org])
+            .await?
+            .is_empty()
+    {
+        return Err(not_a_member());
+    }
+    Ok(found)
 }
 
 /// Sets the name and the description, in this order in `new` and `replaced`,

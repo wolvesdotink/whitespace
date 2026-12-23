@@ -92,16 +92,16 @@ function StatementPanel({
         {intl.formatMessage({ id: "statements.redressTitle" })}
       </Text>
       <Complaint
-        api={api}
-        about={{ case_id: entry.id }}
+        lodge={(explanation) => api.lodgeComplaint({ case_id: entry.id }, explanation)}
         complaint={entry.statement.complaint}
         name={intl.formatMessage({ id: NAMED_LABELS.complain.name }, { date })}
-        onLodged={(complaint) =>
+        onLodged={(complaint) => {
           list.update(entry.id, (current) => ({
             ...current,
             statement: { ...current.statement, complaint },
-          }))
-        }
+          }));
+          storesFor(api).announcer.say("complaint.received");
+        }}
         text={text.complaint}
       />
       {text.redress.map((line) => (
