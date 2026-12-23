@@ -4,8 +4,8 @@
 //! provider clock that the test moves with the hub clock.
 //!
 //! An object goes through the whole path: a grant from the hub, an upload
-//! to the provider, a registration, a deletion, and the provider's sweep
-//! once the last lease ended.
+//! to the provider, a registration, a deletion, which ends its serving, and
+//! the provider's sweep.
 
 mod common;
 

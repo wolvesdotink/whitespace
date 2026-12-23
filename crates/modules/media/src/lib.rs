@@ -61,9 +61,11 @@
 //! renews while the manifest is live. Renewal transactions for a manifest
 //! run one at a time. If a transaction ends before recording its outcome,
 //! a later failure update applies only if the attempt counter still
-//! matches. Deleting a manifest stops future renewals. The provider stops
-//! serving its objects after every lease and upload hold that keeps them
-//! ends, including clock skew, and removes the bytes through cleanup. The
+//! matches. Deleting a manifest stops future renewals, and the hosted
+//! provider then ends the account's hold on its objects, unless another
+//! manifest of the account keeps them. A provider the hub does not run
+//! keeps them until every lease and upload hold ends, including clock
+//! skew. The
 //! hub records the greatest lease deadline whose acknowledgement it
 //! successfully stored. The provider continues to honor every applied
 //! lease and upload hold through its deadline plus clock skew, including a

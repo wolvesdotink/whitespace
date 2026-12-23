@@ -267,6 +267,7 @@ These are the choices of the first version. The project owner may change any of 
 |---|---|
 | `posts.post_published` | `{"post_id": "…", "account": "…"}` |
 | `posts.post_deleted` | `{"post_id": "…", "account": "…"}` |
+| `media.manifest_released`, when a deleted post named a manifest | `{"manifest_id": "…", "account": "…"}` |
 
 A retry, a second deletion, and a refused or failed request publish nothing. The module subscribes to two events, `identity.account_deleted` and `moderation.post_removed` (see "Withheld by a moderation decision"), and its handlers publish nothing. `PostDeleted` is defined in ws-core, so that the social module can subscribe to it and remove the post's likes without depending on this crate. An account deletion publishes no `posts.post_deleted` for the account's posts: the social module removes the likes of a deleted account's posts in its own handler of `identity.account_deleted`.
 
