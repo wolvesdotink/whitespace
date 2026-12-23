@@ -554,6 +554,30 @@ impl RootKey {
         .map(SignedStatement::from)
     }
 
+    /// Signs that this root key takes the place of the lost `old_root_key`.
+    #[expect(clippy::too_many_arguments, reason = "the fields of a replacement")]
+    #[wasm_bindgen(js_name = replaceLost)]
+    pub fn replace_lost(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        old_root_key: &[u8],
+        previous_change: Option<Vec<u8>>,
+        keep: Vec<Uint8Array>,
+        end: Vec<Uint8Array>,
+        signed_at: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.replace_lost(
+            account,
+            hub_root_key,
+            old_root_key,
+            previous_change,
+            keep.iter().map(Uint8Array::to_vec).collect(),
+            end.iter().map(Uint8Array::to_vec).collect(),
+            time(signed_at)?,
+        ))
+    }
+
     /// Signs a root key change to `new_root_key`.
     #[expect(clippy::too_many_arguments, reason = "the fields of a change")]
     pub fn change(
@@ -1113,6 +1137,47 @@ impl ViewerState {
         let changes = changes.iter().map(Uint8Array::to_vec).collect();
         let now = time(system_time)?;
         number(wrap(self.0.pin_root_key(account, envelope, changes, now))?)
+    }
+
+    /// Pins the root key of an organisation that replaced a lost one, if it
+    /// is `agreed`.
+    #[wasm_bindgen(js_name = pinReplacedRootKey)]
+    pub fn pin_replaced_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        changes: Vec<Uint8Array>,
+        agreed: &[u8],
+        system_time: f64,
+    ) -> JsResult<f64> {
+        let changes = changes.iter().map(Uint8Array::to_vec).collect();
+        let now = time(system_time)?;
+        let pinned = self
+            .0
+            .pin_replaced_root_key(account, envelope, changes, agreed, now);
+        number(wrap(pinned)?)
+    }
+
+    /// The root key that a root key statement names.
+    #[wasm_bindgen(js_name = statedRootKey)]
+    pub fn stated_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        system_time: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(
+            self.0
+                .stated_root_key(account, envelope, time(system_time)?),
+        )
+    }
+
+    /// When the last replacement of a lost root key was signed, if any.
+    #[wasm_bindgen(js_name = lostKeyReplacedAt)]
+    pub fn lost_key_replaced_at(&self, account: &[u8]) -> JsResult<Option<f64>> {
+        wrap(self.0.lost_key_replaced_at(account))?
+            .map(number)
+            .transpose()
     }
 
     /// Pins the account's own root key.

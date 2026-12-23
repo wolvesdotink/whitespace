@@ -156,6 +156,11 @@ pub enum Error {
     /// for an account than the one the verifier has pinned.
     #[error("root key changed")]
     RootKeyChanged,
+    /// The root key changes lead to the statement's root key, but the holder
+    /// of the key before did not sign one of them: an organisation replaced a
+    /// key it lost, or somebody claims so. Directory section 8.7.
+    #[error("root key replaced without the old one")]
+    RootKeyReplaced,
 
     /// A hub key certificate names a key that the verifier already holds
     /// for another role.
@@ -240,6 +245,7 @@ impl Error {
             Self::WrongAccount => "wrong_account",
             Self::RevocationMismatch => "revocation_mismatch",
             Self::RootKeyChanged => "root_key_changed",
+            Self::RootKeyReplaced => "root_key_replaced",
             Self::RoleConflict => "role_conflict",
             Self::ClockWentBack => "clock_went_back",
             Self::MissingSignature => "missing_signature",
@@ -288,6 +294,7 @@ mod tests {
             Error::WrongAccount,
             Error::RevocationMismatch,
             Error::RootKeyChanged,
+            Error::RootKeyReplaced,
             Error::RoleConflict,
             Error::ClockWentBack,
             Error::MissingSignature,

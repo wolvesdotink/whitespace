@@ -127,8 +127,8 @@ Rejected:
 | A post was signed with the old key and arrives after the rotation | `wrong_signer`. The app signs it again with the new key |
 | One device loses the voice key | Another holder shares it again |
 | Every holder loses the voice key | An owner certifies a new one |
-| An owner leaves | The voice key rotates. The former owner still knows the root key until the organisation can replace it, and only the hub's role check stops them |
-| Every owner loses the root key | The voice goes on, but its key cannot change |
+| An owner leaves | The voice key rotates. The former owner still knows the root key until the organisation changes it, and only the hub's role check stops them |
+| Every owner loses the root key | The voice goes on, but its key cannot change until an owner replaces the root key |
 | The last owner's account is deleted and an admin becomes owner | As in the row above, because the admin has no root key |
 
 The order of a rotation is certify, share, revoke, so there is always one key that works.
@@ -136,7 +136,36 @@ The order of a rotation is certify, share, revoke, so there is always one key th
 Two things follow:
 
 - Before somebody whose device holds the root key signs out, leaves, steps down or deletes their account, the question says what is lost if no other owner holds it, and where to pass it on first. It rests on what the device knows. The hub cannot enforce this: it knows roles, and not who holds the key. Rejected: holding the person until another owner's device has confirmed the root key, since nobody else may be there to confirm it.
-- Root key replacement comes in a later step. A planned change is signed by the old and the new root key, as a person's is (identity section 9.6, type code 20) **[code]**. An organisation's change also goes inside a current owner's request, and lists voice keys where a person's lists devices. After a loss, the organisation proves its website again, the hub records the new root key, and followers' apps show the change and ask before they accept it. Until then a pinned reader refuses a new root key (directory section 8.2).
+- An organisation can change its root key, and replace one it lost. The next section says how.
+
+### Replacing the root key
+
+Identity section 20.6 and directory section 8.7 hold the formats and the rules. Built in the steps 19a to 19e.
+
+**A planned change** is signed by the old and the new root key, as a person's is (type code 20) **[code]**. It goes inside the request of a current owner, and lists voice keys where a person's lists devices. Followers see nothing of it.
+
+**A replacement after a loss** is signed by the new root key alone and has a type code of its own, 24. It also goes inside an owner's request, and the organisation's website shows the code of the new root key. It shows nothing about who held the old one, so each follower's app asks before it takes the new root key.
+
+**After a thief.** Somebody with an owner's unlocked device can make a planned change A to a root key of their own. The owner's replacement B then names A as the change before it. From then on nothing that A's root key or the one before it signs counts for an app that took B, and an honest hub records nothing from them. What a dishonest hub can still do with an old revocation is in identity section 20.6. A late change by the thief fails: after B with `broken_chain`, and in place of B with `root_key_changed`. Test vectors hold both.
+
+**No change, but another root key.** If the hub shows a follower another root key without a change that leads to it, the app refuses and says so, as for a person today, and never asks.
+
+**Only for organisations.** A person's root key cannot be replaced without the old one. If the hub serves a replacement for a person, the app refuses it as a changed root key and asks nothing. A dishonest hub could otherwise tell a person's followers that the person lost their key. What counts is what kind of account the app knew when it pinned the root key, and not what the hub says then.
+
+**No voice key is left out.** The hub refuses a change or a replacement that does not name every voice key that no earlier one ended. The current one goes on. So old posts go on verifying for everybody who takes the new root key, whoever made the change. The price: posts that a thief signed with the voice key verify too, until the organisation deletes them. So after a replacement the owner's app says that posts the organisation did not write stay up until it deletes them, and leads to its posts. Rejected: letting an owner leave out the thief's voice keys, because then a thief can leave out the organisation's, and all its old posts stop verifying.
+
+| Decision | Rejected | Who decides |
+|---|---|---|
+| The app keeps the root key of the organisations a person follows or belongs to | Keeping none, as today: a dishonest hub waits for the next start, and the question below is worth nothing. Keeping those of everybody seen: a list of whom a person looked at | Owner |
+| Each follower agrees once after a replacement, to exactly the root key whose code they compared | Showing the new posts with a notice: whoever breaks into the hub could post as any organisation | Owner, question 3 |
+| The website shows the code of the new root key before the hub takes a replacement | The random code of today, which no reader can compare with anything | Owner, with question 2 |
+| A replacement holds at once | 14 days in which others can object: nobody could shut out a stolen device for as long, and the website is the second proof | Owner |
+| A planned change is silent for followers | Telling them, which makes a precaution public | Owner |
+| A replacement asks for no signature of the voice key | Asking for one: it can be lost too, and former editors have it | Settled here |
+
+**What the app keeps** is, for each of these organisations, its account id and its current root key, beside the account's own state on the device. No name and no time, so nothing in it says when a page was looked at. It keeps no viewer state for them, because that holds the times of the hub's answers. Unfollowing or leaving the organisation erases its entry, unless the other reason holds, and signing out erases all. The step that builds this names it in `apps/mobile/README.md` and in the plan's list of what stays on a device. A browser can drop what it stores; the next look is then a first contact.
+
+**What it does not stop.** At first contact a dishonest hub can put a false root key behind true old posts, because the replacement lists the voice keys that signed them. The public page shows the date in the replacement, but that is no protection: whoever makes the replacement chooses it, and a dishonest hub can date it back. Only the code on the website protects a first contact. An organisation without a proven website cannot make a replacement, and proves one first.
 
 ### What a reader can still learn
 
@@ -156,16 +185,18 @@ The hub knows who published each post, and so does whoever takes it over. That i
 
 ### Protocol sections
 
-No format that a reader verifies changes.
+No format that a reader verifies changes, except for the root key replacement of step 19.
 
 | Document | Sections | Change |
 |---|---|---|
 | Identity | 3, 4, 6 | The organisation as an account, the voice key's holders, the exception for export |
 | | 7.3, 20 | Code 23 for the receiving key. The share is not signed, so it has a magic and no code |
 | | 9.2, 9.3, 9.5 | For an organisation: no sign-out. Revocation and deletion only inside a current owner's request |
+| | 7.3, 20.6 | Code 24 for the root key replacement, and who may ask for either change |
 | | 10, 10.8 | An organisation's keys sign no request but their own enrolment, which needs an owner's approval |
 | | 12, 18 | What the hub records. Questions 2 and 3 |
-| Directory | 8.2, 8.3 | Owners' devices watch the organisation's root key statement and its keys, as a device does for its own account |
+| Directory | 8.6, 8.7 | A replacement in the chain, and the question to the reader |
+| | 8.2, 8.3 | Owners' devices watch the organisation's root key statement and its keys, as a device does for its own account |
 | Posts | 5.3, 12.1, 12.2 | An editor or above deletes. The hub's check of the acting member. The recorded publisher |
 | | 11 | Step 2: a followed page may show a post of another author, and which page is the hub's word |
 | Stories | 10, 14, 15 | The same check. Question 4 is answered. The row groups by page |
@@ -385,7 +416,11 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
 | 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 13b, 15, 16, 17 | 600 |
 | 18b | Projects: an organisation names other members of its own to act for it in one project, as the plan says. Until then its owners and admins do | 13b, 18 | 300 |
-| 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
+| 19a | `root-change-core`: type code 24, the chain with it, the vectors. Then `root-change-client`: the client core and its bindings. **Built**: identity section 20.6, directory section 8.7 | 18 | 700 |
+| 19b | `root-change-hub`: the route for both, the website with the new code, the notification, races, the places kept free for replacements and the limit on voice keys | 17, 19a | 450 |
+| 19c | `root-change-keys`: owners' and members' devices, and the root keys that the app keeps. Gives the stored viewer state a new name, because its pins can then hold a replacement (`packages/crypto/README.md`) | 19a | 450 |
+| 19d | `root-change-app`: the owner's screens, and the way to the posts a thief may have written | 19b, 19c | 450 |
+| 19e | `root-change-readers`: the question, and the line on the public page | 19b, 19c | 450 |
 | 20 | An organisation's export. **Built in the hub**, the app's button is missing | 18 | 400 |
 
 If an app step grows past the limit, split it by screen.
@@ -396,7 +431,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 
 | Place | Since step 2 | Changes in |
 |---|---|---|
-| Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account | 19 for the root key change |
+| Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account | 19b for the root key change |
 | Sign-in with a recovery phrase | The lookup does not find an organisation's root key | |
 | Count of people, for costs and the operator | Left out | |
 | Usage of storage | Counted for the organisation since step 5 | |

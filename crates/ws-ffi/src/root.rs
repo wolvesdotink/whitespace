@@ -5,7 +5,7 @@ use core::fmt;
 use ws_crypto::{ContentHash, SigningKey};
 use ws_protocol::identity::{
     AccountDeletion, DeviceCertificate, DeviceRevocation, DeviceState, ROOT_KEY_ALGORITHM,
-    RootKeyChange, RootKeyChangeFields, SignedRootKeyChange,
+    RootKeyChange, RootKeyChangeFields, RootKeyReplacement, SignedRootKeyChange,
 };
 use ws_protocol::{KeyId, StructureType, UnixTime};
 use zeroize::Zeroizing;
@@ -231,31 +231,43 @@ impl RootKey {
         end: Vec<Vec<u8>>,
         signed_at: u64,
     ) -> Result<Vec<u8>> {
-        let previous = previous_change
-            .map(|envelope| SignedRootKeyChange::from_bytes(&envelope))
-            .transpose()?;
-        let change = StructureType::RootKeyChange.code();
-        if previous
-            .as_ref()
-            .is_some_and(|p| p.structure_type_code() != change)
-        {
-            return Err(ErrorCode::WrongStructureType.into());
-        }
-        let kept = keep.iter().map(|id| (id, DeviceState::GoesOn));
-        let ended = end.iter().map(|id| (id, DeviceState::Ended));
-        let devices = kept
-            .chain(ended)
-            .map(|(id, state)| Ok((encoding::key_id(id)?, state)))
-            .collect::<Result<_>>()?;
-        let fields = RootKeyChangeFields {
-            account: encoding::account(account)?,
-            audience: encoding::hub_audience(hub_root_key)?,
-            previous_change: previous.map(|change| ContentHash::of(change.as_bytes())),
-            signed_at: UnixTime::from_secs(signed_at),
-            devices,
-            extensions: Vec::new(),
-        };
+        let previous = previous_change.as_deref();
+        let fields = change_fields(account, hub_root_key, previous, &keep, &end, signed_at)?;
         let signed = RootKeyChange::sign(fields, &self.key, &new_root_key.key)?;
+        Ok(signed.as_bytes().to_vec())
+    }
+
+    /// Signs a root key replacement (identity section 20.6): this root key
+    /// states alone that it takes over the organisation `account`, whose
+    /// root key `old_root_key` is lost. Returns the envelope. The other
+    /// parameters are those of [`change`](Self::change), with the voice keys
+    /// for devices.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`change`](Self::change), and
+    /// [`InvalidInput`](crate::ErrorCode::InvalidInput) or
+    /// [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
+    /// an old root key that is not an ML-DSA-87 verifying key.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists of byte strings by value"
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the fields of a replacement")]
+    pub fn replace_lost(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        old_root_key: &[u8],
+        previous_change: Option<Vec<u8>>,
+        keep: Vec<Vec<u8>>,
+        end: Vec<Vec<u8>>,
+        signed_at: u64,
+    ) -> Result<Vec<u8>> {
+        let old = encoding::verifying_key(old_root_key, ROOT_KEY_ALGORITHM)?;
+        let previous = previous_change.as_deref();
+        let fields = change_fields(account, hub_root_key, previous, &keep, &end, signed_at)?;
+        let signed = RootKeyReplacement::sign(fields, &old, &self.key)?;
         Ok(signed.as_bytes().to_vec())
     }
 
@@ -289,6 +301,44 @@ impl RootKey {
         let body = format!("{{\"deletion\":\"{}\"}}", base64url(&envelope));
         Ok(SignedStatement { envelope, body })
     }
+}
+
+/// What a root key change and a replacement state alike.
+fn change_fields(
+    account: &[u8],
+    hub_root_key: &[u8],
+    previous_change: Option<&[u8]>,
+    keep: &[Vec<u8>],
+    end: &[Vec<u8>],
+    signed_at: u64,
+) -> Result<RootKeyChangeFields> {
+    let previous = previous_change
+        .map(SignedRootKeyChange::from_bytes)
+        .transpose()?;
+    let steps = [
+        StructureType::RootKeyChange.code(),
+        StructureType::RootKeyReplacement.code(),
+    ];
+    if previous
+        .as_ref()
+        .is_some_and(|p| !steps.contains(&p.structure_type_code()))
+    {
+        return Err(ErrorCode::WrongStructureType.into());
+    }
+    let kept = keep.iter().map(|id| (id, DeviceState::GoesOn));
+    let ended = end.iter().map(|id| (id, DeviceState::Ended));
+    let devices = kept
+        .chain(ended)
+        .map(|(id, state)| Ok((encoding::key_id(id)?, state)))
+        .collect::<Result<_>>()?;
+    Ok(RootKeyChangeFields {
+        account: encoding::account(account)?,
+        audience: encoding::hub_audience(hub_root_key)?,
+        previous_change: previous.map(|change| ContentHash::of(change.as_bytes())),
+        signed_at: UnixTime::from_secs(signed_at),
+        devices,
+        extensions: Vec::new(),
+    })
 }
 
 impl fmt::Debug for RootKey {

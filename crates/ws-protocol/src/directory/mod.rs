@@ -111,7 +111,7 @@ pub use provider::{
     PROVIDER_ENTRY_VERSION, ProviderEntry, SignedProviderEntry, VerifiedProviderEntry,
 };
 pub use root_key::{
-    ROOT_KEY_STATEMENT_VERSION, RootKeyChain, RootKeyPins, RootKeyStatement,
+    ROOT_KEY_STATEMENT_VERSION, RootKeyChain, RootKeyPins, RootKeyStatement, RootKeyStep,
     SignedRootKeyStatement, VerifiedRootKeyStatement,
 };
 pub use standing::{

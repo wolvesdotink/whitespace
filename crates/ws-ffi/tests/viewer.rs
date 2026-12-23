@@ -382,6 +382,7 @@ fn a_pin_follows_root_key_changes_and_is_stored_with_them() {
         restored.pinned_root_key(account).unwrap(),
         Some(third.verifying_key())
     );
+    assert_eq!(restored.lost_key_replaced_at(account).unwrap(), None);
     // The replaced root key certified both devices. One goes on, and the
     // other had been revoked before the change that ended it.
     assert!(verify(&restored, &f.active, NOW).is_ok());
@@ -396,6 +397,56 @@ fn a_pin_follows_root_key_changes_and_is_stored_with_them() {
     let restored = ViewerState::restore(&f.hub_root_key, &stored, NOW).unwrap();
     assert!(!restored.knows_revocation(account, lost.as_bytes()).unwrap());
     assert!(verify(&restored, &f.active, NOW).is_ok());
+}
+
+/// Of an organisation whose root key a thief changed: the state asks once, and
+/// takes the key that the person agreed to for good.
+#[test]
+fn a_replaced_root_key_is_pinned_only_when_agreed_to() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let account = f.account.as_bytes();
+    let first = RootKey::restore(&support::stored_root_key(support::ACCOUNT_ROOT)).unwrap();
+    let thief = RootKey::generate().unwrap();
+    let new = RootKey::restore(&f.successor_root_key).unwrap();
+    let old = first.verifying_key();
+    let keep = vec![f.active.device_key_id.as_bytes().to_vec()];
+    let signed_at = NOW - 300;
+    let hub = &f.hub_root_key;
+    let theft = first
+        .change(account, hub, &thief, None, keep.clone(), vec![], signed_at)
+        .unwrap();
+    let (stolen, before) = (thief.verifying_key(), Some(theft.clone()));
+    let replacement = new
+        .replace_lost(account, hub, &stolen, before, keep.clone(), vec![], NOW)
+        .unwrap();
+    let served = || vec![theft.clone(), replacement.clone()];
+    let statement = &f.successor_statement;
+    let asked = state.pin_root_key(account, statement, served(), NOW);
+    assert_eq!(code(asked), ErrorCode::RootKeyReplaced);
+    assert_eq!(state.pinned_root_key(account).unwrap(), Some(old.clone()));
+
+    let of_another = state.stated_root_key(&[7; 16], statement, NOW);
+    assert_eq!(code(of_another), ErrorCode::WrongAccount);
+    let shown = state.stated_root_key(account, statement, NOW).unwrap();
+    assert_eq!(shown, new.verifying_key());
+    let agree = |key: &[u8]| state.pin_replaced_root_key(account, statement, served(), key, NOW);
+    assert_eq!(code(agree(&old)), ErrorCode::RootKeyReplaced);
+    agree(&shown).unwrap();
+    state
+        .pin_root_key(account, statement, served(), NOW)
+        .unwrap();
+
+    let stored = state.export_for_device_storage();
+    let restored = ViewerState::restore(hub, &stored, NOW).unwrap();
+    let replaced_at = restored.lost_key_replaced_at(account).unwrap();
+    assert_eq!(replaced_at, Some(NOW));
+    // What the organisation signed before verifies, and a planned change
+    // names the replacement as the one before it.
+    assert!(verify(&restored, &f.active, NOW).is_ok());
+    let next = RootKey::generate().unwrap();
+    new.change(account, hub, &next, Some(replacement), keep, vec![], NOW)
+        .unwrap();
 }
 
 #[test]

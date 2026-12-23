@@ -78,6 +78,7 @@ export {
   type ReservationBody,
   RootKey,
   type RootKeyChange,
+  type RootKeyReplacement,
   Session,
   type SignedComment,
   type SignedManifest,

@@ -236,6 +236,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             "whitespace/identity/v1/root-key-change",
         ),
         (
+            StructureType::RootKeyReplacement,
+            24,
+            MlDsa87,
+            "whitespace/identity/v1/root-key-replacement",
+        ),
+        (
             StructureType::AccountDeletion,
             21,
             MlDsa87,
@@ -269,7 +275,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 15);
+    assert_eq!(contexts.len(), 16);
 }
 
 #[test]

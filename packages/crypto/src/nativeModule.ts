@@ -72,6 +72,11 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         const before = previous ?? undefined;
         return run(() => key.change(account, hub, newKey, before, keep, end, BigInt(at)));
       },
+      replaceLost: (...given: Given<Parameters<wasm.RootKey["replaceLost"]>>) => {
+        const [account, hub, old, previous, keep, end, at] = given;
+        const before = previous ?? undefined;
+        return run(() => key.replaceLost(account, hub, old, before, keep, end, BigInt(at)));
+      },
     },
     key,
   );
@@ -376,6 +381,28 @@ class ViewerState extends Owned implements wasm.ViewerState {
 
   pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Uint8Array[], at: number): number {
     return Number(run(() => this.#state.pinRootKey(account, envelope, changes, BigInt(at))));
+  }
+
+  pinReplacedRootKey(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: Uint8Array[],
+    agreed: Uint8Array,
+    at: number,
+  ): number {
+    const now = BigInt(at);
+    return Number(
+      run(() => this.#state.pinReplacedRootKey(account, envelope, changes, agreed, now)),
+    );
+  }
+
+  statedRootKey(account: Uint8Array, envelope: Uint8Array, at: number): Uint8Array {
+    return run(() => this.#state.statedRootKey(account, envelope, BigInt(at)));
+  }
+
+  lostKeyReplacedAt(account: Uint8Array): number | undefined {
+    const at = run(() => this.#state.lostKeyReplacedAt(account));
+    return at === undefined ? undefined : Number(at);
   }
 
   pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {

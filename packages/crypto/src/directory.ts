@@ -37,7 +37,10 @@ export function readableStandings(standings: readonly string[]): Uint8Array[] {
  * Pins the root key of `account` in `viewer` from the hub's answer to
  * `GET /directory/accounts/{account}/root-key`: the statement and the root
  * key changes served with it. Returns and throws what
- * `ViewerState.pinRootKey` does.
+ * `ViewerState.pinRootKey` does, with one exception. Only an organisation can
+ * replace a root key it lost, and this takes every account for a person's: a
+ * replacement counts as a changed root key (directory protocol section 8.7),
+ * so nobody is asked to agree to it.
  *
  * `changes` can be missing: a browser keeps an answer for up to 12 hours,
  * also one from before the hub served them.
@@ -55,7 +58,12 @@ export function pinServedRootKey(
     }
   };
   const changes = (answer.changes ?? []).map(decode);
-  return viewer.pinRootKey(account, decode(answer.statement), changes);
+  try {
+    return viewer.pinRootKey(account, decode(answer.statement), changes);
+  } catch (error: unknown) {
+    const replaced = error instanceof CryptoError && error.code === "root_key_replaced";
+    throw replaced ? new CryptoError("root_key_changed") : error;
+  }
 }
 
 /**

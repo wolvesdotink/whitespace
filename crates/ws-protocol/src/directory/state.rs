@@ -608,6 +608,37 @@ impl DirectoryState {
         changes: &[&[u8]],
         now: UnixTime,
     ) -> Result<VerifiedRootKeyStatement, Error> {
+        self.take(account, now, |pins, keyring| {
+            pins.pin(account, statement, changes, keyring, now)
+        })
+    }
+
+    /// As [`pin`](Self::pin), through [`RootKeyPins::pin_replaced`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then as for [`RootKeyPins::pin_replaced`].
+    pub fn pin_replaced(
+        &mut self,
+        account: &AccountId,
+        statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
+        now: UnixTime,
+        agreed: &VerifyingKey,
+    ) -> Result<VerifiedRootKeyStatement, Error> {
+        self.take(account, now, |pins, keyring| {
+            pins.pin_replaced(account, statement, changes, keyring, now, agreed)
+        })
+    }
+
+    /// Changes the pin of `account` with `pin`, and what rests on it.
+    fn take(
+        &mut self,
+        account: &AccountId,
+        now: UnixTime,
+        pin: impl FnOnce(&mut RootKeyPins, &HubKeyring) -> Result<VerifiedRootKeyStatement, Error>,
+    ) -> Result<VerifiedRootKeyStatement, Error> {
         self.advance(now)?;
         let Self {
             keyring,
@@ -619,7 +650,7 @@ impl DirectoryState {
         // is another one.
         let known = |pins: &RootKeyPins| pins.chain(account).map(|c| c.changes().len());
         let before = known(pins);
-        let verified = pins.pin(account, statement, changes, keyring, now)?;
+        let verified = pin(pins, keyring)?;
         if known(pins) != before {
             revocations
                 .retain(|(of, _), revoked| of != account || revoked.recheck(keyring, pins, now));

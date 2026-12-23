@@ -2,12 +2,14 @@
 // builds from test seeds and checks against its own expectations.
 
 import { createApiClient } from "@whitespace/api-client";
+import { pinServedRootKey } from "../src/directory.ts";
 import {
   type Clock,
   CryptoError,
   loadCrypto,
   MemorySecretStore,
   maxUnixSeconds,
+  type RootKey,
   readPost,
   signInWithPhrase,
   toBase64Url,
@@ -242,6 +244,39 @@ test("stored state refuses damage and another hub", () => {
   );
   const otherHub = crypto.generateRootKey().verifyingKey;
   expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, fixed))).toBe("wrong_hub");
+});
+
+function rootKeyOf(phrase: string): RootKey {
+  const read = crypto.readPhrase(phrase);
+  if (!read.ok) throw new Error(read.fault.kind);
+  return read.rootKey;
+}
+
+test("a lost root key is replaced with a yes for an organisation, and never for a person", () => {
+  const state = ready();
+  const successor = rootKeyOf(f.successorPhrase);
+  const replacement = successor.replaceLost({
+    account: f.account,
+    hubRootKey: f.hubRootKey,
+    oldRootKey: f.accountRootKey,
+    previous: null,
+    keep: [f.active.deviceKeyId],
+    end: [],
+    signedAt: f.now,
+  });
+  const statement = f.successorStatement;
+  const served = { statement: toBase64Url(statement), changes: [toBase64Url(replacement)] };
+  expect(codeOf(() => pinServedRootKey(state, f.account, served))).toBe("root_key_changed");
+  expect(codeOf(() => state.pinRootKey(f.account, statement, [replacement]))).toBe(
+    "root_key_replaced",
+  );
+  expect(state.lostKeyReplacedAt(f.account)).toBeNull();
+  const agreed = state.statedRootKey(f.account, statement);
+  state.pinReplacedRootKey(f.account, statement, [replacement], agreed);
+  expect(hexOf(state.pinnedRootKey(f.account) ?? new Uint8Array())).toBe(
+    hexOf(successor.verifyingKey),
+  );
+  expect(state.lostKeyReplacedAt(f.account)).toBe(f.now);
 });
 
 test("a replaced phrase signs nobody in", async () => {

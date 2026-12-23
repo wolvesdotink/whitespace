@@ -81,6 +81,9 @@ pub enum StructureType {
     /// A root key change, signed by the old account root key, with the new
     /// one's signature inside. Code 20.
     RootKeyChange,
+    /// A root key replacement, signed by the new root key of an organisation
+    /// that lost its old one. Code 24.
+    RootKeyReplacement,
     /// An account deletion, signed by an account root key. Code 21.
     AccountDeletion,
     /// The header of a sealed account export, signed by the hub directory
@@ -133,6 +136,7 @@ impl StructureType {
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
             Self::RootKeyChange => 20,
+            Self::RootKeyReplacement => 24,
             Self::AccountDeletion => 21,
             Self::ExportHeader => 22,
             Self::Post => 32,
@@ -167,6 +171,9 @@ impl StructureType {
             }
             Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
             Self::RootKeyChange => SigningContext::new(b"whitespace/identity/v1/root-key-change"),
+            Self::RootKeyReplacement => {
+                SigningContext::new(b"whitespace/identity/v1/root-key-replacement")
+            }
             Self::AccountDeletion => {
                 SigningContext::new(b"whitespace/identity/v1/account-deletion")
             }
@@ -205,6 +212,7 @@ impl StructureType {
             Self::DeviceCertificate
             | Self::DeviceRevocation
             | Self::RootKeyChange
+            | Self::RootKeyReplacement
             | Self::AccountDeletion
             | Self::HubKeyCertificate => SignatureAlgorithm::MlDsa87,
             Self::MediaManifest
@@ -249,7 +257,8 @@ pub(crate) trait Codec: Sized {
 
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
-/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`RootKeyChange`], [`AccountDeletion`] and
+/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`RootKeyChange`],
+/// [`RootKeyReplacement`], [`AccountDeletion`] and
 /// [`ExportHeader`], a
 /// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], a [`TermsSignature`], or one
 /// of the directory structures
@@ -277,6 +286,7 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
 /// [`RootKeyChange`]: crate::identity::RootKeyChange
+/// [`RootKeyReplacement`]: crate::identity::RootKeyReplacement
 /// [`AccountDeletion`]: crate::identity::AccountDeletion
 /// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post

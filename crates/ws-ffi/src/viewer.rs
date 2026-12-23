@@ -346,9 +346,12 @@ impl ViewerState {
     /// a root key the pin shows as replaced, the errors of a change,
     /// [`OverLimit`](ErrorCode::OverLimit) for too many of them,
     /// [`BrokenChain`](ErrorCode::BrokenChain) if they do not lead to the
-    /// statement's root key, and
+    /// statement's root key,
     /// [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
-    /// pinned and they do not lead on from it. On an error no pin changes.
+    /// pinned and they do not lead on from it, and
+    /// [`RootKeyReplaced`](ErrorCode::RootKeyReplaced) if they do through an
+    /// organisation's replacement of a lost key that the pin does not have.
+    /// On an error no pin changes.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "bindings pass lists of byte strings by value"
@@ -367,6 +370,85 @@ impl ViewerState {
         let now = inner.now(system_time);
         let verified = inner.state.pin(&account, &statement, &changes, now)?;
         Ok(verified.contents().answered_at().as_secs())
+    }
+
+    /// As [`pin_root_key`](Self::pin_root_key), and takes a replacement that
+    /// leads to `agreed` (directory section 8.7): the root key whose code the
+    /// person compared with the website, kept from when they were asked. Only
+    /// where this device never kept a pin of the organisation is it
+    /// [`stated_root_key`](Self::stated_root_key) of this `envelope`. Never
+    /// call it for a person's account.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`pin_root_key`](Self::pin_root_key),
+    /// [`RootKeyReplaced`](ErrorCode::RootKeyReplaced) for every statement
+    /// that names another root key than `agreed`, and
+    /// [`InvalidInput`](ErrorCode::InvalidInput) or
+    /// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for an
+    /// `agreed` that is not an ML-DSA-87 verifying key.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists of byte strings by value"
+    )]
+    pub fn pin_replaced_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        changes: Vec<Vec<u8>>,
+        agreed: &[u8],
+        system_time: u64,
+    ) -> Result<u64> {
+        let account = encoding::account(account)?;
+        let statement = SignedRootKeyStatement::from_bytes(envelope)?;
+        let changes: Vec<&[u8]> = changes.iter().map(Vec::as_slice).collect();
+        let agreed = encoding::verifying_key(agreed, ROOT_KEY_ALGORITHM)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let state = &mut inner.state;
+        let verified = state.pin_replaced(&account, &statement, &changes, now, &agreed)?;
+        Ok(verified.contents().answered_at().as_secs())
+    }
+
+    /// The root key that the hub's statement `envelope` names for `account`,
+    /// to show its code. Pins nothing, and says nothing about who holds it.
+    ///
+    /// # Errors
+    ///
+    /// The envelope and verification errors of directory section 11.4, and
+    /// [`WrongAccount`](ErrorCode::WrongAccount).
+    pub fn stated_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        system_time: u64,
+    ) -> Result<Vec<u8>> {
+        let account = encoding::account(account)?;
+        let statement = SignedRootKeyStatement::from_bytes(envelope)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let verified = statement.verify(inner.state.keyring(), now)?;
+        if verified.contents().account() != account {
+            return Err(ErrorCode::WrongAccount.into());
+        }
+        Ok(verified.contents().root_key().as_bytes().to_vec())
+    }
+
+    /// The signed at of the last replacement of a lost root key in the pin
+    /// of `account`, or `None` if it has none. Whoever made the replacement
+    /// chose this time, so it can lie before the real one.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn lost_key_replaced_at(&self, account: &[u8]) -> Result<Option<u64>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let mut changes = changes.unwrap_or_default().iter().rev();
+        let last = changes.find(|step| step.is_replacement());
+        Ok(last.map(|step| step.fields().signed_at.as_secs()))
     }
 
     /// Pins `root_key` for `account` without a statement: for the account's
@@ -431,7 +513,7 @@ impl ViewerState {
         let account = encoding::account(account)?;
         let inner = self.lock();
         let changes = inner.state.pins().chain(&account).map(|c| c.changes());
-        let mut changes = changes.unwrap_or_default().iter().map(|c| c.contents());
+        let mut changes = changes.unwrap_or_default().iter();
         let replaced = changes.find(|c| c.old_root_key().as_bytes() == root_key);
         Ok(replaced.map(|c| c.fields().signed_at.as_secs()))
     }
@@ -458,7 +540,7 @@ impl ViewerState {
         let inner = self.lock();
         let changes = inner.state.pins().chain(&account).map(|c| c.changes());
         let changes = changes.unwrap_or_default().iter();
-        let fields = changes.map(|c| c.contents().fields());
+        let fields = changes.map(|c| c.fields());
         let naming = fields.filter(|f| f.devices.contains(&entry));
         Ok(naming.map(|f| f.signed_at.as_secs()).collect())
     }
