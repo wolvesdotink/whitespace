@@ -3568,7 +3568,8 @@ export interface paths {
          * The caller's own posts, also those that nobody else reads.
          * @description Every post of the caller that is neither deleted nor removed by a
          *     moderator, newest first as in `GET /posts/by-account/{account}`. Each says
-         *     where it shows: `organisation`, `project` and `on_timeline`, also a page
+         *     who reads it in `readers`, and where it shows: `organisation`, `project` and
+         *     `on_timeline`, also a page
          *     that not everyone reads now. With `organisation` every member reads what the
          *     organisation published in its voice, also while its page is not public. Of
          *     what it published in a project that is not public, those below admin read
@@ -8586,6 +8587,11 @@ export interface components {
             project?: string | null;
         };
         /**
+         * @description Who reads a post.
+         * @enum {string}
+         */
+        PostReaders: "everyone" | "project" | "author";
+        /**
          * @description One post as a viewer verifies it: the envelope and the record, exactly
          *     as the hub stores them, and for a post with media the manifest
          *     envelope and the hub's display hints. Every route that serves posts
@@ -8639,6 +8645,7 @@ export interface components {
             project?: string | null;
             /** @description The publication record, in base64url without padding. */
             publication: string;
+            readers?: components["schemas"]["PostReaders"] | null;
         };
         /**
          * @description An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.

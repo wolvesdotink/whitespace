@@ -2988,6 +2988,13 @@ async fn a_page_takes_a_post_off_and_only_its_author_makes_it_public(pool: PgPoo
     assert_eq!(setup.send(get(&read)).await.status, StatusCode::OK);
 }
 
+/// Who reads each post of the list at `path`, as it tells `by`.
+async fn readers(site: &Site, by: &Device, path: &str) -> Vec<Value> {
+    let list = site.own(by, path).await;
+    let posts = list["posts"].as_array().unwrap().iter();
+    posts.map(|post| post["readers"].clone()).collect()
+}
+
 #[sqlx::test(migrations = false)]
 async fn an_author_finds_their_posts_wherever_they_show(pool: PgPool) {
     let site = moderated(pool).await;
@@ -3023,6 +3030,14 @@ async fn an_author_finds_their_posts_wherever_they_show(pool: PgPool) {
     assert_eq!(placed(&site, &member, &of_org).await, in_voice);
     let of_org = of_org.trim_end_matches('&');
     not_acting(&setup.call(stranger, "GET", of_org).await);
+    let own = readers(&site, owner, "/posts/own").await;
+    assert_eq!(own, ["everyone", "author", "project"]);
+    assert_eq!(readers(&site, &member, of_org).await, ["author"]);
+    verify(setup, &org).await;
+    assert_eq!(readers(&site, &member, of_org).await, ["everyone"]);
+    // Nobody else learns it.
+    let public = format!("/posts/by-account/{org_id}");
+    assert_eq!(readers(&site, owner, &public).await, [Value::Null]);
 
     let bundle = site.export(owner).await;
     let mut lines = bundle.lines().filter(|line| line.contains(&posts[0]));
@@ -3499,6 +3514,16 @@ async fn an_organisation_posts_in_the_projects_it_is_in(pool: PgPool) {
     assert_eq!(ids(&editor, &own).await, [""; 0]);
     join(setup, creator, &editor, &project_path, "contributor").await;
     assert_eq!(finds(&editor).await, [true; 3]);
+
+    let own = own.trim_end_matches('&');
+    assert_eq!(readers(&site, &admin, own).await, ["project"; 2]);
+    run(
+        site.setup.state.pool(),
+        "DELETE FROM organisations.verified_websites",
+    )
+    .await;
+    assert_eq!(readers(&site, &admin, own).await, ["author"; 2]);
+    assert_eq!(ids(creator, &list).await, [""; 0]);
 }
 
 /// The projects an organisation owned pass to an admin who can act, and it
