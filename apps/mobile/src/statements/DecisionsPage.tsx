@@ -1,10 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { Text } from "@whitespace/ui";
 import { type ReactNode, useEffect } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
+import { useLeave } from "../people/useLeave";
 import type { PagedList } from "../state/pagedList";
 import type { Line } from "./sentences";
 
@@ -40,24 +40,19 @@ export function DecisionsPage<T extends { readonly id: string }>({
   testID,
   children,
 }: {
-  list: PagedList<T>;
+  list: PagedList<T, unknown>;
   words: DecisionsWords;
   testID: string;
   /** One panel for each entry. */
   children: (entry: T) => ReactNode;
 }) {
   const intl = useIntl();
-  const router = useRouter();
+  const leave = useLeave("/account");
   useEffect(() => {
     void list.refresh();
   }, [list]);
   return (
-    <ActionScreen testID={testID}>
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
-      />
+    <ActionScreen testID={testID} back={leave}>
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: words.title })}
       </Text>

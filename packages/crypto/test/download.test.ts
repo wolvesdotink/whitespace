@@ -28,7 +28,7 @@ beforeAll(async () => {
 function ready(): ViewerState {
   const state = crypto.createViewerState(f.hubRootKey, fixed);
   for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate);
-  state.pinRootKey(f.account, f.rootKeyStatement);
+  state.pinRootKey(f.account, f.rootKeyStatement, []);
   return state;
 }
 

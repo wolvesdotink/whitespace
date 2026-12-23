@@ -376,7 +376,10 @@ export interface paths {
          * @description The hub directory key states which root key the hub recorded for the
          *     account, and when (section 8 of docs/protocol/directory.md). A
          *     verifier pins it on first use and refuses a later statement that names
-         *     another key. Signed and cached as the key standing answers are.
+         *     another key, unless `changes` lead there from the pinned one (section
+         *     8.6). The statement and the changes are of one moment. The hub signs
+         *     nothing about the changes: the account's root keys signed them. Signed
+         *     and cached as the key standing answers are.
          */
         get: operations["root_key"];
         put?: never;
@@ -449,16 +452,18 @@ export interface paths {
         /**
          * The key standing answer of one device key.
          * @description The hub directory key states that the device key acts for an account,
-         *     with its certificate exactly as the hub recorded it and, if the hub
-         *     recorded a revocation or sign-out, that envelope with R, the first time
-         *     the hub recorded one (section 7 of docs/protocol/directory.md). The
-         *     hub serves a stored answer younger than 21600 seconds whose facts match
-         *     the current records, and signs a new one otherwise. A lookup whose
-         *     shared lock is granted after a revocation commits sees that revocation.
-         *     The oldest answer and the remaining signing window determine `max-age`
-         *     at the final clock reading. A key the
-         *     hub has no record of gets 404 and no signed answer: a verifier treats
-         *     that as no answer (section 7.1).
+         *     with its certificate exactly as the hub recorded it and, if a
+         *     revocation, a sign-out or a root key change ended the key, that envelope
+         *     with R, the first time the hub recorded one (section 7 of
+         *     docs/protocol/directory.md). The hub serves a stored answer younger
+         *     than 21600 seconds whose facts match the current records, and signs a
+         *     new one otherwise. A lookup whose shared lock is granted after a
+         *     revocation commits sees that revocation. The oldest answer and the
+         *     remaining signing window determine `max-age` at the final clock
+         *     reading. A key the hub has no record of gets 404 and no signed answer,
+         *     and so does one that a root key change of its account left out
+         *     (section 13), also if it was revoked before: a verifier treats that as
+         *     no answer (section 7.1).
          */
         get: operations["key_standing"];
         put?: never;
@@ -526,7 +531,9 @@ export interface paths {
          * Find the account of a root key.
          * @description For a device that signs in with the recovery phrase, which gives the
          *     root key and nothing else (section 6.3 of the identity protocol). A
-         *     root key has at most one account.
+         *     root key has at most one account. One that a root key change replaced
+         *     still finds its account, and the changes that the key directory serves
+         *     for it say so.
          *
          *     Not signed: the device has no key yet, and a root key is public. A root
          *     key that no account has and that of a deleted account get the same
@@ -574,7 +581,7 @@ export interface paths {
          *     the request like any other request of the device key and answers 200,
          *     also when the terms changed since. Both answers acknowledge the creation
          *     and name nothing the request did not carry. The account's keys come from
-         *     `GET /identity/accounts/{account}/keys`.
+         *     the key directory.
          */
         post: operations["create_account"];
         delete?: never;
@@ -650,13 +657,13 @@ export interface paths {
          *     for that lock, the hub returns 409 `account_busy` and records no
          *     deletion.
          *
-         *     Not signed: the deletion, signed by the root key, is the authority. A
-         *     device key cannot delete an account. A user who lost every device still
-         *     holds the root key and can delete.
+         *     Signed by a device key of the account that is not new (section 9.7). A
+         *     device key alone cannot delete an account: only the root key signs the
+         *     deletion in the body.
          *
-         *     A deletion for an account the hub has already deleted is not verified,
-         *     because the hub no longer keeps the root key. The hub answers 200 with
-         *     where the deletion stands, however often it is asked.
+         *     Once the hub deleted the account it knows none of its keys and refuses
+         *     the repeated request with 401 `wrong_signer`. A device that got this
+         *     answer or none reads the deletion status instead.
          */
         post: operations["delete_account"];
         delete?: never;
@@ -731,14 +738,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read which keys act for an account.
-         * @description Returns the root key, every device certificate and every recorded
-         *     revocation and sign-out, with the times the hub recorded them, so that
-         *     a client can verify each chain itself. These are the stored envelopes,
-         *     not a signed directory answer.
+         * List the device keys of an account.
+         * @description Every device key that no root key change ended, revoked ones too, with the
+         *     times of section 9.7 of the identity protocol. The app shows them, and a
+         *     device that replaces the recovery phrase reads them all from the first
+         *     page. A key that is recorded in the second in which a page ends can be
+         *     missing from that read, and shows in the next.
          *
-         *     Signed by any device key that acts for any account: the app signs every
-         *     request to the hub.
+         *     Only for the account's own devices.
          */
         get: operations["account_keys"];
         put?: never;
@@ -759,21 +766,59 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Revoke a device key with the root key.
+         * Revoke a device key of the account.
          * @description The hub verifies the revocation with the account's root key, as section
          *     9.1 of the identity protocol says, and records it only if the revoked
          *     key id is a device key of this account. It takes effect at R, the time
          *     the hub records it. From then on the hub refuses every request signed
          *     by the key, and never certifies the key again.
          *
-         *     Not signed: the revocation, signed by the root key, is the authority.
-         *     A user who lost every device still holds the root key and can revoke.
+         *     Signed by another device key of the account. If that one is new (section
+         *     9.7), the revocation waits until it no longer is. Until then the hub
+         *     refuses every request of the revoked key with `device_paused`, except a
+         *     root key change and the read of the account's keys, and only a root key
+         *     change lifts that.
+         *
          *     If the key was revoked before, the first revocation stands and the hub
          *     answers 200 with its kind and R. The answer names nothing else: the
-         *     certificate and the envelopes come from the signed route
-         *     `GET /identity/accounts/{account}/keys`.
+         *     certificate and the revocation come from the key directory.
          */
         post: operations["revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/accounts/{account}/root-key-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the root key of an account.
+         * @description The hub verifies the change with the account's root key, as section 9.6 of
+         *     the identity protocol says, and records it in one step: from then on only
+         *     the new root key counts, and every device key that the change does not keep
+         *     is revoked. The answer names only the time. The app reads the new root key
+         *     with its changes from the key directory, signed, whatever this route
+         *     answered.
+         *
+         *     Signed by a device key of the account that the change keeps and that is
+         *     not new. After a lost answer the app sends the same change in a new
+         *     request. If the hub recorded it, it answers 200 with the time it did, also
+         *     if a later change was recorded since.
+         *
+         *     A device key that a change ended gets `wrong_signer` with 401 for every
+         *     request, also for one it signed before the change. A change that the
+         *     account's root key did not sign any more, because another one was recorded
+         *     first, gets `wrong_signer` with 403.
+         */
+        post: operations["change_root_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1749,6 +1794,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/open-reports/complaint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complain about the decision on a report without an account.
+         * @description Whoever holds the code of a decided report contests its decision, by the
+         *     rules of a reporter's complaint at `POST /moderation/complaints`, and
+         *     reads what became of it with the code. A code has one complaint:
+         *     complaining again answers the first and changes nothing. The hub learns
+         *     nothing of who sent it but that they have the code.
+         */
+        post: operations["post_open_complaint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/open-reports/state": {
         parameters: {
             query?: never;
@@ -1761,8 +1830,7 @@ export interface paths {
         /**
          * Read what became of a report without an account.
          * @description The one report the code stands for, as `GET /moderation/reports` gives an
-         *     account its own, with `complaint` `by_contact` once decided. A `POST`, so
-         *     that the code stands in no address.
+         *     account its own. A `POST`, so that the code stands in no address.
          */
         post: operations["read_open_report"];
         delete?: never;
@@ -1865,11 +1933,11 @@ export interface paths {
          *     `organisation_removed`, `account_suspended`, `account_closed`,
          *     `post_commented`, `followed` and `organisation_invited`. The last three
          *     are left out while the comments, the follow or the invitation do not
-         *     stand, or are those of an account that the caller blocks or that blocks
-         *     the caller. Pass `cursor` from the last page for the next. Pass
-         *     `newer_than`, the highest `id` the device has shown, to get only the
-         *     newer ones. The hub keeps no record of what the caller read, and
-         *     reading writes nothing.
+         *     stand, a follow and an invitation also while a block stands between the
+         *     caller and the other account. Pass `cursor` from the last page for the
+         *     next. Pass `newer_than`, the highest `id` the device has shown, to get
+         *     only the newer ones. The hub keeps no record of what the caller read,
+         *     and reading writes nothing.
          */
         get: operations["list_own"];
         put?: never;
@@ -3550,10 +3618,10 @@ export interface components {
             /** @enum {string} */
             kind: "followed";
         } | {
-            /** @description The invitation id, 32 lowercase hex digits. */
-            invitation_id: string;
             /** @enum {string} */
             kind: "organisation_invited";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -3573,8 +3641,9 @@ export interface components {
          * @description The answer to an account creation: which account was created, with
          *     which root key and which first device key.
          *
-         *     It names only what the request itself carried. The account's keys are
-         *     served by `GET /identity/accounts/{account}/keys`, which is signed.
+         *     It names only what the request itself carried. `GET
+         *     /identity/accounts/{account}/keys`, which is signed, lists the account's
+         *     device keys.
          */
         AccountCreated: {
             /** @description The account id, 32 lowercase hex digits. */
@@ -3602,32 +3671,22 @@ export interface components {
             account: string;
         };
         /**
-         * @description Every key that acts or acted for an account, as the hub recorded it.
+         * @description One page of the device keys of an account that no root key change ended.
          *
-         *     A client verifies it chain by chain: it checks each certificate and each
-         *     device revocation against the root key, and each sign-out against the
-         *     device key its certificate holds. It should trust the root key only from
-         *     a source it trusts for the account. Until the key directory exists, that
-         *     source is this hub (section 4 of the identity protocol).
+         *     The hub does not sign it. Whoever needs a certificate or a revocation
+         *     reads the key standing answer of that one key from the directory.
          */
         AccountKeysView: {
-            /** @description The account id, 32 lowercase hex digits. */
-            account: string;
-            /** @description The device keys, in the order the hub recorded them. */
-            devices: components["schemas"]["DeviceView"][];
             /**
-             * @description The account's root key: an encoded ML-DSA-87 verifying key in
-             *     base64url without padding.
+             * @description At most 1024 device keys, in the order the hub recorded them, then of
+             *     key id.
              */
-            root_key: string;
-            /** @description The key id of the root key, 64 lowercase hex digits. */
-            root_key_id: string;
+            devices: components["schemas"]["ListedDevice"][];
             /**
-             * Format: int64
-             * @description When the hub recorded the root key, by the hub clock, in seconds
-             *     since the Unix epoch.
+             * @description The `cursor` of the next page, the last key id of this one, or null on
+             *     the last page.
              */
-            root_key_recorded_at: number;
+            next_cursor?: string | null;
         };
         /** @description The root key to find the account of. */
         AccountLookup: {
@@ -3701,8 +3760,6 @@ export interface components {
              *     was decided, only that first one counts.
              */
             removals: components["schemas"]["CountedRemoval"][];
-            /** @description The grounds on which a removal in this case can suspend the author. */
-            suspend_on: components["schemas"]["Ground"][];
         };
         /** @description Whether the caller blocks an account. */
         BlockView: {
@@ -4085,9 +4142,6 @@ export interface components {
             state: "possible";
         } | {
             /** @enum {string} */
-            state: "by_contact";
-        } | {
-            /** @enum {string} */
             state: "not_available";
         } | {
             /**
@@ -4221,6 +4275,8 @@ export interface components {
              * @description When the hub received it, in seconds since the Unix epoch.
              */
             received_at: number;
+            /** @description Whether it came with the code of a report without an account. */
+            without_account: boolean;
         };
         /** @description A connect code. */
         ConnectBody: {
@@ -4667,7 +4723,7 @@ export interface components {
              */
             regular: number;
         };
-        /** @description A device key of an account. */
+        /** @description A device key that the hub recorded for an account. */
         DeviceView: {
             /**
              * @description The device certificate envelope exactly as the hub received it, in
@@ -4682,7 +4738,6 @@ export interface components {
              *     since the Unix epoch.
              */
             recorded_at: number;
-            revocation?: components["schemas"]["RevocationView"] | null;
         };
         /**
          * @description The key directory's answers a viewer needs to verify the posts of an
@@ -5024,7 +5079,8 @@ export interface components {
             /**
              * @description One key standing envelope (structure type 49) for each device key
              *     the hub recorded for the account, revoked ones included, in
-             *     ascending order of key id, in base64url without padding.
+             *     ascending order of key id, in base64url without padding. A key that
+             *     the root key changes of the account leave out has none.
              */
             answers: string[];
         };
@@ -5148,6 +5204,38 @@ export interface components {
         LikesView: {
             /** @description One entry per post id of the request, in the request's order. */
             likes: components["schemas"]["LikeView"][];
+        };
+        /**
+         * @description A device key in the list of an account's keys. All times are by the hub
+         *     clock, in seconds since the Unix epoch.
+         */
+        ListedDevice: {
+            /** @description The key id of the device key, 64 lowercase hex digits. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description Until when the key is new, 14 days after the hub recorded it, or null
+             *     if it is not new any more or created the account.
+             */
+            new_until?: number | null;
+            /**
+             * Format: int64
+             * @description When the hub recorded its certificate.
+             */
+            recorded_at: number;
+            /**
+             * Format: int64
+             * @description While a revocation of the key waits, when it is due. Until then the key
+             *     is paused, and from then on it no longer acts, also while `revoked_at`
+             *     is still null.
+             */
+            revocation_due_at?: number | null;
+            /**
+             * Format: int64
+             * @description R, when the hub recorded its revocation or sign-out, or null if it
+             *     still acts.
+             */
+            revoked_at?: number | null;
         };
         /** @description A staff key of a member. */
         ListedKey: {
@@ -5468,7 +5556,7 @@ export interface components {
              *     time, in seconds since the Unix epoch, 1 to 184 days from now. On the
              *     ground `illegal` it takes an earlier removal of illegal content of the
              *     author, and on either ground two earlier removals that count do, each
-             *     decided before the author sent this content, see `AuthorRecord`. `suspend_on` in the case says whether they are there.
+             *     decided before the author sent this content, see `AuthorRecord`.
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;
@@ -5534,6 +5622,19 @@ export interface components {
             key: string;
             /** @description The roles they get. */
             roles: components["schemas"]["Role"][];
+        };
+        /** @description A complaint about the decision on a report without an account. */
+        NewOpenComplaint: {
+            /**
+             * @description The code of the report, 32 lowercase hex digits, as the confirmation
+             *     gave it.
+             */
+            code: string;
+            /**
+             * @description Why, in plain text: 1 to 2000 characters, not only white space, no
+             *     control characters but line feed and tab.
+             */
+            explanation: string;
         };
         /** @description A post to publish. */
         NewPost: {
@@ -5680,6 +5781,15 @@ export interface components {
              *     in base64url without padding.
              */
             revocation: string;
+        };
+        /** @description A root key change. */
+        NewRootKeyChange: {
+            /**
+             * @description The root key change envelope, structure type 20, signed by the
+             *     account's root key and accepted by the new one, in base64url without
+             *     padding.
+             */
+            change: string;
         };
         /** @description A sign-out. */
         NewSignOut: {
@@ -6851,7 +6961,7 @@ export interface components {
          * @description Which statement revoked a device key.
          * @enum {string}
          */
-        RevocationKindView: "device_revocation" | "sign_out";
+        RevocationKindView: "device_revocation" | "sign_out" | "root_key_change";
         /**
          * @description The answer to a revocation or a sign-out: which key is revoked, by which
          *     kind of statement, and since when.
@@ -6871,23 +6981,6 @@ export interface components {
              */
             recorded_at: number;
         };
-        /** @description A recorded revocation or sign-out. */
-        RevocationView: {
-            /**
-             * @description The envelope exactly as the hub received it, in base64url without
-             *     padding.
-             */
-            envelope: string;
-            /** @description Which statement it is. */
-            kind: components["schemas"]["RevocationKindView"];
-            /**
-             * Format: int64
-             * @description R: when the hub recorded it, by the hub clock, in seconds since the
-             *     Unix epoch. The revocation takes effect at R (section 9.4 of the
-             *     identity protocol).
-             */
-            recorded_at: number;
-        };
         /**
          * @description A role: a named set of permissions, the roles of the plan's
          *     "Administration and moderation".
@@ -6899,8 +6992,24 @@ export interface components {
             /** @description Every role the member holds from now on. */
             roles: components["schemas"]["Role"][];
         };
+        /** @description The answer to a root key change. */
+        RootKeyChangeReceipt: {
+            /**
+             * Format: int64
+             * @description C: when the hub recorded this change, by the hub clock, in seconds
+             *     since the Unix epoch.
+             */
+            recorded_at: number;
+        };
         /** @description The root key statement of an account. */
         RootKeyView: {
+            /**
+             * @description Every root key change the hub recorded for the account, oldest
+             *     first: the envelopes (structure type 20 of docs/protocol/identity.md)
+             *     exactly as received, in base64url without padding. The last one leads
+             *     to the root key of `statement`. Empty if the root key never changed.
+             */
+            changes: string[];
             /**
              * @description The root key statement envelope (structure type 50), signed by the
              *     hub directory key, in base64url without padding.
@@ -7340,6 +7449,17 @@ export interface components {
          * @enum {string}
          */
         Visibility: "recipient" | "unnamed" | "public";
+        /** @description A revocation that waits, because the device that asked for it is new. */
+        WaitingRevocation: {
+            /**
+             * Format: int64
+             * @description When the revocation is due, by the hub clock, in seconds since the Unix
+             *     epoch. From then on the key counts as revoked.
+             */
+            due_at: number;
+            /** @description The key id of the paused device key, 64 lowercase hex digits. */
+            key_id: string;
+        };
         /** @description The code that proves a website, and where to put it. */
         WebsiteCode: {
             /** @description 32 lowercase hex digits. No secret. */
@@ -8638,7 +8758,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -8672,7 +8792,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The statement. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
+            /** @description The statement. `Cache-Control: public, max-age=N, s-maxage=300`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer. Without `s-maxage` if N is at most 300, and `no-store` if it is 0. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8849,7 +8969,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_key`: the hub has no record of the key. */
+            /** @description `unknown_key`: the hub has no record of the key, or a root key change of its account left it out. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8867,7 +8987,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -8992,7 +9112,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The account of the root key. */
+            /** @description The account whose root key it is, or was. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9097,7 +9217,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account or had one. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9300,15 +9420,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The hub deleted the account before. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeletionView"];
-                };
-            };
             /** @description The deletion was recorded. Modules now remove the account's data. */
             202: {
                 headers: {
@@ -9318,7 +9429,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeletionView"];
                 };
             };
-            /** @description The account id, the body or the deletion does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            /** @description The account id, the body, the deletion or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9327,8 +9438,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The deletion is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account (`wrong_account`), or names another hub (`wrong_audience`). */
-            403: {
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked and for every key of a deleted account), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9336,8 +9447,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this id. */
-            404: {
+            /** @description The deletion is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account (`wrong_account`, also if the request acts for another account), or names another hub (`wrong_audience`). `device_too_new`: the device key that signed the request is new. `device_paused`: a revocation of it waits. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9354,6 +9465,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: another deletion came first. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `not_yet_valid`: the deletion is dated more than 300 seconds ahead. `expired`: it is dated more than 300 seconds back. */
             422: {
                 headers: {
@@ -9363,7 +9483,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -9466,7 +9586,10 @@ export interface operations {
     };
     account_keys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 /** @description The account id, 32 lowercase hex digits. */
@@ -9476,7 +9599,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The account's keys. */
+            /** @description One page of the account's device keys. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9485,7 +9608,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccountKeysView"];
                 };
             };
-            /** @description `malformed`: the account id or the signature header does not parse. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
+            /** @description `malformed`: the account id or the signature header does not parse, or the cursor is no device key of the account. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9503,8 +9626,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this id. */
-            404: {
+            /** @description `wrong_account`: the request is signed for another account. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9512,16 +9635,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_deleted`: the hub deleted the account. */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -9566,7 +9680,16 @@ export interface operations {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
-            /** @description The account id, the body or the revocation does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            /** @description The revocation waits, or one waited for this key before, and the key is paused. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingRevocation"];
+                };
+            };
+            /** @description The account id, the body, the revocation or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9575,8 +9698,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The revocation is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account, or revokes a key id that is not a device key of this account (`wrong_account`). */
-            403: {
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9584,8 +9707,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this id. */
-            404: {
+            /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it. `device_paused`: a revocation of the device that asks waits. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9611,7 +9734,106 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    change_root_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRootKeyChange"];
+            };
+        };
+        responses: {
+            /** @description The hub recorded this change before. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootKeyChangeReceipt"];
+                };
+            };
+            /** @description The change was recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootKeyChangeReceipt"];
+                };
+            };
+            /** @description The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. `over_limit` also if the account has 32 changes. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the change is not signed by the account's root key, or does not keep the device key that signed the request. `bad_signature`: a signature of the change does not verify. `wrong_account`: the request acts for another account, or the change names another account or a key id that is not a device key of this one. `wrong_audience`: the change names another hub. `device_too_new`: the device key that signed the request is new. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the change is dated more than 300 seconds ahead. `expired`: it was signed more than a day and 300 seconds ago. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -12007,7 +12229,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case, and without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12639,6 +12861,84 @@ export interface operations {
                 };
             };
             /** @description `invalid_report`, as for `POST /moderation/reports`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_open_complaint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOpenComplaint"];
+            };
+        };
+        responses: {
+            /** @description The hub took a complaint with this code before: the first complaint, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintReceived"];
+                };
+            };
+            /** @description The hub took the complaint now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintReceived"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or the code does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision_not_found`: no report has this code, or its report is not decided. The answer does not say which. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any valid complaint. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_complaint`, as for `POST /moderation/complaints`. */
             422: {
                 headers: {
                     [name: string]: unknown;

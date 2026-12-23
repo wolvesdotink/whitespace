@@ -94,11 +94,10 @@ describe("generated files", () => {
       "get /readyz",
       "get /stories/by-account/{account}",
       "post /identity/account-lookups",
-      "post /identity/accounts/{account}/deletion",
-      "post /identity/accounts/{account}/revocations",
       "post /identity/accounts/{account}/sign-outs",
       "post /identity/reservations",
       "post /moderation/open-reports",
+      "post /moderation/open-reports/complaint",
       "post /moderation/open-reports/state",
       "post /payments/webhook",
     ]);

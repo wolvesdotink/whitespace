@@ -167,6 +167,7 @@ Google wants the page to name the app, to give the steps, and to say what is del
 
 - Open your profile in the app or here in the web app, then "Your account", then "Delete your account".
 - Type your handle to confirm. If this device no longer holds your 24 words, the app asks for them.
+- If you signed in on this device less than 14 days ago, the app names the day from which it can delete the account. The wait gives you time to act if somebody else has your words.
 - Press "Delete my account for good". It takes effect at once and cannot be undone.
 
 If you cannot sign in any more, write to us at the address above.
@@ -188,6 +189,7 @@ and for `contact.de.md`:
 
 - Öffne in der App oder hier in der Web-App dein Profil, dann „Dein Konto“, dann „Dein Konto löschen“.
 - Gib zum Bestätigen deinen Handle ein. Hat dieses Gerät deine 24 Wörter nicht mehr, fragt die App danach.
+- Hast du dich auf diesem Gerät vor weniger als 14 Tagen angemeldet, nennt die App den Tag, ab dem es dein Konto löschen kann. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes deine Wörter hat.
 - Drücke „Mein Konto endgültig löschen“. Das wirkt sofort und lässt sich nicht rückgängig machen.
 
 Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
@@ -215,7 +217,7 @@ Notes for the reviewers, in English for both stores:
 ```text
 Sign in: on the first screen choose "I already have an account", then enter the handle as user name and the 24 words as recovery phrase. There is no password.
 Report: at a post, a comment, a story or an account's page. Block: an account's page.
-Delete the account: profile, "Your account", "Delete your account".
+Delete the account: profile, "Your account", "Delete your account". A device that signed in with the words can do it after 14 days, and the screen names the day. To see a deletion at once, create an account in the app and delete that one.
 Notifications: the app offers them after the sign-in. They tell a person that another device signed in to their account.
 The app sells nothing and shows no advertising. Its source code is public under the AGPL-3.0.
 ```

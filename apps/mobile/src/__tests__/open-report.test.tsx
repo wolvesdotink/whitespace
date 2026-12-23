@@ -1,5 +1,6 @@
 // A report without an account: what an address names, the code after a lost
-// answer, and what the code shows, with the hub's answers in place of the hub.
+// answer, what the code shows and the complaint with it, with the hub's answers
+// in place of the hub.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
@@ -29,15 +30,15 @@ afterEach(() => {
 
 type Answer = { status: number; body: unknown } | "lost";
 
-/** Answers the requests in order and records them. */
-function hub(...answers: Answer[]) {
+/** Answers the requests in order, one given as a promise once it resolves, and records them. */
+function hub(...answers: (Answer | Promise<Answer>)[]) {
   const sent: { url: string; body: Record<string, unknown>; signed: boolean }[] = [];
   globals.fetch = async (url: string, init: RequestInit) => {
     // The client sends a body as bytes.
     const body =
       init.body instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(init.body)) : {};
     sent.push({ url, body, signed: new Headers(init.headers).has("Signature") });
-    const answer = answers.shift();
+    const answer = await answers.shift();
     if (answer === undefined || answer === "lost") throw new TypeError("connection reset");
     const type = `application/${answer.status < 300 ? "" : "problem+"}json`;
     const headers = { "Content-Type": type };
@@ -143,7 +144,7 @@ it.each([
 ])(
   "shows what became of the report of a code of %s, however it is typed, and says when there is none",
   async (kind, removed) => {
-    const complaint = { state: "by_contact" };
+    const complaint = { state: "possible" };
     const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
     const lists = { reports: [], comment_reports: [], story_reports: [], profile_reports: [] };
     const named = kind === "profile" ? { account: null } : { organisation_id: "0f".repeat(16) };
@@ -154,8 +155,6 @@ it.each([
     await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
     await press(en["openReport.codeSend"]);
     expect(await screen.findByText(removed)).toBeOnTheScreen();
-    expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
-    expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
     expect(screen.queryByText(/^Reported profile/)).toBeNull();
     expect(sent[0]?.body).toEqual({ code: CODE });
     await fireEvent.changeText(field, "f".repeat(32));
@@ -164,3 +163,65 @@ it.each([
     expect(screen.queryByText(removed)).toBeNull();
   },
 );
+
+/** The answer to a code whose report `report_id` was decided without an action. */
+function noAction(report_id: string): Answer {
+  const decision = { decided_at: 1, outcome: "no_action", complaint: { state: "possible" } };
+  const lists = { comment_reports: [], story_reports: [], profile_reports: [] };
+  const reports = [{ ...RECEIVED, report_id, post_id: POST, decision }];
+  return { status: 200, body: { ...lists, reports } };
+}
+
+const TAKEN = {
+  status: 201,
+  body: { complaint_id: "c".repeat(32), received_at: 1_800_000_000 },
+};
+
+async function ask(code: string) {
+  await fireEvent.changeText(screen.getByLabelText(en["openReport.code"]), code);
+  await press(en["openReport.codeSend"]);
+}
+
+/** Sends a complaint about the decision that shows. */
+async function complain() {
+  await fireEvent.press(await screen.findByRole("button", { name: /^Complain about/ }));
+  await fireEvent.changeText(screen.getByLabelText(en["complaint.label"]), "It is a call.");
+  await press(en["complaint.send"]);
+}
+
+it("sends a complaint with the code, repeats a lost one as the same, and shows that it arrived", async () => {
+  const sent = hub(noAction(RECEIVED.report_id), "lost", TAKEN);
+  await open();
+  await ask(CODE);
+  await complain();
+  expect(await screen.findByText(en["complaint.lost"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(/received your complaint .* January 15, 2027/)).toBeOnTheScreen();
+  const [, first, second] = sent;
+  expect(first).toEqual({
+    url: "https://hub.example/moderation/open-reports/complaint",
+    body: { code: CODE, explanation: "It is a call." },
+    signed: false,
+  });
+  expect(second).toEqual(first);
+});
+
+it("keeps the answer to a complaint off the report of another code asked about since", async () => {
+  let answer = (_: Answer) => {};
+  const held = new Promise<Answer>((resolve) => {
+    answer = resolve;
+  });
+  const other = "f".repeat(32);
+  const sent = hub(noAction("3".repeat(32)), held, noAction("4".repeat(32)), "lost");
+  await open();
+  await ask(CODE);
+  await complain();
+  await ask(other);
+  expect(await screen.findByText(`Reference: ${"4".repeat(32)}`)).toBeOnTheScreen();
+  answer(TAKEN);
+  // The other report still takes its own complaint, with its own code.
+  await complain();
+  expect(await screen.findByText(en["complaint.lost"])).toBeOnTheScreen();
+  expect(screen.queryByText(/received your complaint/)).toBeNull();
+  expect(sent.map(({ body }) => body["code"])).toEqual([CODE, CODE, other, other]);
+});

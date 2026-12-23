@@ -41,12 +41,12 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /readyz",
     // The account id alone, for a sign-in with the recovery phrase.
     "POST /identity/account-lookups",
-    "POST /identity/accounts/{account}/deletion",
-    "POST /identity/accounts/{account}/revocations",
     "POST /identity/accounts/{account}/sign-outs",
     "POST /identity/reservations",
-    // A report without an account, and what became of the one a code names.
+    // A report without an account, a complaint with its code, and what became
+    // of the one a code names.
     "POST /moderation/open-reports",
+    "POST /moderation/open-reports/complaint",
     "POST /moderation/open-reports/state",
     "POST /payments/webhook",
     "GET /storage/v1/providers/{provider_id}/delistings",

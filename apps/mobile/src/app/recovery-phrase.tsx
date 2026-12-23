@@ -1,5 +1,5 @@
-import { useRouter } from "expo-router";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
+import { useLeave } from "../people/useLeave";
 import { useSession } from "../session/SessionProvider";
 
 /**
@@ -9,7 +9,7 @@ import { useSession } from "../session/SessionProvider";
  */
 export default function RecoveryPhraseScreen() {
   const { state, actions } = useSession();
-  const router = useRouter();
+  const leave = useLeave("/account");
   if (state.status !== "signed_in") return null;
   return (
     <KeepPhrase
@@ -17,7 +17,7 @@ export default function RecoveryPhraseScreen() {
       read={() => actions.readPhrase()}
       storageKept={state.storageKept}
       onKept={() => actions.forgetPhrase()}
-      onLater={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
+      onLater={leave}
       askLater={false}
     />
   );

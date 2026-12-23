@@ -53,8 +53,8 @@ impl Notice for Followed {
 
 impl Notice for AccountInvited {
     fn notice(&self) -> Option<(AccountId, Subject)> {
-        let invitation = parse_hex(self.invitation_id.as_bytes())?;
-        let subject = Subject::OrganisationInvited(invitation);
+        let organisation = parse_hex(self.organisation.as_bytes())?;
+        let subject = Subject::OrganisationInvited(organisation);
         Some((account(&self.account)?, subject))
     }
 }

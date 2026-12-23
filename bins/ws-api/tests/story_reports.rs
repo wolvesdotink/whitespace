@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::Reply;
-use common::devices::{Device, Setup, hex, now, request};
+use common::devices::{Device, Setup, hex, now};
 use common::hub::{certificates, settings};
 use common::staff::{enrolled_owner, staff_call};
 use common::stories::{DAY, id, ids, live, put, signed};
@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::ManualClock;
-use ws_protocol::identity::AccountDeletion;
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::StoryContent;
 
@@ -358,15 +357,7 @@ async fn a_case_shows_no_story_its_author_deleted_or_whose_author_is_gone(pool: 
     assert_eq!(site.shown(&first).await, (json!("gone"), Value::Null));
 
     let author = &site.author;
-    let deletion = AccountDeletion::new(author.account, site.setup.audience, site.setup.now())
-        .sign(&author.root)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
-    let path = format!(
-        "/identity/accounts/{}/deletion",
-        hex(author.account.as_bytes())
-    );
-    let reply = site.setup.send(request("POST", &path, body, None)).await;
+    let reply = site.setup.send(site.setup.deletion(author)).await;
     assert!(reply.status.is_success(), "{:?}", reply.body);
     // Before any handler ran.
     assert_eq!(site.shown(&second).await, (json!("gone"), Value::Null));

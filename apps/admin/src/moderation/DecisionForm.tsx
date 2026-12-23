@@ -18,6 +18,7 @@ import {
   FIELD_ERRORS,
   type Field,
   GROUNDS,
+  type Ground,
   offeredFields,
   offeredSanctions,
   offersDelisting,
@@ -208,7 +209,7 @@ function EarlierDecisions({
   fields,
 }: {
   record: AuthorRecord;
-  ground: AuthorRecord["suspend_on"][number];
+  ground: Ground;
   fields: Draft["fields"];
 }) {
   const t = useText();

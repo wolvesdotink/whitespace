@@ -1,6 +1,6 @@
 -- What another account did: a comment under one of the account's posts, a
 -- follow, and an organisation's invitation. The subject is the post id, 33
--- bytes, the follower, and the invitation id.
+-- bytes, the follower, and the organisation.
 --
 -- The list of kinds holds account_closed and organisation_removed, which
 -- the migrations 9 and 10 add.

@@ -111,11 +111,11 @@ pub enum About {
         /// The follower, 32 lowercase hex digits.
         account: String,
     },
-    /// An organisation invited the caller. The invitation is the one with
-    /// this `invitation_id` at `GET /organisations/invitations`.
+    /// An organisation invited the caller. The invitation is the one of
+    /// this `organisation` at `GET /organisations/invitations`.
     OrganisationInvited {
-        /// The invitation id, 32 lowercase hex digits.
-        invitation_id: String,
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
     },
 }
 
@@ -181,8 +181,8 @@ pub(crate) fn view(stored: Stored) -> Notification {
         Subject::Followed(follower) => About::Followed {
             account: hex(&follower),
         },
-        Subject::OrganisationInvited(invitation) => About::OrganisationInvited {
-            invitation_id: hex(&invitation),
+        Subject::OrganisationInvited(organisation) => About::OrganisationInvited {
+            organisation: hex(&organisation),
         },
     };
     Notification {
@@ -228,11 +228,11 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `organisation_removed`, `account_suspended`, `account_closed`,
 /// `post_commented`, `followed` and `organisation_invited`. The last three
 /// are left out while the comments, the follow or the invitation do not
-/// stand, or are those of an account that the caller blocks or that blocks
-/// the caller. Pass `cursor` from the last page for the next. Pass
-/// `newer_than`, the highest `id` the device has shown, to get only the
-/// newer ones. The hub keeps no record of what the caller read, and
-/// reading writes nothing.
+/// stand, a follow and an invitation also while a block stands between the
+/// caller and the other account. Pass `cursor` from the last page for the
+/// next. Pass `newer_than`, the highest `id` the device has shown, to get
+/// only the newer ones. The hub keeps no record of what the caller read,
+/// and reading writes nothing.
 #[utoipa::path(
     get,
     path = "/mine",
@@ -260,7 +260,7 @@ async fn list_own(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let done = store::activity(&mut tx, &account, newer_than).await?;
+    let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
     let ended = activity::ended(&state, &mut tx, &account, &done).await?;
     let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
     tx.commit().await?;

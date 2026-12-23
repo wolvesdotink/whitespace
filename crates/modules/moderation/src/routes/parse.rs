@@ -453,12 +453,17 @@ pub(super) fn parse_complaint(body: NewComplaint) -> Result<(store::Contested, S
             ));
         }
     };
-    if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
+    complaint_text(body.explanation).map(|text| (contested, text))
+}
+
+/// The reasons of a complaint, or their refusal.
+pub(super) fn complaint_text(explanation: String) -> Result<String, Failure> {
+    if !bounded(&explanation, EXPLANATION_MAX_CHARS) {
         return Err(Failure::Refused {
             code: Code::InvalidComplaint,
             detail: "The explanation is 1 to 2000 characters of plain text.",
             pointer: Some("/explanation"),
         });
     }
-    Ok((contested, body.explanation))
+    Ok(explanation)
 }

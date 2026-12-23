@@ -14,7 +14,7 @@ import { notificationSentence } from "../notifications/notifications";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountApi, Notification } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -128,7 +128,7 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
   ["a follower", { kind: "followed", account: ADA }, "notifications.followed", []],
   [
     "an invitation",
-    { kind: "organisation_invited", invitation_id: CASE },
+    { kind: "organisation_invited", organisation: CASE },
     "notifications.organisationInvited",
     ["/your-organisations"],
   ],
@@ -225,10 +225,25 @@ it("marks something new until the list showed it, and asks with the highest id s
   expect(mark.getSnapshot()).toBe(false);
   await mark.check();
   expect(mark.getSnapshot()).toBe(false);
+  // What lit the mark is gone when the person looks, and an answer from
+  // before the look comes after it.
+  memory.world.notifications.unshift(removal(2));
+  await mark.check();
+  expect(mark.getSnapshot()).toBe(true);
+  const answer = deferred<Awaited<ReturnType<AccountApi["readNotifications"]>>>();
+  memory.queue("readNotifications", answer.promise);
+  const late = mark.check();
+  memory.world.notifications.length = 0;
+  await list.refresh();
+  expect(mark.getSnapshot()).toBe(false);
+  answer.resolve({ ok: true, value: { notifications: [removal(2)], nextCursor: null } });
+  await late;
+  expect(mark.getSnapshot()).toBe(false);
   expect(memory.requests).toEqual([
     "GET /notifications/mine",
     "GET /notifications/mine",
     "GET /notifications/mine",
-    "GET /notifications/mine?newer_than=1",
+    ...Array(3).fill("GET /notifications/mine?newer_than=1"),
+    "GET /notifications/mine",
   ]);
 });

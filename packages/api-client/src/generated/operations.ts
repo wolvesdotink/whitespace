@@ -204,9 +204,8 @@ export const operationTable = {
       }
     },
     "post": {
-      "signed": false,
+      "signed": true,
       "success": {
-        "200": "json",
         "202": "json"
       }
     }
@@ -229,7 +228,17 @@ export const operationTable = {
   },
   "/identity/accounts/{account}/revocations": {
     "post": {
-      "signed": false,
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json",
+        "202": "json"
+      }
+    }
+  },
+  "/identity/accounts/{account}/root-key-changes": {
+    "post": {
+      "signed": true,
       "success": {
         "200": "json",
         "201": "json"
@@ -537,6 +546,15 @@ export const operationTable = {
     }
   },
   "/moderation/open-reports": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/moderation/open-reports/complaint": {
     "post": {
       "signed": false,
       "success": {

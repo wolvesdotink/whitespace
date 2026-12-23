@@ -121,8 +121,8 @@ async fn a_revocation_waits_for_a_shared_lock_and_dates_r_after_its_clock_readin
     // back, which must not date R before the holder's reading.
     let task = {
         let hub = hub.clone();
-        let envelope = revocation(&account.root, account.id, device, hub.now());
-        tokio::spawn(async move { hub.revoke(&account, &envelope).await })
+        let envelope = sign_out(&account.device, account.id, hub.now());
+        tokio::spawn(async move { hub.sign_out(&account, &envelope).await })
     };
     hub.wait_for_lock_waiters(1).await;
     hub.clock.set(T0);
@@ -165,6 +165,9 @@ async fn a_suspension_waits_for_a_publication_and_shows_to_no_stranger(pool: PgP
     assert!(matches!(seen.await, Ok(Some(_))));
     drop(later);
 
+    // The hub lets a suspended account delete itself, by a layer that this
+    // module does not have.
+    hub.clock.advance(86_400);
     let deleted = hub.delete_account(&account).await;
     deleted.assert_status(StatusCode::ACCEPTED);
 }
@@ -176,12 +179,9 @@ async fn a_lock_after_a_revocation_sees_it(pool: PgPool) {
     let account = hub.create_account().await;
     let device = key_id(&account.device);
     hub.clock.advance(3);
-    hub.revoke(
-        &account,
-        &revocation(&account.root, account.id, device, hub.now()),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
+    hub.sign_out(&account, &sign_out(&account.device, account.id, hub.now()))
+        .await
+        .assert_status(StatusCode::CREATED);
 
     // The system time goes back, and the hub clock does not.
     hub.clock.set(T0);

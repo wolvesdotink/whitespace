@@ -223,8 +223,6 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   await confirm.click();
   const answer = await atHub;
   expect(answer.status(), "a first deletion of the account").toBe(202);
-  // The route takes the root key's signature in its body, not a device's.
-  expect(await answer.request().headerValue("whitespace-signature")).toBeNull();
   expect(deletions).toHaveLength(1);
 
   await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });

@@ -458,6 +458,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByRole("link", { name: /example\.org/ })).toHaveCount(0);
   await expect(page.getByText(`Author's account: ${author}`)).toBeVisible();
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  const advertising = (kind: string, marked: boolean) =>
+    intl.formatMessage({ id: "case.advertising" }, { kind, marked: `${marked}` });
+  await expect(page.getByText(advertising("post", false))).toBeVisible();
   // The read whose address names the author bypasses the browser's HTTP
   // cache, which would keep it for hours: a fetch that stores nothing
   // sends this header.
@@ -537,14 +540,13 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
-  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 11)).toEqual([
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 10)).toEqual([
     `button "${en["decide.outcome_no_action"]}"`,
     `button "${of("post", "decide.outcome_removed")}"`,
     `button "${en["decide.ground_illegal"]}"`,
     `button "${en["decide.ground_guideline"]}"`,
     `textbox "${of("post", "decide.law")}"`,
     `checkbox "${of("post", "decide.delist")}"`,
-    `checkbox "${of("post", "decide.suspend")}"`,
     `checkbox "${of("post", "decide.close")}"`,
     `textbox "${en["decide.explanation"]}"`,
     `button "${en["decide.submit"]}"`,
@@ -879,6 +881,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(`Author's account: ${storied.author}`)).toBeVisible();
   const storyState = (state: string) => intl.formatMessage({ id: "case.story_state" }, { state });
   await expect(page.getByText(storyState("live"))).toBeVisible();
+  await expect(page.getByText(advertising("story", true))).toBeVisible();
   await expect(page.getByText(/^Published .+\. Ends .+\.$/)).toBeVisible();
   await expect(page.getByText(storyAlt, { exact: true })).toBeVisible();
   await expect(page.getByTestId("unseen")).toBeVisible();
@@ -1329,7 +1332,6 @@ test("a moderator suspends the author of a second illegal post, once, also when 
       const response = await route.fetch();
       const author_record = {
         removals: [],
-        suspend_on: ["illegal"],
         after_illegal: [],
         after_suspension: [],
         after_removals: null,

@@ -315,7 +315,7 @@ test("Chromium sends every media request of the client to a hub on another origi
     path: { account: session.accountText },
   });
   if (!rootKey.ok) throw new Error("no root key");
-  viewer.pinRootKey(session.account, fromBase64(rootKey.data.statement));
+  viewer.pinRootKey(session.account, fromBase64(rootKey.data.statement), []);
   if (view.data.manifest == null) throw new Error("the post names no manifest");
   const post = viewer.verifyPost({
     record: fromBase64(view.data.publication),

@@ -46,13 +46,15 @@ type BodyOption<O> = O extends { requestBody: { content: { "application/json": i
       ? { body?: B }
       : { body?: never };
 
-/** What a call takes besides the path: parameters, body and an abort signal. */
+/** What a call takes besides the path: parameters, body, an abort signal and the cache. */
 export type RequestOptions<O> = PathOption<O> &
   QueryOption<O> &
   BodyOption<O> &
   SealedOption<O> & {
     /** Aborts the call. The client never aborts or retries on its own. */
     signal?: AbortSignal;
+    /** Reads past the browser's HTTP cache, and puts the answer into it. */
+    cache?: "reload";
   };
 
 type AnswersSealed<O> = true extends {

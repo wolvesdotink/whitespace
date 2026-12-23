@@ -22,7 +22,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::devices::{Device, Setup, hex, now, request};
+use common::devices::{Device, Setup, hex, now};
 use common::hub::Viewer;
 use common::{Reply, get};
 use serde_json::json;
@@ -34,7 +34,6 @@ use ws_core::{Dispatcher, DispatcherConfig};
 use ws_imaging::MediaProcessor;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-use ws_protocol::identity::AccountDeletion;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
 
@@ -145,14 +144,7 @@ impl World {
 
     /// Deletes `device`'s account with its root key, through the route.
     async fn delete_account(&self, device: &Device) {
-        let envelope = AccountDeletion::new(device.account, self.setup.audience, now())
-            .sign(&device.root)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(envelope.as_bytes()) }).to_string();
-        let reply = self
-            .setup
-            .send(request("POST", &deletion_path(device), body, None))
-            .await;
+        let reply = self.setup.send(self.setup.deletion(device)).await;
         assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
     }
 

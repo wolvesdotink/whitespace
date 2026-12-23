@@ -458,6 +458,7 @@ function ComplaintPanel({
           {t("complaint.from", words)}
         </Text>
       </View>
+      {complaint.without_account && <Text>{t("case.without_account")}</Text>}
       <Quoted label={t("complaint.text")} text={complaint.explanation} />
       {first && <Notice text={t("complaint.decided_first")} />}
       {decision != null && (
