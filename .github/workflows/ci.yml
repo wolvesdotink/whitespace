@@ -20,16 +20,12 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    # The first run of this job on a hosted runner, with no cache, took
-    # 9.4 minutes: 102 s for clippy and 407 s to build and run the tests,
-    # which the test name check and the test step now share.
-    # The next run, with a warm cache, took 5.0 minutes. The limit is
-    # twice the cold run, so a cold run on a slow day still fits. That
-    # matters when a change to the toolchain or to this job's environment
-    # leaves no older cache to restore: a run cancelled on main saves no
-    # cache, so every run would then build cold until one finishes.
+    # Without a cache this job took 12 to 17 minutes on 22 December 2026, and
+    # two runs that evening were cancelled at the limit of 20 with their
+    # tests nearly done. The limit leaves room for a cold run on a slow
+    # machine: a cancelled run saves no cache, so the next is cold again.
     # See "Test speed in CI" in CONTRIBUTING.md.
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -67,6 +63,9 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The server lives only as long as this job, so it need not survive a
       # crash. Every sqlx::test creates and drops a database, and dropping
       # one forces a checkpoint: with these settings a create and drop
@@ -161,6 +160,9 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check -p ws-crypto --locked --target wasm32-unknown-unknown
       - run: cargo check -p ws-protocol --locked --target wasm32-unknown-unknown
       - run: cargo check -p ws-crypto --locked --target aarch64-linux-android
@@ -314,7 +316,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ matrix.part == 1 }}
+          save-if: ${{ matrix.part == 1 && github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

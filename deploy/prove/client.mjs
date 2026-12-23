@@ -1,6 +1,7 @@
 // A person's side of the proof: signs up, posts a photo, reads it back and
 // deletes an account, with the client core the apps use, against the hub's
 // public address. State between the steps lives in the file STATE names.
+// INVITATION is the link that lets `publish` in.
 //
 //   node client.mjs publish | delete <name> | check <name>... --gone <name>...
 
@@ -11,7 +12,7 @@ import { createApiClient } from "../../packages/api-client/src/index.ts";
 import * as core from "../../packages/crypto/src/index.ts";
 import { png } from "../../packages/crypto/test/png.ts";
 
-const { HUB_IP, STATE, ROOT_PUBLIC } = process.env;
+const { HUB_IP, STATE, ROOT_PUBLIC, INVITATION: invitation } = process.env;
 const baseUrl = "https://hub.example.org";
 const hubRootKey = new Uint8Array(readFileSync(ROOT_PUBLIC));
 const lookup = dns.lookup;
@@ -29,7 +30,7 @@ async function publish(name, seed) {
   });
   assert(text.ok, text.error?.message);
   const terms = { text: text.data, minimumAge: 16 };
-  const made = await core.createAccount(crypto, { baseUrl, hubRootKey, store, terms });
+  const made = await core.createAccount(crypto, { baseUrl, hubRootKey, store, terms, invitation });
   assert(made.ok, `${name}: ${made.step} ${made.error?.message}`);
   assert(await core.finalizeAccount(crypto, store, hubRootKey, made.record));
   const image = png(16, 16, seed);

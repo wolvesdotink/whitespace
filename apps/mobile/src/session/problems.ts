@@ -170,6 +170,8 @@ export type Problem =
    * `sign_in_required`), and the read went without a reading pass.
    */
   | { readonly kind: "sign_in_required" }
+  /** The same refusal to a person without an account, whom only an account helps. */
+  | { readonly kind: "signed_in_only" }
   /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
@@ -190,6 +192,13 @@ export type Problem =
   | { readonly kind: "creation_refused" }
   /** 409 `terms_not_current`: no account, because the terms the person accepted changed. */
   | { readonly kind: "terms_changed" }
+  /**
+   * 403 `invitation_unknown` or `invitation_over`: no account, because the
+   * hub does not know the code, or because it is used up or has ended.
+   */
+  | { readonly kind: "invitation"; readonly why: "unknown" | "over" }
+  /** 403 `sign_up_closed`: the hub creates no accounts now. */
+  | { readonly kind: "sign_up_closed" }
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
@@ -513,6 +522,11 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "creation" && error.status === 409 && code === "terms_not_current") {
         return { kind: "terms_changed" };
       }
+      if (error.status === 403) {
+        if (code === "sign_up_closed") return { kind: "sign_up_closed" };
+        if (code === "invitation_unknown") return { kind: "invitation", why: "unknown" };
+        if (code === "invitation_over") return { kind: "invitation", why: "over" };
+      }
       if (
         (context === "creation" || context === "sign_in") &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
@@ -636,6 +650,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.refused" };
     case "sign_in_required":
       return { id: "problem.signInRequired" };
+    case "signed_in_only":
+      return { id: "visitor.signedInOnly" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }
@@ -652,6 +668,10 @@ export function messageOf(problem: Problem): {
       return { id: "problem.creationRefused" };
     case "terms_changed":
       return { id: "problem.termsChanged" };
+    case "invitation":
+      return { id: `problem.invitation.${problem.why}` };
+    case "sign_up_closed":
+      return { id: "welcome.closed" };
     case "phrase":
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }

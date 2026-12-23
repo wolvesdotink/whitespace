@@ -1,0 +1,82 @@
+import type { MessageId } from "@whitespace/i18n";
+import { type Href, useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
+import { createContext, useEffect, useRef } from "react";
+
+/** The routes a person without an account reads: an account's page, and a post with its comments. */
+const VISITOR_PAGES = ["u", "post-comments"];
+
+/** The routes that lead to no page: open to everybody, or steps on the way to an account. */
+const PASSED_BY = [
+  "platform-costs",
+  "legal-texts",
+  "report-content",
+  "invitation",
+  "+not-found",
+  "welcome",
+  "sign-in-with-phrase",
+  "recovery-phrase",
+];
+
+/** What the welcome screen says about the page a person came for, or `null` for nothing. */
+export const PageNeedsAccount = createContext<MessageId | null>(null);
+
+/**
+ * Leads a person to the page they came for before they had an account, once
+ * they do: the address the app opened at, or the visitor's page they left
+ * for the welcome screen. It is kept in this tab's memory and forgotten
+ * once somebody is signed in, when the session of `account` ends before
+ * that, and when a visitor goes back from their page. Answers what to say
+ * when the page they came for needs an account.
+ */
+export function useWantedPage(
+  status: "loading" | "visitor" | "other",
+  account: string | null,
+  signedIn: boolean,
+): MessageId | null {
+  const router = useRouter();
+  const segments: readonly string[] = useSegments();
+  const pathname = usePathname();
+  const params = useGlobalSearchParams();
+  const wanted = useRef<{ readonly href: Href | null; readonly needsAccount: boolean } | null>(
+    null,
+  );
+  // The page stays in the stack until a guard closes on it, so a start with
+  // an account, and a sign-in in one step, find it there.
+  const inStack = useRef(false);
+  const last = useRef(account);
+  if (last.current !== null && last.current !== account) wanted.current = null;
+  last.current = account;
+  const [group = ""] = segments;
+  const comes =
+    status === "loading"
+      ? pathname !== "/" && !PASSED_BY.includes(group)
+      : status === "visitor" && VISITOR_PAGES.includes(group);
+  if (comes) {
+    // Relative, since the routes' types take no other address that is not in the code.
+    const href = { pathname: `./${segments.join("/")}` as const, params };
+    wanted.current = { href, needsAccount: !VISITOR_PAGES.includes(group) };
+  } else if (status === "loading" && wanted.current !== null) {
+    // Its guard is open to an account alone: a form, or a page such as the
+    // deletion of the account, where no link may land somebody.
+    wanted.current = { href: null, needsAccount: true };
+  }
+  const needsAccount = wanted.current?.needsAccount === true;
+  if (comes) inStack.current = true;
+  else if (!signedIn && (status === "other" || needsAccount)) inStack.current = false;
+  // Leaving for the welcome screen by a link keeps the page to go back to.
+  useEffect(() => {
+    if (status === "visitor" && !comes && inStack.current && !router.canGoBack()) {
+      wanted.current = null;
+    }
+  }, [status, comes, router]);
+  // After the render that led to the home tab: a guard's `redirectTo` would open
+  // the page before it hears that it is in view, and it would not load.
+  useEffect(() => {
+    if (!signedIn) return;
+    const href = wanted.current?.href;
+    wanted.current = null;
+    if (href && !inStack.current) router.navigate(href);
+  }, [signedIn, router]);
+  if (!needsAccount) return null;
+  return wanted.current?.href ? "welcome.pageNeedsAccount" : "welcome.formNeedsAccount";
+}

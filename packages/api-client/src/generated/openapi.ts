@@ -560,6 +560,8 @@ export interface paths {
          *     accepted a text of them that it serves now, and records that text, the
          *     age and this signed request with the account. Its refusal is final: it
          *     closes the reservation, so no copy of the request creates the account.
+         *     The same holds for an invitation that others used up since the
+         *     reservation. The account spends one use of it, and a retry spends none.
          *
          *     Signed by the device key that the certificate certifies, with the
          *     reserved account id in the signature, as section 10.8 of the identity
@@ -875,11 +877,36 @@ export interface paths {
          *     anyone: only the holder of this root key can complete it, and the id is
          *     random, so no one can pick or squat a particular id.
          *
+         *     This is where the hub decides whether it is open to one more account. An
+         *     invitation keeps its use until the account is created, so of two people
+         *     who reserve with the last one, the first to create an account gets it.
+         *
          *     There is no email verification yet. When it comes, this request will
          *     carry the email address and the account will be created only after the
          *     address is confirmed.
          */
         post: operations["reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/sign-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who can create an account.
+         * @description The same for every caller, without a signature. Signing in to an account
+         *     that exists works whatever this says.
+         */
+        get: operations["sign_up"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1949,9 +1976,22 @@ export interface paths {
          *     same 404.
          */
         get: operations["get_one"];
-        put?: never;
+        /**
+         * Change the name and the description.
+         * @description An owner replaces both, by the rules of a new organisation. A verified
+         *     one stays verified, and its page shows the new words at once. If neither
+         *     the words named in `replaces` nor the new ones stand, nothing changes.
+         */
+        put: operations["set_words"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete an organisation.
+         * @description An owner closes the organisation for good, also while it has other owners
+         *     and members: the page, the memberships and the invitations go. A caller
+         *     who is not a member always gets 204, so a repeat succeeds and the route
+         *     tells nobody whether the organisation exists.
+         */
+        delete: operations["delete_organisation"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6585,6 +6625,13 @@ export interface components {
             /** @description The field. */
             field: components["schemas"]["ProfileField"];
         };
+        /** @description The name and the description as the caller last read them. */
+        ReplacedWords: {
+            /** @description The description. */
+            description: string;
+            /** @description The name. */
+            name: string;
+        };
         /** @description The removal that holds in place of a reversed decision of no action. */
         ReplacingRemoval: {
             /**
@@ -6672,6 +6719,11 @@ export interface components {
         };
         /** @description The root key that a new account will have. */
         ReservationRequest: {
+            /**
+             * @description The invitation code, as the person typed it. Required while
+             *     `GET /identity/sign-up` says `invited`, and ignored otherwise.
+             */
+            invitation?: string | null;
             /**
              * @description The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
              *     included, in base64url without padding.
@@ -6793,11 +6845,23 @@ export interface components {
             role: string;
         };
         /**
+         * @description Who can create an account at this hub, as an extension of its
+         *     [`AppState`]. A hub without the extension opens to everybody. It never
+         *     concerns an account that exists: its next device enrols in every case.
+         * @enum {string}
+         */
+        SignUp: "everybody" | "invited" | "nobody";
+        /** @description Who can create an account at this hub now. */
+        SignUpView: {
+            /** @description Who can create an account. */
+            sign_up: components["schemas"]["SignUp"];
+        };
+        /**
          * @description What a staff action did: the closed set of action names of the staff
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete";
         /**
          * @description What started a case.
          * @enum {string}
@@ -7220,6 +7284,18 @@ export interface components {
              *     lowercase hex digits, as its statement of reasons names it.
              */
             case_id: string;
+        };
+        /** @description The body of `PUT /organisations/{id}`. */
+        WordsInput: {
+            /**
+             * @description The new description, by the rules of a new organisation. It may be
+             *     empty but not missing.
+             */
+            description: string;
+            /** @description The new name, by the rules of a new organisation. */
+            name: string;
+            /** @description The words that the new ones replace. */
+            replaces: components["schemas"]["ReplacedWords"];
         };
     };
     responses: never;
@@ -8833,7 +8909,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). */
+            /** @description The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). `invitation_over`: the invitation was used up since the reservation, which is closed. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9642,7 +9718,45 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `sign_up_closed`: the hub creates no accounts now. `invitation_unknown`: a new account needs an invitation, and the request has no code or one the hub does not know. `invitation_over`: the invitation is used up or has ended. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who can create an account now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignUpView"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13137,6 +13251,180 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_words: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WordsInput"];
+            };
+        };
+        responses: {
+            /** @description The organisation after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationView"];
+                };
+            };
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_organisation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation is gone, or the caller is not a member. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

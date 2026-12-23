@@ -34,6 +34,8 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   complaint_decide: "log.action.complaint_decide",
   server_reboot: "log.action.server_reboot",
   costs_enter: "log.action.costs_enter",
+  account_export: "log.action.account_export",
+  account_delete: "log.action.account_delete",
 };
 
 /**
