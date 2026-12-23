@@ -1,16 +1,18 @@
 //! [`ManifestRecords`] for other modules: the receipts of the manifests
-//! the hub accepted, and the display hints of their images; and
-//! [`MediaDelisting`], the hub's delist list.
+//! the hub accepted, the display hints of their images and what the scan
+//! found of their videos and sound; and [`MediaDelisting`], the hub's delist
+//! list.
 
 use sqlx::PgConnection;
 use ws_core::{
-    AppState, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
-    MediaDelisting, ObjectHints,
+    AppState, DerivationView, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
+    ManifestUsers, MediaDelisting, ObjectHints, Recording,
 };
 use ws_protocol::ContentId;
 
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
+use crate::routes::{derivation_views, directory};
 use crate::store;
 
 /// The media module's [`ManifestRecords`]. The binary puts it into the
@@ -73,6 +75,31 @@ impl ManifestRecords for MediaRecords {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ObjectHints>> {
         Box::pin(async move { store::image_hints(conn, manifest_ids).await.map_err(lookup) })
+    }
+
+    fn recordings<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ContentId, Recording)>> {
+        Box::pin(async move { store::recordings(conn, manifest_id).await.map_err(lookup) })
+    }
+
+    fn derivations<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+    ) -> LookupFuture<'a, Vec<DerivationView>> {
+        Box::pin(async move {
+            let Some(hosted) = state.extension::<HostedMedia>() else {
+                return Ok(Vec::new());
+            };
+            let directory = directory(state).map_err(lookup)?;
+            let served = store::derivations(state.pool(), directory, &manifest_id)
+                .await
+                .map_err(lookup)?;
+            Ok(derivation_views(&served, hosted))
+        })
     }
 
     fn delisted<'a>(

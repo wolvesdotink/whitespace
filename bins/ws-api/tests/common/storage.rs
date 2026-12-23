@@ -84,10 +84,19 @@ pub async fn start_hosted(
 /// Asks for a grant for `bytes` as `device`, and returns the grant's
 /// envelope in base64url and its id in hex.
 pub async fn grant(setup: &Setup, device: &Device, bytes: &[u8]) -> (String, String) {
+    grant_of(setup, device, (bytes, MediaType::Png)).await
+}
+
+/// As [`grant`], for a file of any type.
+pub async fn grant_of(
+    setup: &Setup,
+    device: &Device,
+    (bytes, media_type): (&[u8], MediaType),
+) -> (String, String) {
     let body = json!({
         "content_id": ContentId::of(bytes).to_text(),
         "size": bytes.len(),
-        "media_type": MediaType::Png.code(),
+        "media_type": media_type.code(),
         "role": ObjectRole::Original.code(),
     })
     .to_string();
@@ -143,11 +152,23 @@ pub async fn register(
     created_at: UnixTime,
     expiry: Option<UnixTime>,
 ) -> ContentId {
-    let entries = originals.iter().map(|bytes| {
+    let photos: Vec<_> = originals.iter().map(|b| (*b, MediaType::Png)).collect();
+    register_files(setup, device, &photos, created_at, expiry).await
+}
+
+/// As [`register`], for files of any type.
+pub async fn register_files(
+    setup: &Setup,
+    device: &Device,
+    originals: &[(&[u8], MediaType)],
+    created_at: UnixTime,
+    expiry: Option<UnixTime>,
+) -> ContentId {
+    let entries = originals.iter().map(|(bytes, media_type)| {
         ObjectEntry::new(
             ContentId::of(bytes),
             u64::try_from(bytes.len()).unwrap_or(0),
-            MediaType::Png,
+            *media_type,
             ObjectRole::Original,
             vec![ProviderId::from_bytes(PROVIDER)],
         )
@@ -175,11 +196,22 @@ pub async fn photo_post(setup: &Setup, device: &Device, photo: &[u8]) -> String 
     let manifest = upload_and_register(setup, device, &grant, photo).await;
     let block = ImageBlock::new(ContentId::of(photo), AspectRatio::Square, "A photo.")
         .unwrap_or_else(|err| panic!("{err}"));
+    publish_blocks(setup, device, &manifest, vec![Block::Image(block)]).await
+}
+
+/// Publishes a post of `blocks` with the media of `manifest`. Returns the
+/// post id.
+pub async fn publish_blocks(
+    setup: &Setup,
+    device: &Device,
+    manifest: &str,
+    blocks: Vec<Block>,
+) -> String {
     let envelope = Post::new(
         device.account,
         now(),
-        ContentId::from_text(&manifest).ok(),
-        vec![Block::Image(block)],
+        ContentId::from_text(manifest).ok(),
+        blocks,
     )
     .and_then(|post| post.sign(&device.key))
     .unwrap_or_else(|err| panic!("{err}"))

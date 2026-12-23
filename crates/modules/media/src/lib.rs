@@ -189,8 +189,8 @@ pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes};
 pub use records::{Delister, MediaRecords};
 pub use routes::{
-    BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, LocationView, ManifestView, NO_STORE,
-    NewManifest, NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,
+    BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE, NewManifest,
+    NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
 pub use store::{

@@ -11,7 +11,7 @@
 //! stopped a scan can depend on the account that reported it, and only that
 //! account reads it.
 
-use ws_core::DerivationSigner;
+use ws_core::{DerivationSigner, Recording};
 
 use super::*;
 use crate::video::{Facts, PARSER, ScanState, VIDEO_TYPES};
@@ -168,6 +168,64 @@ async fn read_scan(
     let state = state.ok_or(Failure::Internal("a scan in an unknown state"))?;
     let named = |code: String| Code::ALL.into_iter().find(|c| c.as_str() == code);
     Ok(Some((state, code.and_then(named), duration_ms)))
+}
+
+/// A video or a file of sound of a manifest: its content id, whether it is
+/// delisted, whether the manifest has its derivation, and the state, the
+/// duration, the width and the height of its scan.
+type RecordingRow = (
+    Vec<u8>,
+    bool,
+    bool,
+    Option<String>,
+    Option<i64>,
+    Option<i32>,
+    Option<i32>,
+);
+
+/// For [`ws_core::ManifestRecords::recordings`]. What an earlier parser found
+/// still counts, as the derivation made with it does. Its refusal does not: a
+/// registration asks the parser of today.
+pub(crate) async fn recordings(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<Vec<(ContentId, Recording)>, Failure> {
+    let rows: Vec<RecordingRow> = sqlx::query_as(
+        "SELECT o.content_id,
+                EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id),
+                o.derivation IS NOT NULL, s.state, s.duration_ms, s.width, s.height
+         FROM media.manifest_objects o
+         LEFT JOIN LATERAL (
+             SELECT * FROM media.video_scans v
+             WHERE v.content_id = o.content_id AND v.media_type = o.media_type
+               AND (v.state = 'accepted' OR v.state = 'refused' AND v.parser = $2)
+             ORDER BY v.state, v.queued_at DESC LIMIT 1) s ON true
+         WHERE o.manifest_id = $1 AND o.role = 1 AND o.media_type IN (16, 20)",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .bind(PARSER)
+    .fetch_all(conn)
+    .await?;
+    let side = |side: i32| {
+        u32::try_from(side).map_err(|_| Failure::Internal("a kept size of a video is negative"))
+    };
+    rows.into_iter()
+        .map(|(id, delisted, derived, state, duration, width, height)| {
+            let recording = match (state.as_deref(), duration) {
+                _ if delisted => Recording::Refused,
+                (Some("refused"), _) => Recording::Refused,
+                (Some(_), Some(duration)) if derived => Recording::Playable {
+                    duration_ms: text::u64_from_db(duration)?,
+                    size: match (width, height) {
+                        (Some(width), Some(height)) => Some((side(width)?, side(height)?)),
+                        _ => None,
+                    },
+                },
+                _ => Recording::Pending,
+            };
+            Ok((text::content_id_from_db(&id)?, recording))
+        })
+        .collect()
 }
 
 impl Hub<'_> {

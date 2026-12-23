@@ -227,14 +227,15 @@ pub use reading::{
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
-    BlockCheck, CommentOf, CommentStanding, ContentCases, DecidedComment, DeviceKeyRecord,
-    FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest, HeldOrganisation,
-    HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LegalNotice, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUse,
-    ManifestUsers, MediaDelisting, ObjectHints, OrganisationStanding, OrganisationWords,
-    PostStanding, ProfileField, ProfileWords, PublishedComments, PublishedOrganisations,
-    PublishedPosts, PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation,
-    RecordedRootKey, SignedAnswers, Standing, StoryStanding, without_blocked,
+    BlockCheck, CommentOf, CommentStanding, ContentCases, DecidedComment, DerivationView,
+    DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest,
+    HeldOrganisation, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory,
+    KeyRecords, LegalNotice, LocationView, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting, ObjectHints, OrganisationStanding,
+    OrganisationWords, PostStanding, ProfileField, ProfileWords, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, RecordedDevice,
+    RecordedRevocation, RecordedRootKey, Recording, SignedAnswers, Standing, StoryStanding,
+    without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{

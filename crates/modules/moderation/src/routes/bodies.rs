@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{OrganisationWords, ProfileField};
+use ws_core::{DerivationView, OrganisationWords, ProfileField};
 
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
@@ -307,12 +307,18 @@ pub struct CasePost {
     pub post: Option<String>,
     /// The publication record in base64url without padding, null when gone.
     pub record: Option<String>,
-    /// The manifest envelope of a post with images in base64url without
+    /// The manifest envelope of a post with media in base64url without
     /// padding, null for one without and when gone.
     pub manifest: Option<String>,
     /// The content ids of the manifest's objects the hub delisted, whose
     /// bytes its provider no longer serves.
     pub delisted: Vec<String>,
+    /// What the hub derived from each video and each file of sound of the
+    /// post, as `GET /posts/{post_id}` answers it. `GET
+    /// /moderation/cases/{case_id}/images/{content_id}` serves the derived
+    /// objects, also when nobody else gets them. Absent if there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derivations: Vec<DerivationView>,
     /// The directory answers to verify the post, empty when gone.
     pub directory: CaseDirectory,
 }

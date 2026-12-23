@@ -6111,7 +6111,7 @@
         "tags": [
           "moderation"
         ],
-        "summary": "The bytes of an image of the post or the story a case is about. Requires\n`moderate`.",
+        "summary": "The bytes of an image of the post or the story a case is about, or of an\nobject the hub derived from its video or sound. Requires `moderate`.",
         "description": "Also of one that a removal withholds, that its author deleted or that\nended, whose images storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest. Every read writes an entry\n`case_read` to the staff log before it answers.",
         "operationId": "get_case_image",
         "parameters": [
@@ -6181,7 +6181,7 @@
             }
           },
           "404": {
-            "description": "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image of the post or the story the case is about, or delisted it.",
+            "description": "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image and no such derived object of the post or the story the case is about, or delisted it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10972,7 +10972,7 @@
           "posts"
         ],
         "summary": "Read a post.",
-        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, one whose\nsigning key was revoked at or before its receipt time, and one whose\nsigning key a hub key certificate also names all get the same 404.",
+        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key. A post with a\nvideo or a recording also carries the derivations a player reads: no list\nof posts has them.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, one whose\nsigning key was revoked at or before its receipt time, and one whose\nsigning key a hub key certificate also names all get the same 404.",
         "operationId": "get_post",
         "parameters": [
           {
@@ -11080,7 +11080,7 @@
           "posts"
         ],
         "summary": "Publish a post.",
-        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for an image block.\n5. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n6. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no image block names, then for each image block in order\n   `media_not_scanned` if the hub holds no pixel size for it and\n   `aspect_mismatch` if its pixel size does not match the block's\n   ratio (section 10.5).\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n5. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n6. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
         "operationId": "put_post",
         "parameters": [
           {
@@ -11164,7 +11164,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub accepted the manifest before it kept pixel sizes; registering the manifest again scans its objects.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11184,7 +11184,7 @@
             }
           },
           "422": {
-            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: an image block names no original of the manifest. `media_mismatch`: an image block names an original that is not an image. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500. `unused_media`: no image block names an original of the manifest. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, with the block's index in `block`.",
+            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: a block names no original of the manifest. `media_mismatch`: a block names an original of another kind than it shows. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, an alt text more than 1500 or a title more than 200. `unused_media`: no block names an original of the manifest. The rest name the block in `block`. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, a video is shown at another size than its block states, or a poster has another shape than its video. `media_refused`: the hub refused or delisted the video or the recording and publishes no post with it. `duration_mismatch`: it plays for another time than the block states. `unsupported_ratio`: a video is narrower than 9:16 or wider than 16:9. `poster_missing`: a video has no poster.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17078,6 +17078,13 @@
             },
             "description": "The content ids of the manifest's objects the hub delisted, whose\nbytes its provider no longer serves."
           },
+          "derivations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DerivationView"
+            },
+            "description": "What the hub derived from each video and each file of sound of the\npost, as `GET /posts/{post_id}` answers it. `GET\n/moderation/cases/{case_id}/images/{content_id}` serves the derived\nobjects, also when nobody else gets them. Absent if there is none."
+          },
           "directory": {
             "$ref": "#/components/schemas/CaseDirectory",
             "description": "The directory answers to verify the post, empty when gone."
@@ -17087,7 +17094,7 @@
               "string",
               "null"
             ],
-            "description": "The manifest envelope of a post with images in base64url without\npadding, null for one without and when gone."
+            "description": "The manifest envelope of a post with media in base64url without\npadding, null for one without and when gone."
           },
           "post": {
             "type": [
@@ -21469,6 +21476,13 @@
               "directory"
             ],
             "properties": {
+              "derivations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DerivationView"
+                },
+                "description": "What the hub derived from each video and each file of sound of the\nmanifest, in the manifest's order. The member is absent if there is\nnone. No list of posts carries it."
+              },
               "directory": {
                 "$ref": "#/components/schemas/DirectoryAnswers",
                 "description": "The directory answers for the post's and its manifest's signing\nkeys and the record's media key."
@@ -21476,7 +21490,7 @@
             }
           }
         ],
-        "description": "One post with its record and the directory answers that verify it."
+        "description": "One post with its record, the directory answers that verify it, and what\na viewer plays its videos and sound from."
       },
       "PostPage": {
         "type": "object",
@@ -21513,7 +21527,7 @@
       },
       "PostView": {
         "type": "object",
-        "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them, and for a post with images the manifest\nenvelope and the hub's display hints. Every route that serves posts\nserves them in this shape.",
+        "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them, and for a post with media the manifest\nenvelope and the hub's display hints. Every route that serves posts\nserves them in this shape.",
         "required": [
           "post_id",
           "post",
@@ -21534,7 +21548,7 @@
             "items": {
               "$ref": "#/components/schemas/DisplayHints"
             },
-            "description": "Hub data, outside every signature (section 10.4): the display hints\nof each original of the manifest, one for each image block, in the\nmanifest's order. A viewer finds a block's hints by its original,\nuses them only to draw a placeholder until it has verified the\nimage, and never for what the post says or shows. Empty for a post\nwithout media."
+            "description": "Hub data, outside every signature (section 10.4): the display hints\nof each image of the manifest, posters and covers included, in the\nmanifest's order. A viewer finds a block's hints by its original,\nuses them only to draw a placeholder until it has verified the\nimage, and never for what the post says or shows. Empty for a post\nwithout media."
           },
           "manifest": {
             "type": [

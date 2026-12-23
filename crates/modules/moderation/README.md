@@ -66,7 +66,7 @@ For an open report case whose author has an account, the answer says in `author_
 
 A post its author deleted stays while `needed` names it: while a case about it is open, while a complaint against a decision about it is open, and for 184 days after a removal. A reversal of the removal deletes it. The posts module asks at the deletion, and then every five minutes about each post it kept. The same holds for a comment its writer deleted or that went with its post, and for a story its author deleted.
 
-The answer has the manifest and names the objects the hub delisted. `GET /moderation/cases/{case_id}/images/{content_id}` gives the bytes of one image that the manifest of the case's post or story lists, in every state but `gone`, also when the provider serves them to nobody else; the caller checks them against the manifest. A delisted image, and one the hub holds no more, is `image_not_found`.
+The answer has the manifest, the derivations of its videos and recordings, as `GET /posts/{post_id}` answers them, and names the objects the hub delisted. `GET /moderation/cases/{case_id}/images/{content_id}` gives the bytes of one image that the manifest of the case's post or story lists, or of one object that `derivations` names for a video or a recording, in every state but `gone`, also when the provider serves them to nobody else; the caller checks them against the manifest. A delisted image, and one the hub holds no more, is `image_not_found`.
 
 The read writes `case_read` as the read of a case's comment does. A case of anything else, also one of a comment under a post, answers 404 `post_not_found` and is not logged.
 

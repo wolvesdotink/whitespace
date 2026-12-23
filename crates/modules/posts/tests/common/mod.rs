@@ -51,10 +51,10 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AnsweredStanding, AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory,
+    AnsweredStanding, AppState, Caller, DerivationView, DeviceKeyRecord, FollowGraph, HubDirectory,
     HubRecordSigner, ImageHints, KeyDirectory, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUsers, ModuleRegistry, ObjectHints, Problem, RequestVerifier,
-    SignedAnswers, UnverifiedRequest, VerifyFuture,
+    ManifestRecords, ManifestUsers, ModuleRegistry, ObjectHints, Problem, Recording,
+    RequestVerifier, SignedAnswers, UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{Posts, PostsManifests};
@@ -440,6 +440,24 @@ impl ManifestRecords for TestManifests {
                 )
                 .collect())
         })
+    }
+
+    /// No test of this module scans: the hub's tests do, with the real media
+    /// module.
+    fn recordings<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ContentId, Recording)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn derivations<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: ContentId,
+    ) -> LookupFuture<'a, Vec<DerivationView>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     /// No test of this module delists: the hub's tests do, with the real

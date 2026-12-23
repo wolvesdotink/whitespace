@@ -292,7 +292,7 @@ use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
-use crate::check::{self, Media};
+use crate::check::{self, Media, Scans};
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
@@ -514,7 +514,7 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// 1. Take the post id's lock, read what the store has for the id, lock
 ///    the manifest the post names, shared, and read its receipt, then lock
 ///    the standings of the post's signing key and the manifest's, and read
-///    the display hints of the manifest's originals.
+///    what the scan found of the manifest's originals.
 /// 2. For a new post id, the checks that need no time
 ///    ([`check::untimed`], [`check::publishable`]).
 /// 3. Read the receipt time from the hub clock without locking it.
@@ -612,11 +612,11 @@ pub(crate) async fn publish(
     let standing = standing_of(signed.signer_key_id());
     let manifest_standing = receipt.as_ref().and_then(|r| standing_of(r.signer));
     let media = Media::of(manifest_id, receipt, manifest_standing);
-    let hints = hints_of(&mut tx, records, &media).await?;
+    let scans = scans_of(&mut tx, records, &media).await?;
     let checked = match &earlier {
         None => check::untimed(signed, standing.as_ref(), &media, &account)
             .and_then(|(post, manifest)| {
-                check::publishable(&post, manifest.as_ref(), &hints).map(|()| (post, manifest))
+                check::publishable(&post, manifest.as_ref(), &scans).map(|()| (post, manifest))
             })
             .ok(),
         Some(_) => None,
@@ -631,7 +631,7 @@ pub(crate) async fn publish(
             Checked {
                 standing: standing.as_ref(),
                 media: &media,
-                hints: &hints,
+                scans: &scans,
             },
             &account,
             received_at,
@@ -776,23 +776,25 @@ pub(crate) async fn publish(
     Ok(Outcome::Published(record.as_bytes().to_vec()))
 }
 
-/// The display hints of the originals of the manifest in `media`, if the
+/// What the scan found of the originals of the manifest in `media`, if the
 /// hub holds it.
-async fn hints_of(
+async fn scans_of(
     conn: &mut PgConnection,
     records: &dyn ManifestRecords,
     media: &Media,
-) -> Result<Vec<(ContentId, ImageHints)>, Failure> {
+) -> Result<Scans, Failure> {
     let Media::Held { id, .. } = media else {
-        return Ok(Vec::new());
+        return Ok(Scans::default());
     };
-    Ok(records
-        .image_hints(conn, std::slice::from_ref(id))
-        .await?
-        .into_iter()
-        .filter(|object| object.manifest_id == *id)
-        .map(|object| (object.content_id, object.hints))
-        .collect())
+    let hints = records.image_hints(conn, std::slice::from_ref(id)).await?;
+    Ok(Scans {
+        hints: hints
+            .into_iter()
+            .filter(|object| object.manifest_id == *id)
+            .map(|object| (object.content_id, object.hints))
+            .collect(),
+        recordings: records.recordings(conn, id).await?,
+    })
 }
 
 /// The identity module's record `standing` of the device key `signer`,
@@ -836,12 +838,12 @@ enum Decision {
 }
 
 /// What [`decide`] checks a post with besides the time: the standing of
-/// its signing key, its manifest and the hints of the manifest's
+/// its signing key, its manifest and what the scan found of the manifest's
 /// originals.
 struct Checked<'a> {
     standing: Option<&'a DeviceKeyRecord>,
     media: &'a Media,
-    hints: &'a [(ContentId, ImageHints)],
+    scans: &'a Scans,
 }
 
 fn decide(
@@ -875,7 +877,7 @@ fn decide(
         Some(Earlier { record: None, .. }) => {
             Decision::Refuse(Failure::Internal("a published post without a record"))
         }
-        None => match check::publishable(&post, manifest.as_ref(), checked.hints) {
+        None => match check::publishable(&post, manifest.as_ref(), checked.scans) {
             Ok(()) => Decision::Publish,
             Err(failure) => Decision::Refuse(failure),
         },

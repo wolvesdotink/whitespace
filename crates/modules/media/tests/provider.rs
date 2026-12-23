@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
-use ws_core::ManifestUse;
+use ws_core::{ManifestRecords, ManifestUse, Recording};
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
-    LeaseAnswer, Limits, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
+    LeaseAnswer, Limits, MediaRecords, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
     attach_derivation, scan_next_video, store_derived,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
@@ -2023,6 +2023,18 @@ impl World {
         derivations[0].clone()
     }
 
+    /// Where the hub stands with the only original of the manifest
+    /// `envelope`, as another module asks.
+    async fn recording(&self, envelope: &[u8]) -> Recording {
+        let mut conn = self.pool.acquire().await.unwrap_or_else(|e| panic!("{e}"));
+        let id = ContentId::of(envelope);
+        let found = MediaRecords.recordings(&mut conn, &id).await;
+        match found.as_deref() {
+            Ok([(_, recording)]) => *recording,
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// Moves both clocks to `at`, then renews and sweeps, as the hub and
     /// the provider do all the time.
     async fn pass(&self, at: u64) {
@@ -2438,6 +2450,20 @@ async fn a_scanned_video_registers_with_its_segments(pool: PgPool) {
         // The last playlist, where a player starts, names the one before it.
         let start = bytes_of(&world.provider, objects[3].id()).await;
         assert!(String::from_utf8_lossy(&start).contains(&objects[2].id().to_text()));
+        let playable = Recording::Playable {
+            duration_ms: row.0.unsigned_abs(),
+            size: row
+                .1
+                .zip(row.2)
+                .map(|(w, h)| (w.unsigned_abs(), h.unsigned_abs())),
+        };
+        assert_eq!(world.recording(&envelope).await, playable, "{file}");
+        world
+            .sql("UPDATE media.manifest_objects SET derivation = NULL")
+            .await;
+        assert_eq!(world.recording(&envelope).await, Recording::Pending);
+        world.sql(DELIST).await;
+        assert_eq!(world.recording(&envelope).await, Recording::Refused);
     }
     assert!(!world.scan().await);
 }
@@ -2608,7 +2634,8 @@ async fn a_registration_starts_a_stopped_scan_again(pool: PgPool) {
 
 /// Delists every video a scan names, before the provider hears of it.
 const DELIST: &str =
-    "INSERT INTO media.delisted (content_id) SELECT content_id FROM media.video_scans";
+    "INSERT INTO media.delisted (content_id) SELECT content_id FROM media.video_scans
+     ON CONFLICT DO NOTHING";
 
 /// A story holds a video of at most a minute. Its segments may be gone when
 /// it registers: the hub makes them again, and the same story, by then too old

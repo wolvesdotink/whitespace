@@ -451,7 +451,7 @@ A refusal of the post clears it only when the answer proves that the hub holds n
 |---|---|
 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `post_id_mismatch`, `bad_signature`, `wrong_account`, `expiring_manifest`, `unknown_source`, `media_mismatch` | not published: the check reads only the bytes, so every copy got the same answer |
 | `not_yet_valid` | not published: the hub clock never goes back |
-| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`, `unused_media`, `aspect_mismatch`, `media_not_scanned` | not published: step 6 comes after step 5, where a published post gets 200 |
+| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`, `unused_media`, `aspect_mismatch`, `media_not_scanned`, `media_refused`, `duration_mismatch`, `unsupported_ratio`, `poster_missing` | not published: step 6 comes after step 5, where a published post gets 200 |
 | `post_deleted` | published, and deleted since: the id never publishes again |
 | `wrong_signer`, `manifest_mismatch`, `expired` | unknown: they depend on records that change after the first copy (a key revoked or signed out, a manifest deleted, an expiry passed) |
 | `post_not_found`, `invalid_cursor`, `invalid_limit`, `account_deleted` | unknown: the route does not send them |

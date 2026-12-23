@@ -27,9 +27,9 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, ContentCases, FollowGraph, HubDirectory,
-    ImageHints, KeyDirectory, LimitClass, ManifestRecords, Problem, Reader, SignedRequest, limited,
-    open_to_closed,
+    AccountStanding, AnsweredStanding, AppState, ContentCases, DerivationView, FollowGraph,
+    HubDirectory, ImageHints, KeyDirectory, LimitClass, ManifestRecords, Problem, Reader,
+    SignedRequest, limited, open_to_closed,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -117,7 +117,7 @@ pub struct PublishedView {
 }
 
 /// One post as a viewer verifies it: the envelope and the record, exactly
-/// as the hub stores them, and for a post with images the manifest
+/// as the hub stores them, and for a post with media the manifest
 /// envelope and the hub's display hints. Every route that serves posts
 /// serves them in this shape.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -135,7 +135,7 @@ pub struct PostView {
     /// manifest receipt time of the publication record.
     pub manifest: Option<String>,
     /// Hub data, outside every signature (section 10.4): the display hints
-    /// of each original of the manifest, one for each image block, in the
+    /// of each image of the manifest, posters and covers included, in the
     /// manifest's order. A viewer finds a block's hints by its original,
     /// uses them only to draw a placeholder until it has verified the
     /// image, and never for what the post says or shows. Empty for a post
@@ -192,12 +192,18 @@ pub struct DirectoryAnswers {
     pub hub_key_certificates: Vec<String>,
 }
 
-/// One post with its record and the directory answers that verify it.
+/// One post with its record, the directory answers that verify it, and what
+/// a viewer plays its videos and sound from.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostAnswer {
     /// The post, as every route serves posts.
     #[serde(flatten)]
     pub view: PostView,
+    /// What the hub derived from each video and each file of sound of the
+    /// manifest, in the manifest's order. The member is absent if there is
+    /// none. No list of posts carries it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derivations: Vec<DerivationView>,
     /// The directory answers for the post's and its manifest's signing
     /// keys and the record's media key.
     pub directory: DirectoryAnswers,
@@ -648,16 +654,16 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 ///    names: `manifest_mismatch` if the hub holds none of that id, then
 ///    the manifest's own signer, signature and account, `expired`,
 ///    `expiring_manifest` for a story's manifest, `unknown_source` and
-///    `media_mismatch` for an image block.
+///    `media_mismatch` for a block.
 /// 5. A post id that was deleted: `post_deleted`. One that was published:
 ///    200 with the first record, whose times never change.
 /// 6. The publish rule, in block order, with the block's index in
 ///    `block`: `unsupported_block` and the text rules for each block, then
 ///    `too_long` for all text together, then `unused_media` for an
-///    original no image block names, then for each image block in order
-///    `media_not_scanned` if the hub holds no pixel size for it and
-///    `aspect_mismatch` if its pixel size does not match the block's
-///    ratio (section 10.5).
+///    original no block names, then for each block in order whether its
+///    files are ready and what it says of them: `poster_missing`,
+///    `media_refused`, `media_not_scanned`, `duration_mismatch`,
+///    `aspect_mismatch` and `unsupported_ratio`.
 ///
 /// The hub then records the receipt time, read when the checks before the
 /// publication counter passed, and the publication time, read under the
@@ -715,8 +721,11 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             description = "`post_deleted`: the post id was deleted and is never published again. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
                            names: it never accepted one, or its account deleted it. \
-                           `media_not_scanned`: the hub accepted the manifest before it kept \
-                           pixel sizes; registering the manifest again scans its objects.",
+                           `media_not_scanned`: the hub has not finished with a file of the \
+                           block in `block`: it holds no pixel size of an image, or no \
+                           derivation of a video or a recording. Registering the manifest \
+                           again does or says what is missing. A delisted image \
+                           gets this code too, and stays so.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -731,16 +740,23 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             description = "`not_yet_valid`: created at is more than 300 seconds after the hub \
                            clock. `expired`: the manifest's expiry has passed. \
                            `expiring_manifest`: the manifest is a story's, with an expiry. \
-                           `unknown_source`: an image block names no original of the manifest. \
-                           `media_mismatch`: an image block names an original that is not an \
-                           image. `unsupported_block`, \
+                           `unknown_source`: a block names no original of the manifest. \
+                           `media_mismatch`: a block names an original of another kind than it \
+                           shows. `unsupported_block`, \
                            `invalid_characters`, `not_normalized`, `invalid_format`, \
-                           `cluster_too_long`: a text block breaks the publish rule, with the \
+                           `cluster_too_long`: a block breaks the publish rule, with the \
                            block's index from 0 in `block`. `too_long`: the text blocks together \
-                           have more than 5000 grapheme clusters, or an alt text more than 1500. \
-                           `unused_media`: no image block names an original of the manifest. \
-                           `aspect_mismatch`: an image's pixel size does not match its block's \
-                           aspect ratio, with the block's index in `block`.",
+                           have more than 5000 grapheme clusters, an alt text more than 1500 or \
+                           a title more than 200. \
+                           `unused_media`: no block names an original of the manifest. \
+                           The rest name the block in `block`. `aspect_mismatch`: an image's \
+                           pixel size does not match its block's aspect ratio, a video is shown \
+                           at another size than its block states, or a poster has another shape \
+                           than its video. `media_refused`: the hub refused or delisted the \
+                           video or the recording and publishes no post with it. \
+                           `duration_mismatch`: it plays for another time than the block \
+                           states. `unsupported_ratio`: a video is narrower than 9:16 or wider \
+                           than 16:9. `poster_missing`: a video has no poster.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -816,7 +832,9 @@ async fn put_post(
 /// directory's answers a viewer needs to verify them (section 11 of
 /// docs/protocol/posts.md): the key standing of the post's device key,
 /// signed by the hub directory key, and the hub key certificates of the
-/// media key that signed the record and of the directory key.
+/// media key that signed the record and of the directory key. A post with a
+/// video or a recording also carries the derivations a player reads: no list
+/// of posts has them.
 /// A viewer can verify the post from this response after it authenticates and pins the account's root key.
 /// The directory answers are read after the post: a revocation recorded in
 /// between shows in them. A post id the hub never published, one that was deleted, one whose
@@ -899,11 +917,30 @@ async fn get_post(
         }
     }
     let (served, directory) = found.ok_or(Failure::Busy)?;
-    let view = post_views(&served)
+    Ok(Json(answer(&state, &served, directory).await?))
+}
+
+/// The answer that serves the one post of `served`, which its reader may
+/// read.
+async fn answer(
+    state: &AppState,
+    served: &Served,
+    directory: DirectoryAnswers,
+) -> Result<PostAnswer, Failure> {
+    let view = post_views(served)
         .into_iter()
         .next()
         .ok_or(Failure::Internal("a read served no post"))?;
-    Ok(Json(PostAnswer { view, directory }))
+    let manifest = served.posts.first().and_then(|post| post.manifest.as_ref());
+    let derivations = match manifest {
+        Some(manifest) => records(state)?.derivations(state, manifest.id).await?,
+        None => Vec::new(),
+    };
+    Ok(PostAnswer {
+        view,
+        derivations,
+        directory,
+    })
 }
 
 /// Read a post of the caller that a moderator removed.
@@ -1001,12 +1038,8 @@ async fn get_withheld_post(
         }
     }
     let (served, case, directory) = found.ok_or(Failure::Busy)?;
-    let view = post_views(&served)
-        .into_iter()
-        .next()
-        .ok_or(Failure::Internal("a read served no post"))?;
     Ok(Json(WithheldPostAnswer {
-        answer: PostAnswer { view, directory },
+        answer: answer(&state, &served, directory).await?,
         case_id: text::hex(&case),
     }))
 }

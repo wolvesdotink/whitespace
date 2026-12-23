@@ -506,6 +506,57 @@ pub struct ObjectHints {
     pub hints: ImageHints,
 }
 
+/// Where the hub stands with a video or a file of sound that a manifest lists,
+/// as [`ManifestRecords::recordings`] answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recording {
+    /// A viewer can play it: the scan accepted it, and the manifest has the
+    /// derivation the hub signed for it.
+    Playable {
+        /// How long it plays in milliseconds, rounded up.
+        duration_ms: u64,
+        /// The width and the height a video is shown at, in pixels: after its
+        /// rotation, and stretched by the shape of its pixels. `None` for a
+        /// file of sound.
+        size: Option<(u32, u32)>,
+    },
+    /// Not yet. Registering the manifest again does or says what is missing.
+    Pending,
+    /// Never: the scan refused these bytes, or the hub delisted them.
+    Refused,
+}
+
+/// A provider that serves an object.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LocationView {
+    /// The provider id, 64 lowercase hex digits.
+    pub provider_id: String,
+    /// The provider's base URL.
+    pub base_url: String,
+}
+
+/// What the hub derived from an original of a manifest.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DerivationView {
+    /// The content id of the original, 66 lowercase hex digits.
+    pub source: String,
+    /// The derivation envelope the hub media key signed, structure type 3
+    /// of docs/protocol/storage.md, in base64url without padding. It lists
+    /// the derived objects.
+    pub derivation: String,
+    /// Where to fetch the derived objects, apart from the lost and the
+    /// delisted ones. Empty once the hub clock reaches the deadline that
+    /// makes the manifest's own objects `unconfirmed`.
+    pub locations: Vec<LocationView>,
+    /// The content ids of the derived objects that the latest recorded
+    /// acknowledgement reported absent.
+    pub lost: Vec<String>,
+    /// The content ids of the derived objects the hub delisted, which are
+    /// all of them once it delisted the original. A viewer does not show
+    /// them and deletes its cached copies.
+    pub delisted: Vec<String>,
+}
+
 /// The media manifests the hub accepted, for modules that name a manifest,
 /// as a post does (section 10 of `docs/protocol/posts.md`).
 ///
@@ -545,11 +596,10 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<(ContentId, ManifestReceipt)>>;
 
     /// The display hints of every original (role original) of the
-    /// manifests of `manifest_ids`, in no particular order, without
-    /// locking anything: the objects image blocks name. An object has at
-    /// most one answer per manifest. An object without hints is left out:
-    /// the hub accepted the manifest before it kept hints, and holds none
-    /// for that object.
+    /// manifests of `manifest_ids` that is an image, in no particular order,
+    /// without locking anything. An object has at most one answer per
+    /// manifest. An image without hints is left out: the hub delisted it, or
+    /// accepted the manifest before it kept hints.
     ///
     /// The hints of an object are a function of its bytes. They change
     /// only when a scanner of another version scans the object again and
@@ -559,6 +609,25 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ObjectHints>>;
+
+    /// Every original of `manifest_id` that is a video or a file of sound, by
+    /// content id, in no particular order, without locking anything.
+    fn recordings<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ContentId, Recording)>>;
+
+    /// What the hub derived from the originals of `manifest_id`, in their
+    /// order: what a viewer plays a video or a file of sound from. Empty for
+    /// a manifest without such a file, and for a deleted one unless
+    /// [`ManifestUse::Kept`] holds. The caller decides first who may read
+    /// it. Uses connections of its own.
+    fn derivations<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+    ) -> LookupFuture<'a, Vec<DerivationView>>;
 
     /// The objects of the manifests of `manifest_ids` that the hub
     /// delisted (section 16 of `docs/protocol/storage.md`), as pairs of
@@ -572,9 +641,10 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>>;
 
-    /// The bytes of the image `object` that the manifest `manifest_id` lists,
-    /// also when the hub serves them to nobody, or `None` if it holds none or
-    /// delisted them. For moderators alone. Uses connections of its own.
+    /// The bytes of `object`, which the manifest `manifest_id` lists or the
+    /// hub derived for it, also when the hub serves them to nobody, or `None`
+    /// if it holds none, delisted them or they are more than a scan of an
+    /// image reads. For moderators alone. Uses connections of its own.
     fn image_for_case<'a>(
         &'a self,
         state: &'a AppState,

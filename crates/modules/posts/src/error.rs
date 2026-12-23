@@ -49,11 +49,11 @@ pub enum Code {
     /// `expiring_manifest`: the post's manifest has an expiry time: it is
     /// a story's manifest.
     ExpiringManifest,
-    /// `unknown_source`: an image block names an object that is not an
-    /// original of the manifest.
+    /// `unknown_source`: a block names an object that is not an original of
+    /// the manifest.
     UnknownSource,
-    /// `media_mismatch`: an image block names an original of a known media
-    /// type that is not an image.
+    /// `media_mismatch`: a block names an original of a known media type that
+    /// does not fit, such as a video as an image.
     MediaMismatch,
     /// `unsupported_block`: a block the hub cannot show.
     UnsupportedBlock,
@@ -63,23 +63,34 @@ pub enum Code {
     /// `not_normalized`: a text not in NFC.
     NotNormalized,
     /// `invalid_format`: a text with a space or line break at an end, or
-    /// more than 2 line breaks in a row.
+    /// more than 2 line breaks in a row, or a title with one.
     InvalidFormat,
     /// `cluster_too_long`: a grapheme cluster of more than 16 code points.
     ClusterTooLong,
-    /// `too_long`: the text blocks together above 5000 grapheme clusters,
-    /// or an alt text above 1500.
+    /// `too_long`: the text blocks together above 5000 grapheme clusters, an
+    /// alt text above 1500 or a title above 200.
     TooLong,
-    /// `unused_media`: an original of the manifest that no image block
-    /// names.
+    /// `unused_media`: an original of the manifest that no block names.
     UnusedMedia,
     /// `aspect_mismatch`: an image whose pixel size does not match its
-    /// block's aspect ratio (section 10.5).
+    /// block's aspect ratio (section 10.5), a video that is shown at another
+    /// size than its block states, or a poster of another shape than its video.
     AspectMismatch,
-    /// `media_not_scanned`: the hub holds no pixel size for the original of
-    /// an image block, because it accepted the manifest before it kept
-    /// one. Registering the manifest again scans it. The module's own code.
+    /// `media_not_scanned`: the hub has not finished with an original of the
+    /// block: it holds no pixel size of an image, or no derivation of a video
+    /// or a recording. Registering the manifest again does or says what is
+    /// missing. A delisted image gets it too, and stays so.
     MediaNotScanned,
+    /// `media_refused`: the hub will never publish the video or the recording
+    /// of the block: its scan refused the file, or the hub delisted it.
+    MediaRefused,
+    /// `duration_mismatch`: a video or a recording that plays for another time
+    /// than its block states.
+    DurationMismatch,
+    /// `unsupported_ratio`: a video narrower than 9:16 or wider than 16:9.
+    UnsupportedRatio,
+    /// `poster_missing`: a video block without a poster.
+    PosterMissing,
     /// `post_id_mismatch`: the post id in the path is not the content id
     /// of the envelope in the body.
     PostIdMismatch,
@@ -102,7 +113,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -127,6 +138,10 @@ impl Code {
         Self::UnusedMedia,
         Self::AspectMismatch,
         Self::MediaNotScanned,
+        Self::MediaRefused,
+        Self::DurationMismatch,
+        Self::UnsupportedRatio,
+        Self::PosterMissing,
         Self::PostIdMismatch,
         Self::PostDeleted,
         Self::PostNotFound,
@@ -162,6 +177,10 @@ impl Code {
             Self::UnusedMedia => "unused_media",
             Self::AspectMismatch => "aspect_mismatch",
             Self::MediaNotScanned => "media_not_scanned",
+            Self::MediaRefused => "media_refused",
+            Self::DurationMismatch => "duration_mismatch",
+            Self::UnsupportedRatio => "unsupported_ratio",
+            Self::PosterMissing => "poster_missing",
             Self::PostIdMismatch => "post_id_mismatch",
             Self::PostDeleted => "post_deleted",
             Self::PostNotFound => "post_not_found",
@@ -178,11 +197,11 @@ impl Code {
     /// that parses and verifies but breaks a rule of publishing is 422,
     /// and so is a creation time ahead of the hub clock, which the client
     /// fixes by its clock and not by its bytes. So is a post whose media
-    /// break a rule: the manifest's expiry, an image block that names no
-    /// original of it or the wrong kind, an unused original, an image of
-    /// the wrong shape. A deleted post id is 409: the hub's records rule it
-    /// out. So is a manifest the hub does not hold and an image it holds
-    /// no pixel size for: the client registers the manifest, and the same
+    /// break a rule: the manifest's expiry, a block that names no original of
+    /// it or the wrong kind, an unused original, a file that is not what its
+    /// block says. A deleted post id is 409: the hub's records rule it
+    /// out. So is a manifest the hub does not hold and an original it has not
+    /// finished with: the client registers the manifest, and the same
     /// post then passes. An unknown post is 404. A request for a deleted
     /// account is 410.
     pub const fn status(self) -> StatusCode {
@@ -209,7 +228,11 @@ impl Code {
             | Self::UnknownSource
             | Self::MediaMismatch
             | Self::UnusedMedia
-            | Self::AspectMismatch => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::AspectMismatch
+            | Self::MediaRefused
+            | Self::DurationMismatch
+            | Self::UnsupportedRatio
+            | Self::PosterMissing => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostDeleted | Self::ManifestMismatch | Self::MediaNotScanned => {
                 StatusCode::CONFLICT
             }

@@ -17,7 +17,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, KeyDirectory, LimitClass, Problem, SignedRequest, limited,
+    AccountStanding, AppState, DerivationView, KeyDirectory, LimitClass, LocationView, Problem,
+    SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::{ContentId, MediaType, ProviderId, SignedManifest};
@@ -144,15 +145,6 @@ pub struct ReceiptView {
     pub expires_at: Option<u64>,
 }
 
-/// A provider that serves an object.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct LocationView {
-    /// The provider id, 64 lowercase hex digits.
-    pub provider_id: String,
-    /// The provider's base URL.
-    pub base_url: String,
-}
-
 /// One object of a manifest, from the manifest the hub verified.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ObjectView {
@@ -222,28 +214,6 @@ pub struct ScanView {
     pub code: Option<String>,
 }
 
-/// What the hub derived from an original of a manifest.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct DerivationView {
-    /// The content id of the original, 66 lowercase hex digits.
-    pub source: String,
-    /// The derivation envelope the hub media key signed, structure type 3
-    /// of docs/protocol/storage.md, in base64url without padding. It lists
-    /// the derived objects.
-    pub derivation: String,
-    /// Where to fetch the derived objects, apart from the lost and the
-    /// delisted ones. Empty once the hub clock reaches the deadline that
-    /// makes the manifest's own objects `unconfirmed`.
-    pub locations: Vec<LocationView>,
-    /// The content ids of the derived objects that the latest recorded
-    /// acknowledgement reported absent.
-    pub lost: Vec<String>,
-    /// The content ids of the derived objects the hub delisted, which are
-    /// all of them once it delisted the original. A viewer does not show
-    /// them and deletes its cached copies.
-    pub delisted: Vec<String>,
-}
-
 // Parsing.
 
 fn malformed(detail: &'static str) -> Failure {
@@ -298,6 +268,35 @@ fn hosted(state: &AppState) -> Result<&HostedMedia, Failure> {
             "This hub runs without hosted storage.",
         )
     })
+}
+
+/// Every object is at the hosted provider, the one the lease named.
+fn location(hosted: &HostedMedia, provider: ProviderId) -> Option<LocationView> {
+    (hosted.provider_id() == provider).then(|| LocationView {
+        provider_id: text::hex(provider.as_bytes()),
+        base_url: hosted.base_url().to_owned(),
+    })
+}
+
+pub(crate) fn derivation_views(
+    derivations: &[store::ServedDerivation],
+    hosted: &HostedMedia,
+) -> Vec<DerivationView> {
+    let ids = |ids: &[ContentId]| ids.iter().map(ContentId::to_text).collect();
+    derivations
+        .iter()
+        .map(|derivation| DerivationView {
+            source: derivation.source.to_text(),
+            derivation: text::base64(&derivation.envelope),
+            locations: derivation
+                .provider_id
+                .and_then(|provider| location(hosted, provider))
+                .into_iter()
+                .collect(),
+            lost: ids(&derivation.lost),
+            delisted: ids(&derivation.delisted),
+        })
+        .collect()
 }
 
 fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
@@ -732,29 +731,8 @@ async fn get_manifest(
     )
     .await?
     .ok_or_else(not_found)?;
-    // Every object is at the hosted provider, the one the lease named.
-    let location = |provider: ProviderId| {
-        (hosted.provider_id() == provider).then(|| LocationView {
-            provider_id: text::hex(provider.as_bytes()),
-            base_url: hosted.base_url().to_owned(),
-        })
-    };
-    let ids = |ids: &[ContentId]| ids.iter().map(ContentId::to_text).collect();
-    let derivations = served
-        .derivations
-        .iter()
-        .map(|derivation| DerivationView {
-            source: derivation.source.to_text(),
-            derivation: text::base64(&derivation.envelope),
-            locations: derivation
-                .provider_id
-                .and_then(location)
-                .into_iter()
-                .collect(),
-            lost: ids(&derivation.lost),
-            delisted: ids(&derivation.delisted),
-        })
-        .collect();
+    let location = |provider| location(hosted, provider);
+    let derivations = derivation_views(&served.derivations, hosted);
     let objects = served
         .objects
         .iter()

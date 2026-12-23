@@ -662,6 +662,10 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   unused_media: "not_published",
   aspect_mismatch: "not_published",
   media_not_scanned: "not_published",
+  media_refused: "not_published",
+  duration_mismatch: "not_published",
+  unsupported_ratio: "not_published",
+  poster_missing: "not_published",
   // The route does not answer these. Should one come, it proves nothing.
   post_not_found: "unknown",
   invalid_cursor: "unknown",
