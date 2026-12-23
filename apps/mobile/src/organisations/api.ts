@@ -2,6 +2,7 @@ import type { ApiClient } from "@whitespace/api-client";
 import {
   type Entry,
   isPageId,
+  type OnAccountDeletion,
   type PagesApi,
   pageFrom,
   pagesApi,
@@ -30,7 +31,10 @@ export type WebsiteCode = {
   readonly code: string;
 };
 
-export type OrganisationEntry = Entry<Role>;
+export type OrganisationEntry = Entry<Role> & {
+  /** Only the account's list says it: null unless the account is the last owner. */
+  readonly onAccountDeletion?: OnAccountDeletion | null;
+};
 export type Organisation = OrganisationEntry & {
   readonly description: string;
   readonly legalNotice: LegalNotice | null;
@@ -93,6 +97,13 @@ const removed = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
 
 const wordsOf = ({ name, description }: Words): Words => ({ name, description });
 
+const entryOf = ({ id, name, on_account_deletion }: SentEntry, role: Role): OrganisationEntry => ({
+  id,
+  name,
+  role,
+  onAccountDeletion: on_account_deletion ?? null,
+});
+
 const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   id: sent.id,
   name: sent.name,
@@ -108,7 +119,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
   const changed = (answer: Parameters<typeof pageFrom>[0]) =>
     pageFrom(answer, "organisation", ROLES, pageOf);
   return {
-    ...pagesApi(hub, "organisation", ROLES, ({ id, name }, role) => ({ id, name, role }), pageOf),
+    ...pagesApi(hub, "organisation", ROLES, entryOf, pageOf),
     readPublicPage: async (id) => {
       const gone = failed({ kind: "organisation", code: "not_found" });
       if (!isPageId(id)) return gone;

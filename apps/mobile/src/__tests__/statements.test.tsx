@@ -148,9 +148,11 @@ describe("the sentences of a statement", () => {
     const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
     const say = (lines: ReturnType<typeof statementText>["decision"]) =>
       lines.map((line) => intl.formatMessage({ id: line.id }, line.values));
-    const text = statementText(statement({ content: STORY_REF, media_delisted: false }));
+    const story = { content: STORY_REF, published_at: DECIDED - 3600 };
+    const text = statementText(statement({ ...story, media_delisted: false }));
     expect(say(text.decision)).toEqual([
       "Whitespace removed your story on January 15, 2027.",
+      expect.stringMatching(/^You published this story on January 15, 2027, 7:00/),
       en["statements.reachPlatform"],
       en["statements.storyEnd"],
       "The decision says the story breaks the law: \u2068Section 130 of the Criminal Code\u2069.",
@@ -265,8 +267,8 @@ describe("the sentences of a statement", () => {
     [
       "a reversed removal that kept the photos",
       { ...REVERSED, media_delisted: false },
-      ["statements.reversed", "statements.mediaKept"],
-      ["statements.reversedMediaStaysOff"],
+      ["statements.reversed"],
+      ["statements.mediaKept", "statements.reversedMediaStaysOff"],
     ],
   ])("say %s", (_, change, present, absent) => {
     const text = statementText(statement(change));

@@ -6014,6 +6014,12 @@ export interface components {
              */
             unconfirmed: boolean;
         };
+        /**
+         * @description What becomes of an organisation when the account of its last owner is
+         *     deleted.
+         * @enum {string}
+         */
+        OnAccountDeletion: "closes" | "passes_to_admin";
         OnboardingLink: {
             /**
              * @description The address of the provider's pages for the caller, to open in a
@@ -6056,6 +6062,7 @@ export interface components {
             id: string;
             /** @description The name. */
             name: string;
+            on_account_deletion?: components["schemas"]["OnAccountDeletion"] | null;
             /** @description The caller's role. */
             role: string;
         };
@@ -7259,6 +7266,13 @@ export interface components {
             /** @description What was decided. */
             outcome: components["schemas"]["Outcome"];
             profile?: components["schemas"]["CaseProfileWords"] | null;
+            /**
+             * Format: int64
+             * @description For a story only: when it was published, in seconds since the Unix
+             *     epoch. Its author can read the story itself no more, and knows it by
+             *     this time. Absent for a case that does not know it.
+             */
+            published_at?: number | null;
             /** @description How far the decision reaches. */
             reach: components["schemas"]["Reach"];
             /**

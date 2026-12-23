@@ -3,18 +3,21 @@
 // saved state needs an export that opens: it runs with an account API in
 // memory at the end, and against the real hub in `flow.hub.test.tsx`.
 
+import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { type ReactNode, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { DeleteScreen, typedMatches } from "../account/DeleteScreen";
 import { ExportScreen } from "../account/ExportScreen";
+import { isolate } from "../i18n/isolate";
+import { organisationsApi } from "../organisations/api";
 import type { ExportFile } from "../session/accountExport";
 import type { SessionState } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
-import { deferred, memoryApi, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 import { renderScreens } from "../testing/screens";
@@ -383,6 +386,65 @@ describe("deleting the account", () => {
     expect(screen.getByTestId("phrase")).toHaveProp("value", "");
     expect(screen.queryByText(en["signIn.error.wrong_count"])).toBeNull();
   });
+});
+
+it("names the organisations and projects that end or change hands with the account, or says the rule when it cannot read them", async () => {
+  const memory = memoryApi();
+  const { api } = memory;
+  const page = (names: readonly string[], fate: string | null, next_cursor: string | null) => ({
+    organisations: names.map((name, index) => ({
+      ...{ id: `${index}`.repeat(32), name, role: "owner" },
+      ...(fate !== null && { on_account_deletion: fate }),
+    })),
+    next_cursor,
+  });
+  const pages = [
+    page(["Loft", "Kiln"], "closes", "2"),
+    page(["Press"], "passes_to_admin", "3"),
+    page(["Shared"], null, null),
+  ];
+  const hub = createApiClient({
+    baseUrl: "https://hub.test",
+    fetch: async () =>
+      new Response(JSON.stringify(pages.shift()), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    signer: () => "AAAA",
+  });
+  const project = (name: string, role: "owner" | "admin", archived = false) => ({
+    ...{ name, description: "", archived, invitations: [], members: [{ account: OWN, role }] },
+  });
+  const state: SignedIn = {
+    ...{ status: "signed_in", record: "r", account: "a", step: "done", phraseDue: true },
+    ...{ storageKept: null, busy: null, problem: null },
+    api: { ...api, organisations: organisationsApi(hub) },
+  };
+  memory.world.projects.set("a", project("Mural", "owner"));
+  memory.world.projects.set("b", project("Choir", "admin"));
+  memory.world.projects.set("c", project("Fair", "owner", true));
+  const index = () => <DeleteScreen state={state} onDelete={() => {}} />;
+  const { unmount } = await renderScreens(api, { index });
+  const goes = within(screen.getByTestId("delete-goes"));
+  const [loft, kiln, press, mural] = ["Loft", "Kiln", "Press", "Mural"].map(isolate);
+  expect(
+    await goes.findByText(new RegExp(`^These organisations close .*: ${loft}, ${kiln}\\.`)),
+  ).toBeOnTheScreen();
+  expect(goes.getByText(new RegExp(`^This organisation goes .*: ${press}\\.`))).toBeOnTheScreen();
+  expect(goes.getByText(new RegExp(`^The project you own goes .*: ${mural}\\.`))).toBeOnTheScreen();
+  for (const rule of ["deleteAccount.organisationsRule", "deleteAccount.projectsRule"] as const)
+    expect(goes.queryByText(en[rule])).toBeNull();
+  await unmount();
+
+  const lost = { ok: false, problem: { kind: "unreachable" } } as const;
+  memory.queue("list", lost);
+  memory.queue("projects.list", lost);
+  await renderScreens(api, {
+    index: () => <DeleteScreen state={{ ...state, api }} onDelete={() => {}} />,
+  });
+  await waitFor(() => expect(memory.requests.at(-1)).toBe("GET /projects"));
+  expect(screen.getByText(en["deleteAccount.organisationsRule"])).toBeOnTheScreen();
+  expect(screen.getByText(en["deleteAccount.projectsRule"])).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: en["deleteAccount.delete"] })).toBeEnabled();
 });
 
 describe("the typed confirmation", () => {

@@ -178,6 +178,7 @@ export function onlyKnownMembers(record: object, known: ReadonlySet<string>): bo
 const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "case_id",
   "content",
+  "published_at",
   "outcome",
   "reach",
   "ends_at",
@@ -210,8 +211,10 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * what the decision was: what stays true keeps its words, its reach turns
  * to the past, and its duration goes, since the reversal ended it. Photos
  * a removal delisted stay off, and the text says so. A comment has no
- * photos, so its statement says nothing of them. A story is removed until
- * its own end, whatever the hub's null in `ends_at` says of the decision. A
+ * photos, so its statement says nothing of them, nor does one of a reversed
+ * removal that kept them. A story names the time it was published, since the
+ * text cannot show it, and is removed until its own end, whatever the hub's
+ * null in `ends_at` says of the decision. A
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
  * The page of an organisation has none either, and no change of its owners
@@ -269,6 +272,10 @@ export function statementText(statement: Statement): StatementText {
     const date = dateOf(statement.decided_at);
     if (content !== "profile") {
       decision.push({ id: "statements.removed", values: { date, content } });
+      const published = statement.published_at ?? null;
+      if (content === "story" && published !== null) {
+        decision.push({ id: "statements.storyPublished", values: { date: dateOf(published) } });
+      }
     } else if (removedSome) {
       for (const field of parts) {
         const named = field === "handle" || field === "display_name" || field === "bio";
@@ -343,12 +350,11 @@ export function statementText(statement: Statement): StatementText {
         facts.push({ id: "statements.organisationWayBack" });
       }
     } else {
-      facts.push({
-        id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
-        values: { content },
-      });
-      if (statement.media_delisted && reversedAt !== null) {
-        facts.push({ id: "statements.reversedMediaStaysOff" });
+      if (statement.media_delisted) {
+        facts.push({ id: "statements.mediaDelisted" });
+        if (reversedAt !== null) facts.push({ id: "statements.reversedMediaStaysOff" });
+      } else if (reversedAt === null) {
+        facts.push({ id: "statements.mediaKept", values: { content } });
       }
       if (content === "story" && reversedAt === null) {
         facts.push({ id: "statements.storyNotShown" });

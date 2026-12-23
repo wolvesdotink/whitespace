@@ -265,6 +265,9 @@ async fn a_removal_withholds_a_story_and_a_reversal_serves_it_until_its_end(pool
         ),
         both
     );
+    for statement in statements["story_statements"].as_array().unwrap() {
+        assert_eq!(statement["published_at"], json!(site.start));
+    }
     assert_eq!(
         named(&reports["story_reports"], "/story_id", "/decision/outcome"),
         both

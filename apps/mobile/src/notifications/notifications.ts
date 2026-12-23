@@ -10,6 +10,7 @@ import { PROJECTS_PATH, projectHref } from "../projects/routes";
 import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
 import { type Byline, inBatches } from "../state/accountStores";
 import type { Page } from "../state/pagedList";
+import type { ComplaintState } from "../statements/lodgeComplaint";
 import { onlyKnownMembers } from "../statements/sentences";
 
 export type NotificationEntry = {
@@ -20,6 +21,8 @@ export type NotificationEntry = {
   readonly follower?: { readonly account: string; readonly byline: Byline };
   /** The own post that others commented on, if the app could read it. */
   readonly post?: Extract<Post, { kind: "text" }>;
+  /** The sentence about what was decided on the own complaint, if the app could read it. */
+  readonly complaint?: MessageId;
 };
 
 /** How many own posts are read at once for one page. */
@@ -30,8 +33,8 @@ export const followerOf = (entry: NotificationEntry): string | null =>
   entry.follower?.account ?? null;
 
 /**
- * Reads one page of notifications with the names of the followers and the
- * posts that others commented on, and tells `shown` the highest id of a first page, or null if it is empty.
+ * Reads one page of notifications with the names of the followers, the
+ * posts that others commented on and the outcomes of the complaints, and tells `shown` the highest id of a first page, or null if it is empty.
  */
 export async function readNotificationsPage(
   api: AccountApi,
@@ -49,12 +52,16 @@ export async function readNotificationsPage(
     const read = await api.readPost(id, new AbortController().signal);
     if (read.ok) posts.set(id, read.value);
   });
+  const complained = notifications.some((entry) => complaintIn(entry) !== null);
+  const complaints = complained ? await readComplaints(api) : null;
   // Newest first: the first of a first page is the highest id.
   if (cursor === null) shown(notifications[0]?.id ?? null);
   const items = notifications.map((notification): NotificationEntry => {
     const entry = { id: String(notification.id), notification };
     const post = posts.get(commentedIn(notification) ?? "");
     if (post?.kind === "text") return { ...entry, post };
+    const complaint = complaints?.get(complaintIn(notification) ?? "");
+    if (complaint !== undefined) return { ...entry, complaint };
     const account = followerIn(notification);
     if (account === null) return entry;
     const byline = bylines.get(account) ?? { kind: "unknown" };
@@ -77,6 +84,49 @@ function commentedIn(notification: Notification): string | null {
   return sentence === "notifications.postCommented" && about.kind === "post_commented"
     ? about.post_id
     : null;
+}
+
+/** The own complaint that a notification this version can show says was decided. */
+function complaintIn(notification: Notification): string | null {
+  const { about } = notification;
+  const { sentence } = notificationSentence(notification, "");
+  return sentence === "notifications.complaintDecided" && about.kind === "complaint_decided"
+    ? about.complaint_id
+    : null;
+}
+
+/**
+ * What was decided on each complaint, by its id, from the newest page of the
+ * statements and of the reports, which own it. Leaves out a decision that
+ * stood after this complaint and fell later, after somebody else's.
+ */
+async function readComplaints(api: AccountApi): Promise<ReadonlyMap<string, MessageId>> {
+  const said = new Map<string, MessageId>();
+  const add = (complaint: ComplaintState | undefined, reversedAt?: number | null) => {
+    if (complaint?.state !== "decided") return;
+    if (complaint.outcome === "reversed") {
+      said.set(complaint.complaint_id, "notifications.complaintReversed");
+    } else if (complaint.outcome === "upheld" && reversedAt == null) {
+      said.set(complaint.complaint_id, "notifications.complaintUpheld");
+    }
+  };
+  const [statements, reports] = await Promise.all([
+    api.readStatements(null),
+    api.readReports(null),
+  ]);
+  if (statements.ok) {
+    const { nextCursor: _, ...lists } = statements.value;
+    for (const { complaint, reversed_at } of Object.values(lists).flat()) {
+      add(complaint, reversed_at);
+    }
+  }
+  if (reports.ok) {
+    const { nextCursor: _, ...lists } = reports.value;
+    for (const { decision } of Object.values(lists).flat()) {
+      add(decision?.complaint, decision?.reversed_at);
+    }
+  }
+  return said;
 }
 
 /** What an entry says, by message id, and where its links lead. */

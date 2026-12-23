@@ -13,6 +13,8 @@ export type Entry<R extends string> = {
   readonly name: string;
   readonly role: R;
 };
+/** What the deletion of the account does to an organisation whose last owner it is. */
+export type OnAccountDeletion = "closes" | "passes_to_admin";
 /** An invitation the account received, to `to`. `invitedBy` is null once that account was deleted. */
 export type ReceivedInvitation<R extends string> = Entry<R> & {
   readonly to: string;
@@ -67,6 +69,7 @@ export type SentEntry = {
   readonly name: string;
   readonly role: string;
   readonly archived_at?: number | null;
+  readonly on_account_deletion?: OnAccountDeletion | null;
 };
 export type SentPage = Omit<SentEntry, "role"> & {
   readonly description: string;

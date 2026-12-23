@@ -443,9 +443,9 @@ async fn close(conn: &mut PgConnection, org: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// One membership of an account: the organisation's id and name, the role
-/// and when the account joined.
-pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime);
+/// One membership of an account: the organisation's id and name, the role,
+/// when the account joined and, for an owner, the highest role of the others.
+pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime, Option<i16>);
 
 /// The organisations the caller is a member of, newest membership first.
 pub(crate) async fn list(
@@ -457,7 +457,10 @@ pub(crate) async fn list(
 ) -> Result<Page<Membership>, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     let rows: Vec<Membership> = sqlx::query_as(
-        "SELECT o.id, o.name, m.role, m.joined_at
+        "SELECT o.id, o.name, m.role, m.joined_at,
+                CASE WHEN m.role = $5 THEN (
+                    SELECT coalesce(max(other.role), 0::smallint) FROM organisations.members other
+                    WHERE other.organisation = o.id AND other.account <> m.account) END
          FROM organisations.members m
          JOIN organisations.organisations o ON o.id = m.organisation
          WHERE m.account = $1
@@ -470,11 +473,15 @@ pub(crate) async fn list(
     .bind(after.map(|(at, _)| at))
     .bind(after.map(|(_, key)| key))
     .bind(ws_core::one_more(limit))
+    .bind(ROLE_OWNER)
     .fetch_all(&mut *tx)
     .await?;
-    Ok(Page::new(rows, limit, CURSOR_MINE, |&(org, _, _, at)| {
-        (at, org)
-    }))
+    Ok(Page::new(
+        rows,
+        limit,
+        CURSOR_MINE,
+        |&(org, _, _, at, _)| (at, org),
+    ))
 }
 
 /// Removes the memberships and the creation keys of a deleted account.

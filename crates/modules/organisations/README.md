@@ -38,7 +38,7 @@ Bodies:
 - `PUT /organisations/{id}`: `{"name": "...", "description": "...", "replaces": {"name": "...", "description": "..."}}`, the new words by the rules of a new organisation, and those the caller read. If neither pair stands, 409 `words_changed`. Answers as `GET /organisations/{id}`.
 - `DELETE /organisations/{id}`: no body. Answers 204.
 - `GET /organisations/search?q=<query>`: `{"organisations": [{"id", "name", "website"}], "next_cursor": "..."|null}`, with `cursor` and `limit` as below.
-- `GET /organisations`: `{"organisations": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`. Pages take a `cursor` and a `limit` of 1 to 100, 50 by default.
+- `GET /organisations`: `{"organisations": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`. Pages take a `cursor` and a `limit` of 1 to 100, 50 by default. An entry whose caller is the last owner has `on_account_deletion` too: `closes` or `passes_to_admin`, what the deletion of the account would do now.
 - `POST /organisations/{id}/invitations`: `{"account": "<32 hex digits>", "role": "member"|"editor"|"admin"|"owner"}`. Answers `{"id", "organisation", "name", "role", "invited_by"|null, "invited_at"}`.
 - `GET /organisations/{id}/invitations`: `{"invitations": [{"id", "account", "role", "invited_by"|null, "invited_at"}], "next_cursor": "..."|null}`.
 - `GET /organisations/{id}/members`: `{"members": [{"account", "role", "joined_at"}], "next_cursor": "..."|null}`.

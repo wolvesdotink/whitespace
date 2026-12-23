@@ -20562,6 +20562,14 @@
           }
         }
       },
+      "OnAccountDeletion": {
+        "type": "string",
+        "description": "What becomes of an organisation when the account of its last owner is\ndeleted.",
+        "enum": [
+          "closes",
+          "passes_to_admin"
+        ]
+      },
       "OnboardingLink": {
         "type": "object",
         "required": [
@@ -20666,6 +20674,17 @@
           "name": {
             "type": "string",
             "description": "The name."
+          },
+          "on_account_deletion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnAccountDeletion",
+                "description": "What the deletion of the caller's account would do to the organisation\nnow. Absent while it has another owner, or the caller is not one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "role": {
             "type": "string",
@@ -22835,6 +22854,14 @@
                 "type": "null"
               }
             ]
+          },
+          "published_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a story only: when it was published, in seconds since the Unix\nepoch. Its author can read the story itself no more, and knows it by\nthis time. Absent for a case that does not know it."
           },
           "reach": {
             "$ref": "#/components/schemas/Reach",

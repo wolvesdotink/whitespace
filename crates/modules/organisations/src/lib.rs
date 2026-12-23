@@ -117,8 +117,9 @@ pub use invitations::InvitationRecords;
 pub use moderation::OrganisationRecords;
 pub use routes::{
     AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,
-    InviteInput, MemberEntry, MemberPage, OrgInvitationEntry, OrgInvitationPage, OrganisationEntry,
-    OrganisationPage, OrganisationView, SetRoleInput, WebsiteCode, WebsiteInput, WordsInput,
+    InviteInput, MemberEntry, MemberPage, OnAccountDeletion, OrgInvitationEntry, OrgInvitationPage,
+    OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, WebsiteCode, WebsiteInput,
+    WordsInput,
 };
 pub use verification::{ReadFuture, WebsiteReader};
 

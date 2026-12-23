@@ -18,6 +18,8 @@ use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, hex};
 pub(crate) struct Statement {
     pub(crate) case_id: [u8; 16],
     pub(crate) content: Content,
+    /// When the author sent the content, if the case knows it.
+    pub(crate) sent_at: Option<i64>,
     pub(crate) decided: Decided,
     pub(crate) complaint: Complaint,
     /// When a moderator reversed the decision on a complaint, if one did.
@@ -51,7 +53,7 @@ pub(crate) async fn statements(
         "SELECT ",
         content_columns!(),
         ",
-                d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
+                c.sent_at, d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
@@ -85,6 +87,7 @@ pub(crate) async fn statements(
             Ok(Statement {
                 case_id: id16(case_id.clone())?,
                 content: content(row)?,
+                sent_at: row.try_get("sent_at")?,
                 decided,
                 complaint,
                 reversed_at: reversed.get(case_id).copied(),

@@ -38,7 +38,7 @@ export function NotificationsScreen({ api }: { api: AccountApi }) {
 function NotificationPanel({ entry, account }: { entry: NotificationEntry; account: string }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { notification, follower, post } = entry;
+  const { notification, follower, post, complaint } = entry;
   const words = post?.parts
     .map((part) => (part.kind === "text" ? part.text : ""))
     .join(" ")
@@ -52,7 +52,7 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
           { date: dateOf(notification.made_at) },
         )}
       </Text>
-      <Text>{intl.formatMessage({ id: sentence })}</Text>
+      <Text>{intl.formatMessage({ id: complaint ?? sentence })}</Text>
       {post !== undefined && (
         <Text tone="muted">
           {words
