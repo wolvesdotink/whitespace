@@ -9,12 +9,34 @@ import {
   PHOTO_MAX_HEIGHT,
   PHOTO_MAX_SCREEN_SHARE,
   Photo,
+  type PhotoProps as PhotoFrameProps,
+  SurfaceProvider,
   Text,
   useTheme,
 } from "@whitespace/ui";
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useIntl } from "react-intl";
-import { Dimensions, I18nManager, PanResponder, View } from "react-native";
+import {
+  Dimensions,
+  I18nManager,
+  Modal,
+  PanResponder,
+  Platform,
+  ScrollView,
+  View,
+} from "react-native";
+import { initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomBar } from "../components/BottomBar";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import type { ImageFailure, PostImage } from "../images/read";
 import type { ImageState, ImageStore } from "../state/images";
 
@@ -68,6 +90,8 @@ type PhotoProps = {
   image: PostImage;
   /** The tallest the frame may be, where the place it stands in does not say. */
   maxHeight?: number;
+  /** What a tap on the image does. */
+  press?: PhotoFrameProps["press"];
   testID?: string;
 };
 
@@ -77,7 +101,7 @@ type PhotoProps = {
  * a failure drops them and says what happened, with "Try again" where
  * another try can help.
  */
-export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
+export function PostPhoto({ store, image, maxHeight, press, testID }: PhotoProps) {
   const intl = useIntl();
   const state = useImageState(store, image);
   const label = useLabel(image);
@@ -90,6 +114,7 @@ export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
     <Photo
       ratio={image.ratio}
       {...(maxHeight !== undefined && { maxHeight })}
+      {...(press !== undefined && { press })}
       label={label}
       fit="cover"
       {...(placeholder !== undefined && { placeholder })}
@@ -146,7 +171,8 @@ export type PostImagesProps = {
  * the person moves through it. The image shown and the one either side are
  * fetched while the post is near; the others wait until the person turns
  * to them. A finger swipes, and the buttons below move back and on for a
- * mouse and the keyboard, from the last image to the first and back.
+ * mouse and the keyboard, from the last image to the first and back. A tap
+ * opens the image alone, and the set stays at the one last shown there.
  */
 export function PostImages({ store, images, near, testID }: PostImagesProps) {
   const maxHeight = usePhotoMaxHeight();
@@ -155,7 +181,7 @@ export function PostImages({ store, images, near, testID }: PostImagesProps) {
   if (images.length === 1) {
     return (
       <Wanted store={store} image={first} wanted={near}>
-        <PostPhoto
+        <OpeningPhoto
           store={store}
           image={first}
           maxHeight={maxHeight}
@@ -203,11 +229,21 @@ function PhotoSet({
   const theme = useTheme();
   const intl = useIntl();
   const [index, setIndex] = useState(0);
+  const [open, setOpen] = useState(false);
   const length = images.length;
   const at = Math.min(index, length - 1);
   const turn = (step: number) => setIndex((current) => (current + step + length) % length);
   const turnRef = useRef(turn);
   turnRef.current = turn;
+  const swiped = useRef(false);
+  const place = useRef<FocusTarget>(null);
+  const wasOpen = useRef(false);
+  // The viewer gives focus back to the photo it opened from. If it closes at
+  // one that failed to load, no such button is left, and this takes it.
+  useEffect(() => {
+    if (wasOpen.current && !open) refocus(place.current);
+    wasOpen.current = open;
+  }, [open]);
   // The frame of the first image holds every image of the set. Its height
   // is known from its ratio and the window, so the set never jumps.
   const frame = images[0];
@@ -216,6 +252,9 @@ function PhotoSet({
       PanResponder.create({
         onMoveShouldSetPanResponder: (_, { dx, dy }) =>
           Math.abs(dx) > 10 && Math.abs(dx) > 2 * Math.abs(dy),
+        onPanResponderGrant: () => {
+          swiped.current = true;
+        },
         onPanResponderRelease: (_, { dx }) => {
           const step = swipeStep(dx, I18nManager.isRTL);
           if (step !== 0) turnRef.current(step);
@@ -225,6 +264,33 @@ function PhotoSet({
   );
   if (frame === undefined) return null;
   const shown = images[at] ?? frame;
+  // They stand here and in the viewer, and one of the two says the place.
+  const turns = (live: "polite" | "off") => (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: theme.space.sm,
+      }}
+    >
+      <IconButton
+        icon="back"
+        label={intl.formatMessage({ id: "image.previous" })}
+        onPress={() => turn(-1)}
+        {...(testID !== undefined && { testID: `${testID}-previous` })}
+      />
+      <Text variant="caption" tone="muted" aria-live={live}>
+        {intl.formatMessage({ id: "image.position" }, { position: at + 1, last: length })}
+      </Text>
+      <IconButton
+        icon="forward"
+        label={intl.formatMessage({ id: "image.next" })}
+        onPress={() => turn(1)}
+        {...(testID !== undefined && { testID: `${testID}-next` })}
+      />
+    </View>
+  );
   return (
     <View style={{ gap: theme.space.xs }} {...(testID !== undefined && { testID })}>
       {images.map((image, i) => {
@@ -253,32 +319,14 @@ function PhotoSet({
           image={shown}
           frameRatio={frame.ratio}
           maxHeight={maxHeight}
+          turns={turns("polite")}
+          swiped={swiped}
+          onOpen={setOpen}
           {...(testID !== undefined && { testID: `${testID}-photo` })}
         />
       </View>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: theme.space.sm,
-        }}
-      >
-        <IconButton
-          icon="back"
-          label={intl.formatMessage({ id: "image.previous" })}
-          onPress={() => turn(-1)}
-          {...(testID !== undefined && { testID: `${testID}-previous` })}
-        />
-        <Text variant="caption" tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: "image.position" }, { position: at + 1, last: length })}
-        </Text>
-        <IconButton
-          icon="forward"
-          label={intl.formatMessage({ id: "image.next" })}
-          onPress={() => turn(1)}
-          {...(testID !== undefined && { testID: `${testID}-next` })}
-        />
+      <View ref={place} tabIndex={-1}>
+        {turns(open ? "off" : "polite")}
       </View>
     </View>
   );
@@ -289,29 +337,156 @@ function PhotoSet({
  * is as wide or wider for its height, else as tall, centred both ways.
  */
 function SetPage({
-  store,
-  image,
   frameRatio,
-  maxHeight,
-  testID,
-}: {
-  store: ImageStore;
-  image: PostImage;
+  ...photo
+}: OpeningPhotoProps & {
   frameRatio: number;
-  maxHeight: number;
-  testID?: string;
 }) {
+  const { image, maxHeight } = photo;
   const wider = image.ratio >= frameRatio;
   return (
     <View
       style={wider ? { width: "100%" } : { height: "100%", aspectRatio: image.ratio, maxHeight }}
     >
-      <PostPhoto
-        store={store}
-        image={image}
-        maxHeight={maxHeight}
-        {...(testID !== undefined && { testID })}
-      />
+      <OpeningPhoto {...photo} />
     </View>
+  );
+}
+
+type OpeningPhotoProps = Omit<PhotoProps, "maxHeight" | "press"> & {
+  maxHeight: number;
+  /** The way to the other images of a set. */
+  turns?: ReactNode;
+  onOpen?: (open: boolean) => void;
+  /**
+   * Whether the last press became a swipe: a browser clicks where the mouse
+   * lets go, and that click opens nothing.
+   */
+  swiped?: RefObject<boolean>;
+};
+
+/** An image of a post, which opens alone on a tap. */
+function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
+  const intl = useIntl();
+  const [open, setOpen] = useState(false);
+  const button = useRef<FocusTarget>(null);
+  const show = (next: boolean) => {
+    setOpen(next);
+    onOpen?.(next);
+  };
+  return (
+    <>
+      <PostPhoto
+        {...photo}
+        press={{
+          label: intl.formatMessage({ id: "image.enlarge" }),
+          ref: button,
+          onPressIn: () => {
+            if (swiped !== undefined) swiped.current = false;
+          },
+          onPress: () => {
+            if (swiped?.current === true) {
+              // A screen reader's click comes without a press before it.
+              swiped.current = false;
+              return;
+            }
+            // Safari focuses no button on a click, and closing the viewer
+            // gives focus back to what held it.
+            focus(button.current);
+            show(true);
+          },
+        }}
+      />
+      {open && (
+        <PhotoViewer
+          store={photo.store}
+          image={photo.image}
+          turns={turns}
+          onClose={() => show(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * One image alone, as large as the screen allows, with its description
+ * below and, in a set, the way to the others. The button, Escape and Back
+ * close it, and the page behind stays where it was.
+ */
+function PhotoViewer({
+  store,
+  image,
+  turns,
+  onClose,
+}: Pick<PhotoProps, "store" | "image"> & { turns: ReactNode; onClose: () => void }) {
+  const theme = useTheme();
+  const intl = useIntl();
+  const insets = useSafeAreaInsets();
+  // The viewer covers the whole screen, also where a notice above the
+  // screens has taken the top inset from them.
+  const top = Math.max(insets.top, initialWindowMetrics?.insets.top ?? 0);
+  const label = useLabel(image);
+  const [height, setHeight] = useState(0);
+  const closing = useRef(false);
+  const back = useEffectEvent(onClose);
+  // An entry in the browser's history with the page's own state: Back
+  // closes the viewer, and the router stays on the page.
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const popped = () => back();
+    window.history.pushState(window.history.state, "");
+    window.addEventListener("popstate", popped);
+    return () => window.removeEventListener("popstate", popped);
+  }, []);
+  const close = () => {
+    if (Platform.OS !== "web") onClose();
+    // Once: a second step back before the first arrives would leave the page.
+    else if (!closing.current) window.history.back();
+    closing.current = true;
+  };
+  return (
+    <Modal aria-label={label} onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
+      <SurfaceProvider surface="frame">
+        <View
+          testID="photo-viewer"
+          style={{
+            flex: 1,
+            backgroundColor: theme.colors.frame,
+            paddingTop: top + theme.layout.gutter,
+          }}
+        >
+          <View
+            onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+            style={{ flex: 1, justifyContent: "center", marginHorizontal: theme.layout.gutter }}
+          >
+            <PostPhoto store={store} image={image} maxHeight={height} testID="photo-viewer-photo" />
+          </View>
+          {image.altText !== "" && (
+            // A long description scrolls, also by keyboard.
+            <ScrollView
+              tabIndex={0}
+              style={{ flexGrow: 0, maxHeight: "30%" }}
+              contentContainerStyle={{
+                width: "100%",
+                maxWidth: theme.layout.maxContentWidth,
+                alignSelf: "center",
+                padding: theme.layout.gutter,
+              }}
+            >
+              <Text>{image.altText}</Text>
+            </ScrollView>
+          )}
+          <BottomBar>
+            <IconButton
+              icon="close"
+              label={intl.formatMessage({ id: "image.close" })}
+              onPress={close}
+            />
+            <View style={{ marginStart: "auto" }}>{turns}</View>
+          </BottomBar>
+        </View>
+      </SurfaceProvider>
+    </Modal>
   );
 }

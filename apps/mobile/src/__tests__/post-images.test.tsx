@@ -4,7 +4,7 @@
 // words for every failure, and several of them in one set.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { I18nManager } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageFailure, ImageRead } from "../images/read";
@@ -197,6 +197,22 @@ it("shows a set one image at a time, fetches the one shown and its neighbours, a
   expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();
   expect(screen.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
   expect(screen.getByText("Image 5 of 5").props["aria-live"]).toBe("polite");
+});
+
+it("opens an image alone with its description, turns to the others there, and leaves the set at the last one", async () => {
+  await renderFeed(memoryApi(world()).api);
+  await onScreen(5, 5);
+  const [enlarge] = screen.getAllByRole("button", { name: en["image.enlarge"] }).slice(-1);
+  if (enlarge === undefined) throw new Error("no image opens");
+  await fireEvent.press(enlarge);
+  const viewer = within(await screen.findByTestId("photo-viewer"));
+  expect(viewer.getByText("Step 1.")).toBeOnTheScreen();
+  await fireEvent.press(viewer.getByRole("button", { name: en["image.previous"] }));
+  expect(viewer.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
+  expect(viewer.getByText("Step 5.")).toBeOnTheScreen();
+  await fireEvent.press(viewer.getByRole("button", { name: en["image.close"] }));
+  expect(screen.queryByTestId("photo-viewer")).toBeNull();
+  expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();
 });
 
 it("draws a set that names one image twice at both places, from one download", async () => {

@@ -18,10 +18,13 @@ type MenuState =
   | { readonly kind: "failed"; readonly problem: Problem };
 
 export type PostMenuProps = {
-  /** Deletes the post at the hub. The caller takes it out of its lists once the hub did. */
-  onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-  /** Where the author sees who likes the post, for a post that can be liked. */
-  likers?: Href;
+  /**
+   * Deletes the account's own post at the hub. The caller takes it out of its
+   * lists once the hub did.
+   */
+  onDelete?: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  /** Where the menu leads: to who likes the own post, or to the report of another account's. */
+  link?: { readonly href: Href; readonly label: string; readonly name?: string };
   /** What the menu belongs to, which its words name: a post, or one of the account's comments. */
   subject?: "post" | "comment";
 };
@@ -36,8 +39,8 @@ const WORDS = {
 } as const;
 
 /**
- * The menu of one of the account's own posts, or of its comments. Its first item, for a post
- * that can be liked, is a link to who likes it. The last deletes the post,
+ * The menu of a post, or of one of the account's own comments. Its first item
+ * is the link, if there is one. The last deletes the account's own post,
  * after a question in place of the button, as `Confirm` asks: a deleted
  * post cannot come back, and its id is never published again. The link
  * stands apart above it, so a tap meant for the one does not land on the
@@ -49,7 +52,7 @@ const WORDS = {
  * link closes the menu too, and coming back to the screen puts focus on the
  * button again.
  */
-export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) {
+export function PostMenu({ onDelete, link: target, subject = "post" }: PostMenuProps) {
   const intl = useIntl();
   const words = WORDS[subject];
   const linkTo = useLinkTo();
@@ -76,7 +79,11 @@ export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) 
     close();
     focus(button.current);
   };
-  const link = likers === undefined ? undefined : linkTo(likers);
+  const link = target && {
+    ...linkTo(target.href),
+    label: target.label,
+    ...(target.name !== undefined && { name: target.name }),
+  };
   // A failed deletion takes the question away, and with it the focus: it
   // goes to "Try again", inside the menu, so Escape still closes it.
   const failed = state.kind === "failed";
@@ -85,6 +92,7 @@ export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) 
   }, [failed]);
 
   const remove = async () => {
+    if (onDelete === undefined) return;
     setState({ kind: "deleting" });
     const result = await onDelete();
     // On success the post leaves the list, and this menu with it.
@@ -97,6 +105,7 @@ export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) 
       break;
     case "open":
     case "deleting":
+      if (onDelete === undefined) break;
       content = confirming ? (
         <Confirm
           question={intl.formatMessage({ id: words.confirm })}
@@ -139,13 +148,12 @@ export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) 
         expanded={open}
         onPress={() => (open ? close() : setState({ kind: "open" }))}
       />
-      {content !== null && (
+      {open && (
         <View style={{ width: "100%", gap: theme.space.lg }} testID="post-menu">
           {link !== undefined && !confirming && state.kind !== "deleting" && (
             <View style={{ flexDirection: "row" }}>
               <PillButton
                 {...link}
-                label={intl.formatMessage({ id: "likers.open" })}
                 onPress={() => {
                   close();
                   followed.current = true;
@@ -154,7 +162,7 @@ export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) 
               />
             </View>
           )}
-          <View style={{ gap: theme.space.sm }}>{content}</View>
+          {content !== null && <View style={{ gap: theme.space.sm }}>{content}</View>}
         </View>
       )}
     </>

@@ -79,10 +79,18 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
 
   // The link names whose post it reports, and opening the form sends nothing.
   const sent = recordHubRequests(page);
-  const report = page.getByRole("link", {
-    name: text("report.openName", { name: isolated(author.profile.name) }),
-  });
-  await report.click();
+  const menu = page.getByRole("button", { name: text("postMenu.label") });
+  const [date, button] = [
+    await page.getByTestId("post-date").boundingBox(),
+    await menu.boundingBox(),
+  ];
+  expect(button?.y, "the menu is not on the date's line").toBeLessThan(date?.y ?? 0);
+  const report = async () => {
+    await menu.click();
+    const name = text("report.openName", { name: isolated(author.profile.name) });
+    await page.getByRole("link", { name }).click();
+  };
+  await report();
   const form = page.getByTestId("report");
   await expect(page.locator(":focus")).toHaveText(text("report.title"));
   await form
@@ -99,6 +107,7 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   await form.getByLabel(text("report.name")).fill(NAME);
   await form.getByLabel(text("report.email")).fill(EMAIL);
   await expect(send).toBeDisabled();
+  await expect(form.getByTestId("report-missing")).toHaveText(text("report.missing.good_faith"));
   await form.getByRole("checkbox", { name: text("report.goodFaith") }).click();
   await expect(send).toBeEnabled();
   expect(sent).toEqual([]);
@@ -167,7 +176,7 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
 
   // A second report of the post while its case is open answers the first.
   await openAccountPage(page, author.profile.handle);
-  await report.click();
+  await report();
   await form.getByRole("button", { name: text("report.category.harassment") }).click();
   await form.getByRole("button", { name: text("report.ground.guideline") }).click();
   await form.getByLabel(text("report.explanation")).fill("Again.");

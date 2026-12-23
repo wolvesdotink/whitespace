@@ -64,7 +64,10 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
     .click();
   await expect(page.getByTestId("own-timeline").getByText("An own post.")).toBeVisible();
   await check(page, "profile with a post");
-  await page.getByRole("button", { name: text("postMenu.label") }).click();
+  await page
+    .getByTestId("own-timeline")
+    .getByRole("button", { name: text("postMenu.label") })
+    .click();
   await page.getByRole("button", { name: text("postMenu.delete") }).click();
   await check(page, "delete question");
   await page

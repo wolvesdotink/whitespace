@@ -108,6 +108,13 @@ test("following an account found on the Explore tab brings its posts into the fe
   await shoot(page, "account page");
   await walkScreen(page, "account page");
 
+  // A follow that fails says so on a line of its own above the buttons.
+  await page.route(/\/social\/following\//, (route) => route.abort(), { times: 1 });
+  const actions = page.getByTestId("account-actions");
+  await actions.getByRole("button", { name: text("follow.follow"), exact: true }).click();
+  const [notice, back] = [actions.getByRole("alert"), actions.getByRole("button").first()];
+  const [said, buttons] = [await notice.boundingBox(), await back.boundingBox()];
+  expect((said?.y ?? 0) + (said?.height ?? 0)).toBeLessThanOrEqual(buttons?.y ?? 0);
   await follow(page, author.profile);
   await expectAnnounced(
     page,

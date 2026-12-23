@@ -5,6 +5,7 @@ import {
   changed,
   EMPTY_DRAFT,
   formAfter,
+  missingIn,
   type ReportDraft,
   reportBody,
   type Subject,
@@ -23,7 +24,7 @@ const FILLED: ReportDraft = {
 const SENT = { post_id: POST, explanation: " Threatens a person by name. " };
 
 describe("the body of a report", () => {
-  it.each<[string, Partial<ReportDraft>, object | null, Subject?]>([
+  it.each<[string, Partial<ReportDraft>, object, Subject?]>([
     [
       "illegal: every member, the name and address without white space around them",
       {},
@@ -51,17 +52,6 @@ describe("the body of a report", () => {
       { ground: "guideline", goodFaith: false },
       { ...SENT, category: "harassment", ground: "guideline" },
     ],
-    ["illegal without the person's tick: nothing", { goodFaith: false }, null],
-    [
-      "illegal child sexual abuse without the tick: nothing",
-      { category: "child_sexual_abuse", goodFaith: false },
-      null,
-    ],
-    ["illegal without a name: nothing", { name: "  " }, null],
-    ["illegal without an address: nothing", { email: "" }, null],
-    ["no category: nothing", { category: null }, null],
-    ["no ground: nothing", { ground: null }, null],
-    ["reasons of white space only: nothing", { explanation: " \n " }, null],
     [
       "reasons of 2000 characters, counted as code points",
       { explanation: "😀".repeat(2000), ground: "guideline" },
@@ -72,8 +62,6 @@ describe("the body of a report", () => {
         explanation: "😀".repeat(2000),
       },
     ],
-    ["reasons of 2001 characters: nothing", { explanation: "😀".repeat(2001) }, null],
-    ["the empty form: nothing", EMPTY_DRAFT, null],
     [
       "a comment: its id beside its post's",
       { ground: "guideline" },
@@ -115,6 +103,26 @@ describe("the body of a report", () => {
     ],
   ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
     expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
+    expect(missingIn({ ...FILLED, ...change })).toBeNull();
+  });
+
+  it.each<[string, Partial<ReportDraft>, ReturnType<typeof missingIn>]>([
+    ["the empty form", EMPTY_DRAFT, "category"],
+    ["no ground", { ground: null, explanation: "" }, "ground"],
+    ["reasons of white space only", { explanation: " \n ", goodFaith: false }, "explanation"],
+    ["reasons of 2001 characters", { explanation: "😀".repeat(2001) }, "explanation"],
+    ["illegal without the person's tick", { goodFaith: false, name: "" }, "good_faith"],
+    [
+      "illegal child sexual abuse without the tick",
+      { category: "child_sexual_abuse", goodFaith: false },
+      "good_faith",
+    ],
+    ["illegal without a name", { name: "  ", email: "" }, "name"],
+    ["illegal without an address", { email: "" }, "email"],
+  ])("is none, and names the first thing missing, for %s", (_, change, missing) => {
+    const draft = { ...FILLED, ...change };
+    expect(reportBody({ kind: "post", post: POST }, draft)).toBeNull();
+    expect(missingIn(draft)).toBe(missing);
   });
 });
 

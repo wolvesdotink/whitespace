@@ -134,6 +134,42 @@ test("another account's posts show their images on its page and in the feed, eac
   await timeline.getByRole("button", { name: text("image.previous") }).click();
   await expect(timeline.getByText(text("image.position", { position: 3, last: 3 }))).toBeVisible();
   await expectDrawn(page, "account-timeline", ["Sand hills under a clear sky."]);
+
+  // Alone, the image is a layer over the page: Escape, Back and the button,
+  // pressed twice too, close it, and focus is where it was. Dragged, the set
+  // turns only.
+  const enlarge = timeline.getByRole("button", { name: text("image.enlarge") }).last();
+  const viewer = page.getByRole("dialog", { name: "Sand hills under a clear sky." });
+  const address = page.url();
+  await enlarge.click();
+  await expect(viewer.getByRole("img")).toBeVisible();
+  await shoot(page, "an image alone");
+  await expectAccessible(page, "an image alone");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(enlarge).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(viewer).toBeVisible();
+  await page.goBack();
+  await expect(viewer).toHaveCount(0);
+  await expect(enlarge).toBeFocused();
+  await page.keyboard.press("Enter");
+  await viewer.getByRole("button", { name: text("image.close") }).evaluate((close) => {
+    for (let press = 0; press < 2; press += 1)
+      close.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect(viewer).toHaveCount(0);
+  await expect(enlarge).toBeFocused();
+  expect(page.url()).toBe(address);
+  const area = await enlarge.boundingBox();
+  if (area === null) throw new Error("the image is not laid out");
+  await page.mouse.move(area.x + 10, area.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width - 10, area.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect(timeline.getByText(text("image.position", { position: 2, last: 3 }))).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await timeline.getByRole("button", { name: text("image.next") }).click();
   await shoot(page, "account page with images");
   await walkScreen(page, "account page with images");
   await expectAccessible(page, "account page with images");

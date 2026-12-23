@@ -6,7 +6,7 @@ import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { complaintRoomOf } from "../compose/rules";
 import type { NewReport, Outcome, ReportReceipt } from "../session/controller";
-import type { Problem } from "../session/problems";
+import type { Problem, ReportField } from "../session/problems";
 
 export type Category = components["schemas"]["ReportCategory"];
 export type Ground = components["schemas"]["Ground"];
@@ -124,6 +124,23 @@ export function asksIdentity(draft: Pick<ReportDraft, "category" | "ground">): b
 }
 
 /**
+ * What the report still needs, the first in the order of the form, or null
+ * once it can go. Reasons over the limit count as missing, for the button
+ * stays off for them too.
+ */
+export function missingIn(draft: ReportDraft): "category" | "ground" | ReportField | null {
+  if (draft.category === null) return "category";
+  if (draft.ground === null) return "ground";
+  const room = complaintRoomOf(draft.explanation).kind;
+  if (room === "empty" || room === "over") return "explanation";
+  if (draft.ground === "guideline") return null;
+  if (!draft.goodFaith) return "good_faith";
+  if (!asksIdentity(draft)) return null;
+  if (draft.name.trim() === "") return "name";
+  return draft.email.trim() === "" ? "email" : null;
+}
+
+/**
  * The body the form sends for `subject`, or null while the draft lacks
  * something the report needs. A member that does not apply is left out:
  * the hub refuses it, and it would be personal data the hub has no use for.
@@ -131,9 +148,7 @@ export function asksIdentity(draft: Pick<ReportDraft, "category" | "ground">): b
  */
 export function reportBody(subject: Subject, draft: ReportDraft): NewReport | null {
   const { category, ground, explanation } = draft;
-  if (category === null || ground === null) return null;
-  const room = complaintRoomOf(explanation).kind;
-  if (room === "empty" || room === "over") return null;
+  if (category === null || ground === null || missingIn(draft) !== null) return null;
   const report = {
     ...(subject.kind === "story" && { story_id: subject.story }),
     ...(subject.kind === "profile" && { account: subject.account }),
@@ -145,13 +160,9 @@ export function reportBody(subject: Subject, draft: ReportDraft): NewReport | nu
     explanation,
   };
   if (ground === "guideline") return report;
-  if (!draft.goodFaith) return null;
   if (!asksIdentity(draft)) return { ...report, good_faith: true };
   // The hub takes no white space around an email address; the name keeps none either.
-  const name = draft.name.trim();
-  const email = draft.email.trim();
-  if (name === "" || email === "") return null;
-  return { ...report, good_faith: true, name, email };
+  return { ...report, good_faith: true, name: draft.name.trim(), email: draft.email.trim() };
 }
 
 /** A code in groups of four, as a person copies it; the page that reads it takes both forms. */

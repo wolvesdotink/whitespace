@@ -331,6 +331,12 @@ describe("TabBar compact form", () => {
     }
   });
 
+  it("stays wide enough for every icon on a phone zoomed to 200 percent", async () => {
+    await show(false);
+    const [first = 0, second = 0] = iconCentres(num(styleOf("bar-frame").minWidth), 1);
+    expect(second - first).toBeGreaterThanOrEqual(touch.min);
+  });
+
   it("keeps each icon inside its own tab, in both forms and between them", async () => {
     await show(true);
     const half = iconSize.medium / 2;

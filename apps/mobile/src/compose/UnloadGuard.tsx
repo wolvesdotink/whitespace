@@ -9,8 +9,8 @@ import { unfinished } from "../state/draft";
  * composer holds unfinished work (`unfinished` of the draft store): a
  * pending post, which lives in this tab's memory only (app README,
  * "Decisions"), so a closed tab can neither send it again nor give it up;
- * or photos the person picked. Browsers show their own words, and may skip
- * the question. It renders nothing, and does nothing on the native
+ * or the text or photos of a new post. Browsers show their own words, and
+ * may skip the question. It renders nothing, and does nothing on the native
  * platforms.
  */
 export function UnloadGuard({ api }: { api: AccountApi }) {

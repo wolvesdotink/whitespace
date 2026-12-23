@@ -15,7 +15,7 @@ import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/con
 import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
-import { FollowControl } from "./FollowControl";
+import { FollowControl, StateNotice } from "./FollowControl";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
 
@@ -136,7 +136,10 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
           >
             {/* A closed account has no page, where the others are unfollowed. */}
             {kind === "following" && person.byline.kind === "none" && (
-              <FollowControl store={followStore} account={person.id} name={nameless} />
+              <>
+                <StateNotice store={followStore} account={person.id} />
+                <FollowControl store={followStore} account={person.id} name={nameless} />
+              </>
             )}
           </PersonRow>
         ),

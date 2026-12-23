@@ -22,7 +22,7 @@ import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline, type TimelineProps } from "../page/Timeline";
-import { ReportLink, ReportPageLink } from "../report/ReportLink";
+import { ReportMenu, ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Post, PublicProfile, ReaderApi, VisitorApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -32,7 +32,7 @@ import { StoriesLink } from "../stories/StoriesLink";
 import { useVisitorImages } from "../visitor/useVisitorImages";
 import { VisitorLine } from "../visitor/VisitorLine";
 import { BlockControl } from "./BlockControl";
-import { FollowControl } from "./FollowControl";
+import { FollowControl, StateNotice } from "./FollowControl";
 import { type PageTarget, resolvePage } from "./resolvePage";
 import { pageHref, reportProfileHref } from "./routes";
 import { useLeave } from "./useLeave";
@@ -283,7 +283,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
                 {...(post.kind !== "unverified" && { author: post.author })}
               />
               {post.kind === "text" && <ShareButton post={post.id} />}
-              {!own && <ReportLink postId={post.id} author={author} />}
+              {!own && <ReportMenu postId={post.id} author={author} />}
             </>
           ),
         }),
@@ -299,6 +299,12 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       images={images}
       startRef={start}
       links={<StoriesLink api={api} account={profile.account} />}
+      notice={
+        <>
+          {!blocked && <StateNotice store={followStore} account={profile.account} />}
+          <StateNotice store={blockStore} account={profile.account} />
+        </>
+      }
     >
       {!blocked && <FollowControl store={followStore} account={profile.account} name={name} />}
       <BlockControl
@@ -319,7 +325,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   );
 }
 
-/** The page of `profile` for every reader: its header with `links`, its posts, and what `children` can do. */
+/** The page of `profile` for every reader: its header with `links`, its posts, and what `children` can do, with a `notice` above it. */
 function PostsPage({
   profile,
   list,
@@ -327,12 +333,14 @@ function PostsPage({
   images,
   startRef,
   links,
+  notice,
   children,
 }: Pick<TimelineProps, "items" | "startRef"> & {
   profile: PublicProfile;
   list: PagedList<Post>;
   images: ImageStore;
   links?: ReactNode;
+  notice?: ReactNode;
   children?: ReactNode;
 }) {
   const intl = useIntl();
@@ -382,6 +390,7 @@ function PostsPage({
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
       />
       <BottomBar testID="account-actions">
+        {notice}
         <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
         {children}
       </BottomBar>

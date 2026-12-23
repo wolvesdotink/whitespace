@@ -78,7 +78,10 @@ export function OwnProfileScreen({
                   return { ok: true };
                 }}
                 {...(post.kind === "text" && {
-                  likers: likersHref(post.id),
+                  link: {
+                    href: likersHref(post.id),
+                    label: intl.formatMessage({ id: "likers.open" }),
+                  },
                 })}
               />
             </>

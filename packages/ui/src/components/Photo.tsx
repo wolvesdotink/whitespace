@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
-import { type ComponentRef, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
+import { type ComponentRef, type Ref, useMemo, useRef, useState } from "react";
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, View } from "react-native";
 import { bmpDataUri, decodeBlurhash } from "../blurhash";
 import { partID } from "../test-id";
 import { useSurface } from "../theme/surface";
@@ -55,6 +55,16 @@ export type PhotoProps = {
     readonly text: string;
     readonly action?: { readonly label: string; readonly onPress: () => void };
   };
+  /**
+   * What a tap anywhere on the photo does, as a button of its own over the
+   * frame, so the photo keeps its role and name. Not while a message shows.
+   */
+  press?: {
+    readonly label: string;
+    readonly onPress: () => void;
+    readonly onPressIn?: () => void;
+    readonly ref?: Ref<ComponentRef<typeof Pressable>>;
+  };
   testID?: string;
 };
 
@@ -75,6 +85,7 @@ export function Photo({
   placeholder,
   fit = "cover",
   message,
+  press,
   testID,
 }: PhotoProps) {
   const theme = useTheme();
@@ -190,6 +201,17 @@ export function Photo({
           />
         )}
       </View>
+      {press !== undefined && !showMessage && (
+        <Pressable
+          {...partID(testID, "press")}
+          {...(press.ref !== undefined && { ref: press.ref })}
+          role="button"
+          aria-label={press.label}
+          onPress={press.onPress}
+          {...(press.onPressIn !== undefined && { onPressIn: press.onPressIn })}
+          style={[StyleSheet.absoluteFill, { borderRadius: theme.radius.card }]}
+        />
+      )}
       {message !== undefined && (
         <View
           {...partID(testID, "message")}

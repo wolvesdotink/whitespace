@@ -443,7 +443,9 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "comments.title" }) }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={signedIn}>
+      {/* Open while the session loads, so a reload keeps the form's place;
+          the cover hides it until then. */}
+      <Stack.Protected guard={signedIn || loading} redirectTo="welcome">
         <Stack.Screen
           name="edit-profile"
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}

@@ -251,6 +251,17 @@ describe("on a device with an account", () => {
     expect(await screen.findByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
   });
 
+  it.each([
+    ["/edit-profile", "profile-name"],
+    ["/new-story", "story-writer"],
+    ["/new-recovery-words", "replace-words"],
+    [`/report/profile/${AUTHOR}`, "report"],
+  ])("a reload of the form %s opens it again", async (url, form) => {
+    await reload(url);
+    expect(await screen.findByTestId(form)).toBeOnTheScreen();
+    expect(screen).toHavePathname(url);
+  });
+
   it("a reload of the deletion lands on the home tab", async () => {
     await reload("/delete-account");
     expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();

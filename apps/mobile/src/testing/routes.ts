@@ -26,6 +26,7 @@ import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
+import NewStoryScreen from "../app/new-story";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import CostsScreen from "../app/platform-costs";
@@ -54,6 +55,7 @@ export const ROUTES = {
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
   "free-software": FreeSoftwareScreen,
+  "new-story": NewStoryScreen,
   "new-recovery-words": NewRecoveryWordsScreen,
   followers: FollowersScreen,
   following: FollowingScreen,

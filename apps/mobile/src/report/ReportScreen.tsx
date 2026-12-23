@@ -21,6 +21,7 @@ import {
   formAfter,
   type Ground,
   grouped,
+  missingIn,
   type ReportDraft,
   type ReportForm,
   reportBody,
@@ -153,6 +154,7 @@ export function ReportScreen({
   }
 
   const sending = form.kind === "sending";
+  const missing = missingIn(draft);
   const problem = form.kind === "open" ? form.problem : null;
   const refused = (field: ReportField) =>
     problem?.kind === "report_field" && problem.field === field
@@ -172,6 +174,11 @@ export function ReportScreen({
       testID="report"
       actions={
         <>
+          {missing !== null && (
+            <Text testID="report-missing" variant="caption" tone="muted">
+              {intl.formatMessage({ id: `report.missing.${missing}` })}
+            </Text>
+          )}
           <PillButton
             label={intl.formatMessage({ id: "common.cancel" })}
             disabled={sending}
@@ -183,7 +190,7 @@ export function ReportScreen({
             label={intl.formatMessage({
               id: sending ? "report.sending" : lost ? "common.tryAgain" : "report.send",
             })}
-            disabled={sending || body === null}
+            disabled={sending || missing !== null}
             onPress={() => void send()}
           />
         </>

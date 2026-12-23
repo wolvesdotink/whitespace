@@ -58,8 +58,8 @@ export function useWantedPage(
     const href = { pathname: `./${segments.join("/")}` as const, params };
     wanted.current = { href, needsAccount: !VISITOR_PAGES.includes(group) };
   } else if (status === "loading" && wanted.current !== null) {
-    // Its guard is open to an account alone: a form, or a page such as the
-    // deletion of the account, where no link may land somebody.
+    // Its guard is open to an account alone, as that of the deletion of the
+    // account, where no link may land somebody.
     wanted.current = { href: null, needsAccount: true };
   }
   const needsAccount = wanted.current?.needsAccount === true;
