@@ -3694,6 +3694,11 @@ export interface components {
          */
         AccountKeysView: {
             /**
+             * @description The versions of the terms the hub serves now, one for each language,
+             *     if the account accepted none of them, and else empty.
+             */
+            changed_terms: string[];
+            /**
              * @description At most 1024 device keys, in the order the hub recorded them, then of
              *     key id.
              */

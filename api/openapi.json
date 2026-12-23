@@ -16293,9 +16293,17 @@
         "type": "object",
         "description": "One page of the device keys of an account that no root key change ended.\n\nThe hub does not sign it. Whoever needs a certificate or a revocation\nreads the key standing answer of that one key from the directory.",
         "required": [
-          "devices"
+          "devices",
+          "changed_terms"
         ],
         "properties": {
+          "changed_terms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The versions of the terms the hub serves now, one for each language,\nif the account accepted none of them, and else empty."
+          },
           "devices": {
             "type": "array",
             "items": {

@@ -91,7 +91,7 @@ export function DeleteScreen({
     api.readDevices().then(
       (read) => {
         if (!live || !read.ok) return;
-        setNewUntil(read.value.find((device) => device.own)?.newUntil ?? null);
+        setNewUntil(read.value.devices.find((device) => device.own)?.newUntil ?? null);
       },
       () => {},
     );

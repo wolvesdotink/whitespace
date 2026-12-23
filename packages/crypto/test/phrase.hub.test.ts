@@ -464,7 +464,7 @@ test("the list is read page by page, and a new device learns from when it can", 
     const response = await fetch(url, init);
     if (!url.endsWith("/keys")) return response;
     const [device] = ((await response.json()) as { devices: ListedDevice[] }).devices;
-    return Response.json({ devices: [device], next_cursor: device?.key_id });
+    return Response.json({ devices: [device], next_cursor: device?.key_id, changed_terms: [] });
   };
   const paged = await prepareReplacement(crypto, settings(first, short));
   const whole = await prepareReplacement(crypto, settings(first));

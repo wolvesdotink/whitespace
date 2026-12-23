@@ -102,6 +102,33 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   expect(await screen.findByText(/recovery words on January 17, 2027\.$/)).toBeOnTheScreen();
 });
 
+it("says that the terms changed, with the way to them, until each version is dismissed", async () => {
+  const storage = memoryStorage();
+  const memory = memoryApi({ devices: [own], changedTerms: ["en2", "de2"] }, { storage });
+  const routes = {
+    index: () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />,
+    "legal-texts/[document]": () => null,
+  };
+  const { unmount } = await renderScreens(memory.api, routes);
+  expect(await screen.findByText(en["legal.termsChanged"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("push-offer")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.dismiss"] }));
+  expect(screen.queryByTestId("terms-notice")).toBeNull();
+  await unmount();
+
+  // The next start says nothing of the same version, and tells of the next
+  // beside what else there is to tell.
+  await renderScreens(memory.api, routes);
+  await toFront();
+  expect(screen.queryByTestId("terms-notice")).toBeNull();
+  memory.world.changedTerms = ["en3"];
+  memory.world.devices = [own, device("a", AT + 1)];
+  await toFront();
+  expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
+  await fireEvent.press(await screen.findByRole("link", { name: en["legal.terms"] }));
+  expect(screen).toHavePathname("/legal-texts/terms");
+});
+
 it("someone else's device is blocked with the words, and the app says so until new words", async () => {
   const storage = memoryStorage();
   const recent = { ...own, newUntil: AT + 14 * DAY };

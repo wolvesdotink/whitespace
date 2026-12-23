@@ -38,6 +38,13 @@ export const deviceOf =
     endedAt: listed.revoked_at ?? null,
   });
 
+/** What the hub says of an account to its own devices. */
+export type DeviceList = {
+  readonly devices: readonly Device[];
+  /** The versions of the hub's terms, one for each language, if the account accepted none of them. */
+  readonly changedTerms: readonly string[];
+};
+
 /** What the replacements of the recovery words say of this device (`AccountApi.readReplacements`). */
 export type Replacements = { readonly kept: readonly number[]; readonly endedAt: number | null };
 
@@ -61,10 +68,8 @@ export const SHOWN = 50;
  * the hub's list, and all of it is the list's `meta`: the notice goes by that,
  * so it also tells of a sign-in that the page does not show yet.
  */
-export function devicesList(
-  api: Pick<AccountApi, "readDevices">,
-): PagedList<Device, readonly Device[]> {
-  let all: readonly Device[] = [];
+export function devicesList(api: Pick<AccountApi, "readDevices">): PagedList<Device, DeviceList> {
+  let all: DeviceList = { devices: [], changedTerms: [] };
   return new PagedList(async (cursor) => {
     if (cursor === null) {
       const answer = await api.readDevices();
@@ -73,12 +78,12 @@ export function devicesList(
     }
     const from = Number(cursor ?? 0);
     const to = from + SHOWN;
-    const nextCursor = to < all.length ? String(to) : null;
-    return { ok: true, value: { items: all.slice(from, to), nextCursor, meta: all } };
+    const nextCursor = to < all.devices.length ? String(to) : null;
+    return { ok: true, value: { items: all.devices.slice(from, to), nextCursor, meta: all } };
   });
 }
 
-/** What the person dismissed on this device: the `ids` of notices, and `someoneElse`. */
+/** What the person dismissed on this device: the `ids` of notices, `someoneElse`, and versions of the terms. */
 export function storedDismissed(storage: KeyValue | undefined): DeviceValue<readonly string[]> {
   return storedValue<readonly string[]>(storage, "whitespace.dismissedDevices", (value) =>
     Array.isArray(value) ? value.filter((id: unknown) => typeof id === "string") : null,

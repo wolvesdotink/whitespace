@@ -910,6 +910,19 @@ async fn record_acceptance(
     Ok(())
 }
 
+/// The version of the terms `account` accepted, `None` if it accepted none.
+pub(crate) async fn accepted_terms(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT version FROM identity.terms_acceptances WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 /// Version, text, age and time of an acceptance, then the body and the
 /// signature header of its request.
 pub(crate) type ExportedAcceptance = (Vec<u8>, String, i16, i64, Vec<u8>, Vec<u8>);
