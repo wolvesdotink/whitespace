@@ -13,7 +13,7 @@ import { Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import type { Device } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
-import { answerOf, type ReplacementApi } from "../devices/replacement";
+import { answerOf, type ReplacementApi, type Settled } from "../devices/replacement";
 import type { AccountApi } from "../session/controller";
 import { memoryApi } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
@@ -33,7 +33,10 @@ const device = (id: string, more: Partial<Device> = {}): Device => ({
 });
 const words = (word: string) => Array(24).fill(word).join(" ");
 
-/** An account whose hub answers `sent` to the changes, one after the other, and then takes one. */
+/**
+ * An account whose hub answers `sent` to the changes, one after the other, and then takes one.
+ * Old words that are wrong all at once were replaced: by the change that waited, or by others.
+ */
 function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi> = {}) {
   const changes: Parameters<ReplacementApi["replace"]>[0][] = [];
   const devices = [
@@ -44,12 +47,22 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
   ];
   const memory = memoryApi({ devices }, { storage: memoryStorage() });
   const made = ["newer", "newest"];
+  let counts = "old";
+  let stored: Settled | null = null;
   const replacement: ReplacementApi = {
     ...memory.api.replacement,
     fresh: () => words(made.shift() ?? ""),
+    check: async (phrase) =>
+      phrase === counts ? null : { kind: "sign_in", why: "other_root_key" },
+    resume: async () => stored,
     replace: async (change) => {
       changes.push(change);
-      const answer = answerOf(sent.shift() ?? { ok: true });
+      const result = sent.shift() ?? { ok: true };
+      const answer = answerOf(result);
+      const wrong = !result.ok && result.step === "other_root_key" ? result.which : null;
+      if (wrong === "old") counts = stored === null ? "theirs" : change.fresh;
+      stored = wrong === "new" ? { kind: "waiting", problem: null } : null;
+      if (answer.kind === "refused") stored = answer;
       if (answer.kind === "replaced") memory.world.replacements = { kept: [AT], endedAt: null };
       return answer;
     },
@@ -71,13 +84,23 @@ const typeOld = async () => {
   await fireEvent.changeText(screen.getByTestId("phrase"), "old");
   await press("replace.next");
 };
-/** Every step up to the change that is sent. */
+/** Every step up to the change that is sent, which keeps the thief's device by mistake. */
 const walk = async () => {
   await typeOld();
-  await screen.findAllByTestId("keep-device");
+  const [, thief] = await screen.findAllByTestId("keep-device");
+  if (thief !== undefined) await fireEvent.press(thief);
   await press("replace.next");
   await typePhrase(en);
   await press("replace.finish");
+};
+
+/** The steps for a change that the hub refused. */
+const retype = async () => {
+  await typeOld();
+  await press("replace.next");
+  expect(await screen.findByRole("heading", { name: en["replace.typeNew"] })).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByTestId("phrase"), words("newer"));
+  await press("replace.next");
 };
 
 it("sends the change once the new words are typed back, and keeps only the devices the person ticked", async () => {
@@ -133,11 +156,7 @@ it.each<Row>([
     ["replace.waiting", "replace.refusedHelp"],
     "replace.typeAgain",
     async () => {
-      await typeOld();
-      await press("replace.next");
-      expect(await screen.findByRole("heading", { name: en["replace.typeNew"] })).toBeTruthy();
-      await fireEvent.changeText(screen.getByTestId("phrase"), words("newer"));
-      await press("replace.next");
+      await retype();
       return outcome("replace.replaced");
     },
   ],
@@ -163,9 +182,9 @@ it.each<Row>([
     async () => expect(screen.queryByText(en["devices.dismiss"])).toBeNull(),
   ],
   [
-    "another window that was first",
+    "old words that stopped counting on the way",
     () => ({ ...no, step: "other_root_key", which: "old" }),
-    ["replace.otherWindow", "replace.otherWindowHelp"],
+    ["replace.elsewhere", "replace.elsewhereHelp"],
     "devices.dismiss",
     async () => expect(screen.queryByText(en["devices.dismiss"])).toBeNull(),
   ],
@@ -182,6 +201,9 @@ it.each<Row>([
     ["replace.nothingChanged", "replace.waiting", "replace.listChanged"],
     "replace.chooseAgain",
     async () => {
+      for (const box of await screen.findAllByTestId("keep-device")) {
+        expect(box).not.toBeChecked();
+      }
       // The words are on paper already.
       await press("replace.next");
       return outcome("replace.replaced");
@@ -202,15 +224,48 @@ it.each<Row>([
     () => outcome("replace.replaced"),
   ],
 ])("says after %s which words count, and what to do", async (_, sent, sentences, next, then) => {
-  const { api } = account([sent()], { resume: jest.fn(async () => null) });
+  const { api } = account([sent()]);
   await open(api);
   await walk();
   for (const id of sentences) expect(await screen.findByText(en[id])).toBeOnTheScreen();
   if (sentences.includes("replace.waitingHelp")) {
-    jest.mocked(api.replacement.resume).mockResolvedValue({ kind: "replaced" });
+    api.replacement.resume = async () => ({ kind: "replaced" });
   }
   await press(next);
   await then();
+});
+
+it("takes the words of a refused change again, over a line that comes and goes", async () => {
+  const resume = jest.fn(async (): Promise<Settled> => ({ kind: "refused" }));
+  const dropped = [
+    { ...no, step: "read", error: offline },
+    { ...no, step: "waiting", error: offline },
+  ] as const;
+  const { api, changes } = account([...dropped], { resume });
+  await renderScreens(api, routes(api));
+  await press("replace.typeAgain");
+  await retype();
+  await press("common.tryAgain");
+  await outcome("replace.waitingHelp");
+  expect(changes).toHaveLength(2);
+  await press("common.tryAgain");
+  await outcome("replace.refusedHelp");
+  resume.mockResolvedValueOnce({ kind: "waiting", problem: { kind: "unreachable" } });
+  await press("replace.typeAgain");
+  await outcome("replace.waitingHelp");
+  await press("common.tryAgain");
+  await press("replace.typeAgain");
+  expect(await outcome("replace.typeOld")).toBeOnTheScreen();
+});
+
+it("says that the new words count when another window sent the refused change again", async () => {
+  const moved = { ...no, step: "other_root_key", which: "old" } as const;
+  const { api } = account([{ ...no, step: "waiting", error: revoked }, moved]);
+  await open(api);
+  await walk();
+  await press("replace.typeAgain");
+  await retype();
+  expect(await outcome("replace.replaced")).toBeOnTheScreen();
 });
 
 it("says at the next start which words count, and then no more of the own replacement", async () => {
@@ -233,7 +288,7 @@ it("says at the next start which words count, and then no more of the own replac
 
 it("says nothing more of a change that another window settled", async () => {
   const resume = jest.fn(async (): ReturnType<ReplacementApi["resume"]> => null);
-  resume.mockResolvedValueOnce({ kind: "waiting", refused: false, problem: null });
+  resume.mockResolvedValueOnce({ kind: "waiting", problem: null });
   const { api } = account([], { resume });
   await renderScreens(api, routes(api));
   await press("common.tryAgain");

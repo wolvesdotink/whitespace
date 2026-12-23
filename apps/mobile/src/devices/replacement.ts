@@ -15,16 +15,14 @@ export type Settled =
   | { readonly kind: "replaced" }
   /** The old ones: the hub can no longer record the change. */
   | { readonly kind: "expired" }
-  /** Neither: another device replaced the words. */
+  /** Neither: another device replaced the words, or another window that is done. */
   | { readonly kind: "elsewhere" }
   /** Another window of this browser replaces the words. This one sent nothing. */
   | { readonly kind: "other_window" }
-  /**
-   * Nobody knows yet. `refused`: the hub did not take the change as it was,
-   * so the person types both phrases once more. Otherwise `problem` is why
-   * there is no answer, if the app knows.
-   */
-  | { readonly kind: "waiting"; readonly refused: boolean; readonly problem: Problem | null };
+  /** Nobody knows yet. `problem` is why there is no answer, if the app knows. */
+  | { readonly kind: "waiting"; readonly problem: Problem | null }
+  /** Nobody knows, and the hub did not take the change as it was: the person types both phrases again. */
+  | { readonly kind: "refused" };
 
 /** Why this device sent no change. What counted before still does. */
 export type NotSent =
@@ -72,8 +70,8 @@ export function answerOf(
       return { kind: "expired" };
     case "waiting": {
       const problem = result.error === null ? null : problemOf(result.error, "signed");
-      const refused = problem !== null && !PASSING.includes(problem.kind);
-      return { kind: "waiting", refused, problem: refused ? null : problem };
+      if (problem !== null && !PASSING.includes(problem.kind)) return { kind: "refused" };
+      return { kind: "waiting", problem };
     }
     case "too_new":
       return { kind: "too_new", until: result.until };
@@ -96,7 +94,7 @@ export function answerOf(
 }
 
 type Snapshot = {
-  /** What the person has not read yet. `waiting` stays until an answer comes. */
+  /** What the person has not read yet. `waiting` and `refused` stay until an answer comes. */
   readonly said: Settled | null;
   /** The replacements that the directory shows, once a read of them came through. */
   readonly seen: Replacements | null;
@@ -130,12 +128,9 @@ export class ReplacementStore {
   look = (): Promise<void> =>
     this.#next(async () => {
       const answer = await this.#api.replacement.resume();
-      if (answer !== null) this.#take<NotSent>(answer);
-      // Another window has the answer, and said it there.
-      else if (this.#snapshot.said?.kind === "waiting") this.#set({ said: null });
-      const read = await this.#api.readReplacements().catch(() => null);
-      // Without an answer the next look asks again.
-      if (read?.ok) this.#set({ seen: read.value });
+      if (answer !== null && isSettled(answer)) await this.#take(answer);
+      // With no change stored, another window has the answer, and said it there.
+      else await this.#read(answer === null && this.#waits() ? { said: null } : {});
     });
 
   /** What the person needs to see before the steps, or `null` if `said` says it. */
@@ -143,29 +138,37 @@ export class ReplacementStore {
     await this.look();
     const { said } = this.#snapshot;
     // While a change waits, only its refusal is a reason to sign another one.
-    if (said !== null && !(said.kind === "waiting" && said.refused)) return null;
+    if (said !== null && said.kind !== "refused") return null;
     return this.#next(async () =>
       this.#take<Ready | NotSent>(await this.#api.replacement.prepare()),
     );
   };
 
   /** Why nothing was sent, or `null` if `said` says what became of it. */
-  replace = async (change: Parameters<ReplacementApi["replace"]>[0]): Promise<NotSent | null> => {
-    const waited = this.#snapshot.said?.kind === "waiting";
-    const notSent = await this.#next(async () => {
+  replace = (change: Parameters<ReplacementApi["replace"]>[0]): Promise<NotSent | null> =>
+    this.#next(async () => {
+      const waited = this.#waits();
       const answer = await this.#api.replacement.replace(change);
       // The old words were right a moment ago, and the new ones are the app's own unless a
-      // change waited. If they are wrong now, another window's change waits or counts.
-      const theirs =
+      // change waited. If they are wrong now, somebody else's change counts or waits.
+      const overtaken =
         answer.kind === "other_window" ||
         (answer.kind === "words" && (answer.which === "old" || !waited));
-      // The words that waited are this change's words too, so the look below decides.
-      if (waited && theirs) return null;
-      return this.#take<NotSent>(theirs ? { kind: "other_window" } : answer);
+      return this.#take(overtaken ? await this.#overtaken(change.fresh, waited) : answer);
     });
-    if (waited || this.#snapshot.said?.kind === "replaced") await this.look();
-    return notSent;
-  };
+
+  /** What counts after another device or window changed the words under a change to `fresh`. */
+  async #overtaken(fresh: string, waited: boolean): Promise<Settled | NotSent> {
+    const { resume, check } = this.#api.replacement;
+    const stored = await resume();
+    // Only a change to the same new words takes the place of one that waits.
+    if (stored !== null) return waited || !isSettled(stored) ? stored : { kind: "other_window" };
+    const wrong = await check(fresh);
+    if (wrong === null) return { kind: "replaced" };
+    if (wrong.kind !== "sign_in") return { kind: "problem", problem: wrong };
+    if (wrong.why === "other_root_key") return { kind: "elsewhere" };
+    return { kind: "words", which: "new", problem: wrong };
+  }
 
   /** The person read it. The notice of the same replacement then has nothing to add. */
   dismiss = (): void => {
@@ -178,12 +181,24 @@ export class ReplacementStore {
     this.#set({ said: null });
   };
 
+  #waits(): boolean {
+    const kind = this.#snapshot.said?.kind;
+    return kind === "waiting" || kind === "refused";
+  }
+
   /** Keeps what became of a change, and passes on the rest. */
-  #take<T extends Ready | NotSent>(answer: T | Settled): T | null {
+  async #take<T extends Ready | NotSent>(answer: T | Settled): Promise<T | null> {
     if (!isSettled(answer)) return answer;
-    this.#set({ said: answer });
+    await this.#read({ said: answer });
     if (answer.kind === "replaced") this.#changed();
     return null;
+  }
+
+  /** Reads the replacements and shows them with `change`, so `dismiss` knows what the person read. */
+  async #read(change: Partial<Snapshot>): Promise<void> {
+    const read = await this.#api.readReplacements().catch(() => null);
+    // Without an answer the next look asks again.
+    this.#set({ ...change, ...(read?.ok && { seen: read.value }) });
   }
 
   #set(change: Partial<Snapshot>): void {
@@ -199,4 +214,4 @@ export class ReplacementStore {
 }
 
 const isSettled = (answer: Ready | Settled | NotSent): answer is Settled =>
-  ["replaced", "expired", "elsewhere", "other_window", "waiting"].includes(answer.kind);
+  ["replaced", "expired", "elsewhere", "other_window", "waiting", "refused"].includes(answer.kind);

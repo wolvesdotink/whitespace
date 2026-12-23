@@ -55,7 +55,7 @@ export function AccountNotices({
 
   const own = all?.find((device) => device.own);
   const pausedUntil = own?.pausedUntil ?? null;
-  const newUntil = own === undefined ? undefined : own.newUntil;
+  const newUntil = own?.newUntil;
   const replaces = newUntil === null;
   // A look that failed says nothing, so it does not bring the app back.
   const [ended, setEnded] = useState(false);
@@ -102,7 +102,12 @@ export function AccountNotices({
     };
   }, [api, devices, push, replacement, router, title, body]);
   // The list of devices says the same, with the way to block one.
-  const reminder = someone !== null && dismissed.includes(someone) && pathname !== DEVICES_PATH;
+  const reminder =
+    someone !== null &&
+    dismissed.includes(someone) &&
+    // Until the devices are read, nobody knows what this one can do about it.
+    newUntil !== undefined &&
+    pathname !== DEVICES_PATH;
   const stopped = ended || pausedUntil !== null;
   const shown =
     !stopped &&
@@ -140,7 +145,7 @@ export function AccountNotices({
               />
             </Panel>
           )}
-          {reminder && <Reminder newUntil={newUntil ?? null} />}
+          {reminder && <Reminder newUntil={newUntil} />}
           {notices.map((notice) => (
             <Notice
               key={notice.kind}

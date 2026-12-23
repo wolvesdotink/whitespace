@@ -21,11 +21,10 @@ type Form = {
   readonly old: string;
   /** The ids of the devices the person ticked. */
   readonly keep: readonly string[];
+  /** Outside the step `new`, these are on the person's paper. */
   readonly fresh: string;
-  /** The person showed that the new words are on their paper. */
-  readonly written: boolean;
 };
-const EMPTY: Form = { step: "old", old: "", keep: [], fresh: "", written: false };
+const EMPTY: Form = { step: "old", old: "", keep: [], fresh: "" };
 
 /**
  * Replaces the 24 words: the old ones, the devices that stay, the new ones
@@ -41,10 +40,15 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
   const { said } = useSnapshot(store);
   const [ready, setReady] = useState<Ready | null>(null);
   const [notSent, setNotSent] = useState<NotSent | null>(null);
-  const [{ step, old, keep, fresh, written }, setForm] = useState(EMPTY);
+  /** Counts the wrong phrases, so that the same one twice is told twice. */
+  const [mistakes, setMistakes] = useState(0);
+  const [{ step, old, keep, fresh }, setForm] = useState(EMPTY);
   const [shown, setShown] = useState(SHOWN);
-  /** The hub refused the change that waits: the person types its two phrases again. */
-  const [again, setAgain] = useState(false);
+  /**
+   * The person types the two phrases of a refused change again. It ends with
+   * every answer that the store has, which then shows, whatever it is.
+   */
+  const [again, setAgain] = useState(said?.kind === "refused");
   const [busy, setBusy] = useState(false);
   const change = (next: Partial<Form>) => setForm((form) => ({ ...form, ...next }));
   const say = (id: MessageId) => intl.formatMessage({ id });
@@ -60,7 +64,8 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
     setReady(null);
     setNotSent(null);
     const answer = await store.prepare();
-    if (answer?.kind !== "ready") return setNotSent(answer);
+    if (answer === null) return setAgain(false);
+    if (answer.kind !== "ready") return setNotSent(answer);
     // Those that signed in long ago come first: they are the person's own.
     const others = answer.devices
       .filter((device) => !device.own && device.endedAt === null)
@@ -71,9 +76,14 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
 
   const start = () => {
     told.current = false;
-    setAgain(said?.kind === "waiting");
+    setAgain(said?.kind === "refused");
     setForm(EMPTY);
     void open();
+  };
+  const mistake = (wrong: Extract<NotSent, { kind: "words" }>) => {
+    setNotSent(wrong);
+    setMistakes((count) => count + 1);
+    change({ step: wrong.which });
   };
   const send = async () => {
     if (ready === null || busy) return;
@@ -81,26 +91,26 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
     const kept = ready.devices.filter(({ id }) => keep.includes(id));
     const answer = await store.replace({ old: ready.held ? null : old, fresh, keep: kept });
     setBusy(false);
+    if (answer?.kind === "words") return mistake(answer);
     setNotSent(answer);
-    if (answer?.kind === "words") return change({ step: answer.which });
     if (answer !== null) return;
     setAgain(false);
     setForm(EMPTY);
   };
   const toNew = () => {
-    if (written) return void send();
-    change({ step: "new", ...(!again && fresh === "" && { fresh: api.replacement.fresh() }) });
+    if (fresh !== "") return void send();
+    change({ step: "new", ...(!again && { fresh: api.replacement.fresh() }) });
   };
   const checkOld = async () => {
     const wrong = ready?.held === true ? null : await api.replacement.check(old);
-    if (wrong !== null) return setNotSent({ kind: "words", which: "old", problem: wrong });
+    if (wrong !== null) return mistake({ kind: "words", which: "old", problem: wrong });
     setNotSent(null);
     if (ready?.devices.length === 0) toNew();
     else change({ step: "devices" });
   };
 
   const back = { back: leave, backDisabled: busy };
-  if (said !== null && !(again && said.kind === "waiting")) {
+  if (said !== null && !(again && said.kind === "refused")) {
     return (
       <Step key="said" title={say("replace.title")} moved {...back}>
         <ReplacementOutcome said={said} store={store} start={start} />
@@ -125,7 +135,7 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         ) : (
           !again && <Text>{say("replace.nothingChanged")}</Text>
         )}
-        {(again || (written && notSent.kind !== "words_used")) && (
+        {(again || (fresh !== "" && notSent.kind !== "words_used")) && (
           <Text>{say("replace.waiting")}</Text>
         )}
         {problem !== null && (
@@ -134,14 +144,15 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         {texts[notSent.kind].map((id) => (
           <Text key={id}>{say(id)}</Text>
         ))}
-        {notSent.kind === "too_new" && (
+        {(notSent.kind === "too_new" || notSent.kind === "too_many") && (
           <PillButton label={say("devices.title")} {...linkTo(DEVICES_PATH)} />
         )}
         {notSent.kind === "list_changed" && (
           <PillButton
             label={say("replace.chooseAgain")}
             onPress={() => {
-              change({ step: "devices" });
+              // None stays ticked: what the person knew a device by may be what changed.
+              change({ step: "devices", keep: [] });
               void open();
             }}
           />
@@ -150,7 +161,7 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
           <PillButton
             label={say("replace.otherWords")}
             onPress={() => {
-              change({ step: "new", fresh: api.replacement.fresh(), written: false });
+              change({ step: "new", fresh: api.replacement.fresh() });
               setNotSent(null);
             }}
           />
@@ -158,7 +169,7 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         {notSent.kind === "problem" && (
           <PillButton
             label={say(busy ? "replace.sending" : "common.tryAgain")}
-            onPress={() => void (ready !== null && written ? send() : open())}
+            onPress={() => void (ready !== null ? send() : open())}
           />
         )}
       </Step>
@@ -177,7 +188,10 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
       value={value}
       onChangeText={onChangeText}
       disabled={busy}
-      {...(wrong !== null && { error: intl.formatMessage({ id: wrong.id }, wrong.values) })}
+      {...(wrong !== null && {
+        error: intl.formatMessage({ id: wrong.id }, wrong.values),
+        errorKey: mistakes,
+      })}
     />
   );
   const next = (onPress: () => unknown, disabled = false) => (
@@ -242,12 +256,10 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         </Step>
       ) : (
         <KeepPhrase
-          key={fresh}
           replaces
           read={async () => ({ ok: true, value: fresh.split(" ") })}
           storageKept={null}
           onKept={async (): Promise<Problem | null> => {
-            change({ written: true });
             await send();
             return null;
           }}

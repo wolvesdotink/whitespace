@@ -251,7 +251,6 @@ it("settles a replacement whose answer was lost at the next start, and shows the
   const fresh = replacement.fresh();
   expect(await replacement.replace({ old: null, fresh, keep: [] })).toMatchObject({
     kind: "waiting",
-    refused: false,
   });
   controller.dispose();
 

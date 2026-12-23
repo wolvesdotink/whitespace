@@ -13,7 +13,7 @@ const SENTENCES = {
   other_window: ["replace.otherWindow", "replace.otherWindowHelp", "devices.dismiss"],
   waiting: ["replace.waiting", "replace.waitingHelp", "common.tryAgain"],
   refused: ["replace.waiting", "replace.refusedHelp", "replace.typeAgain"],
-} as const satisfies Record<string, readonly [MessageId, MessageId, MessageId]>;
+} as const satisfies Record<Settled["kind"], readonly [MessageId, MessageId, MessageId]>;
 
 /**
  * What became of the replacement that this device sent, on every screen
@@ -30,12 +30,14 @@ export function ReplacementOutcome({
 }) {
   const intl = useIntl();
   const [busy, setBusy] = useState(false);
-  const refused = said.kind === "waiting" && said.refused;
-  const [title, help, next] = SENTENCES[refused ? "refused" : said.kind];
+  const [title, help, next] = SENTENCES[said.kind];
   const press = async () => {
-    if (said.kind !== "waiting") store.dismiss();
-    if (refused || said.kind === "expired") start();
-    if (refused || said.kind !== "waiting" || busy) return;
+    if (said.kind !== "waiting") {
+      if (said.kind !== "refused") store.dismiss();
+      if (said.kind === "refused" || said.kind === "expired") start();
+      return;
+    }
+    if (busy) return;
     setBusy(true);
     await store.look();
     setBusy(false);

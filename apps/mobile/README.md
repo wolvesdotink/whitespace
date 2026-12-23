@@ -219,7 +219,7 @@ The app never reads again on a timer, except for the account's devices and the p
 | No answer yet | Not known: the person keeps both papers | "Try again", which the app also does at each start |
 | The hub refused the change as it was | Not known, because nothing signs a refusal | Typing both phrases again, with the same new words |
 | The hub can no longer record it | The old ones | Starting again |
-| Another device was first | Only the words that one showed | Dismissing it |
+| Another device was first, or another window that is done | Only the words that one showed | Dismissing it |
 | Another window of this browser replaces them | The words of that window, once it says so | Dismissing it, and going on there |
 | Nothing was sent | The old ones | Trying again, with the same new words if they are written down |
 

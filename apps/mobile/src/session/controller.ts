@@ -2127,8 +2127,11 @@ export class SessionController {
       read: stored.read,
       write: (value) => live() && stored.write(value),
     });
-    /** Runs a call that can store a change of the recovery phrase, a new root key and a viewer state. */
-    const replacing = async <T>(run: (own: string) => Promise<T>) => {
+    /**
+     * Runs a call that can store a change of the recovery phrase, a new root
+     * key and a viewer state. `sends`: it can send the change too.
+     */
+    const replacing = async <T>(sends: boolean, run: (own: string) => Promise<T>) => {
       const session = this.#session;
       if (!live() || session === undefined || !(await stored())) {
         return answerOf({ ok: false, step: "not_signed_in" });
@@ -2139,10 +2142,13 @@ export class SessionController {
       } catch (error: unknown) {
         if (isNamed(error, "AccountRecordChangedError")) return { kind: "other_window" } as const;
         const problem = problemOfThrown(error);
-        // The store can fail after the change was stored and sent.
-        const record = await env.core.readAccountRecord(env.store).catch(() => null);
-        if (record?.replacing !== true) return { kind: "problem", problem } as const;
-        return { kind: "waiting", refused: false, problem } as const;
+        // The store can fail after the change was stored and sent. Without the
+        // record nobody knows, and the old words may not count any more.
+        const waits = await env.core.readAccountRecord(env.store).then(
+          (record) => record?.replacing === true,
+          () => sends,
+        );
+        return { kind: waits ? "waiting" : "problem", problem } as const;
       } finally {
         if (live()) {
           this.#viewer?.dispose();
@@ -2885,21 +2891,25 @@ export class SessionController {
       },
       replacement: {
         prepare: () =>
-          replacing(async (own) => {
+          replacing(false, async (own) => {
             const ready = await env.core.prepareReplacement(crypto, this.#options(env));
             if (!ready.ok) return answerOf(ready);
             const held = (await env.core.readAccountRecord(env.store))?.rootKey === "held";
             return { kind: "ready", devices: ready.devices.map(deviceOf(own)), held };
           }),
         check: async (phrase) => {
-          const opened = await env.core.openRootKey(crypto, env.store, phrase);
-          if (opened.ok) opened.rootKey.dispose();
-          else if (opened.step === "not_signed_in") return { kind: "unexpected" };
-          return opened.ok ? null : problemOfSignIn(opened);
+          try {
+            const opened = await env.core.openRootKey(crypto, env.store, phrase);
+            if (opened.ok) opened.rootKey.dispose();
+            else if (opened.step === "not_signed_in") return { kind: "unexpected" };
+            return opened.ok ? null : problemOfSignIn(opened);
+          } catch (error: unknown) {
+            return problemOfThrown(error);
+          }
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
         replace: ({ old, fresh, keep }) =>
-          replacing(async () => {
+          replacing(true, async () => {
             const held = old === null ? await env.core.loadRootKey(crypto, env.store) : null;
             const replaced = await env.core.replacePhrase(crypto, {
               ...this.#options(env),
@@ -2910,9 +2920,13 @@ export class SessionController {
             return answerOf(replaced);
           }),
         resume: async () => {
-          const record = await env.core.readAccountRecord(env.store).catch(() => null);
-          if (record?.replacing !== true) return null;
-          return replacing(async () => {
+          try {
+            const record = await env.core.readAccountRecord(env.store);
+            if (record?.replacing !== true) return null;
+          } catch (error: unknown) {
+            return { kind: "problem", problem: problemOfThrown(error) };
+          }
+          return replacing(true, async () => {
             const resumed = await env.core.resumeReplacement(crypto, this.#options(env));
             return resumed === null ? null : answerOf(resumed);
           });
