@@ -58,6 +58,7 @@ export type Module = Calls<
     | "contentIdText"
     | "sha256Text"
     | "postIdText"
+    | "readTerms"
     | "hubAudience"
     | "checkPostDraft"
     | "mediaTypeCode"
@@ -269,6 +270,75 @@ export interface OwnCommentToVerify {
   readonly account: Uint8Array;
   /** When the hub says it received the comment, outside every signature. */
   readonly receivedAt: UnixSeconds;
+}
+
+/** One of the two sides of the terms of a collaboration. */
+export type TermsSide = "first" | "second";
+
+/** One part of the terms: a post or a story that a side delivers. */
+export interface TermsPart {
+  readonly kind: "post" | "story";
+  readonly by: TermsSide;
+  /** The last day on which it goes live, in days since 1970-01-01, in UTC. */
+  readonly lastDay: number;
+  /** What it shows. */
+  readonly shows: string;
+}
+
+/** One version of the terms of a collaboration (collaborations protocol section 5). */
+export interface CollaborationTerms {
+  /** 66 lowercase hex digits. */
+  readonly termsIdText: string;
+  /** The id of the request the terms follow, 32 lowercase hex digits. */
+  readonly requestText: string;
+  readonly number: number;
+  /** The account id of each side, 32 lowercase hex digits. */
+  readonly accounts: Readonly<Record<TermsSide, string>>;
+  /** Who owns the project. */
+  readonly owner: TermsSide;
+  /** In how many days the other side answers a draft. */
+  readonly answerDays: number;
+  /** How often it may ask for changes. */
+  readonly changeRounds: number;
+  /**
+   * How many days a part that is a post stays public at least, from its
+   * publication. It says nothing about a story.
+   */
+  readonly publicDays: number;
+  /** Whether the side that delivers a part shares its likes and views. */
+  readonly sharesFigures: boolean;
+  readonly title: string;
+  /** What else they agree on, may be empty. */
+  readonly agreed: string;
+  readonly parts: readonly TermsPart[];
+}
+
+/** What `ViewerState.verifyTerms` checks. */
+export interface TermsToVerify {
+  /** The envelope with the signature, decoded. */
+  readonly signature: Uint8Array;
+  /** The key standing answers the hub served beside it. */
+  readonly standings: readonly Uint8Array[];
+  /** The person who signed, 16 bytes: the side itself, or the member the hub names for an organisation. */
+  readonly account: Uint8Array;
+  /** The exact bytes of the terms the app shows. */
+  readonly terms: Uint8Array;
+  readonly side: TermsSide;
+  /** When the hub says it received the signature. */
+  readonly receivedAt: UnixSeconds;
+}
+
+/** A side's signature that passed the checks of collaborations protocol section 8. */
+export interface VerifiedTermsSignature {
+  /** What the device of the person says. */
+  readonly signedAt: UnixSeconds;
+  /**
+   * Whether the person is the side. If not, refuse the signature for a side
+   * that is a person. If so, refuse it for an organisation, whose own account
+   * never signs. For an organisation only the hub says that the person may
+   * sign, so show who signed.
+   */
+  readonly forItself: boolean;
 }
 
 /** A signed story and the body of `PUT /stories/{story_id}`. */
@@ -585,6 +655,48 @@ function verifiedComment(made: wasm.VerifiedComment): VerifiedComment {
       receivedAt: receivedAt === undefined ? null : unixSeconds(receivedAt),
       language: made.language ?? null,
       text: made.text,
+    });
+  } finally {
+    made.free();
+  }
+}
+
+const sideCodes = { first: 1, second: 2 } as const;
+
+/** The code of a side. A value that is none becomes 0, which the module refuses. */
+function sideCode(side: TermsSide): number {
+  return sideCodes[side] ?? 0;
+}
+
+function sideOf(code: number): TermsSide {
+  return code === sideCodes.first ? "first" : "second";
+}
+
+function collaborationTerms(made: wasm.CollaborationTerms): CollaborationTerms {
+  try {
+    const parts = made.parts.map((part): TermsPart => {
+      const { kind, by, lastDay, shows } = part;
+      part.free();
+      return Object.freeze({
+        kind: kind === 1 ? "post" : "story",
+        by: sideOf(by),
+        lastDay,
+        shows,
+      });
+    });
+    return Object.freeze({
+      termsIdText: made.termsIdText,
+      requestText: made.requestText,
+      number: made.number,
+      accounts: Object.freeze({ first: made.firstText, second: made.secondText }),
+      owner: sideOf(made.owner),
+      answerDays: made.answerDays,
+      changeRounds: made.changeRounds,
+      publicDays: made.publicDays,
+      sharesFigures: made.sharesFigures,
+      title: made.title,
+      agreed: made.agreed,
+      parts: Object.freeze(parts),
     });
   } finally {
     made.free();
@@ -1270,6 +1382,22 @@ export class Session {
   }
 
   /**
+   * Signs the terms of a collaboration for `side` and returns the envelope.
+   * `terms` are the bytes that `WhitespaceCrypto.readTerms` read for the
+   * screen on which the person agrees. Terms that nobody may sign fail with
+   * the codes of collaborations protocol section 6.
+   */
+  signTerms(
+    terms: Uint8Array,
+    side: TermsSide,
+    options: { readonly signedAt: UnixSeconds },
+  ): Uint8Array {
+    const time = unixSeconds(options.signedAt);
+    const bytes = plainCopy(terms);
+    return call(() => this.#session.signTerms(bytes, sideCode(side), time));
+  }
+
+  /**
    * Signs the manifest of one original for an image story at `provider`
    * (32 bytes). The manifest expires at `createdAt` plus 86400 seconds.
    * Sign once per story attempt and pass the result to `signImageStory`.
@@ -1724,6 +1852,31 @@ export class ViewerState {
   }
 
   /**
+   * Verifies the signature of one side under the terms the app shows
+   * (collaborations protocol section 8). Pin the root key of `account` first.
+   */
+  verifyTerms(input: TermsToVerify): VerifiedTermsSignature {
+    const receivedAt = unixSeconds(input.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyTerms(
+        input.signature,
+        [...input.standings],
+        input.account,
+        input.terms,
+        sideCode(input.side),
+        receivedAt,
+        now,
+      ),
+    );
+    try {
+      return Object.freeze({ signedAt: unixSeconds(made.signedAt), forItself: made.forItself });
+    } finally {
+      made.free();
+    }
+  }
+
+  /**
    * Verifies one story of an account's list (stories protocol section 9),
    * and that it has not ended by this viewer's floor.
    */
@@ -2108,6 +2261,15 @@ export class WhitespaceCrypto {
   /** The post id of a post envelope, 66 lowercase hex digits. */
   postIdText(envelope: Uint8Array): string {
     return call(() => this.#module.postIdText(envelope));
+  }
+
+  /**
+   * Reads one version of the terms of a collaboration from its exact bytes.
+   * An app shows these fields, and nothing else the hub says about them.
+   * Terms with a price fail with `unknown_critical_extension`.
+   */
+  readTerms(terms: Uint8Array): CollaborationTerms {
+    return collaborationTerms(call(() => this.#module.readTerms(terms)));
   }
 
   /** The audience of the hub whose root key is `hubRootKey`. */

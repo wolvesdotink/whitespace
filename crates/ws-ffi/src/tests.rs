@@ -28,6 +28,7 @@ const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json"
 /// so any ML-DSA-87 key serves to make a session.
 const POSTS_HUB: &str = "creator-ml-dsa-87";
 const COMMENTS: &str = include_str!("../../ws-protocol/tests/vectors/comments-v1.json");
+const COLLABORATIONS: &str = include_str!("../../ws-protocol/tests/vectors/collaborations-v1.json");
 const STORIES: &str = include_str!("../../ws-protocol/tests/vectors/stories-v1.json");
 const STORAGE: &str = include_str!("../../ws-protocol/tests/vectors/storage-v1.json");
 
@@ -583,6 +584,69 @@ fn comments_match_the_vectors_and_only_publishable_ones_are_signed() {
         signed += 1;
     }
     assert!(signed >= 5, "{signed}");
+}
+
+#[test]
+fn terms_read_and_sign_as_the_vectors_say() {
+    let v = json(COLLABORATIONS);
+    let (mut signed, mut refused) = (0, 0);
+    for case in v["signatures"].as_array().unwrap() {
+        let (name, expected) = (s(case, "name"), &case["expected"]);
+        if s(expected, "result") != "ok" {
+            continue;
+        }
+        let contents = &expected["contents"];
+        let theirs = unhex(s(case, "envelope"));
+        // The terms stand in the payload behind the fields of fixed length,
+        // before the count of extensions.
+        let terms = &signed_part(&theirs)[42 + 30..];
+        let terms = &terms[..terms.len() - 1];
+        let read = crate::read_terms(terms).unwrap();
+        let fields = &contents["terms"];
+        let parts: Vec<Value> = read
+            .parts
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "kind": p.kind, "by": p.by, "last_day": p.last_day, "shows": p.shows,
+                })
+            })
+            .collect();
+        let shown = serde_json::json!({
+            "request": read.request_text,
+            "number": read.number,
+            "sides": [read.first_text, read.second_text],
+            "owner": read.owner,
+            "answer_days": read.answer_days,
+            "change_rounds": read.change_rounds,
+            "public_days": read.public_days,
+            "shares_figures": read.shares_figures,
+            "title": read.title,
+            "agreed": read.agreed,
+            "parts": parts,
+            "extensions": fields["extensions"],
+        });
+        assert_eq!(&shown, fields, "{name}");
+        assert_eq!(read.terms_id_text, s(case, "terms"), "{name}");
+
+        let key = s(&case["directory"], "key");
+        let device = session(&v, key, &unhex(s(contents, "account")), "creator-ml-dsa-87");
+        let side = u8::try_from(u(contents, "side")).unwrap();
+        let mine = device.sign_terms(terms, side, u(contents, "signed_at"));
+        let agreeable = s(expected, "agreeable");
+        if agreeable != "ok" {
+            assert_eq!(code(mine).as_str(), agreeable, "{name}");
+            refused += 1;
+            continue;
+        }
+        assert_eq!(signed_part(&mine.unwrap()), signed_part(&theirs), "{name}");
+        for side in [0, 3] {
+            let odd = device.sign_terms(terms, side, 1);
+            assert_eq!(code(odd), ErrorCode::InvalidInput, "{name}");
+        }
+        signed += 1;
+    }
+    assert!(signed >= 5 && refused >= 5, "{signed} {refused}");
 }
 
 #[test]

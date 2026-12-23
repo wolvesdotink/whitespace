@@ -1,6 +1,7 @@
 //! A device signed in to one account on one hub.
 
 mod story;
+mod terms;
 
 use core::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};

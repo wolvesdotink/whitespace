@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and of step 4 the format and the signature of the terms, in the [collaborations protocol](../protocol/collaborations.md). It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so is step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -75,6 +75,8 @@ The plan asks for an encrypted thread, an MLS group. The hub tells the people of
 **Versions.** Either side writes a new version, and the hub shows what changed. A version has a number and never changes. Signing names the version, so nobody signs words that were replaced a moment before: a signature under an old one answers `terms_changed`.
 
 **The signature.** The device key of the person signs the bytes of the version, as a new structure type in `ws-protocol`. For an organisation the statement also names it. Each app verifies the other side's signature against the directory before it shows "signed". Rejected: relying on the signed request. The hub would then be the only witness of what was agreed, and it is not a party.
+
+**The hub writes the bytes.** The app sends the fields. The hub checks them, gives the version its number and encodes it. Both sides read these exact bytes, also the one who wrote them. An app shows the terms from the bytes it signs, never from its own form, so the hub cannot change a word unseen. Rejected: an app that builds the bytes. Every client would need a second encoder for all the fields, and two people who write at once would both take the same number.
 
 **Changing signed terms** takes a new version that both sign. Until then the old one holds. What is paid already cannot change its price, its kind or who delivers it.
 
@@ -209,7 +211,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 3 | App: the setting, the button on pages, the lists, answering | 2 | 500 |
 | 4 | Protocol: the signed terms, with test vectors and the client core | Nothing | 1,000 |
 | 5 | Terms: versions, notes, signing, and the project that the second signature creates | 1, 4, step 13b of 0007 | 1,000 |
-| 6 | App: writing terms, what changed, signing, verifying the other signature | 3, 5 | 500 |
+| 6 | App: writing terms, what changed, signing, verifying the other signature. With a test that the app refuses a signature for a person's side by somebody else (`forItself: false`), and one for an organisation's side by its own account (`forItself: true`). The client core cannot refuse them, because it does not know which side is an organisation | 3, 5 | 500 |
 | 7 | Parts that are posts: drafts, their leases, approval, silence, publishing only what was approved | 5, step 14 of 0007 | 1,000 |
 | 8 | App: submitting, reading a draft, approving, publishing | 6, 7 | 500 |
 | 9 | Stories as parts, and the kept version | 7 | 600 |

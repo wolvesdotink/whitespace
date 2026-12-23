@@ -105,6 +105,9 @@ codes! {
     MissingSignature => "missing_signature",
     /// A request nonce was used before.
     Replayed => "replayed",
+    /// A signature covers other terms than the ones shown, or is for the
+    /// other side.
+    TermsMismatch => "terms_mismatch",
     /// Signing failed: the random source failed, or FIPS 204 rejection
     /// sampling ran past its bound.
     SigningFailed => "signing_failed",
@@ -129,6 +132,9 @@ codes! {
     MissingPartnershipLabel => "missing_partnership_label",
     /// An image does not have its block's aspect ratio.
     AspectMismatch => "aspect_mismatch",
+    /// The terms of a collaboration hold a number outside its limits, or an
+    /// extension this version cannot show.
+    OutOfRange => "out_of_range",
 
     // Codes of the hub's media module.
     /// An original has a media type the hub does not scan. The hub
@@ -233,6 +239,7 @@ impl From<ws_protocol::Error> for ClientError {
             E::ClockWentBack => ErrorCode::ClockWentBack,
             E::MissingSignature => ErrorCode::MissingSignature,
             E::Replayed => ErrorCode::Replayed,
+            E::TermsMismatch => ErrorCode::TermsMismatch,
             E::Signing => ErrorCode::SigningFailed,
             E::UnsupportedBlock => ErrorCode::UnsupportedBlock,
             _ => ErrorCode::Unexpected,
@@ -265,6 +272,7 @@ impl From<PublishCode> for ClientError {
             PublishCode::TooLong => ErrorCode::TooLong,
             PublishCode::MissingPartnershipLabel => ErrorCode::MissingPartnershipLabel,
             PublishCode::AspectMismatch => ErrorCode::AspectMismatch,
+            PublishCode::OutOfRange => ErrorCode::OutOfRange,
             _ => ErrorCode::Unexpected,
         };
         Self::new(code)
@@ -339,6 +347,7 @@ mod tests {
             E::ClockWentBack,
             E::MissingSignature,
             E::Replayed,
+            E::TermsMismatch,
             E::Signing,
             E::UnsupportedBlock,
         ] {
@@ -359,6 +368,7 @@ mod tests {
             P::TooLong,
             P::MissingPartnershipLabel,
             P::AspectMismatch,
+            P::OutOfRange,
         ] {
             let error = ClientError::from(PublishError::new(code, Some(3)));
             assert_eq!(error.code().as_str(), code.code());

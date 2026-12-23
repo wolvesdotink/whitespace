@@ -119,6 +119,184 @@ export class CleanVideo {
 if (Symbol.dispose) CleanVideo.prototype[Symbol.dispose] = CleanVideo.prototype.free;
 
 /**
+ * One version of the terms of a collaboration.
+ */
+export class CollaborationTerms {
+    static __wrap(ptr) {
+        const obj = Object.create(CollaborationTerms.prototype);
+        obj.__wbg_ptr = ptr;
+        CollaborationTermsFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        CollaborationTermsFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_collaborationterms_free(ptr, 0);
+    }
+    /**
+     * What else they agree on.
+     * @returns {string}
+     */
+    get agreed() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.collaborationterms_agreed(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * In how many days the other side answers a draft.
+     * @returns {number}
+     */
+    get answerDays() {
+        const ret = wasm.collaborationterms_answerDays(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * How often it may ask for changes.
+     * @returns {number}
+     */
+    get changeRounds() {
+        const ret = wasm.collaborationterms_changeRounds(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The account id of the first side in hex.
+     * @returns {string}
+     */
+    get firstText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.collaborationterms_firstText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The number of this version.
+     * @returns {number}
+     */
+    get number() {
+        const ret = wasm.collaborationterms_number(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * The side that owns the project, 1 or 2.
+     * @returns {number}
+     */
+    get owner() {
+        const ret = wasm.collaborationterms_owner(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The parts, in order.
+     * @returns {TermsPart[]}
+     */
+    get parts() {
+        const ret = wasm.collaborationterms_parts(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * How many days a part that is a post stays public at least, from its
+     * publication. It says nothing about a story.
+     * @returns {number}
+     */
+    get publicDays() {
+        const ret = wasm.collaborationterms_publicDays(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The id of the request in hex.
+     * @returns {string}
+     */
+    get requestText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.collaborationterms_requestText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The account id of the second side in hex.
+     * @returns {string}
+     */
+    get secondText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.collaborationterms_secondText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Whether the side that delivers a part shares its figures.
+     * @returns {boolean}
+     */
+    get sharesFigures() {
+        const ret = wasm.collaborationterms_sharesFigures(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The terms id in hex.
+     * @returns {string}
+     */
+    get termsIdText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.collaborationterms_termsIdText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The title.
+     * @returns {string}
+     */
+    get title() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.collaborationterms_title(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) CollaborationTerms.prototype[Symbol.dispose] = CollaborationTerms.prototype.free;
+
+/**
  * An object a player may load.
  */
 export class DerivedObject {
@@ -1671,6 +1849,26 @@ export class Session {
         return SignedStory.__wrap(ret[0]);
     }
     /**
+     * Signs the terms of a collaboration for a side, 1 or 2.
+     * @param {Uint8Array | number[]} terms
+     * @param {number} side
+     * @param {number} signed_at
+     * @returns {Uint8Array}
+     */
+    signTerms(terms, side, signed_at) {
+        const val2 = +side;
+        const val3 = +signed_at;
+        const ptr0 = passArray8ToWasm0(terms, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signTerms(this.__wbg_ptr, ptr0, len0, val2, val3);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v4;
+    }
+    /**
      * Signs the media manifest of a video story. The draft holds the video
      * alone.
      * @param {PostDraft} draft
@@ -2196,6 +2394,69 @@ export class StaffKey {
 if (Symbol.dispose) StaffKey.prototype[Symbol.dispose] = StaffKey.prototype.free;
 
 /**
+ * One part of the terms.
+ */
+export class TermsPart {
+    static __wrap(ptr) {
+        const obj = Object.create(TermsPart.prototype);
+        obj.__wbg_ptr = ptr;
+        TermsPartFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        TermsPartFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_termspart_free(ptr, 0);
+    }
+    /**
+     * The side that delivers it, 1 or 2.
+     * @returns {number}
+     */
+    get by() {
+        const ret = wasm.termspart_by(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * 1 for a post, 2 for a story.
+     * @returns {number}
+     */
+    get kind() {
+        const ret = wasm.termspart_kind(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The last day on which it goes live, in days since 1970-01-01.
+     * @returns {number}
+     */
+    get lastDay() {
+        const ret = wasm.termspart_lastDay(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * What it shows.
+     * @returns {string}
+     */
+    get shows() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.termspart_shows(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) TermsPart.prototype[Symbol.dispose] = TermsPart.prototype.free;
+
+/**
  * A verified comment, with its times checked by [`number`].
  */
 export class VerifiedComment {
@@ -2694,6 +2955,46 @@ export class VerifiedStory {
     }
 }
 if (Symbol.dispose) VerifiedStory.prototype[Symbol.dispose] = VerifiedStory.prototype.free;
+
+/**
+ * A verified signature under the terms, with its time checked by [`number`].
+ */
+export class VerifiedTermsSignature {
+    static __wrap(ptr) {
+        const obj = Object.create(VerifiedTermsSignature.prototype);
+        obj.__wbg_ptr = ptr;
+        VerifiedTermsSignatureFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VerifiedTermsSignatureFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_verifiedtermssignature_free(ptr, 0);
+    }
+    /**
+     * Whether the person is the side. It does not say whether the side is
+     * an organisation.
+     * @returns {boolean}
+     */
+    get forItself() {
+        const ret = wasm.verifiedtermssignature_forItself(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * When the device of the person says it signed.
+     * @returns {number}
+     */
+    get signedAt() {
+        const ret = wasm.verifiedtermssignature_signedAt(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) VerifiedTermsSignature.prototype[Symbol.dispose] = VerifiedTermsSignature.prototype.free;
 
 /**
  * The directory state of one viewer.
@@ -3341,6 +3642,44 @@ export class ViewerState {
         }
         return VerifiedStory.__wrap(ret[0]);
     }
+    /**
+     * Verifies a side's signature under the terms of a collaboration.
+     * @param {Uint8Array | number[]} signature
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} terms
+     * @param {number} side
+     * @param {number} received_at
+     * @param {number} system_time
+     * @returns {VerifiedTermsSignature}
+     */
+    verifyTerms(signature, standings, account, terms, side, received_at, system_time) {
+        const val5 = +side;
+        const val6 = +received_at;
+        const val7 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+        try {
+            ptr0 = passArray8ToWasm0(signature, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(terms, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyTerms(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5, val6, val7);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedTermsSignature.__wrap(ret[0]);
+    }
 }
 if (Symbol.dispose) ViewerState.prototype[Symbol.dispose] = ViewerState.prototype.free;
 
@@ -3518,6 +3857,21 @@ export function postIdText(envelope) {
 }
 
 /**
+ * Reads one version of the terms of a collaboration.
+ * @param {Uint8Array | number[]} terms
+ * @returns {CollaborationTerms}
+ */
+export function readTerms(terms) {
+    const ptr0 = passArray8ToWasm0(terms, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.readTerms(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return CollaborationTerms.__wrap(ret[0]);
+}
+
+/**
  * The SHA-256 of `data`, 64 lowercase hex digits.
  * @param {Uint8Array | number[]} data
  * @returns {string}
@@ -3592,6 +3946,10 @@ function __wbg_get_imports() {
             const ret = arg0.sourceLength;
             return ret;
         },
+        __wbg_termspart_new: function(arg0) {
+            const ret = TermsPart.__wrap(arg0);
+            return ret;
+        },
         __wbg_writeCopy_664c4827cf11e48c: function() { return handleError(function (arg0, arg1, arg2) {
             arg0.writeCopy(getArrayU8FromWasm0(arg1, arg2));
         }, arguments); },
@@ -3621,6 +3979,9 @@ const CleanFileFinalization = (typeof FinalizationRegistry === 'undefined')
 const CleanVideoFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_cleanvideo_free(ptr, 1));
+const CollaborationTermsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_collaborationterms_free(ptr, 1));
 const DerivedObjectFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_derivedobject_free(ptr, 1));
@@ -3672,6 +4033,9 @@ const SignedStoryFinalization = (typeof FinalizationRegistry === 'undefined')
 const StaffKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_staffkey_free(ptr, 1));
+const TermsPartFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_termspart_free(ptr, 1));
 const VerifiedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedcomment_free(ptr, 1));
@@ -3681,6 +4045,9 @@ const VerifiedPostFinalization = (typeof FinalizationRegistry === 'undefined')
 const VerifiedStoryFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedstory_free(ptr, 1));
+const VerifiedTermsSignatureFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_verifiedtermssignature_free(ptr, 1));
 const ViewerStateFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_viewerstate_free(ptr, 1));

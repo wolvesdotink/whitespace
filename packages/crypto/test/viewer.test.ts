@@ -153,6 +153,52 @@ test("a post by a revoked key is refused and the revocation survives a restart",
   expect(verify(restored, f.active).postIdText).toBe(f.active.postIdText);
 });
 
+test("terms are shown, signed and verified from the same bytes", () => {
+  const account = toHex(f.account);
+  const terms = crypto.readTerms(f.terms);
+  expect(terms).toEqual({
+    termsIdText: crypto.contentIdText(f.terms),
+    requestText: "07".repeat(16),
+    number: 2,
+    accounts: { first: account, second: "bd".repeat(16) },
+    owner: "second",
+    answerDays: 7,
+    changeRounds: 2,
+    publicDays: 30,
+    sharesFigures: true,
+    title: "The harbour",
+    agreed: "",
+    parts: [{ kind: "story", by: "first", lastDay: 20_900, shows: "A walk at night." }],
+  });
+  // A session signs the bytes the fixture's device signed, up to the key.
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  const signedAt = unixSeconds(f.now - 60);
+  const mine = session.signTerms(f.terms, "first", { signedAt });
+  const payload = (envelope: Uint8Array) => hexOf(envelope.subarray(38, 73 + f.terms.length));
+  expect(payload(mine)).toBe(payload(f.termsSignature));
+  expect(codeOf(() => session.signTerms(f.terms.subarray(1), "first", { signedAt }))).toBe(
+    "unknown_version",
+  );
+
+  const state = ready();
+  const given = {
+    signature: f.termsSignature,
+    standings: [f.active.standing],
+    account: f.account,
+    terms: f.terms,
+    side: "first" as const,
+    receivedAt: f.now,
+  };
+  expect(state.verifyTerms(given)).toEqual({ signedAt, forItself: true });
+  for (const [change, code] of [
+    [{ side: "second" }, "terms_mismatch"],
+    [{ terms: f.active.post }, "terms_mismatch"],
+    [{ standings: [] }, "wrong_signer"],
+  ] as const) {
+    expect(codeOf(() => state.verifyTerms({ ...given, ...change }))).toBe(code);
+  }
+});
+
 test("the clock floor never goes back", () => {
   let time: UnixSeconds = f.now;
   const state = ready(() => time);

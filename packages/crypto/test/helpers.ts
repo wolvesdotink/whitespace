@@ -35,6 +35,8 @@ interface FixtureJson {
   revoked: PublishedJson;
   image: PublishedJson;
   image_story: PublishedStoryJson;
+  terms: string;
+  terms_signature: string;
   provider: { id: string; entry: string; addresses: string[] };
   boundary: BoundaryJson;
 }
@@ -106,6 +108,9 @@ export interface Fixture {
   image: Published;
   /** An image story with its expiring manifest and publication record. */
   imageStory: PublishedStory;
+  /** Terms between the account, first, and another one, and its signature under them. */
+  terms: Uint8Array;
+  termsSignature: Uint8Array;
   /** A provider entry the hub directory key signed, and the addresses it states. */
   provider: { id: string; entry: Uint8Array; addresses: string[] };
   boundary: Boundary;
@@ -153,6 +158,8 @@ export function loadFixture(): Fixture {
       standing: fromHex(json.image_story.standing),
       imageOriginal: json.image_story.image_original,
     },
+    terms: fromHex(json.terms),
+    termsSignature: fromHex(json.terms_signature),
     provider: {
       id: json.provider.id,
       entry: fromHex(json.provider.entry),

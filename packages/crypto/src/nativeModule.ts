@@ -225,6 +225,8 @@ function session(key: native.Session): wasm.Session {
         language: string | null | undefined,
         at: number,
       ) => owned(run(() => key.signComment(post, text, language ?? undefined, BigInt(at)))),
+      signTerms: (terms: Uint8Array, side: number, at: number) =>
+        run(() => key.signTerms(terms, side, BigInt(at))),
       signStory: (text: string, language: string | null | undefined, paid: boolean, at: number) =>
         owned(run(() => key.signStory(text, language ?? undefined, paid, BigInt(at)))),
       signStoryManifest: (...given: Given<Parameters<wasm.Session["signStoryManifest"]>>) => {
@@ -461,6 +463,17 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return comment(run(verify));
   }
 
+  verifyTerms(
+    ...given: Given<Parameters<wasm.ViewerState["verifyTerms"]>>
+  ): wasm.VerifiedTermsSignature {
+    const [signature, standings, account, terms, side, received, at] = given;
+    const [receivedAt, now] = [BigInt(received), BigInt(at)];
+    const verify = () =>
+      this.#state.verifyTerms(signature, standings, account, terms, side, receivedAt, now);
+    const { signedAt, forItself } = run(verify);
+    return owned({ signedAt: Number(signedAt), forItself });
+  }
+
   verifyStory(...given: Given<Parameters<wasm.ViewerState["verifyStory"]>>): wasm.VerifiedStory {
     const [record, envelope, manifest, standings, account, at] = given;
     const media = manifest ?? undefined;
@@ -538,6 +551,10 @@ export const nativeModule: Module = {
   contentIdText: native.contentIdText,
   sha256Text: native.sha256Text,
   postIdText: (envelope) => run(() => native.postIdText(envelope)),
+  readTerms: (bytes) => {
+    const { parts, ...terms } = run(() => native.readTerms(bytes));
+    return owned({ ...terms, parts: parts.map((part) => owned({ ...part })) });
+  },
   hubAudience: (hub) => run(() => native.hubAudience(hub)),
   mediaTypeCode: native.mediaTypeCode,
   mediaTypeMime: native.mediaTypeMime,
