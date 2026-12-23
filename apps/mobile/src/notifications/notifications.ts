@@ -25,21 +25,20 @@ export const followerOf = (entry: NotificationEntry): string | null =>
 
 /**
  * Reads one page of notifications with the names of the followers, and
- * tells `shown` the highest id of a first page.
+ * tells `shown` the highest id of a first page, or null if it is empty.
  */
 export async function readNotificationsPage(
   api: AccountApi,
   cursor: string | null,
   bylinesOf: (accounts: readonly string[]) => Promise<ReadonlyMap<string, Byline>>,
-  shown: (id: number) => void,
+  shown: (id: number | null) => void,
 ): Promise<Outcome<Page<NotificationEntry>>> {
   const answer = await api.readNotifications({ cursor, newerThan: null });
   if (!answer.ok) return answer;
   const { notifications, nextCursor } = answer.value;
   const bylines = await bylinesOf(notifications.flatMap((entry) => followerIn(entry) ?? []));
   // Newest first: the first of a first page is the highest id.
-  const newest = notifications[0];
-  if (cursor === null && newest !== undefined) shown(newest.id);
+  if (cursor === null) shown(notifications[0]?.id ?? null);
   const items = notifications.map((notification): NotificationEntry => {
     const entry = { id: String(notification.id), notification };
     const account = followerIn(notification);

@@ -34,6 +34,8 @@ export class NewNotifications {
   #seen: number | null;
   /** The highest id the hub named in the last answer; null before one, or when it named none. */
   #newest: number | null = null;
+  /** Counts the looks at the list: an answer asked for before the last one is dropped. */
+  #looks = 0;
 
   constructor(storage: SeenStorage, ask: AskNewest) {
     this.#storage = storage;
@@ -49,20 +51,26 @@ export class NewNotifications {
     return () => this.#listeners.delete(listener);
   };
 
-  /** Asks the hub once. A failed answer leaves the mark as it was. */
+  /** Asks the hub once. A failed answer leaves the mark as it was, as does one the list overtook. */
   async check(): Promise<void> {
+    const looks = this.#looks;
     this.#seen = highest(this.#seen, this.#storage.read());
     const answer = await this.#ask(this.#seen);
-    if (!answer.ok) return;
+    if (!answer.ok || looks !== this.#looks) return;
     this.#newest = answer.value;
     this.#changed();
   }
 
-  /** Remembers `id`, once the list showed it. */
-  shown(id: number): void {
+  /**
+   * The list showed its first page: remembers its highest `id`, null for an
+   * empty one, and takes the mark away, also if what lit it is gone.
+   */
+  shown(id: number | null): void {
     const seen = highest(highest(this.#seen, this.#storage.read()), id);
-    this.#storage.write(seen ?? id);
+    if (seen !== null) this.#storage.write(seen);
     this.#seen = seen;
+    this.#newest = null;
+    this.#looks += 1;
     this.#changed();
   }
 
