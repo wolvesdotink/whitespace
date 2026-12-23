@@ -33,12 +33,6 @@ const DESCRIPTION_MAX_LINE_BREAKS: usize = 5;
 /// The most code points in one grapheme cluster.
 const CLUSTER_MAX: usize = 16;
 
-/// The most code points of a name as sent.
-const NAME_MAX_CHARS: usize = NAME_MAX * CLUSTER_MAX;
-
-/// The most code points of a description as sent, after CR LF became LF.
-const DESCRIPTION_MAX_CHARS: usize = DESCRIPTION_MAX * CLUSTER_MAX;
-
 /// The most transparent marks the ZWNJ check skips on each side.
 const TRANSPARENT_MAX: usize = 4;
 
@@ -326,7 +320,13 @@ impl DescriptionError {
 /// grapheme clusters, at least one letter, number or emoji. The same
 /// rules as the profiles module's display name.
 pub fn parse_name(input: &str) -> Result<String, NameError> {
-    if !check_size(input, NAME_MAX_CHARS, false) {
+    parse_line(input, NAME_MAX)
+}
+
+/// As [`parse_name`] for a line of up to `max` grapheme clusters. The detail
+/// of the error speaks of a name.
+pub fn parse_line(input: &str, max: usize) -> Result<String, NameError> {
+    if !check_size(input, max.saturating_mul(CLUSTER_MAX), false) {
         return Err(NameError::TooLong);
     }
     if !check_characters(input, false) {
@@ -339,7 +339,7 @@ pub fn parse_name(input: &str) -> Result<String, NameError> {
     if !check_characters(&name, false) || has_overlong_cluster(&name) {
         return Err(NameError::BadCharacters);
     }
-    if !check_text_len(&name, NAME_MAX) {
+    if !check_text_len(&name, max) {
         return Err(NameError::TooLong);
     }
     if !name.chars().any(shows_something) {
@@ -352,7 +352,18 @@ pub fn parse_name(input: &str) -> Result<String, NameError> {
 /// grapheme clusters, at most 5 line breaks. The same rules as the
 /// profiles module's bio. An empty description is valid.
 pub fn parse_description(input: &str) -> Result<String, DescriptionError> {
-    if !check_size(input, DESCRIPTION_MAX_CHARS, true) {
+    parse_text(input, DESCRIPTION_MAX, DESCRIPTION_MAX_LINE_BREAKS)
+}
+
+/// As [`parse_description`] for a text of up to `max` grapheme clusters and
+/// `max_line_breaks` line breaks. The detail of the error speaks of a
+/// description.
+pub fn parse_text(
+    input: &str,
+    max: usize,
+    max_line_breaks: usize,
+) -> Result<String, DescriptionError> {
+    if !check_size(input, max.saturating_mul(CLUSTER_MAX), true) {
         return Err(DescriptionError::TooLong);
     }
     let unified = input.replace("\r\n", "\n").replace('\r', "\n");
@@ -367,11 +378,11 @@ pub fn parse_description(input: &str) -> Result<String, DescriptionError> {
         return Err(DescriptionError::BadCharacters);
     }
     let clusters = description.graphemes(true).count();
-    if clusters > DESCRIPTION_MAX {
+    if clusters > max {
         return Err(DescriptionError::TooLong);
     }
     let line_breaks = description.chars().filter(|&ch| ch == '\n').count();
-    if line_breaks > DESCRIPTION_MAX_LINE_BREAKS {
+    if line_breaks > max_line_breaks {
         return Err(DescriptionError::TooManyLineBreaks);
     }
     Ok(description)

@@ -769,6 +769,30 @@ export const projectProblemCodes = [
 export type ProjectProblemCode = (typeof projectProblemCodes)[number];
 
 /**
+ * Every `code` the hub's collaborations module sends, in the order of
+ * `crates/modules/collaborations/src/error.rs`, checked against it by a test.
+ */
+export const collaborationProblemCodes = [
+  "malformed",
+  "invalid_cursor",
+  "invalid_limit",
+  "invalid_title",
+  "invalid_brief",
+  "account_deleted",
+  "not_reachable",
+  "asked_recently",
+  "request_open",
+  "open_request_limit_reached",
+  "daily_request_limit_reached",
+  "request_not_found",
+  "request_answered",
+  "requests_closed",
+] as const;
+
+/** A `code` of the collaborations module, for `/collaborations/...`. */
+export type CollaborationProblemCode = (typeof collaborationProblemCodes)[number];
+
+/**
  * Every `code` the hub's organisations module sends, in the order of
  * `crates/modules/organisations/src/error.rs`, checked against it by a test.
  */

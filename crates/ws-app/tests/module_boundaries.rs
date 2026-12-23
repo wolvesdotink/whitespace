@@ -212,6 +212,7 @@ fn no_module_crate_depends_on_another() {
         "ws-notifications",
         "ws-organisations",
         "ws-projects",
+        "ws-collaborations",
     ] {
         assert!(
             modules.iter().any(|m| m == expected),

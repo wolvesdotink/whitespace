@@ -1,0 +1,482 @@
+//! The HTTP routes of the module, mounted under `/collaborations`.
+
+use axum::Json;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::map_response;
+use axum::response::Response;
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::text::{parse_line, parse_text};
+use ws_core::{
+    AppState, LimitClass, PathId, Problem, SignedRequest, hex, limited, no_query, page_query,
+    parse_hex, path_id,
+};
+use ws_protocol::AccountId;
+
+use crate::RequestsOpen;
+use crate::error::{Code, Failure};
+use crate::store::{self, Draft, List, Others, Request, RequestState, RequestsFrom};
+
+/// The most grapheme clusters of a title.
+const TITLE_MAX: usize = 100;
+/// The most grapheme clusters of a brief.
+const BRIEF_MAX: usize = 2000;
+/// The most line breaks of a brief.
+const BRIEF_LINE_BREAKS: usize = 60;
+
+/// The largest body a route that takes one reads: above a title of 100 and a
+/// brief of 2000 grapheme clusters of 16 characters of 4 bytes.
+const BODY_LIMIT: usize = 140_000;
+
+/// The routes.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    let with_body = OpenApiRouter::default()
+        .routes(limited(LimitClass::Block, routes!(set_requests_from)))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(send_collaboration_request),
+        ))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT));
+    // A body of one byte or more gets 413 before the signature is checked.
+    let without_body = OpenApiRouter::default()
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(read_requests_from),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(read_reach)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(list_sent_requests),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(list_received_requests),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(accept_collaboration_request),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(decline_collaboration_request),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(withdraw_collaboration_request),
+        ))
+        .layer(DefaultBodyLimit::max(0));
+    with_body.merge(without_body).layer(map_response(no_store))
+}
+
+async fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Who may send the account a request to work together.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+pub struct RequestsFromSetting {
+    /// Who may.
+    pub requests_from: RequestsFrom,
+}
+
+/// Whether the caller may send an account a request.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct CollaborationReach {
+    /// Whether it may.
+    pub reachable: bool,
+}
+
+/// The body of `POST /collaborations/requests`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CollaborationRequestInput {
+    /// The account that is asked, 32 lowercase hex digits.
+    pub account: String,
+    /// 1 to 100 grapheme clusters, by the rules of a display name.
+    pub title: String,
+    /// 1 to 2000 grapheme clusters with at most 60 line breaks, by the rules of
+    /// a bio.
+    pub brief: String,
+    /// 32 lowercase hex digits the client drew at random.
+    pub creation_key: String,
+}
+
+/// A request to work together, as one of its two sides reads it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CollaborationRequest {
+    /// The id, 32 lowercase hex digits.
+    pub id: String,
+    /// The other side.
+    pub account: String,
+    /// The title.
+    pub title: String,
+    /// What the work is about.
+    pub brief: String,
+    /// Where it stands.
+    pub state: RequestState,
+    /// When it was sent, in seconds since the Unix epoch.
+    pub sent_at: i64,
+    /// When it expires if nobody answers.
+    pub expires_at: i64,
+    /// When it was answered or withdrawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+}
+
+/// One page of requests, newest first.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CollaborationRequestPage {
+    /// The requests.
+    pub requests: Vec<CollaborationRequest>,
+    /// The cursor of the next page, or null on the last one.
+    pub next_cursor: Option<String>,
+}
+
+/// `request` as the account reads it in its `list`.
+pub(crate) fn view(list: List, request: Request) -> CollaborationRequest {
+    CollaborationRequest {
+        id: hex(&request.id),
+        account: hex(list.other(&request).as_bytes()),
+        title: request.title,
+        brief: request.brief,
+        state: request.state,
+        sent_at: request.sent_at.unix_timestamp(),
+        expires_at: request.expires_at.unix_timestamp(),
+        ended_at: request.ended_at.map(OffsetDateTime::unix_timestamp),
+    }
+}
+
+fn malformed(detail: &'static str) -> Failure {
+    Failure::refuse(Code::Malformed, detail)
+}
+
+fn parse_account(text: &str) -> Result<AccountId, Failure> {
+    parse_hex(text.as_bytes())
+        .map(AccountId::from_bytes)
+        .ok_or_else(|| malformed("account is 32 lowercase hex digits."))
+}
+
+fn title(input: &str) -> Result<String, Failure> {
+    let refused = "A title has 1 to 100 characters, one of them visible, and no line break.";
+    parse_line(input, TITLE_MAX).map_err(|_| Failure::refuse(Code::InvalidTitle, refused))
+}
+
+fn brief(input: &str) -> Result<String, Failure> {
+    parse_text(input, BRIEF_MAX, BRIEF_LINE_BREAKS)
+        .ok()
+        .filter(|brief| !brief.is_empty())
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::InvalidBrief,
+                "A brief has 1 to 2000 characters, at most 60 line breaks and no control characters.",
+            )
+        })
+}
+
+/// Who may send you requests.
+#[utoipa::path(
+    get,
+    path = "/requests-from",
+    tag = "collaborations",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The setting. An account that never chose has `verified_organisations`.", body = RequestsFromSetting),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn read_requests_from(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<RequestsFromSetting>, Failure> {
+    no_query::<Code>(&signed)?;
+    let others = Others::of(&state)?;
+    let caller = signed.caller().account();
+    let requests_from = store::read_setting(state.pool(), others.standing, &caller).await?;
+    Ok(Json(RequestsFromSetting { requests_from }))
+}
+
+/// Set who may send you requests.
+#[utoipa::path(
+    put,
+    path = "/requests-from",
+    tag = "collaborations",
+    request_body = RequestsFromSetting,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The setting holds."),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`requests_closed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn set_requests_from(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    no_query::<Code>(&signed)?;
+    let input: RequestsFromSetting = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("requests_from is everyone, verified_organisations, following or nobody.")
+    })?;
+    let from = input.requests_from;
+    if matches!(from, RequestsFrom::Everyone | RequestsFrom::Following)
+        && state.extension::<RequestsOpen>().is_none()
+    {
+        return Err(Failure::refuse(
+            Code::RequestsClosed,
+            "No account of this hub takes requests from everyone or from accounts it follows yet.",
+        ));
+    }
+    let others = Others::of(&state)?;
+    let caller = signed.caller().account();
+    store::set_setting(state.pool(), others.standing, &caller, from).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether you may send an account a request.
+#[utoipa::path(
+    get,
+    path = "/reach/{account}",
+    tag = "collaborations",
+    params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Whether the caller may.", body = CollaborationReach),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn read_reach(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationReach>, Failure> {
+    let to = path_id(path, "An account id is 32 lowercase hex digits.")?;
+    let to = AccountId::from_bytes(to);
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    let reachable = store::reachable(state.pool(), Others::of(&state)?, &caller, &to).await?;
+    Ok(Json(CollaborationReach { reachable }))
+}
+
+/// Ask an account to work together.
+///
+/// A retry with the same `creation_key` returns the request that is there.
+#[utoipa::path(
+    post,
+    path = "/requests",
+    tag = "collaborations",
+    request_body = CollaborationRequestInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The request was sent.", body = CollaborationRequest),
+        (status = 200, description = "The request that this creation key made before.", body = CollaborationRequest),
+        (status = 400, description = "`malformed`, `invalid_title`, `invalid_brief`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_reachable`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn send_collaboration_request(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<(StatusCode, Json<CollaborationRequest>), Failure> {
+    no_query::<Code>(&signed)?;
+    let input: CollaborationRequestInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is a JSON object with account, title, brief and creation_key.")
+    })?;
+    let draft = Draft {
+        to: parse_account(&input.account)?,
+        client_key: parse_hex(input.creation_key.as_bytes())
+            .ok_or_else(|| malformed("creation_key is 32 lowercase hex digits."))?,
+        title: title(&input.title)?,
+        brief: brief(&input.brief)?,
+    };
+    let caller = signed.caller().account();
+    let (request, new) = store::send(state.pool(), Others::of(&state)?, &caller, draft).await?;
+    let status = if new {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(view(List::Sent, request))))
+}
+
+async fn list(
+    state: &AppState,
+    signed: &SignedRequest,
+    list: List,
+) -> Result<Json<CollaborationRequestPage>, Failure> {
+    let (after, limit) = page_query::<Code>(signed, list.cursor())?;
+    let caller = signed.caller().account();
+    let page = store::page(
+        state.pool(),
+        Others::of(state)?,
+        &caller,
+        list,
+        after,
+        limit,
+    )
+    .await?;
+    Ok(Json(CollaborationRequestPage {
+        requests: page.items.into_iter().map(|r| view(list, r)).collect(),
+        next_cursor: page.next,
+    }))
+}
+
+/// The requests you sent.
+///
+/// Without those that were withdrawn or expired, newest first.
+#[utoipa::path(
+    get,
+    path = "/requests/sent",
+    tag = "collaborations",
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page.", body = CollaborationRequestPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit`, `malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn list_sent_requests(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationRequestPage>, Failure> {
+    list(&state, &signed, List::Sent).await
+}
+
+/// The requests you received.
+///
+/// Without those that were withdrawn or expired, and open ones whose sender is
+/// closed or behind a block, newest first.
+#[utoipa::path(
+    get,
+    path = "/requests/received",
+    tag = "collaborations",
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page.", body = CollaborationRequestPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit`, `malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn list_received_requests(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationRequestPage>, Failure> {
+    list(&state, &signed, List::Received).await
+}
+
+/// The caller and the request of a path without a query.
+fn act_on(path: PathId, signed: &SignedRequest) -> Result<(AccountId, [u8; 16]), Failure> {
+    let request = path_id(path, "A request id is 32 lowercase hex digits.")?;
+    no_query::<Code>(signed)?;
+    Ok((signed.caller().account(), request))
+}
+
+/// Accept a request you received.
+#[utoipa::path(
+    post,
+    path = "/requests/{id}/accept",
+    tag = "collaborations",
+    params(("id" = String, Path, description = "The request, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The request is accepted."),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`request_answered`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn accept_collaboration_request(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let (caller, request) = act_on(path, &signed)?;
+    store::answer(state.pool(), Others::of(&state)?, &caller, &request, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Decline a request you received.
+#[utoipa::path(
+    post,
+    path = "/requests/{id}/decline",
+    tag = "collaborations",
+    params(("id" = String, Path, description = "The request, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The request is declined."),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`request_answered`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn decline_collaboration_request(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let (caller, request) = act_on(path, &signed)?;
+    store::answer(state.pool(), Others::of(&state)?, &caller, &request, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Take back a request you sent.
+#[utoipa::path(
+    delete,
+    path = "/requests/{id}",
+    tag = "collaborations",
+    params(("id" = String, Path, description = "The request, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "No request of the caller with this id is open any more."),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`request_answered`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn withdraw_collaboration_request(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let (caller, request) = act_on(path, &signed)?;
+    let others = Others::of(&state)?;
+    store::withdraw(state.pool(), others.standing, &caller, &request).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

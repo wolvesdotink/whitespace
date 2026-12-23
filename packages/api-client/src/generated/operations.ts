@@ -7,6 +7,77 @@
  * success statuses carry a JSON body.
  */
 export const operationTable = {
+  "/collaborations/reach/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/collaborations/requests-from": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/collaborations/requests/received": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/sent": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/accept": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/decline": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/comments/by-post/{post_id}": {
     "get": {
       "signed": false,

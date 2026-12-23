@@ -1,0 +1,686 @@
+//! The tables of the module.
+//!
+//! Locks are taken in this order: the accounts (shared, by the identity
+//! module), the rows of `sides` in the order of their ids, a request. Whoever
+//! sends a request holds the rows of both sides, so of two at once the second
+//! sees the first in every limit and in the rule of one open request between
+//! two sides. Whoever answers or withdraws holds the request alone.
+
+use serde::{Deserialize, Serialize};
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use ws_core::{
+    AccountStanding, AppState, BlockCheck, FollowGraph, Page, Position, Standing, begin_read_as,
+    begin_write, begin_write_as, begin_write_on, one_more,
+};
+use ws_protocol::AccountId;
+
+use crate::error::{Code, Failure};
+
+/// How long a request waits for an answer.
+const OPEN_DAYS: i32 = 30;
+/// How long after a declined request the same sender sends no new one.
+const DECLINED_DAYS: i32 = 30;
+/// The same after one that the sender took back.
+const WITHDRAWN_DAYS: i32 = 7;
+/// How many open requests an account has sent at most.
+const OPEN_LIMIT: i64 = 20;
+/// How many requests an account sends in 24 hours at most.
+const DAILY_LIMIT: i64 = 10;
+/// How long a request that led to nothing is kept after it ended.
+const KEPT_DAYS: i32 = 184;
+/// How many requests one transaction removes.
+const REMOVE_BATCH: i64 = 500;
+/// The most rows one batch of a list reads.
+const MAX_BATCH: i64 = 1024;
+
+/// Who may send an account a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestsFrom {
+    /// Every account.
+    Everyone,
+    /// Organisations that a moderator verified.
+    VerifiedOrganisations,
+    /// The accounts it follows.
+    Following,
+    /// No account.
+    Nobody,
+}
+
+impl RequestsFrom {
+    /// What holds for an account that chose nothing: question 1 for the owner
+    /// in `docs/decisions/0011-collaborations.md`.
+    pub const DEFAULT: Self = Self::VerifiedOrganisations;
+
+    const fn stored(self) -> i16 {
+        match self {
+            Self::Everyone => 0,
+            Self::VerifiedOrganisations => 1,
+            Self::Following => 2,
+            Self::Nobody => 3,
+        }
+    }
+
+    fn read(stored: i16) -> Result<Self, Failure> {
+        match stored {
+            0 => Ok(Self::Everyone),
+            1 => Ok(Self::VerifiedOrganisations),
+            2 => Ok(Self::Following),
+            3 => Ok(Self::Nobody),
+            _ => Err(Failure::Internal("a setting has an unknown value")),
+        }
+    }
+}
+
+/// Where a request stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    /// It waits for an answer.
+    Open,
+    /// The recipient accepted it.
+    Accepted,
+    /// The recipient declined it.
+    Declined,
+    /// The sender took it back.
+    Withdrawn,
+    /// Nobody answered in time.
+    Expired,
+}
+
+const ACCEPTED: i16 = 1;
+const DECLINED: i16 = 2;
+const WITHDRAWN: i16 = 3;
+
+impl RequestState {
+    /// The state from the stored one, where `4` is an open one that expired.
+    fn read(stored: i16) -> Result<Self, Failure> {
+        match stored {
+            0 => Ok(Self::Open),
+            ACCEPTED => Ok(Self::Accepted),
+            DECLINED => Ok(Self::Declined),
+            WITHDRAWN => Ok(Self::Withdrawn),
+            4 => Ok(Self::Expired),
+            _ => Err(Failure::Internal("a request has an unknown state")),
+        }
+    }
+}
+
+/// What tells which requests an account may not read.
+pub(crate) type Hiding<'a> = (&'a dyn AccountStanding, &'a dyn BlockCheck);
+
+/// What the store asks other modules.
+#[derive(Clone, Copy)]
+pub(crate) struct Others<'a> {
+    pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) blocks: &'a dyn BlockCheck,
+    pub(crate) graph: &'a dyn FollowGraph,
+}
+
+impl<'a> Others<'a> {
+    pub(crate) fn of(state: &'a AppState) -> Result<Self, Failure> {
+        Ok(Self {
+            standing: state
+                .account_standing()
+                .ok_or(Failure::Internal("the app has no account standing"))?,
+            blocks: state
+                .block_check()
+                .ok_or(Failure::Internal("the app has no block check"))?,
+            graph: state
+                .follow_graph()
+                .ok_or(Failure::Internal("the app has no follow graph"))?,
+        })
+    }
+
+    fn hiding(self) -> Hiding<'a> {
+        (self.standing, self.blocks)
+    }
+}
+
+/// One request.
+#[derive(Debug, Clone)]
+pub(crate) struct Request {
+    pub(crate) id: [u8; 16],
+    pub(crate) sender: AccountId,
+    pub(crate) recipient: AccountId,
+    pub(crate) title: String,
+    pub(crate) brief: String,
+    pub(crate) state: RequestState,
+    pub(crate) sent_at: OffsetDateTime,
+    pub(crate) expires_at: OffsetDateTime,
+    pub(crate) ended_at: Option<OffsetDateTime>,
+}
+
+/// The columns of a [`Request`], in its order.
+type Row = (
+    [u8; 16],
+    [u8; 16],
+    [u8; 16],
+    String,
+    String,
+    i16,
+    OffsetDateTime,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+);
+
+macro_rules! columns {
+    () => {
+        "id, sender, recipient, title, brief,
+         CASE WHEN state = 0 AND expires_at <= now() THEN 4::smallint ELSE state END,
+         sent_at, expires_at, ended_at"
+    };
+}
+
+fn from_row(row: Row) -> Result<Request, Failure> {
+    let (id, sender, recipient, title, brief, state, sent_at, expires_at, ended_at) = row;
+    Ok(Request {
+        id,
+        sender: AccountId::from_bytes(sender),
+        recipient: AccountId::from_bytes(recipient),
+        title,
+        brief,
+        state: RequestState::read(state)?,
+        sent_at,
+        expires_at,
+        ended_at,
+    })
+}
+
+fn id(account: &AccountId) -> &[u8] {
+    &account.as_bytes()[..]
+}
+
+/// Who may send `account` a request, and whether it chose that itself.
+async fn setting(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<(RequestsFrom, bool), Failure> {
+    let chosen: Option<Option<i16>> =
+        sqlx::query_scalar("SELECT requests_from FROM collaborations.sides WHERE account = $1")
+            .bind(id(account))
+            .fetch_optional(conn)
+            .await?;
+    match chosen.flatten() {
+        Some(stored) => Ok((RequestsFrom::read(stored)?, true)),
+        None => Ok((RequestsFrom::DEFAULT, false)),
+    }
+}
+
+/// The setting of `caller`.
+pub(crate) async fn read_setting(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+) -> Result<RequestsFrom, Failure> {
+    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+    Ok(setting(&mut tx, caller).await?.0)
+}
+
+/// Sets who may send `caller` a request.
+pub(crate) async fn set_setting(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    from: RequestsFrom,
+) -> Result<(), Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    sqlx::query(
+        "INSERT INTO collaborations.sides (account, requests_from) VALUES ($1, $2)
+         ON CONFLICT (account) DO UPDATE SET requests_from = excluded.requests_from",
+    )
+    .bind(id(caller))
+    .bind(from.stored())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Whether `from` may send `to` a request, whose standing is `standing`.
+/// Nobody is a verified organisation here before step 2 of the decision.
+async fn may_send(
+    conn: &mut PgConnection,
+    others: Others<'_>,
+    from: &AccountId,
+    to: &AccountId,
+    standing: Standing,
+) -> Result<bool, Failure> {
+    if from == to || standing != Standing::Active {
+        return Ok(false);
+    }
+    let one = std::slice::from_ref(to);
+    if !others.standing.hidden(conn, one).await?.is_empty()
+        || others.blocks.blocked_between(conn, from, to).await?
+    {
+        return Ok(false);
+    }
+    match setting(conn, to).await?.0 {
+        RequestsFrom::Everyone => Ok(true),
+        RequestsFrom::Following => Ok(!others
+            .graph
+            .followers_among(conn, from, one)
+            .await?
+            .is_empty()),
+        RequestsFrom::VerifiedOrganisations | RequestsFrom::Nobody => Ok(false),
+    }
+}
+
+/// Whether `caller` may send `to` a request.
+pub(crate) async fn reachable(
+    pool: &PgPool,
+    others: Others<'_>,
+    caller: &AccountId,
+    to: &AccountId,
+) -> Result<bool, Failure> {
+    let (mut tx, standing) = begin_write_on::<Code>(pool, others.standing, caller, to).await?;
+    may_send(&mut tx, others, caller, to, standing).await
+}
+
+/// What a sender writes.
+pub(crate) struct Draft {
+    pub(crate) to: AccountId,
+    pub(crate) title: String,
+    pub(crate) brief: String,
+    pub(crate) client_key: [u8; 16],
+}
+
+/// The request that `sender` made with `key`.
+async fn made_with(
+    conn: &mut PgConnection,
+    sender: &AccountId,
+    key: &[u8; 16],
+) -> Result<Option<Request>, Failure> {
+    let row: Option<Row> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM collaborations.requests WHERE sender = $1 AND client_key = $2"
+    ))
+    .bind(id(sender))
+    .bind(&key[..])
+    .fetch_optional(conn)
+    .await?;
+    row.map(from_row).transpose()
+}
+
+/// `caller` sends a request. Returns it, and whether it is new. The limits come
+/// after [`may_send`], so that they tell nothing about the account.
+pub(crate) async fn send(
+    pool: &PgPool,
+    others: Others<'_>,
+    caller: &AccountId,
+    draft: Draft,
+) -> Result<(Request, bool), Failure> {
+    let to = &draft.to;
+    let (mut tx, standing) = begin_write_on::<Code>(pool, others.standing, caller, to).await?;
+    if standing == Standing::Active {
+        lock_sides(&mut tx, [caller, to]).await?;
+    }
+    if let Some(request) = made_with(&mut tx, caller, &draft.client_key).await? {
+        return Ok((request, false));
+    }
+    if !may_send(&mut tx, others, caller, to, standing).await? {
+        return Err(Failure::refuse(
+            Code::NotReachable,
+            "The caller cannot send a request to this account.",
+        ));
+    }
+    let (asked, between, open, today): (bool, bool, i64, i64) = sqlx::query_as(
+        "SELECT coalesce(bool_or(sender = $1 AND recipient = $2
+                    AND ((state = $3 AND ended_at > now() - make_interval(days => $4))
+                      OR (state = $5 AND ended_at > now() - make_interval(days => $6)))), false),
+                coalesce(bool_or(live AND (sender = $2 OR recipient = $2)), false),
+                count(*) FILTER (WHERE live AND sender = $1),
+                count(*) FILTER (WHERE sender = $1 AND sent_at > now() - interval '24 hours')
+         FROM (SELECT *, state = 0 AND expires_at > now() AS live
+               FROM collaborations.requests
+               WHERE sender = $1 OR (sender = $2 AND recipient = $1)) r",
+    )
+    .bind(id(caller))
+    .bind(id(to))
+    .bind(DECLINED)
+    .bind(DECLINED_DAYS)
+    .bind(WITHDRAWN)
+    .bind(WITHDRAWN_DAYS)
+    .fetch_one(&mut *tx)
+    .await?;
+    if between {
+        return Err(Failure::refuse(
+            Code::RequestOpen,
+            "A request between the two accounts is open already.",
+        ));
+    }
+    if asked {
+        return Err(Failure::refuse(
+            Code::AskedRecently,
+            "The account declined a request of the caller less than 30 days ago, or the caller took one back less than 7 days ago.",
+        ));
+    }
+    if open >= OPEN_LIMIT {
+        return Err(Failure::refuse(
+            Code::OpenRequestLimitReached,
+            "20 requests of the caller are open, the most there can be.",
+        ));
+    }
+    if today >= DAILY_LIMIT {
+        return Err(Failure::refuse(
+            Code::DailyRequestLimitReached,
+            "The caller sent 10 requests in the last 24 hours, the most there can be.",
+        ));
+    }
+    let mut new = [0u8; 16];
+    getrandom::fill(&mut new).map_err(|_| Failure::Internal("the random source failed"))?;
+    sqlx::query(
+        "INSERT INTO collaborations.requests
+             (id, sender, recipient, client_key, title, brief, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7))",
+    )
+    .bind(&new[..])
+    .bind(id(caller))
+    .bind(id(to))
+    .bind(&draft.client_key[..])
+    .bind(&draft.title)
+    .bind(&draft.brief)
+    .bind(OPEN_DAYS)
+    .execute(&mut *tx)
+    .await?;
+    let request = made_with(&mut tx, caller, &draft.client_key).await?;
+    let request = request.ok_or(Failure::Internal("a stored request is missing"))?;
+    tx.commit().await?;
+    Ok((request, true))
+}
+
+/// Locks the rows of `accounts` in `sides`, in the order of their ids, and
+/// makes those that are missing.
+async fn lock_sides(conn: &mut PgConnection, accounts: [&AccountId; 2]) -> Result<(), Failure> {
+    let ids = accounts.map(id);
+    sqlx::query(
+        "INSERT INTO collaborations.sides (account)
+         SELECT account FROM unnest($1::bytea[]) AS a (account) ORDER BY account
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&ids[..])
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "SELECT 1 FROM collaborations.sides WHERE account = ANY($1) ORDER BY account FOR UPDATE",
+    )
+    .bind(&ids[..])
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+fn not_found() -> Failure {
+    Failure::refuse(
+        Code::RequestNotFound,
+        "No request with this id waits for the caller.",
+    )
+}
+
+fn answered() -> Failure {
+    Failure::refuse(Code::RequestAnswered, "The request was answered already.")
+}
+
+/// `caller` accepts or declines a request it received. A repeat converges.
+pub(crate) async fn answer(
+    pool: &PgPool,
+    others: Others<'_>,
+    caller: &AccountId,
+    request: &[u8; 16],
+    accept: bool,
+) -> Result<(), Failure> {
+    let mut tx = begin_write_as::<Code>(pool, others.standing, caller).await?;
+    let row: Option<Row> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM collaborations.requests WHERE id = $1 AND recipient = $2 FOR UPDATE"
+    ))
+    .bind(&request[..])
+    .bind(id(caller))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let found = row.map(from_row).transpose()?.into_iter().collect();
+    let found = without_hidden(&mut tx, others.hiding(), caller, List::Received, found).await?;
+    let found = found.first().ok_or_else(not_found)?;
+    let (wanted, stored) = if accept {
+        (RequestState::Accepted, ACCEPTED)
+    } else {
+        (RequestState::Declined, DECLINED)
+    };
+    match found.state {
+        RequestState::Open => {
+            sqlx::query(
+                "UPDATE collaborations.requests SET state = $2, ended_at = now() WHERE id = $1",
+            )
+            .bind(&request[..])
+            .bind(stored)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        }
+        RequestState::Withdrawn | RequestState::Expired => Err(not_found()),
+        state if state == wanted => Ok(()),
+        RequestState::Accepted | RequestState::Declined => Err(answered()),
+    }
+}
+
+/// `caller` takes back a request it sent. Succeeds when there is none to take
+/// back, also for one that expired or is not the caller's.
+pub(crate) async fn withdraw(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    request: &[u8; 16],
+) -> Result<(), Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let state: Option<i16> = sqlx::query_scalar(
+        "SELECT state FROM collaborations.requests WHERE id = $1 AND sender = $2 FOR UPDATE",
+    )
+    .bind(&request[..])
+    .bind(id(caller))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if matches!(state, Some(ACCEPTED | DECLINED)) {
+        return Err(answered());
+    }
+    sqlx::query(
+        "UPDATE collaborations.requests SET state = $3, ended_at = now()
+         WHERE id = $1 AND sender = $2 AND state = 0 AND expires_at > now()",
+    )
+    .bind(&request[..])
+    .bind(id(caller))
+    .bind(WITHDRAWN)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Which of the two lists of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum List {
+    /// The requests it sent.
+    Sent,
+    /// The requests it received.
+    Received,
+}
+
+impl List {
+    /// The cursor prefix of the list.
+    pub(crate) const fn cursor(self) -> char {
+        match self {
+            Self::Sent => 's',
+            Self::Received => 'r',
+        }
+    }
+
+    /// The other side of `request` for the account whose list this is.
+    pub(crate) const fn other(self, request: &Request) -> AccountId {
+        match self {
+            Self::Sent => request.recipient,
+            Self::Received => request.sender,
+        }
+    }
+}
+
+/// `requests` of the `list` of `account` without those it may not read. A block
+/// and a closed account hide only a received one that is open: an answered one
+/// ends in no other way, so its absence would tell of the block.
+async fn without_hidden(
+    conn: &mut PgConnection,
+    (standing, blocks): Hiding<'_>,
+    account: &AccountId,
+    list: List,
+    requests: Vec<Request>,
+) -> Result<Vec<Request>, Failure> {
+    let sides: Vec<AccountId> = requests.iter().map(|r| list.other(r)).collect();
+    let gone = standing.deleted(conn, &sides).await?;
+    let mut hidden = Vec::new();
+    if list == List::Received {
+        hidden.extend(standing.hidden(conn, &sides).await?);
+        hidden.extend(blocks.blocked_among(conn, account, &sides).await?);
+    }
+    let mut requests = requests;
+    requests.retain(|request| {
+        let other = list.other(request);
+        !gone.contains(&other) && !(request.state == RequestState::Open && hidden.contains(&other))
+    });
+    Ok(requests)
+}
+
+/// Up to `batch` requests of `account` after the position `after`, newest
+/// first, without those it may not read, and where to read on, or `None` at
+/// the end. Without `all`, those that were withdrawn or expired are left out.
+pub(crate) async fn batch(
+    conn: &mut PgConnection,
+    hiding: Hiding<'_>,
+    account: &AccountId,
+    list: List,
+    after: Option<Position>,
+    batch: i64,
+    all: bool,
+) -> Result<(Vec<Request>, Option<Position>), Failure> {
+    macro_rules! select {
+        ($side:literal) => {
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM collaborations.requests WHERE ",
+                $side,
+                " = $1
+                  AND (sent_at, id) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
+                  AND ($5 OR state IN (1, 2) OR (state = 0 AND expires_at > now()))
+                 ORDER BY sent_at DESC, id DESC
+                 LIMIT $4"
+            ))
+        };
+    }
+    let query = match list {
+        List::Sent => select!("sender"),
+        List::Received => select!("recipient"),
+    };
+    let rows: Vec<Row> = query
+        .bind(id(account))
+        .bind(after.map(|(at, _)| at))
+        .bind(after.map(|(_, key)| key))
+        .bind(batch)
+        .bind(all)
+        .fetch_all(&mut *conn)
+        .await?;
+    let full = i64::try_from(rows.len()).unwrap_or(i64::MAX) >= batch;
+    let requests = rows.into_iter().map(from_row);
+    let requests = requests.collect::<Result<Vec<_>, _>>()?;
+    let next = requests.last().filter(|_| full).map(|r| (r.sent_at, r.id));
+    let shown = without_hidden(conn, hiding, account, list, requests).await?;
+    Ok((shown, next))
+}
+
+/// One page of the `list` of `caller`, newest first. Reads on until it holds
+/// one request more than the page, or the rows end, so neither the length of
+/// a page nor its cursor tells that a request was left out.
+pub(crate) async fn page(
+    pool: &PgPool,
+    others: Others<'_>,
+    caller: &AccountId,
+    list: List,
+    mut after: Option<Position>,
+    limit: usize,
+) -> Result<Page<Request>, Failure> {
+    let mut tx = begin_read_as::<Code>(pool, others.standing, caller).await?;
+    let mut size = one_more(limit);
+    let mut shown = Vec::new();
+    loop {
+        let (requests, next) =
+            batch(&mut tx, others.hiding(), caller, list, after, size, false).await?;
+        shown.extend(requests);
+        if shown.len() > limit || next.is_none() {
+            break;
+        }
+        after = next;
+        size = size.saturating_mul(2).min(MAX_BATCH);
+    }
+    Ok(Page::new(shown, limit, list.cursor(), |request| {
+        (request.sent_at, request.id)
+    }))
+}
+
+/// What the export says of the setting of `account`: nothing unless it chose.
+pub(crate) async fn chosen(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<RequestsFrom>, Failure> {
+    let (from, chosen) = setting(conn, account).await?;
+    Ok(chosen.then_some(from))
+}
+
+/// Removes what the tables hold of a deleted account, in batches.
+pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    loop {
+        let mut tx = begin_write(pool).await?;
+        let gone = sqlx::query(
+            "DELETE FROM collaborations.requests WHERE id IN (
+                 SELECT id FROM collaborations.requests WHERE sender = $1 OR recipient = $1
+                 ORDER BY id LIMIT $2 FOR UPDATE)",
+        )
+        .bind(id(account))
+        .bind(REMOVE_BATCH)
+        .execute(&mut *tx)
+        .await?;
+        if gone.rows_affected() == 0 {
+            sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
+                .bind(id(account))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        if gone.rows_affected() == 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// Removes the requests that led to nothing and ended long enough ago, in
+/// batches.
+pub(crate) async fn remove_old(pool: &PgPool) -> Result<(), sqlx::Error> {
+    loop {
+        let gone = sqlx::query(
+            "DELETE FROM collaborations.requests WHERE id IN (
+                 SELECT id FROM collaborations.requests
+                 WHERE state <> $1
+                   AND coalesce(ended_at, expires_at) < now() - make_interval(days => $2)
+                 ORDER BY id LIMIT $3 FOR UPDATE)",
+        )
+        .bind(ACCEPTED)
+        .bind(KEPT_DAYS)
+        .bind(REMOVE_BATCH)
+        .execute(pool)
+        .await?;
+        if gone.rows_affected() == 0 {
+            return Ok(());
+        }
+    }
+}

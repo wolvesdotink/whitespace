@@ -131,6 +131,7 @@ ws-staff = { path = "crates/modules/staff" }
 ws-posts = { path = "crates/modules/posts" }
 ws-directory = { path = "crates/modules/directory" }
 ws-comments = { path = "crates/modules/comments" }
+ws-collaborations = { path = "crates/modules/collaborations" }
 ws-stories = { path = "crates/modules/stories" }
 ws-moderation = { path = "crates/modules/moderation" }
 ws-notifications = { path = "crates/modules/notifications" }

@@ -1,0 +1,418 @@
+//! Requests to work together, over HTTP.
+
+mod common;
+
+use axum::http::StatusCode;
+use common::{Site, TestBlockCheck, TestGraph, TestStanding, account, hex};
+use serde_json::json;
+use sqlx::PgPool;
+use ws_collaborations::Collaborations;
+
+const NOT_REACHABLE: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "not_reachable");
+
+fn row(id: &str, state: &str) -> (String, String) {
+    (id.to_owned(), state.to_owned())
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_chooses_who_may_ask_it(pool: PgPool) {
+    let site = Site::start(pool, 3).await;
+    // Whoever chose nothing takes requests from verified organisations.
+    let four = site.person(4).await;
+    let setting = site.ask("GET", four, "/requests-from").await;
+    let setting = setting.assert_status(StatusCode::OK);
+    assert_eq!(setting["requests_from"], "verified_organisations");
+    assert!(!site.reaches(1, 4).await);
+
+    // 2 follows 1 and not 3.
+    let cases = [
+        ("everyone", true, true),
+        ("following", true, false),
+        ("verified_organisations", false, false),
+        ("nobody", false, false),
+    ];
+    for (key, (from, followed, other)) in (1..).zip(cases) {
+        site.take_from(2, from).await;
+        let setting = site.ask("GET", account(2), "/requests-from").await;
+        assert_eq!(setting.body["requests_from"], from);
+        for (sender, may) in [(1, followed), (3, other)] {
+            assert_eq!(site.reaches(sender, 2).await, may, "{from}, {sender}");
+            let reply = site.request(sender, 2, key).await;
+            if may {
+                reply.assert_status(StatusCode::CREATED);
+                site.run(&["DELETE FROM collaborations.requests"]).await;
+            } else {
+                reply.assert_refused(NOT_REACHABLE.0, NOT_REACHABLE.1);
+            }
+        }
+    }
+    let odd = json!({"requests_from": "friends"});
+    let odd = site.tell("PUT", account(2), "/requests-from", odd).await;
+    odd.assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_hub_that_is_not_open_takes_requests_from_nobody_unverified(pool: PgPool) {
+    let site = Site::with_state(pool, Collaborations::new(), |s| {
+        s.with_follow_graph(TestGraph)
+    })
+    .await;
+    let one = site.person(1).await;
+    for (from, closed) in [
+        ("everyone", true),
+        ("following", true),
+        ("verified_organisations", false),
+        ("nobody", false),
+    ] {
+        let body = json!({ "requests_from": from });
+        let reply = site.tell("PUT", one, "/requests-from", body).await;
+        if closed {
+            reply.assert_refused(StatusCode::FORBIDDEN, "requests_closed");
+        } else {
+            reply.assert_status(StatusCode::NO_CONTENT);
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_reason_not_to_reach_an_account_answers_alike(pool: PgPool) {
+    let site = Site::start(pool, 5).await;
+    site.take_from(2, "nobody").await;
+    TestBlockCheck::block(&site.pool, account(1), account(3)).await;
+    TestBlockCheck::block(&site.pool, account(4), account(1)).await;
+    TestStanding::close(&site.pool, account(5)).await;
+    // An id without an account stays out of reach whatever its setting says.
+    site.run(&["INSERT INTO collaborations.sides VALUES (decode(repeat('09', 16), 'hex'), 0)"])
+        .await;
+    let refused = site.request(1, 2, 1).await;
+    refused.assert_refused(NOT_REACHABLE.0, NOT_REACHABLE.1);
+    // Itself, blocked by it, blocking it, closed, unknown.
+    for to in [1, 3, 4, 5, 9] {
+        assert_eq!(site.request(1, to, 1).await, refused, "{to}");
+        assert!(!site.reaches(1, to).await, "{to}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn both_sides_read_a_request_and_only_the_one_asked_answers(pool: PgPool) {
+    let site = Site::start(pool, 3).await;
+    let sent = site.request(1, 2, 1).await;
+    let sent = sent.assert_status(StatusCode::CREATED);
+    let id = sent["id"].as_str().unwrap();
+    // A retry finds it, whatever the body says.
+    let again = site.request(1, 2, 1).await;
+    assert_eq!(again.assert_status(StatusCode::OK), sent);
+    let mine = site.ask("GET", account(1), "/requests/sent").await;
+    assert_eq!(mine.body["requests"], json!([sent]));
+    assert_eq!(mine.header("cache-control"), Some("no-store"));
+    let theirs = site.ask("GET", account(2), "/requests/received").await;
+    let mut expected = sent.clone();
+    expected["account"] = json!(hex(account(1).as_bytes()));
+    assert_eq!(theirs.body["requests"], json!([expected]));
+    assert_eq!(sent["account"], hex(account(2).as_bytes()));
+    assert_eq!(
+        (&sent["title"], &sent["brief"]),
+        (&json!("From 1"), &json!("Two photos."))
+    );
+    assert_eq!(
+        sent["expires_at"].as_i64().unwrap() - sent["sent_at"].as_i64().unwrap(),
+        30 * 86_400
+    );
+
+    // Neither its sender nor a third person answers it, and a stranger's
+    // withdrawal changes nothing.
+    for (who, answer) in [(1, "accept"), (3, "accept"), (3, "decline")] {
+        let reply = site.answer(who, id, answer).await;
+        reply.assert_refused(StatusCode::NOT_FOUND, "request_not_found");
+    }
+    for who in [2, 3] {
+        let reply = site.withdraw(who, id).await;
+        reply.assert_status(StatusCode::NO_CONTENT);
+    }
+    // The first answer holds, a repeat converges.
+    for _ in 0..2 {
+        let reply = site.answer(2, id, "accept").await;
+        reply.assert_status(StatusCode::NO_CONTENT);
+    }
+    for reply in [
+        site.answer(2, id, "decline").await,
+        site.withdraw(1, id).await,
+    ] {
+        reply.assert_refused(StatusCode::CONFLICT, "request_answered");
+    }
+    for (who, list) in [(1, "sent"), (2, "received")] {
+        assert_eq!(site.list(who, list).await, [row(id, "accepted")]);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_request_that_was_withdrawn_or_expired_leaves_both_lists(pool: PgPool) {
+    let site = Site::start(pool, 3).await;
+    let withdrawn = site.requested(1, 2, 1).await;
+    for _ in 0..2 {
+        let reply = site.withdraw(1, &withdrawn).await;
+        reply.assert_status(StatusCode::NO_CONTENT);
+    }
+    let expired = site.requested(1, 3, 2).await;
+    site.run(&["UPDATE collaborations.requests SET expires_at = now() WHERE state = 0"])
+        .await;
+    for (who, id) in [(2, &withdrawn), (3, &expired)] {
+        assert_eq!(site.list(who, "received").await, []);
+        let reply = site.answer(who, id, "accept").await;
+        reply.assert_refused(StatusCode::NOT_FOUND, "request_not_found");
+    }
+    // Nobody withdraws one that expired, and it stands in no new one's way.
+    let reply = site.withdraw(1, &expired).await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    let records = site.export(account(1)).await;
+    let states: Vec<_> = records[1..].iter().map(|r| &r["data"]["state"]).collect();
+    assert_eq!(states, ["expired", "withdrawn"]);
+    let new = site.requested(1, 3, 3).await;
+    assert_eq!(site.list(1, "sent").await, [row(&new, "open")]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_request_waits_for_the_open_one_and_for_days_after_a_no_or_a_withdrawal(
+    pool: PgPool,
+) {
+    let site = Site::start(pool, 2).await;
+    let first = site.requested(1, 2, 1).await;
+    for (from, to) in [(1, 2), (2, 1)] {
+        let reply = site.request(from, to, 2).await;
+        reply.assert_refused(StatusCode::CONFLICT, "request_open");
+    }
+    let declined = site.answer(2, &first, "decline").await;
+    declined.assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.list(1, "sent").await, [row(&first, "declined")]);
+    let reply = site.request(1, 2, 2).await;
+    reply.assert_refused(StatusCode::CONFLICT, "asked_recently");
+    // Who said no may still ask.
+    let other = site.requested(2, 1, 1).await;
+    let reply = site.withdraw(2, &other).await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    let reply = site.request(2, 1, 2).await;
+    reply.assert_refused(StatusCode::CONFLICT, "asked_recently");
+    site.run(&["UPDATE collaborations.requests SET ended_at = ended_at - interval '7 days'"])
+        .await;
+    let reply = site.request(1, 2, 2).await;
+    reply.assert_refused(StatusCode::CONFLICT, "asked_recently");
+    let again = site.requested(2, 1, 2).await;
+    let reply = site.withdraw(2, &again).await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    site.run(&["UPDATE collaborations.requests SET ended_at = ended_at - interval '23 days'"])
+        .await;
+    site.requested(1, 2, 2).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_sends_10_a_day_and_has_20_open(pool: PgPool) {
+    let site = Site::start(pool, 23).await;
+    let yesterday = "UPDATE collaborations.requests SET sent_at = sent_at - interval '24 hours'";
+    for to in 2..=21 {
+        let id = site.requested(1, to, to).await;
+        // One that was taken back counts for the day.
+        if to == 2 {
+            site.withdraw(1, &id)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+        }
+        if to == 11 {
+            let reply = site.request(1, 22, 22).await;
+            reply.assert_refused(StatusCode::CONFLICT, "daily_request_limit_reached");
+            site.run(&[yesterday]).await;
+        }
+    }
+    site.run(&[yesterday]).await;
+    let last = site.requested(1, 22, 22).await;
+    let reply = site.request(1, 23, 23).await;
+    reply.assert_refused(StatusCode::CONFLICT, "open_request_limit_reached");
+    // One that ends makes room.
+    site.withdraw(1, &last)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.requested(1, 23, 23).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_requests_at_once_between_two_accounts_leave_one(pool: PgPool) {
+    let site = Site::start(pool, 2).await;
+    let mut held = site.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM collaborations.sides FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let at_once = async { tokio::join!(site.request(1, 2, 1), site.request(2, 1, 1)) };
+    let release = async {
+        site.until_waiting(2).await;
+        held.commit().await.unwrap();
+    };
+    let ((one, other), ()) = tokio::join!(at_once, release);
+    let mut statuses = [one.status, other.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_block_or_a_closing_hides_a_request_from_the_one_asked_alone(pool: PgPool) {
+    let site = Site::start(pool, 6).await;
+    let mut ids = Vec::new();
+    for from in 1..=4 {
+        ids.push(site.requested(from, 5, 1).await);
+    }
+    // One that was answered stays: that it went would tell of the block.
+    let accepted = site.requested(6, 5, 1).await;
+    let reply = site.answer(5, &accepted, "accept").await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    TestBlockCheck::block(&site.pool, account(5), account(2)).await;
+    TestBlockCheck::block(&site.pool, account(6), account(5)).await;
+    TestStanding::close(&site.pool, account(3)).await;
+    // No page is short, so its length tells of nothing.
+    let seen = site.follow(account(5), "/requests/received", "requests", "id");
+    assert_eq!(
+        seen.await,
+        [accepted.clone(), ids[3].clone(), ids[0].clone()]
+    );
+    let reply = site.answer(5, &accepted, "accept").await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    for id in &ids[1..3] {
+        let reply = site.answer(5, id, "accept").await;
+        reply.assert_refused(StatusCode::NOT_FOUND, "request_not_found");
+    }
+    assert_eq!(site.list(2, "sent").await, [row(&ids[1], "open")]);
+    let exported = site.export(account(5)).await;
+    assert_eq!(
+        exported.len(),
+        4,
+        "the setting and three requests: {exported:?}"
+    );
+    TestBlockCheck::unblock(&site.pool).await;
+    let reply = site.answer(5, &ids[1], "accept").await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_title_and_a_brief_say_something_and_have_an_end(pool: PgPool) {
+    let site = Site::start(pool, 2).await;
+    let send = async |title: &str, brief: &str| {
+        let body = json!({"account": hex(account(2).as_bytes()), "title": title, "brief": brief,
+            "creation_key": hex(&[1; 16])});
+        site.tell("POST", account(1), "/requests", body).await
+    };
+    for title in ["", "  ", "a\nb", &"a".repeat(101)] {
+        let reply = send(title, "Two photos.").await;
+        reply.assert_refused(StatusCode::BAD_REQUEST, "invalid_title");
+    }
+    for brief in [
+        "",
+        " \n",
+        "a\u{0}b",
+        &"a".repeat(2001),
+        &format!("a{}b", "\n".repeat(61)),
+    ] {
+        let reply = send("Photos", brief).await;
+        reply.assert_refused(StatusCode::BAD_REQUEST, "invalid_brief");
+    }
+    let brief = format!("{}{}", "\u{e9}".repeat(1939), "\na".repeat(30));
+    let reply = send(&"a".repeat(100), &brief).await;
+    assert_eq!(reply.assert_status(StatusCode::CREATED)["brief"], brief);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_export_says_what_the_account_chose_sent_and_received(pool: PgPool) {
+    let site = Site::start(pool, 3).await;
+    let sent = site.requested(1, 2, 1).await;
+    site.withdraw(1, &sent)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let received = site.requested(3, 1, 1).await;
+    let records = site.export(account(1)).await;
+    let short: Vec<_> = records
+        .iter()
+        .map(|r| {
+            json!([
+                r["kind"],
+                r["data"]["id"],
+                r["data"]["state"],
+                r["data"]["requests_from"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        short,
+        [
+            json!(["setting", null, null, "everyone"]),
+            json!(["request_sent", sent, "withdrawn", null]),
+            json!(["request_received", received, "open", null]),
+        ]
+    );
+    assert_eq!(records[1]["data"]["brief"], "Two photos.");
+    site.person(4).await;
+    assert!(site.export(account(4)).await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_account_takes_its_requests_with_it(pool: PgPool) {
+    let site = Site::start(pool, 3).await;
+    site.requested(1, 2, 1).await;
+    site.requested(3, 1, 1).await;
+    let kept = site.requested(2, 3, 1).await;
+    TestStanding::delete(&site.pool, account(1)).await;
+    // At once, before the handler ran.
+    assert_eq!(site.list(2, "received").await, []);
+    assert_eq!(site.list(3, "sent").await, []);
+    let reply = site.request(3, 1, 2).await;
+    reply.assert_refused(NOT_REACHABLE.0, NOT_REACHABLE.1);
+    let gone = site.ask("GET", account(1), "/requests/sent").await;
+    gone.assert_refused(StatusCode::GONE, "account_deleted");
+    site.run_outbox().await;
+    let left = "SELECT count(*) FROM collaborations.requests";
+    assert_eq!(site.count(left).await, 1);
+    assert_eq!(
+        site.count("SELECT count(*) FROM collaborations.sides")
+            .await,
+        2
+    );
+    assert_eq!(site.list(2, "sent").await, [row(&kept, "open")]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_led_to_nothing_goes_184_days_after_its_end(pool: PgPool) {
+    let site = Site::start(pool, 6).await;
+    let accepted = site.requested(1, 2, 1).await;
+    let reply = site.answer(2, &accepted, "accept").await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    let declined = site.requested(3, 4, 1).await;
+    let reply = site.answer(4, &declined, "decline").await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    site.requested(5, 6, 1).await;
+    let state = ws_core::AppState::new(site.pool.clone());
+    let left = async |days: i32| {
+        sqlx::query(
+            "UPDATE collaborations.requests SET ended_at = now() - make_interval(days => $1)
+             WHERE ended_at IS NOT NULL",
+        )
+        .bind(days)
+        .execute(&site.pool)
+        .await
+        .unwrap();
+        ws_collaborations::remove_old_requests(&state)
+            .await
+            .unwrap();
+        site.count("SELECT count(*) FROM collaborations.requests")
+            .await
+    };
+    assert_eq!(left(183).await, 3);
+    // The accepted one stays, and the open one.
+    assert_eq!(left(185).await, 2);
+    // One that nobody answered ended when it expired. More of them than one
+    // batch removes.
+    site.run(&[
+        "UPDATE collaborations.requests SET expires_at = now() - interval '185 days' WHERE state = 0",
+        "INSERT INTO collaborations.requests (id, sender, recipient, client_key, title, brief, expires_at)
+         SELECT key, sender, recipient, key, title, brief, expires_at FROM collaborations.requests,
+             (SELECT decode(lpad(to_hex(n), 32, '0'), 'hex') AS key FROM generate_series(1, 500) n) k
+         WHERE state = 0",
+    ])
+    .await;
+    assert_eq!(left(185).await, 1);
+}

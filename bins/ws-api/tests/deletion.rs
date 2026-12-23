@@ -262,6 +262,30 @@ async fn fill(setup: &Setup) -> Filled {
     .execute(setup.state.pool())
     .await
     .unwrap_or_else(|err| panic!("{err}"));
+    // It asks the other account to work together, and lets nobody ask it. No
+    // hub lets an account choose everyone yet, so that row stands in for it.
+    let nobody = json!({"requests_from": "nobody"});
+    let request = setup.signed(
+        &gone,
+        "PUT",
+        "/collaborations/requests-from",
+        &nobody.to_string(),
+    );
+    assert_status(&setup.send(request).await, StatusCode::NO_CONTENT);
+    sqlx::query("INSERT INTO collaborations.sides VALUES ($1, 0)")
+        .bind(&other.account.as_bytes()[..])
+        .execute(setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let request = json!({
+        "account": hex(other.account.as_bytes()),
+        "title": "A walk",
+        "brief": "Ten photos of the harbour.",
+        "creation_key": "0a".repeat(16),
+    });
+    let path = "/collaborations/requests";
+    let request = setup.signed(&gone, "POST", path, &request.to_string());
+    assert_status(&setup.send(request).await, StatusCode::CREATED);
     // It set up to receive money. This hub has no payment provider.
     sqlx::query(
         "INSERT INTO payments.payees (account, stated_at, words, country, connected_account) \
@@ -1055,7 +1079,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "organisations",
             "projects",
             "messaging",
-            "payments"
+            "payments",
+            "collaborations"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -1095,6 +1120,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("notifications", "notification"),
         ("payments", "recipient"),
         ("messaging", "group"),
+        ("collaborations", "setting"),
+        ("collaborations", "request_sent"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -1146,6 +1173,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "notifications",
             "messaging",
             "payments",
+            "collaborations",
         ]
         .iter()
         .position(|s| *s == section)
@@ -1154,12 +1182,13 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_eq!(order, sorted);
     // Another account appears only as the other end of a follow, also in a
     // notification, or of a like of the account's post, beside the account in
-    // a group, and as the organisation whose key it was given.
+    // a group, as the organisation whose key it was given, and as the one it
+    // asked to work together.
     let other = hex(filled.other.account.as_bytes());
     for record in records {
         if record["data"].to_string().contains(&other) {
             let section = record["section"].as_str().unwrap_or_default();
-            let allowed = ["social", "notifications", "messaging"];
+            let allowed = ["social", "notifications", "messaging", "collaborations"];
             let given = record["kind"] == "key_share";
             assert!(given || allowed.contains(&section), "{record}");
         }
