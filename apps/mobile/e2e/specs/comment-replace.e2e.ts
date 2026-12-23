@@ -4,6 +4,7 @@
 // puts focus in the field, a second press and Send replace it (the old
 // one is gone, the new one is listed), and axe finds nothing serious.
 
+import type { Page } from "@playwright/test";
 import { loadCrypto } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
@@ -15,6 +16,26 @@ import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
 test.use({ hubEnv: { WS_TEST_HUB_REVIEWER: "rephrase" } });
+
+/**
+ * Holds the reads of the person's own comments. The reviewer can be done
+ * before the first of them, and the page then says its result in place of
+ * what it said about the sending.
+ */
+async function holdOwnComments(page: Page): Promise<() => void> {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === "/comments/mine",
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  return release;
+}
 
 test("a writer replaces a comment the reviewer sent back @desktop", async ({ page, stack }) => {
   const crypto = await loadCrypto();
@@ -32,8 +53,10 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
 
   // Send a comment; the reviewer sends it back.
   await field.fill("Not the best phrasing.");
+  const showSentBack = await holdOwnComments(page);
   await page.getByRole("button", { name: text("comments.send") }).click();
   await expectAnnounced(page, "announcements", text("comments.sent"));
+  showSentBack();
   await expect(field).toHaveValue("");
 
   // The page says by itself that the reviewer sent it back.
@@ -84,6 +107,7 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   // A second press and Send replace it.
   await replaceButton.click();
   await field.fill("A kinder answer.");
+  const showReplaced = await holdOwnComments(page);
 
   const isSend = (url: URL) => /^\/comments\/[0-9a-f]{66}$/.test(url.pathname);
   let releaseSend = () => {};
@@ -103,6 +127,7 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   await expect(page.getByTestId("cancel-replace")).toBeDisabled();
   releaseSend();
   await expectAnnounced(page, "announcements", text("comments.replaced"));
+  showReplaced();
   await expect(field).toHaveValue("");
 
   // The old comment is gone; the new one is listed.
