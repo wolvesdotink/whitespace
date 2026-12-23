@@ -24,6 +24,8 @@ export interface Stack {
   readonly storageUrl?: string;
   /** The path of the client core chunk, for specs that delay it. */
   readonly coreChunk: string;
+  /** The path of the messenger's chunk, which loads with the first look at messages. */
+  readonly messengerChunk: string;
   /** The hub root key, base64url, for specs that create an account outside a page. */
   readonly hubRootKey: string;
   /** The first owner's staff id, for a hub started with `WS_STAFF_FIRST_OWNER_KEY` in `hubEnv`. */
@@ -46,6 +48,8 @@ export interface StackOptions {
   readonly handlers?: boolean;
   /** Whether the composer offers videos and sound. */
   readonly recordings?: boolean;
+  /** Whether the app offers messages. */
+  readonly messages?: boolean;
 }
 
 /**
@@ -76,6 +80,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       hubUrl: other ? hubUrl : "/",
       ownComputer: options.ownComputer === true,
       recordings: options.recordings === true,
+      messages: options.messages === true,
     });
     const server = await serveApp(build.dir, other ? null : hub.url);
     return {
@@ -83,6 +88,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       hubUrl: other ? hubUrl : server.url,
       ...(named && { storageUrl: hub.url }),
       coreChunk: build.coreChunk,
+      messengerChunk: build.messengerChunk,
       hubRootKey,
       ...(hub.firstOwner !== null && { firstOwner: hub.firstOwner }),
       stop: async () => {

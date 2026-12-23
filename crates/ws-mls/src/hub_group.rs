@@ -308,12 +308,14 @@ impl HubGroup {
         }
         let own = devices.iter().filter(|device| device.account == account);
         let mut own: BTreeSet<_> = own.map(|device| device.leaf).collect();
-        if messages.len() != own.len() {
-            return Err(HubError::Malformed);
-        }
+        let complete = messages.len() == own.len();
         let mut proposals = Vec::with_capacity(own.len());
         for bytes in messages {
+            // Before the count: a commit that came first can have changed the leaves.
             let (content, _) = self.handshake(sender, &devices, bytes)?;
+            if !complete {
+                return Err(HubError::Malformed);
+            }
             let ProcessedMessageContent::ProposalMessage(proposal) = content else {
                 return Err(HubError::Malformed);
             };
@@ -322,6 +324,9 @@ impl HubGroup {
                 return Err(HubError::ForbiddenProposal);
             }
             proposals.push(*proposal);
+        }
+        if !own.is_empty() {
+            return Err(HubError::Malformed);
         }
         for proposal in proposals {
             let stored = self.group.add_proposal(self.provider.storage(), proposal);

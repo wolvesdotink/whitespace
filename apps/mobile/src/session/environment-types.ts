@@ -72,6 +72,7 @@ export type CryptoCore = Pick<
   | "setCommentHidden"
   | "setCommentsClosed"
   | "MemoryPendingStore"
+  | "Messages"
 >;
 
 /** Why this build cannot hold an account. */
@@ -116,10 +117,7 @@ export type SessionEnvironment =
        */
       readonly loadCore: () => Promise<CryptoCore>;
       readonly store: SecretStore;
-      /**
-       * The conversations of this device. Nothing opens them yet
-       * (docs/protocol/messaging.md, section 19, step 7).
-       */
+      /** The conversations of this device, which `AccountApi.openMessages` opens. */
       readonly messages: MessageStore;
       readonly progress: ProgressStore;
       /** The ids of the stories the signed-in account opened on this device. */

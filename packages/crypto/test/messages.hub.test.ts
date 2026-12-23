@@ -124,6 +124,14 @@ test("two accounts write to each other, and the second device of one reads along
   });
   const [conversation] = (await laptop.messages()).conversations;
   expect(conversation).toMatchObject({ id, with: alice.session.accountText, state: "open" });
+
+  // An answer from the own account, also from another device, is nothing new.
+  const isNew = async (device: Device) => (await device.messages()).conversations[0]?.unread;
+  expect(await Promise.all([alice, phone, laptop].map(isNew))).toEqual([true, false, false]);
+  await (await alice.messages()).seen(id, 1);
+  expect(await isNew(alice)).toBe(true);
+  await (await alice.messages()).seen(id, 2);
+  expect(await isNew(alice)).toBe(false);
   // The store cannot tell from a name which conversation has a line.
   const device = Buffer.from(alice.session.deviceKeyId).toString("hex");
   expect(await alice.store.read(device, ["message-0-1"])).toEqual([null]);
@@ -389,10 +397,47 @@ test("a start that nobody can answer says so, and one that fell behind makes way
   await (await bob.messages()).send(id, "Still there?");
   await bob.sync();
   expect((await bob.messages()).conversations).toMatchObject([{ state: "behind" }]);
-  expect(await bob.shown(id)).toEqual(["failed: Still there?"]);
+  expect(await bob.shown(id)).toEqual(["late: Still there?"]);
   const next = await bob.start(alice.session.accountText);
   await bob.say(next, "Here again.");
   await alice.sync();
   expect(await alice.shown(next)).toEqual(["received: Here again."]);
   expect(await alice.start(accountText)).toBe(next);
+});
+
+test("a conversation ends for both accounts, also when a commit comes before the leave", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second } = await withSecondDevice(crypto, hub);
+  const [phone, laptop] = [new Device(first), new Device(second)];
+  // Alice looks while the phone's first request to leave is on its way.
+  let leaves = 0;
+  phone.fetch = async (input, init) => {
+    if (String(input).endsWith("/leave") && ++leaves === 1) await alice.sync();
+    return globalThis.fetch(input, init);
+  };
+  await phone.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Hello.");
+  await phone.sync();
+  await laptop.sync();
+
+  // The next look of Alice adds the laptop.
+  alice.ahead = DAY;
+  await (await phone.messages()).end(id);
+  await (await alice.messages()).send(id, "Are you there?");
+  await phone.sync();
+  expect(leaves).toBe(2);
+  for (const device of [laptop, alice, phone]) await device.sync();
+
+  const state = async (device: Device) => (await device.messages()).conversations[0]?.state;
+  expect(await Promise.all([alice, phone, laptop].map(state))).toEqual(["gone", "left", "left"]);
+  // What came with the commit was written before the end.
+  expect(await phone.shown(id)).toEqual(["received: Hello.", "received: Are you there?"]);
+  expect(await (await phone.messages()).send(id, "One more thing.")).toBeNull();
+
+  const next = await phone.start(alice.session.accountText);
+  expect(next).not.toBe(id);
+  await phone.say(next, "Again.");
+  await alice.sync();
+  expect(await alice.shown(next)).toEqual(["received: Again."]);
 });

@@ -442,6 +442,11 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_leave": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_listed": {
       args: [FfiType.Handle, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -843,6 +848,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_messenger_learn": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_leave": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1252,6 +1262,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_messenger_forget(uniffiSelf: bigint, all: number, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_hide(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_learn(uniffiSelf: bigint, account: Uint8Array, standings: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_method_messenger_leave(uniffiSelf: bigint, conversation: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_listed(uniffiSelf: bigint, account: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_prepare(uniffiSelf: bigint, lastResort: number, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_process(uniffiSelf: bigint, entry: Uint8Array, tree: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1333,6 +1344,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_messenger_forget(): number;
     uniffi_ws_ffi_checksum_method_messenger_hide(): number;
     uniffi_ws_ffi_checksum_method_messenger_learn(): number;
+    uniffi_ws_ffi_checksum_method_messenger_leave(): number;
     uniffi_ws_ffi_checksum_method_messenger_listed(): number;
     uniffi_ws_ffi_checksum_method_messenger_prepare(): number;
     uniffi_ws_ffi_checksum_method_messenger_process(): number;

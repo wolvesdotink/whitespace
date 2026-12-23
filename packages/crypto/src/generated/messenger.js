@@ -300,6 +300,34 @@ export class Messenger {
         }
     }
     /**
+     * Leaves a conversation with every device of the account. If another
+     * commit comes first, [`refresh`](Self::refresh) makes the request again.
+     * @param {string} conversation
+     * @param {bigint} now
+     * @returns {string}
+     */
+    leave(conversation, now) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            const val2 = BigInt.asIntN(64, now);
+            const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.messenger_leave(this.__wbg_ptr, ptr0, len0, val2);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
      * The device keys of `account` that the directory lists as active, or
      * `None` if it was not asked since [`forget`](Self::forget).
      * @param {string} account
@@ -386,7 +414,7 @@ export class Messenger {
     }
     /**
      * Makes the request that removes the devices that have to go and adds
-     * those of `packages`, if there are any.
+     * those of `packages`, if there are any, or the leave that waits.
      * @param {string} conversation
      * @param {string[]} packages
      * @param {bigint} now
@@ -447,8 +475,9 @@ export class Messenger {
         }
     }
     /**
-     * The request that waits for the hub, `{"create": body}` or
-     * `{"commit": body}` with the body of the route, or `null`.
+     * The request that waits for the hub, `{"create": body}`,
+     * `{"commit": body}` or `{"leave": body}` with the body of the route, or
+     * `null`.
      * @param {string} conversation
      * @returns {string}
      */

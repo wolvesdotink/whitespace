@@ -20,6 +20,7 @@ export function messenger(native: NativeMessenger, run: <T>(use: () => T) => T):
     request: (id) => run(() => native.request(id)),
     answered: (id, code, now) => run(() => native.answered(id, code ?? undefined, now)),
     devices: (id) => run(() => native.devices(id)),
+    leave: (id, now) => run(() => native.leave(id, now)),
     refresh: (id, packages, now) => run(() => native.refresh(id, packages, now)),
     process: (entry, tree, now) => run(() => native.process(entry, tree ?? undefined, now)),
     encrypt: (id, message, text, to, account, now) =>

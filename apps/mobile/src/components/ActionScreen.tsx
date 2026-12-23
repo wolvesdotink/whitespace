@@ -1,7 +1,7 @@
 import { IconButton, SurfaceProvider, useTheme } from "@whitespace/ui";
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import { useIntl } from "react-intl";
-import { type ScrollViewProps, View } from "react-native";
+import { type ScrollView, type ScrollViewProps, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FieldScroll, useKeyboardCover } from "./keyboard";
 
@@ -30,7 +30,7 @@ export type ActionScreenProps = {
     | "onLayout"
     | "onContentSizeChange"
     | "scrollEventThrottle"
-  >;
+  > & { readonly ref?: Ref<ComponentRef<typeof ScrollView>> };
   testID?: string;
 };
 

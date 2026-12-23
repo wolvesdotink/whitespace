@@ -10,6 +10,7 @@ import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
 import BlockedAccountsScreen from "../app/blocked-accounts";
+import ConversationScreen from "../app/conversation/[account]";
 import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
@@ -45,6 +46,7 @@ import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 import WhoCanSeeScreen from "../app/who-can-see";
+import MessagesScreen from "../app/your-messages";
 import OrganisationsScreen from "../app/your-organisations";
 import ProjectsScreen from "../app/your-projects";
 
@@ -78,6 +80,8 @@ export const ROUTES = {
   "new-organisation": NewOrganisationScreen,
   "organisation/[organisation]": OrganisationScreen,
   "organisation-page/[organisation]": OrganisationPageScreen,
+  "your-messages": MessagesScreen,
+  "conversation/[account]": ConversationScreen,
   "your-projects": ProjectsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,

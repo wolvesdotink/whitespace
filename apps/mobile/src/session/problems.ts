@@ -364,6 +364,8 @@ export type Problem =
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** The text of a comment breaks a rule of the comments protocol. */
   | { readonly kind: "comment_text"; readonly code: CommentTextCode }
+  /** The client core refused the text of a message. */
+  | { readonly kind: "message_text" }
   /**
    * The hub refused a complaint's explanation (422 `invalid_complaint`,
    * pointer `/explanation`, moderation protocol section 8.1).
@@ -861,6 +863,8 @@ export function messageOf(problem: Problem): {
       return postTextMessage(problem.code);
     case "comment_text":
       return commentTextMessage(problem.code);
+    case "message_text":
+      return { id: "messages.error.text" };
     case "story_text":
       return storyTextMessage(problem.code);
     case "story_stale":

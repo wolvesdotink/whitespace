@@ -17,6 +17,8 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { MESSAGES_OFFERED } from "../messages/offered";
+import { conversationHref } from "../messages/routes";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
@@ -235,6 +237,7 @@ function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile
 function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
   const intl = useIntl();
   const theme = useTheme();
+  const linkTo = useLinkTo();
   const { followStore, blockStore, images, likes } = storesFor(api);
   useEffect(() => blockStore.watch(profile.account), [blockStore, profile.account]);
   const readBlock = useCallback(
@@ -310,6 +313,12 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       }
     >
       {!blocked && <FollowControl api={api} account={profile.account} name={name} />}
+      {MESSAGES_OFFERED && !own && blockState.kind === "ready" && !blocked && (
+        <PillButton
+          label={intl.formatMessage({ id: "messages.write" })}
+          {...linkTo(conversationHref(profile.account))}
+        />
+      )}
       {/* Together, so that neither stands alone on a row where they do not all fit. */}
       <View
         style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm, maxWidth: "100%" }}

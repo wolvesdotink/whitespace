@@ -1,0 +1,247 @@
+// Two people, each in a browser of their own, write to each other over a real
+// hub.
+
+import type { Page } from "@playwright/test";
+import { expect, test } from "../fixtures";
+import {
+  followLink,
+  isolated,
+  newProfile,
+  openAccount,
+  openAccountPage,
+  openApp,
+  openProfile,
+  type Profile,
+  secondAccount,
+  signedInAccount,
+  signOut,
+} from "../support/app";
+import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { hubDown } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
+import { expectAnnounced } from "../support/live";
+import { text } from "../support/messages";
+import { type Scheme, showScheme } from "../support/scheme";
+import { stored } from "../support/storage";
+
+test.use({ messages: true });
+// Two accounts, each made through onboarding.
+test.setTimeout(120_000);
+
+const SCHEMES: readonly Scheme[] = ["light", "dark"];
+
+/** From the page of `other`: opens what the two wrote to each other. */
+async function openConversation(page: Page, other: Profile): Promise<void> {
+  await openAccountPage(page, other.handle);
+  const link = page.getByRole("link", { name: text("messages.write"), exact: true });
+  await followLink(
+    page,
+    link,
+    () => link.click(),
+    () => expect(page.getByTestId("conversation")).toBeVisible(),
+  );
+}
+
+const start = (page: Page) =>
+  page.getByRole("button", { name: text("messages.start"), exact: true }).click();
+
+async function write(page: Page, words: string): Promise<void> {
+  await page.getByTestId("message-text").fill(words);
+  await page.getByRole("button", { name: text("messages.send"), exact: true }).click();
+  await expect(page.getByTestId("message-text")).toHaveValue("");
+  await expect(page.getByTestId("message-text")).toBeFocused();
+}
+
+async function end(page: Page): Promise<void> {
+  await page.getByRole("button", { name: text("messages.end") }).click();
+  await page.getByTestId("confirm").getByText(text("messages.end"), { exact: true }).click();
+  await expect(page.getByTestId("over")).toHaveText(text("messages.over.left"));
+}
+
+/** The message with these words, and what stands under it. */
+const message = (page: Page, words: string) =>
+  page.getByTestId("message").filter({ has: page.getByText(words, { exact: true }) });
+
+async function checkScreen(page: Page, name: string): Promise<void> {
+  await walkScreen(page, name);
+  await expectNoHorizontalOverflow(page, name);
+  for (const scheme of SCHEMES) {
+    await showScheme(page, scheme);
+    await expectAccessible(page, `${name}, ${scheme}`);
+  }
+  await showScheme(page, null);
+}
+
+test("two people write to each other, in two tabs too, until one ends it, and a sign-out leaves nothing @desktop", async ({
+  page,
+  context,
+  newContext,
+  requests,
+  stack,
+  shoot,
+}) => {
+  const vera = await signedInAccount(page, newProfile("Vera Viewer"));
+  const other = await secondAccount(newContext, newProfile("عدا الكاتبة"));
+  const ada = other.profile;
+  const name = isolated(ada.name);
+
+  // Before Ada opened her messages there is no device to write to.
+  await openAccountPage(page, ada.handle);
+  expect(requests).not.toContain(`${stack.url}${stack.messengerChunk}`);
+  await openConversation(page, ada);
+  await expect(page.getByTestId("messages-about")).toContainText(
+    text("messages.about.who", { name }),
+  );
+  expect(requests).toContain(`${stack.url}${stack.messengerChunk}`);
+  await start(page);
+  await expect(page.getByTestId("not-reachable")).toContainText(
+    text("messages.notReachable", { name }),
+  );
+  await expect(page.getByTestId("message-text")).toHaveCount(0);
+  await openApp(other.page);
+  await openProfile(other.page);
+  // Without the hub it is not known that there are none.
+  const connect = await hubDown(other.page);
+  await other.page.getByRole("link", { name: text("messages.title"), exact: true }).click();
+  await expect(other.page.getByText(text("problem.unreachable"))).toBeVisible();
+  await expect(other.page.getByText(text("messages.emptyTitle"))).toHaveCount(0);
+  await connect();
+  await other.page.getByRole("button", { name: text("common.tryAgain") }).click();
+  await expect(other.page.getByText(text("messages.emptyTitle"))).toBeVisible();
+
+  await start(page);
+  await expect(page.getByTestId("message-text")).toBeFocused();
+  await checkScreen(page, "conversation before the first message");
+  const first = "Hello Ada,\nare you there? 👋🏽";
+  await write(page, first);
+  await expect(message(page, first)).toContainText("Sent.");
+  await expect(page.getByTestId("messages-about")).toHaveCount(0);
+
+  // Ada's list says that something is new, once, and no longer once she read it.
+  const chat = other.page.getByTestId("chat");
+  await expect(chat.getByText(text("messages.new"), { exact: true })).toBeVisible();
+  const from = isolated(vera.name);
+  await expectAnnounced(other.page, "announcements", text("messages.heardFrom", { name: from }));
+  await checkScreen(other.page, "conversations");
+  await shoot(other.page, "conversations");
+  await chat.getByRole("link").click();
+  await expect(message(other.page, first)).toBeVisible();
+  await other.page.getByTestId("message-text").fill("And then");
+  await other.page.getByRole("button", { name: text("common.back") }).click();
+  await expect(chat).toBeVisible();
+  await expect(chat.getByText(text("messages.new"), { exact: true })).toHaveCount(0);
+  await chat.getByRole("link").click();
+  await expect(other.page.getByTestId("message-text")).toHaveValue("And then");
+  await write(other.page, "Yes.");
+  await expect(message(page, "Yes.")).toBeVisible();
+  await expectAnnounced(
+    page,
+    "announcements",
+    text("messages.heard", { name, text: isolated("Yes.") }),
+  );
+
+  await page.reload();
+  await expect(message(page, "Yes.")).toBeVisible();
+  await expect(message(page, first)).toContainText("Sent.");
+  const tab = await context.newPage();
+  await openConversation(tab, ada);
+  await write(tab, "From another tab.");
+  await expect(message(tab, "From another tab.")).toContainText("Sent.");
+  await expect(message(page, "From another tab.")).toContainText("Sent.");
+  await checkScreen(page, "conversation");
+  await shoot(page, "conversation");
+  expect((await stored(page)).keys.some((key) => key.includes("messages/rows"))).toBe(true);
+
+  await end(other.page);
+  await expect(page.getByTestId("over")).toHaveText(text("messages.over.gone", { name }));
+  await expect(page.getByTestId("message-text")).toHaveCount(0);
+  await page.getByRole("button", { name: text("messages.startAgain") }).click();
+  await write(page, "Once more.");
+  await expect(message(other.page, "Once more.")).toBeVisible();
+
+  await openApp(tab);
+  await openProfile(tab);
+  await openAccount(tab);
+  await tab.getByRole("button", { name: text("account.signOut") }).click();
+  await expect(tab.getByTestId("confirm-question")).toContainText(text("account.confirmMessages"));
+  await tab.getByRole("button", { name: text("common.cancel") }).click();
+  await signOut(tab);
+  await expect
+    .poll(async () => (await stored(tab)).keys.filter((key) => key.includes("messages/rows")))
+    .toEqual([]);
+});
+
+test("words of any length fit, a block stops messages, and messages that do not load say what to do", async ({
+  page,
+  newContext,
+  stack,
+  guard,
+  shoot,
+}) => {
+  const vera = await signedInAccount(page, newProfile("Vera Viewer"));
+  const other = await secondAccount(newContext, newProfile("Ada Author"));
+  const ada = isolated(other.profile.name);
+
+  // As after a release that replaced the script.
+  const gone = (url: URL) => url.pathname === stack.messengerChunk;
+  guard.allowMissing(stack.messengerChunk);
+  await page.route(gone, (route) => route.abort("connectionrefused"));
+  await openConversation(page, other.profile);
+  await expect(page.getByTestId("messages-failed")).toContainText(text("messages.failed"));
+  await shoot(page, "messages did not load");
+  await page.unroute(gone);
+  await page.getByRole("button", { name: text("common.tryAgain") }).click();
+  await openConversation(other.page, vera);
+  await expect(other.page.getByRole("button", { name: text("messages.start") })).toBeVisible();
+  await start(page);
+
+  // A look for messages that takes long holds a message up, and not the field.
+  const field = page.getByTestId("message-text");
+  let release = () => {};
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/messaging/queue", async (route) => {
+    await slow;
+    await route.continue();
+  });
+  await page.waitForRequest("**/messaging/queue");
+  await write(page, "Are you there?");
+  await field.fill("And\tthen");
+  await expect(message(page, "Are you there?")).toHaveCount(0);
+  release();
+  await expect(message(page, "Are you there?")).toContainText("Sent.");
+  // What cannot go comes back.
+  await page.getByRole("button", { name: text("messages.send"), exact: true }).click();
+  await expect(page.getByText(text("messages.error.text"))).toBeVisible();
+  await expect(field).toHaveValue("And\tthen");
+
+  // 200 percent zoom of the narrowest phone.
+  await page.setViewportSize({ width: 180, height: 390 });
+  const long = `${"Donaudampfschifffahrt".repeat(6)} مرحبا`;
+  await write(page, long);
+  await expect(message(page, long)).toContainText("Sent.");
+  // The newest message is taller than what shows, so its end does.
+  await expect(message(page, long).getByText(/Sent\.$/)).toBeInViewport({ ratio: 1 });
+  await expectNoHorizontalOverflow(page, "conversation at 200 percent");
+  await shoot(page, "conversation at 200 percent");
+
+  // Neither side reads why the other gets no message.
+  await expect(message(other.page, long)).toBeVisible();
+  await openAccountPage(other.page, vera.handle);
+  await other.page.getByRole("button", { name: text("block.block"), exact: true }).click();
+  await other.page.getByTestId("confirm").getByText(text("block.block"), { exact: true }).click();
+  await expect(other.page.getByRole("button", { name: text("block.unblock") })).toBeEnabled();
+  await expect(
+    other.page.getByRole("link", { name: text("messages.write"), exact: true }),
+  ).toHaveCount(0);
+  await write(page, "Still there?");
+  await expect(message(page, "Still there?")).toContainText(
+    `Whitespace did not confirm this message. No messages reach ${ada} at the moment.`,
+  );
+  await other.page.goBack();
+  await expect(
+    other.page.getByText(text("messages.blocked", { name: isolated(vera.name) })),
+  ).toBeVisible();
+  await end(other.page);
+});

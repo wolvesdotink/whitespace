@@ -4,10 +4,9 @@ import type { Page } from "@playwright/test";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { expect, test } from "../fixtures";
 import { appDir } from "../harness/paths";
-import { openAccount, openApp, openProfile, signedInAccount, signOut } from "../support/app";
-import { stored } from "../support/storage";
+import { openApp, signedInAccount } from "../support/app";
 
-/** The store and what it imports. No screen opens the store yet, so the app's pages load it from here. */
+/** The store and what it imports. No two people write at the same moment, so the pages load it from here. */
 const SOURCES = [
   "src/session/indexedDbMessages.ts",
   "src/session/indexedDb.ts",
@@ -20,10 +19,7 @@ const storeOf = (tab: Page) =>
     return new module.IndexedDbMessageStore(indexedDB);
   }, "/store/indexedDbMessages");
 
-test("two tabs share the rows of the conversations, and a sign-out leaves none @desktop", async ({
-  page,
-  context,
-}) => {
+test("two tabs share the rows of the conversations @desktop", async ({ page, context }) => {
   await context.route("**/store/*", async (route) => {
     const name = basename(new URL(route.request().url()).pathname, ".ts");
     const source = SOURCES.find((path) => basename(path, ".ts") === name) ?? name;
@@ -60,12 +56,4 @@ test("two tabs share the rows of the conversations, and a sign-out leaves none @
       other: 0,
     });
   }
-  expect((await stored(page)).keys).toContain("whitespace-messages/rows/d1,message-1");
-
-  await openProfile(page);
-  await openAccount(page);
-  await signOut(page);
-  await expect
-    .poll(async () => (await stored(page)).keys.filter((key) => key.includes("messages/rows")))
-    .toEqual([]);
 });

@@ -8,6 +8,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { MoneyPanel } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PhotoComputerPanel } from "../node/PhotoComputer";
@@ -86,6 +87,7 @@ function SignedInDevice({
   const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const nodeAccounts = useSnapshot(storesFor(state.api).nodes);
   const asks: MessageId[] = ["account.confirm"];
+  if (MESSAGES_OFFERED) asks.push("account.confirmMessages");
   if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, ask, cancel, trigger } = useConfirmation(asks.join());

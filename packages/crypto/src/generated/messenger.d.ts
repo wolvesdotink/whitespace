@@ -79,6 +79,11 @@ export class Messenger {
      */
     learn(account: string, standings: string): void;
     /**
+     * Leaves a conversation with every device of the account. If another
+     * commit comes first, [`refresh`](Self::refresh) makes the request again.
+     */
+    leave(conversation: string, now: bigint): string;
+    /**
      * The device keys of `account` that the directory lists as active, or
      * `None` if it was not asked since [`forget`](Self::forget).
      */
@@ -97,7 +102,7 @@ export class Messenger {
     process(entry: string, tree: string | null | undefined, now: bigint): string;
     /**
      * Makes the request that removes the devices that have to go and adds
-     * those of `packages`, if there are any.
+     * those of `packages`, if there are any, or the leave that waits.
      */
     refresh(conversation: string, packages: string[], now: bigint): string;
     /**
@@ -106,8 +111,9 @@ export class Messenger {
      */
     replaced(now: bigint): string;
     /**
-     * The request that waits for the hub, `{"create": body}` or
-     * `{"commit": body}` with the body of the route, or `null`.
+     * The request that waits for the hub, `{"create": body}`,
+     * `{"commit": body}` or `{"leave": body}` with the body of the route, or
+     * `null`.
      */
     request(conversation: string): string;
     /**
@@ -145,6 +151,7 @@ export interface InitOutput {
     readonly messenger_from_keys: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly messenger_hide: (a: number, b: number, c: number) => [number, number];
     readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly messenger_leave: (a: number, b: number, c: number, d: bigint) => [number, number, number, number];
     readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_prepare: (a: number, b: number, c: bigint) => [number, number, number, number];
     readonly messenger_process: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];

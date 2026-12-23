@@ -5,6 +5,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
+import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
@@ -86,6 +87,8 @@ export type AccountStores = {
   readonly replacement: ReplacementStore;
   /** Whether the hub wakes this browser. */
   readonly push: PushStore;
+  /** The conversations of this device. Nothing loads them before a page that shows them. */
+  readonly conversations: ConversationStore;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -200,6 +203,7 @@ export function storesFor(api: AccountApi): AccountStores {
     devices,
     replacement: new ReplacementStore(api, () => void devices.refresh()),
     push: new PushStore(api),
+    conversations: new ConversationStore(api, (accounts, known) => bylinesOf(api, accounts, known)),
   };
   devices.subscribe(() => {
     const { first, meta, refreshing } = devices.getSnapshot();
