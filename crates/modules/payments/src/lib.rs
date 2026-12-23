@@ -7,8 +7,8 @@
 //! `POST /payments/support` is how a person gives money to another,
 //! `POST /payments/webhook` hears from the provider what changed, and a task
 //! of the worker sends the transfers, makes the refunds, closes what the
-//! deletion or the closing of an account left open, and pays the platform's
-//! share to its bank.
+//! deletion or the closing of an account left open, pays the platform's share
+//! to its bank, and compares the ledger with the provider.
 //! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -39,6 +39,7 @@ mod closing;
 mod error;
 mod onboarding;
 mod payees;
+mod reconcile;
 mod refunds;
 mod share;
 mod store;
@@ -58,6 +59,7 @@ use ws_core::{
 
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
+pub use reconcile::reconcile_step;
 pub use refunds::refund_step;
 pub use share::share_step;
 pub use store::{
@@ -114,6 +116,7 @@ impl Module for Payments {
         let transfers = include_str!("../migrations/0002_transfers.sql");
         let onboarding = include_str!("../migrations/0003_onboarding.sql");
         let share = include_str!("../migrations/0007_platform_share.sql");
+        let reconciliation = include_str!("../migrations/0008_reconciliation.sql");
         vec![
             Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
             Migration::new(2, "transfers", transfers),
@@ -122,6 +125,7 @@ impl Module for Payments {
             Migration::new(5, "support", include_str!("../migrations/0005_support.sql")),
             Migration::new(6, "refunds", include_str!("../migrations/0006_refunds.sql")),
             Migration::new(7, "platform_share", share),
+            Migration::new(8, "reconciliation", reconciliation),
         ]
     }
 
