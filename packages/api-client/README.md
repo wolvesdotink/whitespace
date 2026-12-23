@@ -162,7 +162,7 @@ Biome ignores the generated files: they match the `**/generated` pattern in `bio
   - React Native's legacy fetch does not. It is `whatwg-fetch` over `XMLHttpRequest` (`node_modules/react-native/Libraries/Network/fetch.js`), and `whatwg-fetch` does not read the `redirect` option at all. On iOS the networking layer passes the next request of a redirect on to the session (`node_modules/react-native/Libraries/Network/RCTHTTPRequestHandler.mm`). On Android the OkHttp client is built without `followRedirects(false)`, so it follows them (`node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/network/OkHttpClientProvider.kt`). It does report the final URL as `response.url`, so the client detects a followed redirect after the fact, as described above.
 
   So for redirects, Expo's fetch is the one that works: the app must keep it as the global `fetch` and not set `EXPO_PUBLIC_USE_RN_FETCH`, or pass a `fetch` that honours `redirect: "manual"` in the configuration. That settles redirects only. Expo's fetch on Android also resends some requests on its own (next section), so neither transport checked here is shown to be fit for signed calls yet.
-- The client sets no `cache` option. React Native's `fetch` adds a `_=<time>` query parameter for `no-store` and `no-cache`, which would change a signed query after signing.
+- The client sets no `cache` option, except `reload` for a call that asks for it. React Native's `fetch` adds a `_=<time>` query parameter for `no-store` and `no-cache`, which would change a signed query after signing.
 
 ## Transports that resend a request
 

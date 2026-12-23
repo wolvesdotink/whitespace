@@ -202,13 +202,15 @@ test("a follower opens an account's new story from the row above the feed, and t
   expect(
     new Set(
       sent.map(({ method, path }) => {
-        const own = path.replace(/^\/identity\/accounts\/[0-9a-f]{32}/, "/identity/accounts/{own}");
-        return `${method} ${own.replace(author.account, "{account}")}`;
+        const named = path.replace(author.account, "{account}");
+        return `${method} ${named.replace(/\/accounts\/[0-9a-f]{32}/, "/accounts/{own}")}`;
       }),
     ),
   ).toEqual(
     new Set([
       "GET /identity/accounts/{own}/keys",
+      "GET /directory/accounts/{own}/root-key",
+      "GET /directory/hub-keys",
       "GET /notifications/push",
       "GET /identity/reading-pass",
       "GET /posts/feed",
