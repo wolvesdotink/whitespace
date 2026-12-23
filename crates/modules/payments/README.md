@@ -107,9 +107,11 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 ## What staff do
 
-Staff who hold `enter_costs`, which is the role finance, sign requests to the three routes under `/payments/cases`, see `docs/protocol/staff.md`. No screen of the admin app uses them yet. An answer names neither the giver nor the recipient.
+Staff who hold `enter_costs`, which is the role finance, sign requests to the three routes under `/payments/cases`, see `docs/protocol/staff.md`. The section Payments of the admin app uses them, and has a sentence for each reason and action below. An answer names neither the giver nor the recipient.
 
-`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), and money a payee cannot receive after 60 days although they keep another part of the payment (`waits_for_payee`). A reason of `apply` stays until staff close the case, because a later read does not show whether a person dealt with it. The codes of `apply`:
+`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), and money the payee has not received 60 days after the charge, which the hub does not refund by itself because they have another part of the payment or because staff chose to send it after a refused refund (`waits_for_payee`).
+
+A reason of `apply` stays until staff close the case, because a later read does not show whether a person dealt with it. `refund_owed`, `refund_failed` and `refund_refused` go by themselves, in the transaction that enters the refund or stores what staff chose instead. Rejected: to leave them until somebody closes the case, because whoever reads one later pays the supporter again. The codes of `apply`:
 
 | Reason | What happened |
 |---|---|
@@ -132,7 +134,7 @@ Staff who hold `enter_costs`, which is the role finance, sign requests to the th
 | `send_transfer` | For a `failed` intent, and for money whose refund the provider refused | Makes it `scheduled`, which begins a new attempt. After a refused refund the payee gets the money, also one whose account was deleted, and the hub asks for no refund by itself any more |
 | `reverse_transfer` | For a reversal refused for 90 days | Lets the worker ask for 90 days more |
 | `suspend_transfers`, `resume_transfers` | For a payment to a person | Holds back every transfer to them, whichever payment it is of, and lets it go on. Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
-| `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
+| `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. Money that is held stays held. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
 
 An action needs a reason of 1 to 500 characters, and an `id` the client made. The hub checks and stores it under the payment's lock, with its entry in the staff log in the same transaction, and calls the provider only afterwards. So of two members who decide at once, the second gets `action_not_possible`, and a repeat with the same `id` answers the payment and does nothing. The staff log holds no text, so the reason is here, in `payments.staff_actions`, and stays after a deletion: it must name nobody.
 

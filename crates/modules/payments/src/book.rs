@@ -152,7 +152,8 @@ pub(crate) struct Book {
     pub(crate) no_refund: Option<NoRefund>,
     /// Whether staff hold back every transfer to the payee, if there is one.
     pub(crate) suspended: Option<bool>,
-    /// Why staff were told to look at the payment, until they close the case.
+    /// Why staff were told to look at the payment, until they close the case
+    /// or [`Self::look_for_staff`] finds it dealt with.
     #[serde(rename = "staff")]
     pub(crate) case: Option<String>,
     /// What to tell them now.
@@ -739,8 +740,19 @@ impl Book {
         }
     }
 
-    /// The cases the decision leaves to a person.
+    /// The cases the decision leaves to a person. A reason that only says
+    /// that the supporter waits for their money goes once they do not: whoever
+    /// read it later would pay them again.
     fn look_for_staff(&mut self, back: bool) {
+        let is_over = match self.case.as_deref() {
+            Some("refund_owed") => self.refunds_owed() == 0,
+            Some("refund_failed") => back,
+            Some("refund_refused") => back || self.no_refund != Some(NoRefund::Refused),
+            _ => false,
+        };
+        if is_over {
+            self.case = None;
+        }
         let at = |stage| self.claims.values().any(|s| *s == stage);
         if !back && at(Stage::Lost) && self.lost_part().is_none() {
             self.tell("lost_dispute");

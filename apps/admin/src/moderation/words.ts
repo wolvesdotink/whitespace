@@ -142,7 +142,7 @@ export function word(
   return id === null ? plain(value) : t(id);
 }
 
-function isMessageId(id: string): id is AdminMessageId {
+export function isMessageId(id: string): id is AdminMessageId {
   return Object.hasOwn(ADMIN_MESSAGES.en, id);
 }
 

@@ -277,8 +277,8 @@ async fn money_a_payee_cannot_receive_goes_back_once_after_60_days(pool: PgPool)
     for (day, fault, state, told) in [
         (59, Fault::Refused, "scheduled", 0),
         (60, Fault::Refused, "held", 1),
-        (61, Fault::AnswerLost, "held", 1),
-        (62, Fault::AnswerLost, "cancelled", 1),
+        (61, Fault::AnswerLost, "held", 0),
+        (62, Fault::AnswerLost, "cancelled", 0),
     ] {
         site.provider.fail_next(fault);
         if day == 61 {

@@ -2,8 +2,8 @@
 // a new device set up and other members enrolled, changed and revoked; a
 // reported post decided, its complaints, the staff log, and the device
 // forgotten; a reported comment and a reported story; a reported profile;
-// the servers and the costs; suspensions and closings; an organisation's
-// page. The tests share one hub, and each signs in with a new key. The
+// the servers and the costs; payment cases; suspensions and closings; an
+// organisation's page. The tests share one hub, and each signs in with a new key. The
 // steps are walked with the keyboard and checked by axe in light and dark,
 // and at 360 wide.
 
@@ -18,6 +18,7 @@ import { expectAnnounced } from "../../mobile/e2e/support/live";
 import { showScheme } from "../../mobile/e2e/support/scheme";
 import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
+import type { PaymentActionInput, PaymentView } from "../src/payments/words";
 import { type Admin, expect, test } from "./fixtures";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
@@ -1425,6 +1426,129 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   ]);
   // Nothing went to the service after the two reads of each list, the reboot and its read.
   expect(opsSent).toHaveLength(6);
+  expect(unsigned()).toEqual([]);
+  expect(violations).toEqual([]);
+});
+
+test("a finance member finds nothing to do, then refunds a payment once, also when the hub's answer is lost", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, unsigned } = await watch(page, admin);
+  const staff = await signInMember(page, admin, ["finance"]);
+  await link(page, en["payments.title"]).click();
+  await expect(page.getByTestId("payments-empty")).toBeVisible();
+  const id = page.getByRole("textbox", { name: en["payments.id"] });
+  await id.fill("tr_123");
+  await page.getByRole("button", { name: en["payments.find_open"] }).click();
+  await expect(page.getByText(en["payments.id_invalid"])).toBeVisible();
+  const payment = "0f".repeat(16);
+  await id.fill(payment);
+  await id.press("Enter");
+  await expect(page.getByText(en["payments.not_found"])).toBeVisible();
+
+  // No test hub has a payment provider, so from here on the page answers for it.
+  let view: PaymentView = {
+    amount: 1050,
+    currency: "EUR",
+    opened_at: 1_790_000_000,
+    refund_owed: 0,
+    suspended: false,
+    recipient_deleted: true,
+    transfer: "held",
+    reasons: ["refund_refused"],
+    possible: ["refund", "send_transfer", "suspend_transfers"],
+    actions: [],
+  };
+  const sent: PaymentActionInput[] = [];
+  const cases = [
+    { payment, reason: "refund_refused" },
+    { payment: "1e".repeat(16), reason: "transfer_refused" },
+  ];
+  await page.route("**/payments/cases", (route) => route.fulfill({ json: { cases } }));
+  let reads = true;
+  await page.route(`**/payments/cases/${payment}`, (route) =>
+    reads ? route.fulfill({ json: view }) : route.abort(),
+  );
+  await page.route(`**/payments/cases/${payment}/actions`, async (route) => {
+    const input: PaymentActionInput = route.request().postDataJSON();
+    sent.push(input);
+    if (sent.length === 1) return route.abort();
+    if (sent.length === 3) {
+      view = { ...view, possible: ["resume_transfers"], suspended: true };
+      return route.fulfill({
+        status: 409,
+        contentType: "application/problem+json",
+        json: { type: "about:blank", status: 409, code: "action_not_possible" },
+      });
+    }
+    const { action, reason } = input;
+    const actions = [{ staff, action, reason, at: view.opened_at + 60 }];
+    view = { ...view, reasons: [], possible: ["suspend_transfers"], actions };
+    return route.fulfill({ json: view });
+  });
+  await page.getByRole("link", { name: en["payments.back"] }).click();
+  await page.getByRole("button", { name: en["payments.read"] }).click();
+  await expectAnnounced(page, "announcement", en["payments.list_read"]);
+  await expect(page.getByTestId("payments").getByRole("listitem")).toHaveCount(2);
+  await checkStep(page, "payment cases", shoot);
+
+  const row = page.getByRole("link", {
+    name: intl.formatMessage({ id: "payments.open" }, { payment: payment.slice(0, 8) }),
+  });
+  await row.click();
+  await expect(heading(page, en["payments.one_title"]).locator("..")).toBeFocused();
+  await expect(page.getByTestId("payment-now")).toContainText(en["payments.reason.refund_refused"]);
+  await expect(page.getByText(en["payments.recipient_deleted"])).toBeVisible();
+  await page.getByRole("button", { name: en["payments.do.refund"] }).click();
+  await checkStep(page, "payment", shoot);
+  // Without a reason nothing is asked, and the field takes focus.
+  const submit = page.getByRole("button", { name: en["payments.submit"] });
+  const reason = page.getByRole("textbox", { name: en["payments.reason"] });
+  await submit.click();
+  await expect(reason).toBeFocused();
+  // A reason belongs to the action it was written for.
+  await reason.fill("They asked for it.");
+  await page.getByRole("button", { name: en["payments.do.send_transfer"] }).click();
+  await expect(reason).toHaveValue("");
+  await page.getByRole("button", { name: en["payments.do.refund"] }).click();
+  await reason.fill("The payee closed their account.");
+  await submit.click();
+  const question = page.getByText("Refund the supporter €10.50?", { exact: false });
+  await expect(question.locator("..")).toBeFocused();
+  await checkStep(page, "payment question", shoot);
+  const confirm = (label: string) => page.getByRole("button", { name: label }).last();
+  await confirm(en["payments.do.refund"]).click();
+  await expect(page.getByText(en["payments.lost"])).toBeVisible();
+  // A read that fails meanwhile leaves what was sent, and its id, in the form.
+  reads = false;
+  await page.getByRole("button", { name: en["payments.read_one"] }).click();
+  await expect(page.getByText(en["refusal.unreachable"])).toBeVisible();
+  await page.getByRole("button", { name: en["decide.retry"] }).click();
+  const note = page.getByTestId("payment-note");
+  await expect(note).toHaveText(en["payments.done"]);
+  await expect(note).toBeFocused();
+  expect(sent[1]).toEqual(sent[0]);
+  await expect(page.getByText(en["refusal.unreachable"])).toBeHidden();
+  await expect(page.getByTestId("payment-now")).toContainText(en["payments.no_reason"]);
+  await expect(page.getByTestId("payment-history").getByRole("listitem").last()).toContainText(
+    `member ${staff} chose:${en["payments.do.refund"]}Reason: The payee closed their account.`,
+  );
+
+  // Somebody else was faster, and the hub cannot be reached for how it stands now.
+  await page.getByRole("button", { name: en["payments.do.suspend_transfers"] }).click();
+  await reason.fill("A second look.");
+  await submit.click();
+  await confirm(en["payments.do.suspend_transfers"]).click();
+  await expect(note).toHaveText(en["payments.first"]);
+  await expect(note).toBeFocused();
+  await expect(page.getByText(en["refusal.unreachable"])).toBeVisible();
+  reads = true;
+  await page.getByRole("button", { name: en["payments.read_one"] }).click();
+  await expect(page.getByText(en["payments.suspended"])).toBeVisible();
+  await page.getByRole("link", { name: en["payments.back"] }).click();
+  await expect(row).toBeFocused();
   expect(unsigned()).toEqual([]);
   expect(violations).toEqual([]);
 });

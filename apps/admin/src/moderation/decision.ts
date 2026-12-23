@@ -139,7 +139,8 @@ const CONTROL = /\p{Cc}/u;
 const CONTROL_BUT_LINES = /[^\P{Cc}\n\t]/u;
 const SEPARATOR = /[\u2028\u2029]/;
 
-function fits(text: string, max: number): boolean {
+/** Whether `text` says something in at most `max` characters, counted as the hub does. */
+export function fits(text: string, max: number): boolean {
   return text.trim() !== "" && [...text].length <= max;
 }
 

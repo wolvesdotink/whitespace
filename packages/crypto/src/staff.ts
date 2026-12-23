@@ -448,6 +448,33 @@ export class StaffClient {
     });
   }
 
+  /** `GET /payments/cases`: the payments staff must look at. Requires `enter_costs`, as the next two. */
+  paymentCases(signal?: AbortSignal): Answer<"get", "/payments/cases"> {
+    return this.#client.get("/payments/cases", withSignal(signal));
+  }
+
+  /** `GET /payments/cases/{id}`: any payment, also one that is no case. */
+  paymentCase(id: string, signal?: AbortSignal): Answer<"get", "/payments/cases/{id}"> {
+    return this.#client.get("/payments/cases/{id}", { path: { id }, ...withSignal(signal) });
+  }
+
+  /**
+   * `POST /payments/cases/{id}/actions`: acts on a payment. The same member
+   * sending the same action again, with its id, does nothing more and gets
+   * the payment.
+   */
+  actOnPayment(
+    id: string,
+    action: components["schemas"]["PaymentActionInput"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/payments/cases/{id}/actions"> {
+    return this.#client.post("/payments/cases/{id}/actions", {
+      path: { id },
+      body: action,
+      ...withSignal(signal),
+    });
+  }
+
   /**
    * `GET /costs/entries`: a page of the ledger's entries of `month`,
    * `YYYY-MM`, after the page whose `next_after` is `after`, if given.
