@@ -12,7 +12,7 @@ import { removedContent } from "./sentences";
 export type ContentOfStatement =
   /** Verified or not, as `Post` says. */
   | { readonly kind: "post"; readonly post: Post; readonly delisted: readonly string[] }
-  /** Opened with this device's key or not, as `WithheldComment` says. */
+  /** Verified or not, as `WithheldComment` says. */
   | { readonly kind: "comment"; readonly comment: WithheldComment }
   /** The hub no longer serves it, or has no route for it. The statement stands. */
   | { readonly kind: "gone" }

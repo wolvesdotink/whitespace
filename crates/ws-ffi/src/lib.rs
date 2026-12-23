@@ -244,8 +244,8 @@ pub struct StoryImage {
 
 /// A comment that passed its checks, with what a client shows of it: every
 /// check of comments section 9 for a published comment
-/// ([`ViewerState::verify_comment`]), or the signature of this device for
-/// one of its own ([`Session::open_own_comment`]).
+/// ([`ViewerState::verify_comment`]), or those of section 9.1 for one of the
+/// viewer's own ([`ViewerState::verify_own_comment`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VerifiedComment {
@@ -260,8 +260,8 @@ pub struct VerifiedComment {
     /// When the writer's device says it made the comment.
     pub created_at: u64,
     /// When the hub first received the comment, from the signed record.
-    /// `None` for one of this device's own comments, which carries no
-    /// record.
+    /// `None` for one of the viewer's own comments, which the hub serves
+    /// without a record.
     pub received_at: Option<u64>,
     /// The language of the text, a lowercase BCP 47 tag.
     pub language: Option<String>,

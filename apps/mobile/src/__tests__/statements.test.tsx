@@ -3,6 +3,7 @@
 // page with the removed post or comment in each of its states, and the
 // complaint beside each.
 
+import { loadCrypto } from "@whitespace/crypto";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
@@ -10,8 +11,11 @@ import type { Post, Statement, WithheldComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
 import { RULES, statementText } from "../statements/sentences";
+import { fakeHub } from "../testing/fakeHub";
 import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+import { environmentFor, newDevice, startedController } from "../testing/session";
+import { HUB_ROOT_KEY } from "../testing/signedPosts";
 
 const en = MESSAGES.en;
 const POST = `01${"1".repeat(64)}`;
@@ -462,6 +466,31 @@ describe("the page", () => {
       ]);
     },
   );
+
+  it("shows the decision and its complaint form when the hub's answer about the comment is malformed", async () => {
+    const hub = fakeHub(await loadCrypto(), DECIDED);
+    const controller = await startedController(
+      environmentFor(
+        newDevice(),
+        { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
+        { now: () => DECIDED * 1000 },
+      ),
+    );
+    await controller.create();
+    const state = controller.getState();
+    if (state.status !== "signed_in") throw new Error(`expected signed_in, got ${state.status}`);
+    const { api } = state;
+    hub.queue("GET /moderation/statements", {
+      status: 200,
+      body: { statements: [], comment_statements: [aboutComment()], next_cursor: null },
+    });
+    hub.queue("GET /comments/withheld/{post_id}", { status: 200, body: { comment: "AA" } });
+    await renderScreens(api, { index: () => <StatementsScreen api={api} /> });
+    const panel = within(await screen.findByTestId("statement"));
+    expect(panel.getByText(en["statements.commentUnverified"])).toBeOnTheScreen();
+    await fireEvent.press(panel.getByRole("button", { name: /^Complain about this decision of / }));
+    expect(panel.getByRole("button", { name: en["complaint.send"] })).toBeOnTheScreen();
+  });
 
   it("lists the statements about posts and about comments as one list, newest first, across pages", async () => {
     const ids = ["a", "c", "b", "d"].map((digit) => digit.repeat(32));
