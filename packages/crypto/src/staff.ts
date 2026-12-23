@@ -247,11 +247,7 @@ export class StaffClient {
    * with the hub's status, and it rejects without one. The hub writes each
    * read to the staff log as `case_read`.
    */
-  async casePostImage(
-    caseId: string,
-    contentId: string,
-    signal?: AbortSignal,
-  ): Promise<Response> {
+  async casePostImage(caseId: string, contentId: string, signal?: AbortSignal): Promise<Response> {
     const answer = await this.#client.get("/moderation/cases/{case_id}/post/images/{content_id}", {
       path: { case_id: caseId, content_id: contentId },
       ...withSignal(signal),
