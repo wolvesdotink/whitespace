@@ -13,8 +13,9 @@
 #                                     needs <folder>/backup.known_hosts and
 #                                     the texts in <folder>/legal-texts, and
 #                                     takes apple.p8, google.json,
-#                                     reviewer.token and franking.retired,
-#                                     a key on each line, from <folder>/secrets
+#                                     reviewer.token, orders.password and
+#                                     franking.retired, a key on each line,
+#                                     from <folder>/secrets
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -56,13 +57,13 @@ certify)
 pack)
   site=$(realpath "${3:?site.env}")
   # Only what the file sets, however it writes it.
-  unset DATABASE_URL "${!WS_@}"
+  unset DATABASE_URL WAKE_URLS "${!WS_@}" "${!ORDERS_@}"
   # shellcheck source=site.example.env
   . "$site"
-  for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}"; do
+  for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}" "${!ORDERS_@}"; do
     case $name in
     # Both servers get the site file.
-    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN)
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | ORDERS_PASSWORD)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
   done
@@ -101,6 +102,18 @@ pack)
     reviewer="$(settings ^WS_REVIEWER_)"$'\n'"WS_REVIEWER_TOKEN=$(! has reviewer.token || secret reviewer.token)"
   else
     echo "off: the comment reviewer. Comments wait until the site file has WS_REVIEWER_URL"
+  fi
+  # A file for curl, so that the password is in no list of processes. Empty, it
+  # switches off what an earlier one switched on.
+  orders=
+  if has orders.password; then
+    : "${ORDERS_USER:?is not in the site file}" "${WAKE_URLS:?is not in the site file}"
+    [[ ${ORDERS_MAILBOX:-} =~ ^imaps://[^/@]+/[^/] ]] || stop "ORDERS_MAILBOX in the site file is missing or is not like imaps://mail.example.org/INBOX"
+    orders="user = \"$(printf '%s:%s' "$ORDERS_USER" "$(secret orders.password)" | sed 's/[\\"]/\\&/g')\""
+  elif [ -n "${ORDERS_MAILBOX:-}${ORDERS_USER:-}${WAKE_URLS:-}" ]; then
+    stop "the site file has settings of the mailbox for authorities, and $dir/secrets/orders.password is missing or empty"
+  else
+    echo "off: the calls when an authority writes. An order at night waits until somebody reads the mail"
   fi
   newest=$(find "$dir/certificates" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
   [ -n "${WS_TRANSCODER_URLS:-}" ] || echo "off: smaller versions of videos. The site file has no WS_TRANSCODER_URLS"
@@ -145,6 +158,7 @@ $push
 EOF
   secret files.password >"$dir/hub/restic.password"
   secret database.password >"$dir/database/database.password"
+  printf '%s' "$orders" >"$dir/database/orders.curl"
   cat >"$dir/database/pgbackrest.conf" <<EOF
 [global]
 repo1-type=sftp

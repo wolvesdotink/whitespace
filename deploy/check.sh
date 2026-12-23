@@ -1,7 +1,8 @@
 #!/bin/bash
 # Says once a day what is overdue on this server and posts it to ALERT_URL:
 # a background step that stopped for good, a disk that fills up, a volume that
-# is not there, a backup older than a day, a certificate close to its end.
+# is not there, a backup older than a day, a certificate close to its end, a
+# mail to the address for authorities that was taken for spam.
 # Exits with 1 then, so `systemctl --failed` shows it too. watch.sh looks
 # every five minutes for what cannot wait that long.
 set -uo pipefail
@@ -46,6 +47,13 @@ if [ -d /etc/pgbackrest ]; then
   spoiled=$(cd / && runuser -u postgres -- psql -Atc "SELECT count(*) FILTER (WHERE state = 'stopped' AND tries > 2) > 0 AND count(*) FILTER (WHERE state = 'done') = 0 FROM media.renditions WHERE begun_at > now() - interval '1 day'" whitespace) || spoiled=
   [ "$spoiled" != t ] || late+=("no video of the last day got its smaller versions, and the hub gave up at least one")
   [ "$dead" = 0 ] || late+=("$dead background steps stopped for good and wait for you")
+fi
+# The mail provider's filter can take an order for spam.
+if [ -s /etc/whitespace/orders.curl ] && [ -n "${ORDERS_SPAM:-}" ]; then
+  spam=$(curl -fsS --max-time 20 -K /etc/whitespace/orders.curl --url "${ORDERS_MAILBOX%/*}/$ORDERS_SPAM" \
+    -X "SEARCH SINCE $(LC_ALL=C date -d "@$((now - 86400))" +%d-%b-%Y)" | tr -d '\r' | sed -n 's/^\* SEARCH *//p') ||
+    late+=("nobody can tell whether an order lies in the folder $ORDERS_SPAM of the mailbox for authorities")
+  [ -z "$spam" ] || late+=("mails to the address for authorities that came since yesterday and lie in the folder $ORDERS_SPAM: $(wc -w <<<"$spam"). One can be an order")
 fi
 
 [ ${#late[@]} -gt 0 ] || exit 0

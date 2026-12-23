@@ -17,7 +17,8 @@ You need:
 - an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
 - the operator's **legal texts**, checked by a lawyer: [What the operator must write](legal-texts.md);
 - a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm, gcc, make and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
-- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue and that a case waits for a moderator: the host's name and one sentence, never a person's data. Choose one that wakes somebody at night: an authority's order to remove terrorist content leaves one hour.
+- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue and that a case waits for a moderator: the host's name and one sentence, never a person's data. It need not wake anybody;
+- a **mailbox for authorities** that nothing else uses, at a mail provider that offers IMAP, and for each person on call an address of the same kind that makes a phone ring at night: an order to remove terrorist content leaves one hour. "The mailbox for authorities" below sets both up.
 
 Commands start with the machine they run on in a comment.
 
@@ -147,6 +148,32 @@ Set the server up after the two others:
 
 A lost server is set up anew: it holds nothing. Without it, videos play as before, and those that wait are converted once it is back.
 
+### The mailbox for authorities
+
+Every minute the database server looks into the inbox of this mailbox, and calls the people on call while a mail lies there ([decision 0009](decisions/0009-orders-of-authorities.md)). It asks for the number and the time of arrival of each mail, never for a sender or a word.
+
+| After the mail arrived | Who is called |
+| --- | --- |
+| Within a minute, and after 10 minutes | The first person |
+| After 20, 40 and 60 minutes, then every hour | Everybody |
+
+**Whoever takes care of a mail moves it to another folder. That ends its calls, for everybody.** A mail that is only read goes on calling. If the first person cannot be reached, the next one is called at once. If the mailbox does not answer for ten minutes, the first person is called once, and `ALERT_URL` hears of it too.
+
+1. Make the mailbox, such as `orders@example.org`, with a password that opens nothing else. Name it in the contact text and nowhere else, and report it: [Contact points](legal-texts.md#contact-points).
+2. Agree on one to five people and their order. Each needs the mailbox and the admin app at hand at night, with a staff key that may moderate, and an address that takes a `POST` with a line of text and rings the phone even when it is silent. The line holds numbers and no word of a mail.
+3. Fill in `ORDERS_MAILBOX`, `ORDERS_SPAM`, `ORDERS_USER` and `WAKE_URLS` in the site file, and put the password beside the keys:
+
+   ```sh
+   # offline machine
+   (umask 077; read -rsp "password of the mailbox: " word; printf '%s' "$word" > ~/whitespace-keys/secrets/orders.password)
+   ```
+
+4. Run `pack`, carry `database` to its server as in step 6 and run `setup.sh database`. For a later change of the list alone, the new site file is enough.
+
+Copy `~/whitespace-keys` to the second disk again. `check.sh` counts once a day what arrived in the spam folder `ORDERS_SPAM`: look there, since an order can be among it.
+
+**One person cannot promise the hour.** They sleep, fly or fall ill. Two who are not away at the same time can hold it nearly always.
+
 ## 6. Set up both servers
 
 ```sh
@@ -191,6 +218,8 @@ ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 
 This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a fault, run `systemctl stop ws@worker` on the hub: within seven minutes a line says that it does not run, and after `systemctl start ws@worker` another says that this is over. To see the alert of a waiting case, make two accounts, one of them in a private window, report a post of the first with the second and wait five minutes. Decide the case in the admin app afterwards, and delete the second account. This needs `invited`, see below. Run this drill once a month on both servers.
 
+**The drill for the night.** Once a month one of the people on call sends a mail to the address for authorities, at an hour the others do not know. Write down how many minutes passed until somebody moved it. The servers see that an address took the line, not that a phone made a sound: only this drill shows it. If three in a row take more than 20 minutes, change the list or how it rings.
+
 ### What only a watch from outside notices
 
 Each server looks at itself and at the hub's public address, so the hub's loss is told by the database server. The servers cannot tell you that:
@@ -225,7 +254,7 @@ Stop Caddy on the hub for ten minutes once, before you open it to others, and se
    ```
 
    Make the next links when the moderators keep up. No restart is needed. Nobody can print a link again: the hub keeps only a hash of its code. A link cannot be called back either: if one gets around, it lets in at most the accounts you made it for, so keep the number and the days small.
-3. **`everybody`**, once the moderators can take a crowd. Links that are still out lead to the same welcome screen, which then asks for no code.
+3. **`everybody`**, once the moderators can take a crowd, two people are on call and three drills for the night in a row took at most 20 minutes. Links that are still out lead to the same welcome screen, which then asks for no code.
 
 You can go back a step at any time, for example to `nobody` while spam comes in. Who began to create an account before the restart has ten minutes to finish.
 
@@ -235,11 +264,12 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | --- | --- |
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
+| Every minute, day and night | The database server looks into the mailbox for authorities and calls the people on call while a mail lies in its inbox |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a day on which the hub gave up a video and finished none, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a day on which the hub gave up a video and finished none, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left, a mail in the spam folder of the mailbox for authorities |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -411,6 +441,7 @@ So what a person deletes is gone from the backups after at most 22 days: 14 unti
 - certificates from Let's Encrypt over port 443, and their renewal;
 - the provider's firewall, network and volumes, and mounting them after a reboot;
 - a Storage Box's SFTP server and its snapshots;
+- a phone that rings at night, and the mail provider's IMAP server and spam filter;
 - a push that arrives, which needs the services of Apple, Google and the browsers' makers;
 - how much two cores and four GB carry.
 
@@ -437,6 +468,8 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **A fault is told when it begins and when it ends.** `watch.sh` keeps on each server the lines it has told. Rejected: a line at each look, which teaches people to ignore them; and a monitoring system, one more service to run, which would be lost with the servers it watches.
 - **Without a reviewer in the site file, waiting comments are no fault.** `pack` and the start of `ws-worker` say so already. A comment the review puts off, because comments are closed or somebody blocks somebody, does not count either: the script repeats the queue's conditions, and `deploy/prove/run.sh` notices when the tables change. Rejected: an alert from the worker, which cannot speak when it is down.
 - **The database server says that the payments do not add up**, with the words the payments module wrote. A line names an object at the provider and an amount, and no person. Rejected: a line that only says that something differs, which a second fault would not change.
+- **Calls for a mail of an authority go to addresses of their own**, `WAKE_URLS`, so that nobody takes one for a full disk. Rejected: `ALERT_URL` for both, which either wakes people for a disk or lets them sleep through an order.
+- **A mail calls until it is moved, not until it is read.** Rejected: the mark "read", which a phone sets when somebody touches the mail half asleep; and an acknowledgement at the server, one more thing to do and to protect.
 - **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
 - **Invitations come from a command on the hub's server.** Whoever runs the hub has that access already. Rejected: a page in the admin app, which needs a role, log entries and a route that makes accounts possible, for something one person does a few times. It is the next step once somebody without access to the server invites people.
 

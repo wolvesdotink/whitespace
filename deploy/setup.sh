@@ -160,8 +160,8 @@ EOF
   # The private address exists only once the network is up.
   printf '[Unit]\nAfter=network-online.target\nWants=network-online.target\nRequiresMountsFor=/srv/whitespace\n' \
     >/etc/systemd/system/postgresql@.service.d/whitespace.conf
-  install -m 755 "$here/cases.sh" /opt/whitespace/
-  install -m 644 "$here"/files/whitespace-{database-backup,cases}.* /etc/systemd/system/
+  install -m 755 "$here"/{cases,orders}.sh /opt/whitespace/
+  install -m 644 "$here"/files/whitespace-{database-backup,cases,orders}.* /etc/systemd/system/
   systemctl daemon-reload
   if [ -n "${RESTORE:-}" ]; then
     # Only the empty one pg_createcluster made just now.
@@ -179,6 +179,9 @@ EOF
     systemctl start whitespace-database-backup.service
   fi
   systemctl enable -q --now whitespace-{database-backup,cases}.timer
+  # Without a mailbox for authorities there is nothing to ask.
+  if [ -s /etc/whitespace/orders.curl ]; then orders=enable; else orders=disable; fi
+  systemctl "$orders" -q --now whitespace-orders.timer
 fi
 
 # --- The release and its services -------------------------------------------

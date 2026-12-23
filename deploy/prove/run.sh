@@ -3,10 +3,11 @@
 # it survives a restart, and that a lost hub and a lost database come back
 # from the backups without the account deleted since. Then it adds the server
 # that converts videos. The servers are containers with systemd: the database,
-# the hub with its worker, the transcoder, and the box that takes the backups
-# and the alerts and answers for the comments' reviewer. Needs Docker, Node 24
-# and the installed workspace. A line with NOT CHECKED names what this machine
-# could not show.
+# the hub with its worker, the transcoder, and the box that takes the backups,
+# the alerts and the mail for authorities and answers for the comments'
+# reviewer. Needs Docker, Node 24 and the installed workspace. A line with NOT
+# CHECKED names what this machine could not show; in GitHub's CI the run fails
+# there.
 #
 #   deploy/prove/run.sh <whitespace-version.tar.gz> <folder of keys.sh>
 #
@@ -28,7 +29,7 @@ fails() { ! "$@" >/dev/null 2>&1 || { echo "should have failed: $*" >&2; exit 1;
 # outside is writable to it. The box gets a loop device, to stand for a volume.
 server() {
   local name=$1 ip=$2; shift 2
-  docker run -d --name "whitespace-prove-$name" --hostname "$name" --network whitespace-prove --ip "$net.$ip" --add-host "hub.example.org:$net.3" --cgroupns=private \
+  docker run -d --name "whitespace-prove-$name" --hostname "$name" --network whitespace-prove --ip "$net.$ip" --add-host "hub.example.org:$net.3" --add-host "mail.example.org:$net.4" --cgroupns=private \
     --security-opt writable-cgroups=true --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     --cap-add SYS_ADMIN --cap-add NET_ADMIN --tmpfs /run --tmpfs /tmp "$@" whitespace-prove >/dev/null
 }
@@ -47,6 +48,7 @@ both() {
   setup hub "$1" hub worker
   wait "$first"
   on hub cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt >"$work/ca.crt"
+  on database sh -c 'cat >/usr/local/share/ca-certificates/mail.crt' <"$work/mail.crt"
   for server in hub database; do on "$server" sh -c 'cat >/usr/local/share/ca-certificates/proof.crt && update-ca-certificates' <"$work/ca.crt" >/dev/null 2>&1; done
 }
 # One look by hand, without the second one that lets a restart pass. The timer
@@ -73,12 +75,36 @@ on box python3 -c 'import http.server as h, sys, os, json
 class H(h.BaseHTTPRequestHandler):
     log_message = lambda *_: None
     def do_POST(s):
+        name = s.path.replace("/", ".").rstrip(".")
         body, code, verdict = s.rfile.read(int(s.headers["Content-Length"])), 200, {"content": "{\"verdict\":\"pass\",\"reason\":null}"}
-        if s.path != "/": code = 200 if s.headers["Authorization"] == "Bearer " + open("/token").read().strip() else 401
-        elif os.path.exists("/deaf"): code = 500
-        else: open("/alerts", "ab").write(body + b"\n")
+        if s.path.startswith("/v1/"): code = 200 if s.headers["Authorization"] == "Bearer " + open("/token").read().strip() else 401
+        elif os.path.exists("/deaf" + name): code = 500
+        else: open("/alerts" + name, "ab").write(body + b"\n")
         s.send_response(code); s.end_headers(); s.wfile.write(json.dumps({"choices": [{"finish_reason": "stop", "message": verdict}]}).encode())
 if os.fork() == 0: h.HTTPServer(("", 8000), H).serve_forever()' 2>/dev/null
+# The mailbox for authorities. A mail's time of arrival is that of its file.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail.example.org -addext subjectAltName=DNS:mail.example.org \
+  -keyout "$work/mail.key" -out "$work/mail.crt" 2>/dev/null
+cat "$work"/mail.{key,crt} | on box sh -c 'cat >/etc/ssl/mail.pem; export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -qy --no-install-recommends dovecot-imapd' >/dev/null 2>&1
+on box sh -c 'cat >/etc/dovecot/dovecot.conf; mkdir -p /box/mail/cur /box/mail/.Junk/cur /box/mail/.Done/cur; chown -R example: /box/mail; systemctl restart dovecot' <<'EOF'
+dovecot_config_version = 2.4.0
+dovecot_storage_version = 2.4.0
+protocols = imap
+mail_driver = maildir
+mail_path = /box/mail
+ssl_server_cert_file = /etc/ssl/mail.pem
+ssl_server_key_file = /etc/ssl/mail.pem
+passdb static {
+  password = "pass \"\\word"
+}
+userdb static {
+  fields {
+    uid = example
+    gid = example
+    home = /box
+  }
+}
+EOF
 cat >"$work/site.env" <<EOF
 HUB_HOST=hub.example.org
 APP_HOST=app.example.org
@@ -92,6 +118,10 @@ BACKUP_PORT=23
 BACKUP_USER=example
 BACKUP_PATH=/box/backups
 ALERT_URL=http://$net.4:8000
+ORDERS_MAILBOX=imaps://mail.example.org/INBOX
+ORDERS_SPAM=Junk
+ORDERS_USER=orders@example.org
+WAKE_URLS=http://$net.4:8000/first,http://$net.4:8000/second
 TLS_ISSUER=internal
 TLS_WARN_HOURS=0
 WS_API_SIGN_UP=invited
@@ -104,11 +134,15 @@ EOF
 on box ssh-keyscan -p 23 "$net.4" >"$keys/backup.known_hosts" 2>/dev/null
 cp -r ../../apps/mobile/e2e/support/legal-texts "$keys/"
 # As an earlier `keys.sh new` left the folder.
-rm -f "$keys/secrets/web-push.key"
+rm -f "$keys"/secrets/{web-push.key,orders.password}
+fails ../keys.sh pack "$keys" "$work/site.env"
+printf '%s\n' 'pass "\word' >"$keys/secrets/orders.password"
 ../keys.sh pack "$keys" "$work/site.env"
 fails grep WS_REVIEWER "$keys/hub/api.env"
 grep -qx WS_REPORTER_CONTACT_DAYS=200 "$keys/hub/worker.env"
 (cat "$work/site.env" && echo ' export WS_HUB_FRANKING_KEY=x') >"$work/leak.env"
+fails ../keys.sh pack "$keys" "$work/leak.env"
+sed s/imaps:/imap:/ "$work/site.env" >"$work/leak.env"
 fails ../keys.sh pack "$keys" "$work/leak.env"
 
 volume() { on box bash -s "$1" <../volume.sh; }
@@ -162,6 +196,60 @@ INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'repor
 INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
 told 'cases 0, complaints 1; reported as against the law: no' 1
 say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
+on database systemctl stop whitespace-orders.timer
+# Whether a look at the mailbox $1 minutes from now ends as $2 says, and the
+# first and the second person have then been called $3 and $4 times in all.
+calls() {
+  local ended=0 seen
+  on database sh -c "systemctl reset-failed whitespace-orders 2>/dev/null; systemctl set-environment NOW=$((began + $1 * 60)); systemctl start whitespace-orders" 2>/dev/null || ended=1
+  seen="$ended $(on box sh -c 'touch /alerts.first /alerts.second; echo $(wc -l </alerts.first) $(wc -l </alerts.second)')"
+  [ "$seen" = "$2 $3 $4" ] || { echo "a look after $1 minutes: $seen, not $2 $3 $4" >&2; return 1; }
+}
+mail() { on box runuser -u example -- sh -c "$*"; }
+began=$(date +%s)
+calls 0 0 0 0
+mail touch -d "@$began" /box/mail/cur/1:2,
+calls 0 0 1 0
+calls 9 0 1 0
+calls 10 0 2 0
+calls 19 0 2 0
+calls 20 0 3 1
+calls 39 0 3 1
+calls 40 0 4 2
+calls 59 0 4 2
+calls 60 0 5 3
+calls 119 0 5 3
+calls 120 0 6 4
+for person in first second; do on box tail -n 1 "/alerts.$person" | grep -qx 'database: mails to the address for authorities wait: 1, the oldest for 120 minutes, the newest for 120. An order about terrorist content leaves 60'; done
+# Another mail has an hour of its own.
+mail touch -d "@$((began + 125 * 60))" /box/mail/cur/2:2,
+calls 125 0 7 4
+mail mv /box/mail/cur/* /box/mail/.Done/cur
+calls 300 0 7 4
+say "a mail of an authority calls the first person at once and after 10 minutes, everybody after 20, 40 and 60 and every hour, until it is moved"
+on box touch /deaf.first
+mail touch -d "@$((began + 300 * 60))" /box/mail/cur/3:2,
+calls 300 1 7 5
+calls 301 1 7 5
+on box rm /deaf.first
+calls 302 0 8 5
+on box systemctl stop dovecot.socket dovecot
+calls 303 1 8 5
+calls 310 1 9 5
+calls 313 1 10 5
+on box tail -n 1 /alerts.first | grep -q 'nobody can tell whether an authority wrote'
+calls 330 1 11 6
+watch database
+on box grep -qx 'database: whitespace-orders failed or does not run' /alerts
+on box systemctl start dovecot
+mail mv /box/mail/cur/3:2, /box/mail/.Junk/cur
+calls 330 0 11 6
+seen database 'over: whitespace-orders failed or does not run' 1
+fails on database /opt/whitespace/check.sh
+on box grep -q 'lie in the folder Junk: 1. One can be an order' /alerts
+mail rm /box/mail/.Junk/cur/3:2,
+on database sh -c 'systemctl unset-environment NOW; systemctl start whitespace-orders.timer'
+say "who cannot be called is passed over; a mailbox that is away calls the first person after ten minutes; spam is counted"
 waiting() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"UPDATE comments.comments SET position = NULL, published_at = NULL, received_at = received_at - 7200, $1"; }
 watch database
 waiting "state = 'waiting', failed_reviews = 1, review_after = 9999999999"
@@ -332,8 +420,10 @@ if [ "$apart" = 1 ]; then
   [ -z "$left" ]
   say "it gets three smaller versions; the server that made them opens no connection to the private network, takes jobs from the hub alone and keeps nothing"
 else
-  # GitHub shows such a line beside the job.
-  echo "::warning::NOT CHECKED: PrivatePIDs, the wall between two conversions, and every conversion behind it. The probe failed, so this machine may give a container no namespace of processes"
+  unchecked="NOT CHECKED: PrivatePIDs, the wall between two conversions, and every conversion behind it. The probe failed, so this machine may give a container no namespace of processes"
+  # In CI a missing check must not look like a passed one.
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$unchecked"; exit 1; fi
+  echo "$unchecked"
   put_off
   say "a server without that wall takes no job"
 fi
