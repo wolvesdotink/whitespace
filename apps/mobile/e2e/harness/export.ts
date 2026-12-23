@@ -17,6 +17,8 @@ export interface WebBuild {
    * `/_expo/static/js/web/index-<hash>.js`.
    */
   readonly coreChunk: string;
+  /** The same for the messenger, which the page loads with the first look at messages. */
+  readonly messengerChunk: string;
 }
 
 /** The base64 of `\0asm`, which starts each inlined WebAssembly module. */
@@ -34,6 +36,8 @@ export interface BuildOptions {
   readonly ownComputer: boolean;
   /** Whether the composer offers videos and sound (`EXPO_PUBLIC_RECORDINGS`). */
   readonly recordings?: boolean;
+  /** Whether the app offers messages (`EXPO_PUBLIC_MESSAGES`). */
+  readonly messages?: boolean;
 }
 
 /**
@@ -46,10 +50,15 @@ export async function buildExport({
   hubUrl,
   ownComputer,
   recordings = false,
+  messages = false,
 }: BuildOptions): Promise<WebBuild> {
-  const offers = recordings ? "on" : "";
+  const offers = {
+    EXPO_PUBLIC_OWN_COMPUTER: ownComputer ? "open" : "",
+    EXPO_PUBLIC_RECORDINGS: recordings ? "on" : "",
+    EXPO_PUBLIC_MESSAGES: messages ? "on" : "",
+  };
   const id = createHash("sha256")
-    .update(`${rootKey} ${hubUrl} ${ownComputer} ${offers}`)
+    .update(`${rootKey} ${hubUrl} ${Object.values(offers)}`)
     .digest("hex")
     .slice(0, 16);
   const dir = join(buildsDir, id);
@@ -65,9 +74,8 @@ export async function buildExport({
           ...process.env,
           EXPO_PUBLIC_HUB_URL: hubUrl,
           EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
-          EXPO_PUBLIC_RECORDINGS: offers,
+          ...offers,
           EXPO_PUBLIC_VERSION: "of this test",
-          EXPO_PUBLIC_OWN_COMPUTER: ownComputer ? "open" : "",
           EXPO_NO_TELEMETRY: "1",
           CI: "1",
         },
@@ -88,14 +96,16 @@ export async function buildExport({
   // The messenger is a chunk of its own, so that no visit loads it for nothing.
   const modules = texts.filter(({ text }) => text.includes(WASM_MAGIC));
   const core = modules.filter(({ text }) => text.includes(CORE_FUNCTION));
-  if (modules.length !== 2 || core.length !== 1 || core[0] === undefined) {
+  const messenger = modules.filter((module) => !core.includes(module));
+  if (core.length !== 1 || messenger.length !== 1 || !core[0] || !messenger[0]) {
     throw new Error(
       `Expected one chunk with the client core and one with the messenger in ${scripts}, ` +
-        `found ${core.length} and ${modules.length - core.length}. ` +
+        `found ${core.length} and ${messenger.length}. ` +
         "If the core moved, update CORE_FUNCTION in e2e/harness/export.ts.",
     );
   }
-  return { dir, coreChunk: `/_expo/static/js/web/${core[0].name}` };
+  const path = ({ name }: { name: string }) => `/_expo/static/js/web/${name}`;
+  return { dir, coreChunk: path(core[0]), messengerChunk: path(messenger[0]) };
 }
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {

@@ -28,6 +28,7 @@ import type {
   ImageStoryResult,
   ImageStoryResumable,
   MemoryPendingStore,
+  Messages,
   PendingPost,
   PostBlock,
   ProviderAddresses,
@@ -780,6 +781,12 @@ export interface AccountApi {
    * time that this answers, and then for good.
    */
   blockDevice(device: string, phrase: string): Promise<Outcome<number | null>>;
+  /**
+   * Opens the conversations of this device. The first call loads the
+   * messenger, on the web a script of its own; it fails if that does not
+   * arrive within the time limit. `ConversationStore` alone calls it.
+   */
+  openMessages(): Promise<Pick<Messages, keyof Messages>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
@@ -3130,6 +3137,14 @@ export class SessionController {
           });
         },
       },
+      openMessages: async () => {
+        const viewer = await ownPins();
+        const session = this.#session;
+        if (!live() || session === undefined || viewer === null) throw new Error("no session");
+        const clock = this.#clock(env);
+        const options = { client: hub, session, viewer, store: env.messages, clock };
+        return withinTime(CORE_LOAD_LIMIT_MS, () => env.core.Messages.open(options));
+      },
       blockDevice: async (device, phrase) => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
         const options = { ...this.#options(env), device, phrase };
@@ -3628,9 +3643,9 @@ export class SessionController {
 }
 
 /**
- * How long the app waits for the client core to arrive and compile, in
- * milliseconds. Then it says that the app is still loading and lifts the
- * cover; the load goes on.
+ * How long the app waits for the client core, or the messenger, to arrive and
+ * compile, in milliseconds. Then it says that the app is still loading and
+ * lifts the cover, or that the messages did not load; the load goes on.
  */
 export const CORE_LOAD_LIMIT_MS = 15_000;
 

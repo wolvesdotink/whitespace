@@ -41,6 +41,7 @@ import { AccountNotices } from "../devices/AccountNotices";
 import { type Stopped, StoppedDevice } from "../devices/StoppedDevice";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { FREE_SOFTWARE_PATH, LEGAL_PATH } from "../legal/routes";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
 import { OPEN_REPORT_PATH } from "../report/openReport";
@@ -438,6 +439,16 @@ function Routes({
         <Stack.Screen
           name="new-project"
           options={{ title: intl.formatMessage({ id: "newProject.title" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={!onboarding && MESSAGES_OFFERED}>
+        <Stack.Screen
+          name="your-messages"
+          options={{ title: intl.formatMessage({ id: "messages.title" }) }}
+        />
+        <Stack.Screen
+          name="conversation/[account]"
+          options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
         />
       </Stack.Protected>
       {/* What people share: a device without an account reads these too. */}

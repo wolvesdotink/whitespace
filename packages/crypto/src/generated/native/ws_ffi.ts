@@ -3170,6 +3170,29 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Leaves a conversation with every device of the account. If another
+ * commit comes first, [`refresh`](Self::refresh) makes the request again.
+ */
+    leave(conversation: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_leave(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * The device keys of `account` that the directory lists as active, or
  * `None` if it was not asked since [`forget`](Self::forget).
  */
@@ -3242,7 +3265,7 @@ private constructor(pointer: UniffiHandle) {
     
 /**
  * Makes the request that removes the devices that have to go and adds
- * those of `packages`, if there are any.
+ * those of `packages`, if there are any, or the leave that waits.
  */
     refresh(conversation: string, packages: Array<string>, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -3287,8 +3310,9 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * The request that waits for the hub, `{"create": body}` or
- * `{"commit": body}` with the body of the route, or `null`.
+ * The request that waits for the hub, `{"create": body}`,
+ * `{"commit": body}` or `{"leave": body}` with the body of the route, or
+ * `null`.
  */
     request(conversation: string): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -5586,6 +5610,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_learn() !== 17204) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_learn");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_leave() !== 51445) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_leave");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_listed() !== 1229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_listed");
     }
@@ -5595,13 +5622,13 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 22868) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_process");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 10352) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 64433) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_refresh");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_replaced() !== 35720) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_replaced");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 10203) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 45149) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_request");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_saved() !== 58752) {

@@ -56,9 +56,12 @@ export type MessageLine =
       /**
        * `waiting` until the hub took it, for one that this device sends. `sent`
        * does not say that a device of the other account got it: the hub drops
-       * it for one that is `behind` and tells nobody.
+       * it for one that is `behind` and tells nobody. The hub did not confirm a
+       * `refused` one, such as for a block, nor a `late` one before the
+       * conversation ended. The other account can have either, if the hub took
+       * it and its answer was lost.
        */
-      readonly state: "received" | "waiting" | "sent" | "failed";
+      readonly state: "received" | "waiting" | "sent" | "refused" | "late";
     }
   /** The devices of the conversation changed. */
   | {
@@ -71,12 +74,21 @@ export type MessageLine =
 /**
  * - `new`: the hub has not confirmed it. Messages wait.
  * - `refused`: the hub did not take it, such as for a block.
+ * - `left`: this account ended it. `gone`: the other account did, or was deleted.
  * - `behind`, `ended`, `stuck`: over for this device, for `behind` because the
  *   hub dropped entries that it did not fetch for 30 days, for `stuck` because
  *   of a broken commit. The app says so and can start a new one. One that is
  *   `behind` opens again if another device adds this one again.
  */
-export type ConversationState = "new" | "open" | "behind" | "refused" | "ended" | "stuck";
+export type ConversationState =
+  | "new"
+  | "open"
+  | "refused"
+  | "left"
+  | "gone"
+  | "behind"
+  | "ended"
+  | "stuck";
 
 /** A conversation with one other account. */
 export interface Conversation {
@@ -87,6 +99,10 @@ export interface Conversation {
   readonly state: ConversationState;
   /** How many lines it has: they are numbered from 1. */
   readonly lines: number;
+  /** When its last message came or was written, or `null` for one without a message. */
+  readonly at: number | null;
+  /** Whether the other account wrote since `seen`. */
+  readonly unread: boolean;
 }
 
 /** A conversation as the row `index` holds it. */
@@ -119,7 +135,11 @@ type Outcome =
   | { kind: "changed"; added: MessageDevice[]; removed: MessageDevice[] }
   | { kind: "devices_go" | "ended" | "repeated" | "refused" | "stuck" };
 
-type Request = { create: Schemas["CreateGroupInput"] } | { commit: Schemas["CommitInput"] } | null;
+type Request =
+  | { create: Schemas["CreateGroupInput"] }
+  | { commit: Schemas["CommitInput"] }
+  | { leave: Schemas["LeaveInput"] }
+  | null;
 
 export interface MessagesOptions {
   /** Signs with `session`. */
@@ -143,6 +163,8 @@ const PACKAGES = 10;
 const FEW_PACKAGES = 5;
 /** How often one call starts over because the devices of a conversation changed meanwhile. */
 const ROUNDS = 5;
+/** A conversation before its first line. */
+const EMPTY = { lines: 0, at: null, unread: false, waiting: [] } as const;
 const LIVE: readonly ConversationState[] = ["new", "open"];
 
 /** Ends a call because of the hub's answer. What was not done waits for the next one. */
@@ -238,7 +260,7 @@ export class Messages {
     const over = !LIVE.includes(entry.state);
     return lines.map((line) =>
       over && line.kind === "message" && line.state === "waiting"
-        ? { ...line, state: "failed" }
+        ? { ...line, state: "late" }
         : line,
     );
   }
@@ -261,8 +283,8 @@ export class Messages {
             return messenger.create(account, packages, now);
           },
           (created) => {
-            const entry = { id: created, with: account, state: "new", lines: 0 } as const;
-            return { index: this.#with({ ...entry, waiting: [], tried }) };
+            const entry = { ...EMPTY, id: created, with: account, state: "new", tried } as const;
+            return { index: this.#with(entry) };
           },
         );
         if (made === null) return { ok: false, error: "not_reachable" };
@@ -297,6 +319,29 @@ export class Messages {
         return this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
       });
       return number;
+    });
+  }
+
+  /** The person saw the lines of a conversation up to number `lines`. */
+  seen(id: string, lines: number): Promise<void> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      const { entry } = this.#find(id);
+      if (!entry.unread || lines < entry.lines) return;
+      await this.#update(id, (now) => ({
+        index: this.#with({ ...now, unread: now.unread && lines < now.lines }),
+      }));
+    });
+  }
+
+  /** Ends an open conversation for both accounts. The next `sync` tells the hub. */
+  end(id: string): Promise<void> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      if (this.#find(id).entry.state !== "open") return;
+      const left = () => ({ index: this.#with({ ...this.#find(id).entry, state: "left" }) });
+      const done = await this.#operate((messenger, now) => messenger.leave(id, now), left);
+      if (done === null) await this.#move(id, "left");
     });
   }
 
@@ -440,7 +485,7 @@ export class Messages {
       (outcome) => {
         const there = this.#index.conversations.find((c) => c.id === id);
         if (outcome.kind === "joined") {
-          const fresh = { id, with: outcome.with, lines: 0, waiting: [] };
+          const fresh = { ...EMPTY, id, with: outcome.with };
           return { index: this.#with({ ...(there ?? fresh), state: "open" }) };
         }
         if (there === undefined) return {};
@@ -453,19 +498,29 @@ export class Messages {
           }
           case "changed": {
             const { added, removed } = outcome;
+            if (there.state !== "open") return {};
             return this.#append(there, { kind: "devices", at, added, removed });
           }
           case "ended":
-          case "stuck":
-            return { index: this.#with({ ...there, state: outcome.kind }) };
-          case "devices_go":
+          case "stuck": {
+            const left = there.state === "left" || entry.kind === "leave";
+            return { index: this.#with({ ...there, state: left ? "left" : outcome.kind }) };
+          }
+          case "devices_go": {
+            const gone = entry.kind === "leave" || entry.kind === "account_deleted";
+            if (!gone || there.state !== "open") return {};
+            return { index: this.#with({ ...there, state: "gone" }) };
+          }
           case "repeated":
           case "refused":
             return {};
         }
       },
     );
-    if (done?.outcome.kind === "devices_go") this.#due.add(id);
+    const { kind } = done?.outcome ?? {};
+    // A commit that came before a leave of this account voids it.
+    const voids = kind === "changed" && this.#find(id).entry.state === "left";
+    if (kind === "devices_go" || voids) this.#due.add(id);
   }
 
   /** Sends what changes a conversation. Says whether the queue has to be read again. */
@@ -473,21 +528,23 @@ export class Messages {
     const { client } = this.#options;
     // The state now: another tab may have moved it on since the call began.
     const { state } = this.#find(id).entry;
-    if (!LIVE.includes(state)) return false;
+    const ends = state === "left" || state === "gone";
+    if (!ends && !LIVE.includes(state)) return false;
     let request = this.#request(id);
     if (request === null && state === "new") await this.#move(id, "refused");
-    if (request === null && state === "open" && this.#due.has(id)) {
-      await this.#compare(id);
+    if (request === null && state !== "new" && this.#due.has(id)) {
+      if (ends) await this.#settle(id, []);
+      else await this.#compare(id);
       request = this.#request(id);
     }
     if (request === null) return false;
+    const path = { group: id };
     const answer =
       "create" in request
         ? await client.post("/messaging/groups", { body: request.create })
-        : await client.post("/messaging/groups/{group}/commits", {
-            path: { group: id },
-            body: request.commit,
-          });
+        : "commit" in request
+          ? await client.post("/messaging/groups/{group}/commits", { path, body: request.commit })
+          : await client.post("/messaging/groups/{group}/leave", { path, body: request.leave });
     const refused = problem(answer);
     const code = refused === null ? undefined : (codeOf(refused) ?? "unknown");
     await this.#operate((messenger, now) => messenger.answered(id, code, now));
@@ -526,10 +583,15 @@ export class Messages {
         this.#note(error);
       }
     }
-    const done = await this.#operate((m, now) => m.refresh(id, packages, now));
     // One package that fails must not hold up the devices that have to go.
-    if (done === null) await this.#operate((m, now) => m.refresh(id, [], now));
+    if (!(await this.#settle(id, packages))) await this.#settle(id, []);
+  }
+
+  /** Makes the request that a conversation needs, if any. Says whether it could. */
+  async #settle(id: string, packages: string[]): Promise<boolean> {
+    const done = await this.#operate((m, now) => m.refresh(id, packages, now));
     this.#due.delete(id);
+    return done !== null;
   }
 
   /** Sends the messages that wait. Says whether some still do and the queue has to be read again. */
@@ -567,7 +629,7 @@ export class Messages {
       if (refused !== null && code !== "not_reachable") throw new Halt(refused);
       await this.#update(id, (entry) => ({
         index: this.#with({ ...entry, waiting: entry.waiting.filter((n) => n !== number) }),
-        lines: [[name, { ...line, state: refused === null ? "sent" : "failed" }]],
+        lines: [[name, { ...line, state: refused === null ? "sent" : "refused" }]],
       }));
     }
     return false;
@@ -651,8 +713,9 @@ export class Messages {
   #append(entry: Entry, line: MessageLine): Rows {
     const lines = entry.lines + 1;
     const { place } = this.#find(entry.id);
+    const last = line.kind === "message" ? { at: line.at, unread: line.account !== this.#own } : {};
     return {
-      index: this.#with({ ...entry, lines }),
+      index: this.#with({ ...entry, lines, ...last }),
       lines: [[this.#lineName(place, lines), line]],
     };
   }

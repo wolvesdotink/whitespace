@@ -522,6 +522,13 @@ fn a_leave_holds_the_leaves_of_the_sender_alone() {
     assert_eq!(leave(&[&removal(&mut alice, second)]), "not_a_member");
     drop_pending(&mut bob);
     assert_eq!(leave(&[&commit(&mut bob, &[], &[]).0]), "malformed");
+
+    // A commit that came first added a device, so the leave has to be made again.
+    drop_pending(&mut alice);
+    let (mut hub, tablet) = (hub, client(2));
+    let add = commit(&mut alice, &[package(&tablet, ws_mls::capabilities())], &[]);
+    hub.commit(&mut alice, &add, &[&tablet]);
+    assert_eq!(code(hub.load().leave(&bobs, &[&own])), "epoch_conflict");
 }
 
 #[test]

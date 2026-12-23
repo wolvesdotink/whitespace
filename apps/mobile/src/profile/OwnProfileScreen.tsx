@@ -6,6 +6,8 @@ import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { MESSAGES_OFFERED } from "../messages/offered";
+import { MESSAGES_PATH } from "../messages/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
@@ -116,6 +118,12 @@ export function OwnProfileScreen({
         label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
         {...linkTo("/inbox")}
       />
+      {MESSAGES_OFFERED && (
+        <PillButton
+          label={intl.formatMessage({ id: "messages.title" })}
+          {...linkTo(MESSAGES_PATH)}
+        />
+      )}
       {handle !== undefined && (
         <>
           <PillButton

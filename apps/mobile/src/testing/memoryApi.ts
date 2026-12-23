@@ -504,6 +504,7 @@ export function memoryApi(
       versionOf: (text) => JSON.stringify(text),
     },
     account: OWN,
+    openMessages: () => Promise.reject(new Error("no messenger")),
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
     saveProfile: async () => ({ ok: false, problem: { kind: "unexpected" } }),

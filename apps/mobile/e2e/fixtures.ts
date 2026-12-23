@@ -3,7 +3,7 @@
 // - `stack`: the hub and the app's server. The shared one by default; a
 //   file that sets `test.use({ hubEnv: {...} })` or
 //   `test.use({ hubOrigin: "other" })` or `test.use({ hubHandlers: true })`
-//   or `test.use({ recordings: true })`
+//   or `test.use({ recordings: true })` or `test.use({ messages: true })`
 //   gets a stack of its own.
 // - `shoot(page, name)`: screenshots of the screen in light and dark.
 // - `newContext()`: another browser profile with the same viewport and
@@ -39,6 +39,8 @@ export interface Findings {
 }
 
 export interface Guard {
+  /** Lets the file of the app at `path` fail, for a test that takes it away. */
+  allowMissing(path: string): void;
   /** Watches a browser profile, which must use the gate: records its requests and errors. */
   watch(context: BrowserContext): void;
   /**
@@ -85,6 +87,8 @@ export interface WorkerFixtures {
   ownComputer: boolean;
   /** Whether the composer offers videos and sound. `true` gets a stack of its own. */
   recordings: boolean;
+  /** Whether the app offers messages. `true` gets a stack of its own. */
+  messages: boolean;
   stack: Stack;
 }
 
@@ -98,12 +102,14 @@ function sharedStack(): Stack {
     WS_E2E_APP_URL: url,
     WS_E2E_HUB_URL: hubUrl,
     WS_E2E_CORE_CHUNK: coreChunk,
+    WS_E2E_MESSENGER_CHUNK: messengerChunk,
     WS_E2E_HUB_ROOT_KEY: hubRootKey,
   } = process.env;
   if (
     url === undefined ||
     hubUrl === undefined ||
     coreChunk === undefined ||
+    messengerChunk === undefined ||
     hubRootKey === undefined
   ) {
     throw new Error(
@@ -111,7 +117,7 @@ function sharedStack(): Stack {
         "which runs e2e/global-setup.ts.",
     );
   }
-  return { url, hubUrl, coreChunk, hubRootKey, stop: async () => {} };
+  return { url, hubUrl, coreChunk, messengerChunk, hubRootKey, stop: async () => {} };
 }
 
 /**
@@ -128,6 +134,7 @@ function sharedStack(): Stack {
  */
 export function guardFor(gate: Gate, origins: readonly string[], requests: string[]): Guard {
   const allowed = new Set(origins);
+  const missing = new Set<string>();
   const contexts: BrowserContext[] = [];
   let scriptErrors: string[] = [];
   let consoleErrors: string[] = [];
@@ -138,6 +145,7 @@ export function guardFor(gate: Gate, origins: readonly string[], requests: strin
       return (
         allowed.has(url.origin) &&
         (isHubRequest(url) ||
+          missing.has(url.pathname) ||
           (url.pathname === "/hosted-storage/v1/uploads" && PROVIDER_BUSY.test(line)))
       );
     } catch {
@@ -151,6 +159,7 @@ export function guardFor(gate: Gate, origins: readonly string[], requests: strin
     consoleErrors.push(line);
   };
   return {
+    allowMissing: (path) => void missing.add(path),
     watch(context) {
       contexts.push(context);
       context.on("request", (request) => requests.push(request.url()));
@@ -173,24 +182,24 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   hubHandlers: [false, { scope: "worker", option: true }],
   ownComputer: [false, { scope: "worker", option: true }],
   recordings: [false, { scope: "worker", option: true }],
+  messages: [false, { scope: "worker", option: true }],
   stack: [
-    async ({ hubEnv, hubOrigin, hubHandlers, ownComputer, recordings }, use) => {
-      if (
-        Object.keys(hubEnv).length === 0 &&
-        hubOrigin === "same" &&
-        !hubHandlers &&
-        !ownComputer &&
-        !recordings
-      ) {
+    async (
+      { hubEnv, hubOrigin, hubHandlers: handlers, ownComputer, recordings, messages },
+      use,
+    ) => {
+      const own = handlers || ownComputer || recordings || messages;
+      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !own) {
         await use(sharedStack());
         return;
       }
       const stack = await startStack({
         hubEnv,
         hubOrigin,
-        handlers: hubHandlers,
+        handlers,
         ownComputer,
         recordings,
+        messages,
       });
       try {
         await use(stack);

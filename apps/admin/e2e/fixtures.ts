@@ -260,6 +260,7 @@ export const test = base.extend<object, { admin: Admin }>({
             hubUrl: hub.url,
             hubRootKey: rootKey,
             coreChunk: "",
+            messengerChunk: "",
             stop: async () => {},
           };
           /** The id of the open case about the content that `named` accepts. */

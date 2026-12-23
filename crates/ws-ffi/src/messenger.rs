@@ -272,8 +272,9 @@ impl Messenger {
         )
     }
 
-    /// The request that waits for the hub, `{"create": body}` or
-    /// `{"commit": body}` with the body of the route, or `null`.
+    /// The request that waits for the hub, `{"create": body}`,
+    /// `{"commit": body}` or `{"leave": body}` with the body of the route, or
+    /// `null`.
     pub fn request(&self, conversation: &str) -> Result<String> {
         let request = self.lock().engine.request(&id(conversation)?);
         let request = request.map_err(|_| ErrorCode::StateCorrupt)?;
@@ -296,8 +297,10 @@ impl Messenger {
                 "commit": base64url(&commit),
                 "welcome": welcome.as_deref().map(base64url),
             } }),
-            // Nothing here asks for a leave.
-            Some(Request::Leave(_)) => return Err(ErrorCode::Unexpected.into()),
+            Some(Request::Leave(proposals)) => {
+                let proposals: Vec<_> = proposals.iter().map(|one| base64url(one)).collect();
+                json!({ "leave": { "proposals": proposals } })
+            }
         };
         Ok(body.to_string())
     }
@@ -329,8 +332,20 @@ impl Messenger {
             .collect())
     }
 
+    /// Leaves a conversation with every device of the account. If another
+    /// commit comes first, [`refresh`](Self::refresh) makes the request again.
+    pub fn leave(&self, conversation: &str, now: u64) -> Result<String> {
+        let id = id(conversation)?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.leave(&id, basis)?, None)),
+            |()| Value::Null,
+        )
+    }
+
     /// Makes the request that removes the devices that have to go and adds
-    /// those of `packages`, if there are any.
+    /// those of `packages`, if there are any, or the leave that waits.
     pub fn refresh(&self, conversation: &str, packages: Vec<String>, now: u64) -> Result<String> {
         let id = id(conversation)?;
         let packages = decode_all(&packages)?;

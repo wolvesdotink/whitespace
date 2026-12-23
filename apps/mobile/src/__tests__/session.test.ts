@@ -6,6 +6,7 @@ import {
   forgetRootKey,
   loadCrypto,
   MemorySecretStore,
+  Messages,
   readAccountRecord,
   resumeAccount,
   type WhitespaceCrypto,
@@ -141,6 +142,24 @@ describe("start", () => {
       expect(reload).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
+    }
+  });
+
+  it("gives up on a messenger that hangs, for the page of the messages to say so", async () => {
+    const { device, hub } = setup();
+    const controller = await start(device, hub);
+    await controller.create();
+    const { api } = signedIn(controller.getState());
+    const open = jest.spyOn(Messages, "open").mockReturnValue(new Promise(() => {}));
+    jest.useFakeTimers();
+    try {
+      const opened = expect(api.openMessages()).rejects.toThrow();
+      await jest.advanceTimersByTimeAsync(CORE_LOAD_LIMIT_MS);
+      await opened;
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      open.mockRestore();
     }
   });
 
