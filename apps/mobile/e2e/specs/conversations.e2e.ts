@@ -106,8 +106,12 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await expect(other.page.getByText(text("problem.unreachable"))).toBeVisible();
   await expect(other.page.getByText(text("messages.emptyTitle"))).toHaveCount(0);
   await connect();
-  await other.page.getByRole("button", { name: text("common.tryAgain") }).click();
-  await expect(other.page.getByText(text("messages.emptyTitle"))).toBeVisible();
+  // The page can also look again by itself, and then the button is gone.
+  const again = other.page.getByRole("button", { name: text("common.tryAgain") });
+  await expect(async () => {
+    if (await again.isVisible()) await again.click({ timeout: 1_000 });
+    await expect(other.page.getByText(text("messages.emptyTitle"))).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 10_000 });
 
   await start(page);
   await expect(page.getByTestId("message-text")).toBeFocused();
