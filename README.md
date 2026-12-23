@@ -317,7 +317,7 @@ Both processes read their settings from environment variables:
 
 ### Changing the franking key
 
-Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again.
+Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again. On servers that `deploy/` set up, [the commands in docs/deploy.md](docs/deploy.md#change-the-franking-key) do it.
 
 With several API processes that restart one after the other, do it in two rounds, or a process that has not restarted yet refuses the tags of one that has:
 

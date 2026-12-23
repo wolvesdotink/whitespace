@@ -11,8 +11,8 @@
 #                                     needs <folder>/backup.known_hosts and
 #                                     the texts in <folder>/legal-texts, and
 #                                     takes apple.p8, google.json,
-#                                     reviewer.token and franking.retired
-#                                     from <folder>/secrets
+#                                     reviewer.token and franking.retired,
+#                                     a key on each line, from <folder>/secrets
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -127,7 +127,7 @@ WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
 WS_STORAGE_DIR=/srv/whitespace/files
 WS_STORAGE_PROVIDER_ID=$provider_id
 WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
-WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || secret franking.retired)
+WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || paste -sd, "$dir/secrets/franking.retired")
 $(settings ^WS_ | grep -vE '^WS_(REVIEWER|WEB_PUSH)_' || true)
 $push
 EOF

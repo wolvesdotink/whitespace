@@ -166,7 +166,9 @@ say "a restart is a wait, not an error"
 first=$(on hub cat /opt/whitespace/current/VERSION)
 ../keys.sh certify "$keys" >/dev/null
 ../keys.sh web-push "$keys"
+for _ in 1 2; do cat "$keys/secrets/franking.key" >>"$keys/secrets/franking.retired"; openssl rand -hex 32 >"$keys/secrets/franking.key"; done
 ../keys.sh pack "$keys" "$work/site.env"
+grep -qE '^WS_HUB_RETIRED_FRANKING_KEYS=([0-9a-f]{64},)+[0-9a-f]{64}$' "$keys/hub/api.env"
 docker cp -q "$keys/hub/." whitespace-prove-hub:/etc/whitespace
 on hub sh -c 'cp -r /root/whitespace-* /root/next && cd /root/next && echo next >VERSION && sed -i "\| ./VERSION|d" SHA256SUMS && sha256sum ./VERSION >>SHA256SUMS && deploy/setup.sh hub worker' >"$work/hub.log" 2>&1
 [ "$(on hub readlink /opt/whitespace/current)" = /opt/whitespace/releases/next ]
