@@ -1,12 +1,13 @@
 //! A fetch in a process of its own, which the system keeps off the hub's
 //! private network, and the way to ask it for one.
 //!
-//! One connection carries one fetch: the request, then the answer. Each is
+//! One connection carries one fetch, or one question for a TXT record: the
+//! request, then the answer. Each is
 //! a head in JSON and a body, with the length of each before it as four
 //! bytes, big-endian. Both sides come from one release, so the form has no
 //! version.
 
-use std::io::{Error, ErrorKind, Result as IoResult};
+use std::io::{ErrorKind, Result as IoResult};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -43,10 +44,22 @@ pub enum Egress {
     Process(PathBuf),
 }
 
+/// What one connection asks for.
+#[derive(Serialize, Deserialize)]
+enum Asked {
+    Fetch(Fetch),
+    /// Whether `value` is a TXT record of `name`. Answered with a `bool`.
+    Txt {
+        name: String,
+        value: String,
+        time_ms: u64,
+    },
+}
+
 /// A request as the caller's [`Fetcher`](crate::Fetcher) built it. Its body
 /// follows.
 #[derive(Serialize, Deserialize)]
-struct Asked {
+struct Fetch {
     name: String,
     method: String,
     target: String,
@@ -63,8 +76,8 @@ struct Head {
     retry_after_secs: Option<u64>,
 }
 
-async fn write(stream: &mut UnixStream, head: &impl Serialize, body: &[u8]) -> IoResult<()> {
-    for part in [&serde_json::to_vec(head)?, body] {
+async fn write(stream: &mut UnixStream, head: &[u8], body: &[u8]) -> IoResult<()> {
+    for part in [head, body] {
         let len = u32::try_from(part.len()).map_err(|_| ErrorKind::InvalidData)?;
         stream.write_u32(len).await?;
         stream.write_all(part).await?;
@@ -95,6 +108,48 @@ async fn read_part(stream: &mut UnixStream, max: usize) -> IoResult<Vec<u8>> {
     Ok(part)
 }
 
+fn left_ms(deadline: Instant) -> u64 {
+    let left = deadline.saturating_duration_since(Instant::now());
+    u64::try_from(left.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Sends the process at `socket` what it is asked for and reads its answer.
+async fn exchange<T: DeserializeOwned>(
+    socket: &Path,
+    asked: &Asked,
+    body: &[u8],
+    max_body: usize,
+    deadline: Instant,
+) -> Result<(T, Bytes), FetchError> {
+    let exchange = async {
+        let mut stream = UnixStream::connect(socket).await?;
+        write(&mut stream, &serde_json::to_vec(asked)?, body).await?;
+        read::<Result<T, FetchError>>(&mut stream, max_body).await
+    };
+    let end = deadline.checked_add(GRACE).unwrap_or(deadline);
+    let (head, body) = timeout_at(end, exchange)
+        .await
+        .map_err(|_| FetchError::NoProcess)?
+        .map_err(|_| FetchError::NoProcess)?;
+    Ok((head?, body))
+}
+
+/// Has the process at `socket` ask whether `value` is a TXT record of `name`.
+pub(crate) async fn ask_txt(
+    socket: &Path,
+    name: String,
+    value: &str,
+    deadline: Instant,
+) -> Result<bool, FetchError> {
+    let asked = Asked::Txt {
+        name,
+        value: value.to_owned(),
+        time_ms: left_ms(deadline),
+    };
+    let (found, _) = exchange(socket, &asked, &[], 0, deadline).await?;
+    Ok(found)
+}
+
 /// Has the process at `socket` send `request` to `address`.
 pub(crate) async fn ask(
     socket: &Path,
@@ -108,27 +163,17 @@ pub(crate) async fn ask(
         let value = value.to_str().map_err(|_| FetchError::InvalidRequest)?;
         Ok((name.to_string(), value.to_owned()))
     });
-    let left = deadline.saturating_duration_since(Instant::now());
-    let asked = Asked {
+    let asked = Asked::Fetch(Fetch {
         name: address.name().to_owned(),
         method: parts.method.to_string(),
         target: parts.uri.to_string(),
         headers: headers.collect::<Result<_, FetchError>>()?,
         max_body,
-        time_ms: u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
-    };
-    let exchange = async {
-        let body = body.collect().await.map_err(Error::other)?.to_bytes();
-        let mut stream = UnixStream::connect(socket).await?;
-        write(&mut stream, &asked, &body).await?;
-        read::<Result<Head, FetchError>>(&mut stream, max_body).await
-    };
-    let end = deadline.checked_add(GRACE).unwrap_or(deadline);
-    let answer = timeout_at(end, exchange).await;
-    let (head, body) = answer
-        .map_err(|_| FetchError::NoProcess)?
-        .map_err(|_| FetchError::NoProcess)?;
-    let head = head?;
+        time_ms: left_ms(deadline),
+    });
+    let body = body.collect().await;
+    let body = body.map_err(|_| FetchError::InvalidRequest)?.to_bytes();
+    let (head, body) = exchange::<Head>(socket, &asked, &body, max_body, deadline).await?;
     Ok(Answer {
         status: head.status,
         content_type: head
@@ -139,7 +184,7 @@ pub(crate) async fn ask(
     })
 }
 
-/// Makes the one fetch that `stream` asks for and answers it, under every
+/// Does the one thing that `stream` asks for and answers it, under every
 /// rule of the [`Fetcher`](crate::Fetcher) but the slots, which the asking
 /// side holds. It gives up when that side goes.
 ///
@@ -155,12 +200,36 @@ pub(crate) async fn serve_with(
     direct: impl FnOnce() -> Result<Direct, FetchError>,
 ) -> IoResult<()> {
     let (asked, body) = read::<Asked>(&mut stream, MAX_REQUEST_BODY).await?;
-    let answer = tokio::select! {
-        answer = fetch(direct, asked, body) => answer,
+    let (head, body) = tokio::select! {
+        answer = answer(direct, asked, body) => answer?,
         // The asking side sends nothing after its request.
         _ = stream.read_u8() => return Ok(()),
     };
-    let (head, body) = match answer {
+    write(&mut stream, &head, &body).await
+}
+
+/// The head and the body of the answer.
+async fn answer(
+    direct: impl FnOnce() -> Result<Direct, FetchError>,
+    asked: Asked,
+    body: Bytes,
+) -> IoResult<(Vec<u8>, Bytes)> {
+    let asked = match asked {
+        Asked::Fetch(asked) => asked,
+        Asked::Txt {
+            name,
+            value,
+            time_ms,
+        } => {
+            let deadline = after(Duration::from_millis(time_ms));
+            let found = match direct() {
+                Ok(direct) => direct.has_txt(&name, &value, deadline).await,
+                Err(error) => Err(error),
+            };
+            return Ok((serde_json::to_vec(&found)?, Bytes::new()));
+        }
+    };
+    let (head, body) = match fetch(direct, asked, body).await {
         Ok(answer) => (
             Ok(Head {
                 status: answer.status,
@@ -173,12 +242,12 @@ pub(crate) async fn serve_with(
         ),
         Err(error) => (Err(error), Bytes::new()),
     };
-    write(&mut stream, &head, &body).await
+    Ok((serde_json::to_vec(&head)?, body))
 }
 
 async fn fetch(
     direct: impl FnOnce() -> Result<Direct, FetchError>,
-    asked: Asked,
+    asked: Fetch,
     body: Bytes,
 ) -> Result<Answer, FetchError> {
     let deadline = after(Duration::from_millis(asked.time_ms));
@@ -254,8 +323,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_process_ends_with_the_hub_and_takes_no_oversized_request() {
-        let head = br#"{"name":"node.example.com","method":"GET","target":"/",
-            "headers":[],"max_body":0,"time_ms":60000}"#;
+        let head = br#"{"Fetch":{"name":"node.example.com","method":"GET","target":"/",
+            "headers":[],"max_body":0,"time_ms":60000}}"#;
         assert_eq!(ends(head.len(), head).await, Ok(()));
         let long = ends(MAX_HEAD + 1, head).await;
         assert_eq!(long, Err(ErrorKind::InvalidData));

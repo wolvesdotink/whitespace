@@ -157,7 +157,12 @@ export function memoryOrganisations(
         const website = sent.replace(/:443$/, "");
         if (stored.website !== website) delete stored.verifiedAt;
         stored.website = website;
-        return { website, file: `${website}/.well-known/file.txt`, code: "c0de".repeat(8) };
+        return {
+          website,
+          file: `${website}/.well-known/file.txt`,
+          record: website.replace("https://", "_code."),
+          code: "c0de".repeat(8),
+        };
       }),
     checkWebsite: (id) =>
       write("checkWebsite", `POST /organisations/${id}/website/check`, id, (stored) => {

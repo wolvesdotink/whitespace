@@ -10,6 +10,8 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 `check_address` turns a base URL into a `CheckedAddress`. A `Fetcher`, built once with its `Slots`, takes a `FetchRequest` for it. `deadline_for_size` gives the total deadline for an expected size. Its `Egress` says which process connects: the caller's own, or the fetch process below.
 
+`Fetcher::has_txt` asks the system's resolver whether a TXT record of a name is a given value, which proves an organisation's website by its DNS. It answers yes or no, never what the records hold.
+
 `check_node` runs the hub's checks 3 and 4 of the decision through a `Fetcher`, for the account of a `Trial`: the description, an upload, a lease of one hour and a read back, all within `NODE_CHECK_TIME`. The object is random bytes, never the caller's. A failure is a `NodeCheckError`: show a person the message of its variant, never the `FetchError` inside, which tells whether a name leads into the hub's network. The caller counts attempts, and holds no transaction and no lock meanwhile. `confirm_provider` runs check 3 alone, for the daily check of a connected node. `fetch_object` and `deliver_lease` are what a publication and a renewal ask of it, with the same errors; the caller checks the bytes against the content id and an acknowledgement against its lease.
 
 `Trial` signs the grant and the lease of that check. `ws-conformance` uses it too, with an HTTP client of its own.
@@ -20,7 +22,7 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 ## The fetch process
 
-`Fetcher` with `Egress::Process(socket)` makes no connection itself. It checks the request, holds the slot and hands the request over the Unix socket to the program `ws-fetch` (`src/main.rs`), which resolves, checks, connects, speaks TLS and HTTP, and returns the answer or the `FetchError`. One connection to the socket is one fetch and one process. It ends after its answer or when the hub hangs up, and systemd ends one that does not, after `RuntimeMaxSec` of the unit, which must stay above the longest deadline. The hub waits 2 seconds past the deadline: a process that has said nothing by then is `FetchError::NoProcess`, the hub's fault and never the node's. No attempt to connect a node counts for it. The owner of a website still waits the minute between two checks.
+`Fetcher` with `Egress::Process(socket)` makes no connection itself. It checks the request, holds the slot and hands the request over the Unix socket to the program `ws-fetch` (`src/main.rs`), which resolves, checks, connects, speaks TLS and HTTP, and returns the answer or the `FetchError`. One connection to the socket is one fetch, or one question for a TXT record, and one process. It ends after its answer or when the hub hangs up, and systemd ends one that does not, after `RuntimeMaxSec` of the unit, which must stay above the longest deadline. The hub waits 2 seconds past the deadline: a process that has said nothing by then is `FetchError::NoProcess`, the hub's fault and never the node's. No attempt to connect a node counts for it. The owner of a website still waits the minute between two checks.
 
 The process is worth something only with what confines it, which `deploy/` sets up on the hub's server: the user `ws-fetch`, the units `ws-fetch.socket` and `ws-fetch@.service`, and the rule of `deploy/files/ws-fetch.nft`. So a fault in this crate, in its checks as in its TLS and HTTP, reaches neither the database nor the files nor the metadata address nor another fetch, and holds no secret but what the one request carries.
 
@@ -42,6 +44,7 @@ The process is worth something only with what confines it, which `deploy/` sets 
 
 | Chosen | Rejected, and why |
 |---|---|
+| A question for TXT records written here, over TCP to the first resolver in `/etc/resolv.conf` (`src/txt.rs`) | A DNS library: a second resolver with a cache and far more code, for one question whose answer the system's resolver already checked. UDP: an answer can be cut short or forged |
 | `Fetcher::push` beside `fetch`, for the endpoints of push services | A query and an empty path segment in `FetchRequest`, which no request to a node needs |
 | The whole fetch in the process | A process that only opens the connection and hands it to the hub: smaller, and needs no resolver, but the TLS and HTTP of strangers stay beside the database's password |
 | A process per fetch, started by systemd | One that runs all the time: a node that takes it over reads every other fetch |

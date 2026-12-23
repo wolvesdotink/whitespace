@@ -2,9 +2,10 @@
 //! verifies it.
 //!
 //! The hub draws a code for one organisation and one website. The owner puts
-//! it into the file [`FILE_PATH`] of that website, and the hub fetches the
-//! file. The code sits in a public file and proves nothing by itself: the
-//! hub compares the file only with the code of the organisation that asks.
+//! it into the file [`FILE_PATH`] of that website, or into a TXT record of
+//! its name under [`RECORD_LABEL`], and the hub looks at both. The code is
+//! public there and proves nothing by itself: the hub compares it only with
+//! that of the organisation that asks.
 
 use std::future::Future;
 use std::num::NonZeroU32;
@@ -30,6 +31,10 @@ use crate::store::{Organisation, ROLE_OWNER, lock_for_member, not_a_member, rand
 /// that repeats the path in its answer proves nothing.
 pub(crate) const FILE_PATH: &str = "/.well-known/whitespace-verification.txt";
 
+/// The name under that of the website whose TXT record can hold the code. An
+/// underscore starts no host name, so no website has this one.
+pub(crate) const RECORD_LABEL: &str = "_whitespace-verification";
+
 /// The largest file: far above the 32 digits of a code and a line break,
 /// far below a page of a website.
 const MAX_FILE: u16 = 1024;
@@ -42,21 +47,36 @@ const CHECK_EVERY: i64 = 60;
 /// [`MAX_FILE`] bytes for at most 21 seconds. The rate limit lets an account
 /// with ten organisations start ten at once, so four accounts with slow
 /// sites can fill them, for that long and once in ten minutes.
-const TOTAL_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
+const CHECKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
 
 /// The most checks of one website at once in one hub process. Above 1, so that a check does
 /// not wait for that of another organisation and tell of it by the delay.
-const SITE_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+const SITE_CHECKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+
+/// The slots a check takes: one for the file and one for the record.
+const SLOTS_EACH: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
 /// What [`WebsiteReader::read`] returns.
 pub type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Answer, FetchError>> + Send + 'a>>;
 
-/// Fetches the file with the code from a website. The hub uses
-/// [`ws_fetch::Fetcher`]; tests, which contact no website, bring their own.
+/// What [`WebsiteReader::has_record`] returns.
+pub type RecordFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, FetchError>> + Send + 'a>>;
+
+/// Looks for the code at a website. The hub uses [`ws_fetch::Fetcher`];
+/// tests, which contact no website, bring their own.
 pub trait WebsiteReader: Send + Sync + 'static {
     /// What `website` answers to a `GET` of the file, asked for over
     /// `egress`, which is the same for each.
     fn read<'a>(&'a self, website: &'a CheckedAddress, egress: &'a Egress) -> ReadFuture<'a>;
+
+    /// Whether the TXT record of `website` holds `code`, asked for as in
+    /// [`read`](Self::read).
+    fn has_record<'a>(
+        &'a self,
+        website: &'a CheckedAddress,
+        code: &'a str,
+        egress: &'a Egress,
+    ) -> RecordFuture<'a>;
 }
 
 /// The guarded fetcher, made at the first check: the worker and the
@@ -64,18 +84,26 @@ pub trait WebsiteReader: Send + Sync + 'static {
 #[derive(Default)]
 pub(crate) struct HubReader(OnceLock<Result<Fetcher, FetchError>>);
 
+impl HubReader {
+    fn fetcher(&self, egress: &Egress) -> Result<&Fetcher, FetchError> {
+        let slots = || {
+            Slots::new(
+                CHECKS.saturating_mul(SLOTS_EACH),
+                SITE_CHECKS.saturating_mul(SLOTS_EACH),
+            )
+        };
+        let fetcher = self.0.get_or_init(|| Fetcher::new(slots(), egress));
+        fetcher.as_ref().map_err(Clone::clone)
+    }
+}
+
 impl WebsiteReader for HubReader {
     fn read<'a>(&'a self, website: &'a CheckedAddress, egress: &'a Egress) -> ReadFuture<'a> {
         Box::pin(async move {
-            let fetcher = self
-                .0
-                .get_or_init(|| Fetcher::new(Slots::new(TOTAL_SLOTS, SITE_SLOTS), egress))
-                .as_ref()
-                .map_err(Clone::clone)?;
             let total_deadline = deadline_for_size(u64::from(MAX_FILE))
                 .and_then(|time| Instant::now().checked_add(time))
                 .ok_or(FetchError::InvalidRequest)?;
-            fetcher
+            self.fetcher(egress)?
                 .fetch(&FetchRequest {
                     address: website,
                     method: Method::GET,
@@ -85,6 +113,19 @@ impl WebsiteReader for HubReader {
                     max_body: usize::from(MAX_FILE),
                     total_deadline,
                 })
+                .await
+        })
+    }
+
+    fn has_record<'a>(
+        &'a self,
+        website: &'a CheckedAddress,
+        code: &'a str,
+        egress: &'a Egress,
+    ) -> RecordFuture<'a> {
+        Box::pin(async move {
+            self.fetcher(egress)?
+                .has_txt(website, RECORD_LABEL, code)
                 .await
         })
     }
@@ -330,8 +371,9 @@ async fn start_check(
     Ok(Start::Fetch(address, code))
 }
 
-/// Fetches the code from the website and, if it is there, verifies the
-/// organisation. No transaction is open during the fetch, so afterwards the
+/// Looks for the code in the file and the TXT record of the website and, if
+/// one holds it, verifies the organisation. Otherwise the answer speaks of the
+/// file, which says more than a record that is not there. No transaction is open during the fetch, so afterwards the
 /// caller must still be an owner and the code still the current one.
 pub(crate) async fn check(
     pool: &PgPool,
@@ -345,7 +387,15 @@ pub(crate) async fn check(
         Start::Done(checked) => return Ok(checked),
         Start::Fetch(address, code) => (address, code),
     };
-    proves(reader.read(&address, egress).await, &code)?;
+    // Both at once, so that a website that never answers leaves the request
+    // time to end.
+    let (file, record) = tokio::join!(
+        reader.read(&address, egress),
+        reader.has_record(&address, &code, egress),
+    );
+    if record != Ok(true) {
+        proves(file, &code)?;
+    }
 
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;

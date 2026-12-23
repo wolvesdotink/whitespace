@@ -12,7 +12,7 @@ use super::bodies::{OrganisationView, WebsiteCode, WebsiteInput};
 use super::{malformed, org_id, standing, view};
 use crate::error::{Code, Failure};
 use crate::text;
-use crate::verification::{self, Checked, FILE_PATH, WebsiteReader};
+use crate::verification::{self, Checked, FILE_PATH, RECORD_LABEL, WebsiteReader};
 
 /// Set the legal notice.
 ///
@@ -62,7 +62,8 @@ pub(super) async fn set_legal_notice(
 /// Name the website.
 ///
 /// An owner names the organisation's website and gets the code that proves
-/// it, with the address of the file to put it into. The code counts for this
+/// it, with the address of the file and the name of the TXT record either of
+/// which can hold it. The code counts for this
 /// organisation and this website only. Another website than before gets a
 /// new code and ends the verification. The same one changes nothing and
 /// returns its code.
@@ -102,6 +103,7 @@ pub(super) async fn set_website(
         verification::set_website(state.pool(), standing(&state)?, &caller, &org, &website).await?;
     Ok(Json(WebsiteCode {
         file: format!("{website}{FILE_PATH}"),
+        record: format!("{RECORD_LABEL}.{}", website.trim_start_matches("https://")),
         website,
         code,
     }))
@@ -109,10 +111,10 @@ pub(super) async fn set_website(
 
 /// Check the website now.
 ///
-/// The hub fetches the file from the website of the organisation. If it
-/// holds the code, the organisation is verified and its page is public, unless
-/// a moderator removed it. An
-/// organisation that is verified already is not checked again.
+/// The hub fetches the file from the website of the organisation and asks its
+/// DNS for the TXT record. If one of them holds the code, the organisation is
+/// verified and its page is public, unless a moderator removed it. A refusal
+/// speaks of the file alone. An organisation that is verified already is not checked again.
 #[utoipa::path(
     post, path = "/{id}/website/check", tag = "organisations",
     params(("id" = String, Path, description = "The organisation, 32 hex digits.")),

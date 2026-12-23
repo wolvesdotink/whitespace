@@ -13,7 +13,9 @@ use sqlx::PgPool;
 use tokio::sync::Semaphore;
 use ws_core::{PublishedPages, parse_hex};
 use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
-use ws_organisations::{OrganisationRecords, Organisations, ReadFuture, WebsiteReader};
+use ws_organisations::{
+    OrganisationRecords, Organisations, ReadFuture, RecordFuture, WebsiteReader,
+};
 
 /// The status and the body of a website, or how the fetch fails.
 type Served = Result<(u16, String), FetchError>;
@@ -22,6 +24,8 @@ type Served = Result<(u16, String), FetchError>;
 #[derive(Clone)]
 struct Web {
     answers: Arc<Mutex<HashMap<String, Served>>>,
+    /// The code in the DNS of a website, by host name.
+    records: Arc<Mutex<HashMap<String, String>>>,
     /// Gets a permit when a fetch starts.
     started: Arc<Semaphore>,
     /// A fetch ends when it can take a permit.
@@ -43,12 +47,26 @@ impl WebsiteReader for Web {
             })
         })
     }
+
+    fn has_record<'a>(
+        &'a self,
+        website: &'a CheckedAddress,
+        code: &'a str,
+        _: &'a Egress,
+    ) -> RecordFuture<'a> {
+        let record = self.records.lock().unwrap().get(website.name()).cloned();
+        Box::pin(async move {
+            let record = record.ok_or(FetchError::Unavailable)?;
+            Ok(record == code)
+        })
+    }
 }
 
 impl Web {
     async fn start(pool: PgPool) -> (Site, Self) {
         let web = Self {
             answers: Arc::default(),
+            records: Arc::default(),
             started: Arc::new(Semaphore::new(0)),
             finish: Arc::new(Semaphore::new(1000)),
         };
@@ -131,6 +149,7 @@ async fn the_page_is_public_from_the_verification_on(pool: PgPool) {
         &json!({
             "website": "https://example.org",
             "file": "https://example.org/.well-known/whitespace-verification.txt",
+            "record": "_whitespace-verification.example.org",
             "code": code,
         })
     );
@@ -211,6 +230,29 @@ async fn a_failed_check_says_what_to_correct_and_nothing_of_the_network(pool: Pg
         assert_eq!(check(&site, 1, &org).await.body, inside.body, "{error:?}");
     }
     assert_eq!(get(&site, 1, &org).await.body["verified"], false);
+}
+
+/// Here the website itself does not answer. Until the record is the code of
+/// this organisation, the refusal speaks of the file.
+#[sqlx::test]
+async fn a_dns_record_with_the_code_verifies_without_the_file(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = site.org_of(1).await;
+    site.set_notice(1, &org).await;
+    let code = code(&site, 1, &org, "https://example.org").await;
+    let set = |record: &str| {
+        let record = record.to_owned();
+        web.records
+            .lock()
+            .unwrap()
+            .insert("example.org".to_owned(), record);
+    };
+    set("another code");
+    let reply = check(&site, 1, &org).await;
+    reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_unreachable");
+    set(&code);
+    let reply = check(&site, 1, &org).await;
+    assert_eq!(reply.assert_status(StatusCode::OK)["verified"], true);
 }
 
 /// The process hangs up, which is the hub's fault and not the website's.

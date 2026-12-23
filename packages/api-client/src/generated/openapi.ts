@@ -2929,7 +2929,8 @@ export interface paths {
         /**
          * Name the website.
          * @description An owner names the organisation's website and gets the code that proves
-         *     it, with the address of the file to put it into. The code counts for this
+         *     it, with the address of the file and the name of the TXT record either of
+         *     which can hold it. The code counts for this
          *     organisation and this website only. Another website than before gets a
          *     new code and ends the verification. The same one changes nothing and
          *     returns its code.
@@ -2953,10 +2954,10 @@ export interface paths {
         put?: never;
         /**
          * Check the website now.
-         * @description The hub fetches the file from the website of the organisation. If it
-         *     holds the code, the organisation is verified and its page is public, unless
-         *     a moderator removed it. An
-         *     organisation that is verified already is not checked again.
+         * @description The hub fetches the file from the website of the organisation and asks its
+         *     DNS for the TXT record. If one of them holds the code, the organisation is
+         *     verified and its page is public, unless a moderator removed it. A refusal
+         *     speaks of the file alone. An organisation that is verified already is not checked again.
          */
         post: operations["check_website"];
         delete?: never;
@@ -10436,16 +10437,24 @@ export interface components {
             /** @description The key id of the paused device key, 64 lowercase hex digits. */
             key_id: string;
         };
-        /** @description The code that proves a website, and where to put it. */
+        /**
+         * @description The code that proves a website, and the two places that can hold it. One is
+         *     enough.
+         */
         WebsiteCode: {
             /** @description 32 lowercase hex digits. No secret. */
             code: string;
             /**
-             * @description The address of the text file that has to hold the code and nothing
+             * @description The address of the text file that can hold the code and nothing
              *     else.
              * @example https://example.org/.well-known/whitespace-verification.txt
              */
             file: string;
+            /**
+             * @description The name of the TXT record in the website's DNS that can hold the code.
+             * @example _whitespace-verification.example.org
+             */
+            record: string;
             /**
              * @description The website the code counts for.
              * @example https://example.org

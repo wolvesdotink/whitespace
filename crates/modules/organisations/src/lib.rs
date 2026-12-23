@@ -39,7 +39,7 @@
 //! | `POST /organisations/{id}/leave` | The caller ends their own membership |
 //! | `PUT /organisations/{id}/legal-notice` | An owner sets the legal notice |
 //! | `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it |
-//! | `POST /organisations/{id}/website/check` | The hub fetches the code from the website (owner) |
+//! | `POST /organisations/{id}/website/check` | The hub looks for the code at the website and in its DNS (owner) |
 //! | `PUT /organisations/{id}/voice-key/approval` | An owner approves the next voice key |
 //! | `POST /organisations/{id}/voice-key/revocations` | An owner revokes a voice key that was replaced |
 //!
@@ -124,7 +124,7 @@ pub use routes::{
     OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, VoiceKeyApproval,
     VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked, WebsiteCode, WebsiteInput, WordsInput,
 };
-pub use verification::{ReadFuture, WebsiteReader};
+pub use verification::{ReadFuture, RecordFuture, WebsiteReader};
 pub use voice::Roles;
 
 /// The organisations module.

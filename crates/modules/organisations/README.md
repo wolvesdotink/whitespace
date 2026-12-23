@@ -26,8 +26,8 @@ Every route but the search is signed, and the account that acts or reads is alwa
 | `DELETE /organisations/{id}/members/{account}` | An admin or owner removes a member. A non-member caller always gets 204, a member below admin 403 | 204, 400, 401, 403, 409, 410, 413 |
 | `POST /organisations/{id}/leave` | The caller ends their own membership. A non-member gets 204 | 204, 400, 401, 403, 409, 410, 413 |
 | `PUT /organisations/{id}/legal-notice` | An owner sets who answers for the organisation | 200, 400, 401, 403, 404, 410, 413 |
-| `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it. The website it has already returns its code and changes nothing | 200, 400, 401, 403, 404, 410, 413 |
-| `POST /organisations/{id}/website/check` | The hub fetches the code from the website and verifies the organisation if it is there (owner). A verified organisation is returned without a fetch | 200, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
+| `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it, for a file or a DNS record. The website it has already returns its code and changes nothing | 200, 400, 401, 403, 404, 410, 413 |
+| `POST /organisations/{id}/website/check` | The hub looks for the code in the file and the DNS record of the website and verifies the organisation if one holds it (owner). A verified organisation is returned without a fetch | 200, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `PUT /organisations/{id}/voice-key/approval` | An owner approves the next [voice key](#the-voice-key) | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `POST /organisations/{id}/voice-key/revocations` | An owner revokes a voice key that another one replaced. A repeat answers with the time of the first | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
 
@@ -50,7 +50,7 @@ Bodies:
 - `DELETE /organisations/{id}/members/{account}`: no body. Answers 204.
 - `POST /organisations/{id}/leave`: no body. Answers 204.
 - `PUT /organisations/{id}/legal-notice`: `{"entity": "...", "address": "...", "contact": "..."}`, each 1 to 300 grapheme clusters with a letter or a digit; `entity` is one line, the others at most 6. Answers as `GET /organisations/{id}`.
-- `PUT /organisations/{id}/website`: `{"website": "https://example.org"}`. Answers `{"website", "file": "https://example.org/.well-known/whitespace-verification.txt", "code": "<32 hex digits>"}`.
+- `PUT /organisations/{id}/website`: `{"website": "https://example.org"}`. Answers `{"website", "file": "https://example.org/.well-known/whitespace-verification.txt", "record": "_whitespace-verification.example.org", "code": "<32 hex digits>"}`.
 - `POST /organisations/{id}/website/check`: no body. Answers as `GET /organisations/{id}`.
 - `PUT /organisations/{id}/voice-key/approval`: `{"key_id": "<64 hex digits>", "root_key": "<base64url>"}` for the first voice key, `{"key_id", "replaces": "<64 hex digits>"}` for a later one. Answers `{"expires_at": <epoch>}`.
 - `POST /organisations/{id}/voice-key/revocations`: `{"revocation": "<base64url>"}`. Answers `{"recorded_at": <epoch>}`.
@@ -78,10 +78,10 @@ Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each include
 ## Verification
 
 1. An owner sets the legal notice and names the website, in any order. The hub draws a code for this organisation and this website.
-2. The owner puts the code, and nothing else, into the file `/.well-known/whitespace-verification.txt` of the website. Spaces and line breaks around it do not count.
-3. The owner asks for a check. The hub fetches the file through `ws-fetch`. If it holds the code, the organisation is verified and its page is public, unless a moderator removed it.
+2. The owner puts the code, and nothing else, into the file `/.well-known/whitespace-verification.txt` of the website, or into a TXT record of the name `_whitespace-verification` under that of the website. Spaces and line breaks around it do not count.
+3. The owner asks for a check. The hub looks at both at once through `ws-fetch`. If one holds the code, the organisation is verified and its page is public, unless a moderator removed it.
 
-The hub opens no transaction and holds no lock while it fetches. Afterwards the caller must still be an owner, and the code still the current one. A failed check changes nothing and says what to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large` or `website_file_wrong`. While a moderator's decision holds the website, a check that found the code is refused with `website_held` (409). `website_check_busy` (503) means that the hub has no slot free.
+The hub opens no transaction and holds no lock meanwhile. Afterwards the caller must still be an owner, and the code still the current one. A failed check changes nothing and says what to correct in the file: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large` or `website_file_wrong`. While a moderator's decision holds the website, a check that found the code is refused with `website_held` (409). `website_check_busy` (503) means that the hub has no slot free.
 
 ## The voice key
 
@@ -150,6 +150,8 @@ In an organisation's own export, which its owners ask for, the section holds one
 - **The code sits in a file of a fixed path, and the whole file is the code.** A site that repeats the path of a request, or shows texts of its visitors, then proves nothing. Rejected: a path that holds the code; looking for the code anywhere in the answer.
 - **The code is random and stored with one organisation and one website.** Whoever reads the file learns nothing they can use: the hub compares a file only with the code of the organisation that asks. A new website gets a new code. Rejected: a code derived from the ids with a key, which is one more key to keep.
 - **A website is verified for one organisation, and the newest proof wins.** Any number may name a website, and no answer tells one of another. When a second one proves it, the first loses its verification: the file shows who controls the website now. Rejected: refusing the second, which lets the former holder of a domain keep the new one out; verifying both, which leaves two pages with the same mark.
+- **One check looks at the file and at the DNS record, and a refusal speaks of the file alone.** The owner puts the code where they can and presses one button. A record that is not there yet has one cause to name, which the app names before the check: DNS takes its time. Rejected: asking the owner first which of the two they chose, a step more for the same answer.
+- **The record stands under a name of its own, `_whitespace-verification`, and holds the code alone.** Any number of TXT records can have that name, so a website keeps those it has. Rejected: a record of the website's own name, which many services fill already, and which cannot stand beside an alias, as `www` often is.
 - **A redirect proves nothing, also one to the same domain.** The owner names the website that serves the file itself. Rejected: following it, which would read the code from a site the owner did not name.
 - **One code, `website_unreachable`, for every failure on the way to the website.** A name that leads into the hub's network answers like one that does not exist. The sentence lists what a website needs. Rejected: a code for each cause, which tells a stranger how a name looks from inside.
 - **One check a minute for one organisation, counted from the start of the last one,** also after a change of website, on top of the budget per account. An owner with many accounts gets no more through one organisation. Rejected: a limit per website, which lets a stranger who names the website keep its owner from checking.
@@ -166,7 +168,6 @@ In an organisation's own export, which its owners ask for, the section holds one
 
 ## Not here yet
 
-- **Verification by a DNS record.** It needs a resolver that reads TXT records, with bounds on time, size and requests like those of `ws-fetch`, which asks the system for addresses only.
 - **A later check from time to time.** Without it, an organisation whose domain passes to somebody else keeps the page and the mark until the new holder verifies an organisation of their own for the website, or its owner names another. It needs a task in the worker, a rule for how many failures over how many days end a verification, and a message to the owners before.
 - **A message to the owners when another organisation takes over the website,** one to the others when an owner deletes the organisation, and a way to take a page off the public without naming another website.
 

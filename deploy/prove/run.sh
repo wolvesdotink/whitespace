@@ -319,7 +319,7 @@ done
 fetched() {
   on hub runuser -u ws-api -- python3 - "$1" <<'EOF'
 import json, socket, struct, sys
-ask = json.dumps({"name": sys.argv[1], "method": "GET", "target": "/", "headers": [], "max_body": 9, "time_ms": 9000}).encode()
+ask = json.dumps({"Fetch": {"name": sys.argv[1], "method": "GET", "target": "/", "headers": [], "max_body": 9, "time_ms": 9000}}).encode()
 hub = socket.socket(socket.AF_UNIX)
 hub.connect("/run/ws-fetch.sock")
 hub.sendall(struct.pack(">I", len(ask)) + ask + bytes(4))

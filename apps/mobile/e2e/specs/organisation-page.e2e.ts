@@ -73,6 +73,9 @@ test("an owner sets the notice, names the website and has it checked, and a stra
   const proof = page.getByTestId("website-code");
   await expect(proof.locator(":focus")).toHaveText(text("organisation.putCode"));
   await expect(proof.getByText(`${SITE}/.well-known/whitespace-verification.txt`)).toBeVisible();
+  await expect(
+    proof.getByText(SITE.replace("https://", "_whitespace-verification."), { exact: true }),
+  ).toBeVisible();
   const code = await proof.getByText(/^[0-9a-f]{32}$/).textContent();
 
   // The button says that it copied only once the clipboard holds the code.

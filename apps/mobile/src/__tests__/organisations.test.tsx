@@ -363,6 +363,7 @@ describe("making the page public", () => {
     await nameWebsite(SITE);
     const proof = within(await screen.findByTestId("website-code"));
     proof.getByText(`${SITE}/.well-known/file.txt`);
+    proof.getByText(SITE.replace("https://", "_code."));
     await press(en["organisation.shareCode"]);
     expect(shared).toHaveBeenCalledWith({ message: "c0de".repeat(8) });
     expect(missing().queryByText(en["organisation.missingWebsite"])).toBeNull();

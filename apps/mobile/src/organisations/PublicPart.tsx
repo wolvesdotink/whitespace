@@ -310,7 +310,7 @@ function WebsitePanel({
 }
 
 /** What to put where. It takes focus: it shows because the person asked for it. */
-function Proof({ proof: { file, code } }: { proof: WebsiteCode }) {
+function Proof({ proof: { file, record, code } }: { proof: WebsiteCode }) {
   const intl = useIntl();
   const theme = useTheme();
   const start = useRef<FocusTarget>(null);
@@ -325,6 +325,9 @@ function Proof({ proof: { file, code } }: { proof: WebsiteCode }) {
       <Text>{intl.formatMessage({ id: "organisation.putFile" })}</Text>
       <Text selectable>{file}</Text>
       <CopyButton text={file} copy="organisation.copyFile" share="organisation.shareFile" />
+      <Text>{intl.formatMessage({ id: "organisation.putRecord" })}</Text>
+      <Text selectable>{record}</Text>
+      <CopyButton text={record} copy="organisation.copyRecord" share="organisation.shareRecord" />
     </View>
   );
 }

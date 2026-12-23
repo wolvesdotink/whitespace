@@ -15,7 +15,8 @@
 //! the system keeps off the hub's private network: the hub asks it over a
 //! local socket, and the program `ws-fetch` answers with [`serve`].
 //!
-//! The organisations module checks a website with the fetcher.
+//! The organisations module checks a website with the fetcher, and with
+//! [`Fetcher::has_txt`] a record of its name.
 //! [`check_node`] runs the hub's check of a node through it at connect
 //! time, and [`confirm_provider`] the daily one after. The media module
 //! calls both, and scans what [`fetch_object`] brings and keeps it with
@@ -54,6 +55,7 @@ mod ranges;
 mod request;
 mod slots;
 mod trial;
+mod txt;
 
 pub use address::{AddressError, CheckedAddress, check_address};
 pub use http2::Http2Client;
