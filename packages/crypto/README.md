@@ -183,7 +183,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `reservationBody()` | The body of `POST /identity/reservations`. |
 | `certifyDevice(account, deviceKey, issuedAt)` | A device certificate for a session's `deviceKey`. |
 | `revokeDevice(account, deviceKeyId, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/revocations`. |
-| `change({ account, hubRootKey, newRootKey, previous, keep, end, signedAt })` | The envelope of a root key change (identity protocol section 9.6), signed by this root key and by `newRootKey`. It checks no device: the caller fills `keep` and `end` as that section says. No route takes it yet. |
+| `change({ account, hubRootKey, newRootKey, previous, keep, end, signedAt })` | The envelope of a root key change (identity protocol section 9.6), signed by this root key and by `newRootKey`. It checks no device: the caller fills `keep` and `end` as that section says. `replacePhrase` sends it with `POST /identity/accounts/{account}/root-key-changes`. |
 | `deleteAccount(account, hubRootKey, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/deletion`: the deletion of identity protocol section 9.5, which names the hub. The hub takes it within 300 seconds of `signedAt`, so a retry signs again. |
 | `exportForDeviceStorage()` | The secret key in its stored form. |
 | `phrase()` | The recovery phrase, 24 words (identity protocol section 6.1). |
@@ -734,7 +734,6 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
 - Fetch the key directory once the hub serves signed answers, so the app can verify posts from others. The viewer state is ready for it; the hub tests play the directory role for now.
-- A screen that lists the account's devices and asks for the recovery phrase before it blocks one.
 - Decide when an account is established from authenticated evidence, such as a hub-signed directory answer that lists the account's root key and device key, and call `finalizeAccount` then. Today the app decides without such evidence.
 - Remove the seed copies that key derivation in `ws-crypto` leaves on the WebAssembly stack (see "Keys and what each platform protects").
 - Move the year-9999 time bound from the WebAssembly adapter and `src/nativeModule.ts` into the Rust core, so that one place checks it.
