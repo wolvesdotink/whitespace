@@ -37,13 +37,17 @@
 //! A lossy WebP of the image as shown, at most 128 pixels on its longer
 //! side, with no metadata. See the crate README for the reasons.
 //!
+//! # Smaller versions
+//!
+//! [`MediaProcessor::renditions`] makes a JPEG of 1440 and one of 720 pixels
+//! on the longer side from the JPEG of a photo.
+//!
 //! # Determinism
 //!
 //! The same input gives the same output bytes on every run and platform:
 //! the decoders run without SIMD code, the JPEG decoder computes exactly what
 //! libjpeg-turbo computes in integers, the hints use integers or IEEE 754
-//! arithmetic in a fixed order, and the preview encoder is pure integer
-//! code.
+//! arithmetic in a fixed order, and both encoders are pure integer code.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -81,6 +85,7 @@ mod png;
 mod raster;
 #[cfg(test)]
 mod reference;
+mod rendition;
 mod srgb;
 mod table;
 mod types;
@@ -106,6 +111,14 @@ pub const PREVIEW_QUALITY: u8 = 60;
 /// section 7.2. The preview stays far below it.
 pub const PREVIEW_MAX_BYTES: usize = 64 * 1024;
 
+/// The longer sides of the smaller versions of a photo, in pixels, the largest
+/// first. The app shows a photo at most 720 points tall, so these are the
+/// screens of 2 pixels and of 1 pixel to a point, and the original serves 3.
+pub const RENDITION_SIDES: [u32; 2] = [1440, 720];
+
+/// The JPEG quality of a smaller version, 1 to 100.
+pub const RENDITION_QUALITY: u8 = 80;
+
 /// What derive returns for an accepted image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Derived {
@@ -130,6 +143,18 @@ pub struct Preview {
     pub bytes: Vec<u8>,
 }
 
+/// A smaller version of a photo: a baseline JPEG of the photo as shown, with
+/// its ICC profile and no other metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendition {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// The encoded image.
+    pub bytes: Vec<u8>,
+}
+
 /// Inspects and processes images for the hub.
 ///
 /// The plan puts image work behind this trait so that the library under it
@@ -144,6 +169,12 @@ pub trait MediaProcessor: Send + Sync {
     /// Does what [`inspect`](MediaProcessor::inspect) does and derives the
     /// display hints and the preview from the first frame.
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
+
+    /// Does what [`inspect`](MediaProcessor::inspect) does with a JPEG and
+    /// makes its smaller versions, the largest first: one for each of
+    /// [`RENDITION_SIDES`] that the photo exceeds, unless it would have as many
+    /// bytes as the photo or more.
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError>;
 }
 
 /// The [`MediaProcessor`] on pure Rust decoders: our own baseline JPEG
@@ -228,6 +259,14 @@ impl MediaProcessor for RustProcessor {
             },
             preview,
         })
+    }
+
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {
+        let mut made = Ok(Vec::new());
+        self.run(jpeg, ImageType::Jpeg, &mut |frame, orientation| {
+            made = rendition::all(frame, orientation, jpeg.len());
+        })?;
+        made
     }
 }
 

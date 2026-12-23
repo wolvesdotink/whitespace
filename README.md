@@ -33,7 +33,7 @@ crates/       Rust library crates
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
-  ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
+  ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints, previews and smaller versions
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the process that confines it, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
@@ -911,6 +911,6 @@ One directory belongs to one provider process, and opening a directory that anot
 
 Whitespace is licensed under the GNU Affero General Public License, version 3 only. See [LICENSE](LICENSE).
 
-This software is based in part on the work of the Independent JPEG Group. The JPEG decoder in `crates/ws-imaging` follows libjpeg-turbo's routines under the IJG licence; [crates/ws-imaging/licenses/libjpeg-turbo](crates/ws-imaging/licenses/libjpeg-turbo) holds its README and notices.
+This software is based in part on the work of the Independent JPEG Group. The JPEG decoder in `crates/ws-imaging` follows libjpeg-turbo's routines under the IJG licence; [crates/ws-imaging/licenses/libjpeg-turbo](crates/ws-imaging/licenses/libjpeg-turbo) holds its README and notices. The hub encodes the smaller versions of photos with `jpeg-encoder`, which ports a part of the same work.
 
 The word list of the recovery phrase is the English list of BIP-39, unaltered, under the MIT licence in [crates/ws-ffi/third_party/bip39](crates/ws-ffi/third_party/bip39).

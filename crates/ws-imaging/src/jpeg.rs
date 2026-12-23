@@ -31,7 +31,8 @@ struct Walk<'a> {
     /// The decoder's layout, from the frame header.
     plan: Plan,
     exif: Option<&'a [u8]>,
-    icc_profile: bool,
+    /// The ICC profile, empty for none.
+    icc_profile: Vec<u8>,
     text: bool,
     /// The one scan, for the decoder to read again.
     scan: ScanData,
@@ -668,9 +669,10 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         return Err(Refusal::Malformed("a JPEG without a scan"));
     };
     let coding = colour_transform(&frame, jfif, adobe_transform)?;
-    let icc_profile = !icc_pieces.is_empty();
-    if icc_profile {
-        icc::check(&icc_pieces.assemble()?)?;
+    let mut icc_profile = Vec::new();
+    if !icc_pieces.is_empty() {
+        icc_profile = icc_pieces.assemble()?;
+        icc::check(&icc_profile)?;
     }
     Ok(Walk {
         frame,
@@ -822,7 +824,7 @@ pub(crate) fn decode(
         Coding::YCbCr | Coding::Rgb => Layout::Rgb,
     };
     sink(
-        &Frame::new(frame.width, frame.height, layout, &pixels)?,
+        &Frame::new(frame.width, frame.height, layout, &pixels)?.with_profile(&walk.icc_profile),
         orientation,
     );
 
@@ -839,7 +841,7 @@ pub(crate) fn decode(
                 _ => ColourModel::Rgb,
             },
             bit_depth: frame.precision,
-            icc_profile: walk.icc_profile,
+            icc_profile: !walk.icc_profile.is_empty(),
         },
         metadata: Metadata {
             exif: walk.exif.is_some(),

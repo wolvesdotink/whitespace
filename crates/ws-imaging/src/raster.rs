@@ -44,6 +44,7 @@ pub(crate) struct Frame<'a> {
     height: u32,
     layout: Layout,
     pixels: &'a [u8],
+    profile: &'a [u8],
 }
 
 impl<'a> Frame<'a> {
@@ -68,25 +69,32 @@ impl<'a> Frame<'a> {
             height,
             layout,
             pixels,
+            profile: &[],
         })
     }
 
-    #[cfg(test)]
+    /// The frame of an image that embeds the ICC profile `profile`.
+    pub(crate) const fn with_profile(self, profile: &'a [u8]) -> Self {
+        Self { profile, ..self }
+    }
+
+    /// The ICC profile of a JPEG, empty for none. No other decoder gives it.
+    pub(crate) const fn profile(&self) -> &'a [u8] {
+        self.profile
+    }
+
     pub(crate) const fn width(&self) -> u32 {
         self.width
     }
 
-    #[cfg(test)]
     pub(crate) const fn height(&self) -> u32 {
         self.height
     }
 
-    #[cfg(test)]
     pub(crate) const fn layout(&self) -> Layout {
         self.layout
     }
 
-    #[cfg(test)]
     pub(crate) const fn pixels(&self) -> &'a [u8] {
         self.pixels
     }
@@ -239,7 +247,7 @@ fn scale<const N: usize>(
 /// `n / d` rounded to the nearest integer, at most 255, and 0 for `d` 0.
 /// The sums it divides stay far below `u64::MAX`, so the addition does not
 /// saturate.
-fn div_round(n: u64, d: u64) -> u8 {
+pub(crate) fn div_round(n: u64, d: u64) -> u8 {
     let Some(divisor) = NonZeroU64::new(d) else {
         return 0;
     };
