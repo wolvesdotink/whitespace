@@ -109,9 +109,20 @@ export interface Conversation {
 interface Entry extends Conversation {
   /** The numbers of the lines that the hub has not taken yet. */
   readonly waiting: readonly number[];
-  /** The devices for which the hub was last asked for key packages, and when. */
-  readonly tried?: { readonly devices: readonly string[]; readonly at: number };
+  readonly tried?: Tried;
 }
+
+/**
+ * For each account the devices for which the hub was last asked for key
+ * packages, and when to ask `again`. `wait` is how long that is after an
+ * answer without any package, and 0 after one with some.
+ */
+type Tried = Readonly<
+  Record<
+    string,
+    { readonly devices: readonly string[]; readonly again: number; readonly wait: number }
+  >
+>;
 
 interface Index {
   /** Each keeps its place, which names its lines. */
@@ -274,9 +285,7 @@ export class Messages {
       if (id === undefined) {
         this.#messenger.forget(false);
         const wanted = await this.#listed([account, this.#own]);
-        const got = await this.#packages(wanted);
-        const devices = wanted.map((w) => w.device).filter((d) => !got.some((g) => g.device === d));
-        const tried = { devices, at: this.#clock() };
+        const { got, tried } = await this.#packages(wanted, {});
         const made = await this.#operate<string>(
           (messenger, now) => {
             const packages = got.map((g) => g.data);
@@ -560,28 +569,28 @@ export class Messages {
   /**
    * Makes the commit by which the devices that have to go leave and those that
    * the directory lists come. The hub hands out two packages of a device a day,
-   * and its answer leaves out devices without saying so. So one that is missing
-   * is asked for once a day.
+   * and its answer leaves out devices without saying so. So the devices of an
+   * account that are missing are asked for once a day. An answer without any
+   * package, as during a block, used up none: the next hourly comparison asks
+   * for that account again, and after each such answer it takes twice as long,
+   * up to a day, as the hub counts the requests.
    */
   async #compare(id: string): Promise<void> {
     const { entry } = this.#find(id);
     const there = call(() => this.#messenger.devices(id));
     const listed = await this.#listed([entry.with, this.#own]);
     const missing = listed.filter(({ device }) => !there.includes(device));
-    const devices = missing.map(({ device }) => device);
-    const at = this.#clock();
-    const { tried } = entry;
-    const asked = devices.every((device) => tried?.devices.includes(device));
+    const before = entry.tried ?? {};
     let packages: string[] = [];
-    if (!asked || (devices.length > 0 && at >= (tried?.at ?? 0) + DAY)) {
-      try {
-        packages = (await this.#packages(missing)).map(({ data }) => data);
-        const asking = { devices, at };
-        await this.#update(id, (now) => ({ index: this.#with({ ...now, tried: asking }) }));
-      } catch (error) {
-        // Such as `rate_limited`: the next comparison asks again.
-        this.#note(error);
+    try {
+      const { got, tried } = await this.#packages(missing, before);
+      packages = got.map(({ data }) => data);
+      if (tried !== before) {
+        await this.#update(id, (now) => ({ index: this.#with({ ...now, tried }) }));
       }
+    } catch (error) {
+      // Such as `rate_limited`: the next comparison asks again.
+      this.#note(error);
     }
     // One package that fails must not hold up the devices that have to go.
     if (!(await this.#settle(id, packages))) await this.#settle(id, []);
@@ -646,18 +655,34 @@ export class Messages {
     return all.filter(({ device }) => device !== this.#device);
   }
 
-  /** Key packages of `devices`, as far as the hub hands them out. */
-  async #packages(devices: readonly MessageDevice[]): Promise<Package[]> {
+  /**
+   * Key packages of `missing`, as far as the hub hands them out, from each
+   * account that `before` does not say to wait for, and what that is now.
+   */
+  async #packages(
+    missing: readonly MessageDevice[],
+    before: Tried,
+  ): Promise<{ got: Package[]; tried: Tried }> {
     const all: Package[] = [];
-    for (const account of new Set(devices.map((device) => device.account))) {
+    let tried = before;
+    for (const account of new Set(missing.map((device) => device.account))) {
+      const devices = missing.filter((d) => d.account === account).map(({ device }) => device);
+      const last = before[account];
+      const now = this.#clock();
+      const asked = devices.every((device) => last?.devices.includes(device));
+      if (asked && now < (last?.again ?? 0)) continue;
       const path = { account };
       const answer = await this.#options.client.get("/messaging/key-packages/{account}", { path });
       const got = need(answer).key_packages;
+      const wait = got.length > 0 ? 0 : Math.min(2 * (last?.wait || HOUR / 2), DAY);
+      // By the time of the comparison, so that the one after `wait` is not a moment too early.
+      const again = wait > 0 ? this.#compareAt - HOUR + wait : now + DAY;
       for (const { device_key_id: device, data } of got) {
-        if (devices.some((wanted) => wanted.device === device)) all.push({ account, device, data });
+        if (devices.includes(device)) all.push({ account, device, data });
       }
+      tried = { ...tried, [account]: { devices, again, wait } };
     }
-    return all;
+    return { got: all, tried };
   }
 
   /** Hands the directory's answer for `account` to the messenger. */

@@ -17,7 +17,8 @@ import { type Account, clientOf, newAccount, withSecondDevice } from "./accounts
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { problem } from "./world.ts";
 
-const DAY = 24 * 3600;
+const HOUR = 3600;
+const DAY = 24 * HOUR;
 let crypto: WhitespaceCrypto;
 let hub: TestHub;
 
@@ -403,6 +404,60 @@ test("a start that nobody can answer says so, and one that fell behind makes way
   await alice.sync();
   expect(await alice.shown(next)).toEqual(["received: Here again."]);
   expect(await alice.start(accountText)).toBe(next);
+});
+
+test("a block that comes before a join stops the messages, and an unblock brings all devices back", async () => {
+  // Alice has a second device that never opened its messages.
+  const alice = new Device((await withSecondDevice(crypto, hub)).first);
+  const own = alice.session.accountText;
+  let asked: string[] = [];
+  alice.fetch = (input, init) => {
+    const account = /\/key-packages\/([0-9a-f]{32})/.exec(String(input))?.[1];
+    if (account !== undefined) asked.push(account === own ? "own" : "other");
+    return globalThis.fetch(input, init);
+  };
+  const { first, second } = await withSecondDevice(crypto, hub);
+  const [phone, laptop] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Hello.");
+  // The laptop has none yet. The hub counts what it hands out of the phone.
+  asked = [];
+  for (const ahead of [DAY, DAY + HOUR]) {
+    alice.ahead = ahead;
+    await alice.sync();
+  }
+  expect(asked).toEqual(["other", "own"]);
+  const path = { account: own };
+  expect((await first.client.put("/social/blocks/{account}", { path })).ok).toBe(true);
+  await phone.sync();
+  await alice.say(id, "Are you there?");
+  await phone.say(id, "No.");
+  expect(await phone.shown(id)).toEqual(["received: Hello.", "refused: No."]);
+
+  // Alice looks for the laptop again during the block, and gets nothing for it.
+  // She waits longer each time, and takes no more packages of her own device.
+  await laptop.sync();
+  asked = [];
+  const answers = [];
+  for (let hour = 0; hour < 8; hour++) {
+    alice.ahead = 2 * DAY + hour * HOUR;
+    await alice.sync();
+    answers.push(asked.splice(0).join(" "));
+  }
+  expect(answers).toEqual(["other own", "other", "", "other", "", "", "", "other"]);
+  expect((await first.client.delete("/social/blocks/{account}", { path })).ok).toBe(true);
+  alice.ahead = 2 * DAY + 15 * HOUR;
+  await alice.say(id, "Back again.");
+  for (const device of [phone, laptop]) await device.sync();
+  expect(await alice.shown(id)).toEqual([
+    "sent: Hello.",
+    "refused: Are you there?",
+    "sent: Back again.",
+    "+1 -0",
+  ]);
+  expect(await laptop.shown(id)).toEqual(["received: Back again."]);
+  expect((await phone.shown(id)).at(-1)).toBe("received: Back again.");
 });
 
 test("a conversation ends for both accounts, also when a commit comes before the leave", async () => {
