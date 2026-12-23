@@ -113,8 +113,8 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
  * The own comments that others do not see, under a heading, each with its
  * state and reason in words, its text, the menu that deletes it, and what
  * its state allows: to replace it, or to ask a person to look again. When
- * the hub listed own comments that did not open on this device, a sentence
- * says so, without a number. Drawn again only when its props change.
+ * the hub listed own comments that did not verify, a sentence says so,
+ * without a number. Drawn again only when its props change.
  */
 export const OwnComments = memo(function OwnComments({
   state,

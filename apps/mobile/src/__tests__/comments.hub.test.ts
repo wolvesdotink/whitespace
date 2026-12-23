@@ -2,7 +2,7 @@
 // the account's own comment, signed and sent by the session, verifies
 // against the root key this device holds, and the hub is never asked for
 // that key; a comment the reviewer sends back shows among the account's
-// own comments with its reason. Run with `pnpm test:hub`.
+// own comments with its reason, and its text if a decision removed it. Run with `pnpm test:hub`.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import { startHub, stopAllHubs } from "@whitespace/crypto/test-hub";
@@ -62,8 +62,25 @@ it("verifies the account's own comment with the root key it holds, without askin
   expect(paths.filter((path) => path.endsWith("/root-key"))).toEqual([]);
 });
 
-it("lists a comment the reviewer sent back among the account's own, with its reason", async () => {
-  const { api, postId, comment, signal } = await commented("rephrase");
+it("lists a comment the reviewer sent back among the account's own, with its reason, and as removed only when it is the one asked for", async () => {
+  // No moderator acts here: the hub's answer about a removed comment is
+  // made of its answer about the account's own, with the bytes `removed`.
+  let listed = { comments: [{ comment: "" }], directory: {} };
+  let removed = (signed: string): string => signed;
+  const { api, postId, comment, signal } = await commented("rephrase", async (input, init) => {
+    const { pathname } = new URL(input);
+    if (pathname.startsWith("/comments/withheld/")) {
+      const [entry] = listed.comments;
+      return Response.json({
+        ...entry,
+        comment: removed(entry?.comment ?? ""),
+        directory: listed.directory,
+      });
+    }
+    const answer = await nodeFetch(input, init);
+    if (pathname === "/comments/mine") listed = await answer.clone().json();
+    return answer;
+  });
   let tries = 0;
   while (true) {
     const own = await api.readOwnComments(postId, signal);
@@ -87,6 +104,18 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
     if (++tries > 100) throw new Error("the comment was not reviewed");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  const asked = (id: string) => api.readWithheldComment(id);
+  expect(await asked(comment.commentIdText)).toEqual({
+    ok: true,
+    value: { kind: "text", text: "Answering myself.", language: "en" },
+  });
+  const other = api.signComment(postId, "Something else.", "en");
+  if (!other.ok) throw new Error(other.problem.kind);
+  const unverified = { ok: true, value: { kind: "unverified" } };
+  expect(await asked(other.comment.commentIdText)).toEqual(unverified);
+  removed = (signed) => signed.slice(0, -8);
+  expect(await asked(comment.commentIdText)).toEqual(unverified);
+  expect(await asked("not an id")).toEqual({ ok: true, value: null });
   // Another post's list holds none of it.
   expect(await api.readOwnComments(await publishText(api, "Another post."), signal)).toEqual({
     ok: true,

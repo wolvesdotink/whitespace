@@ -15,12 +15,17 @@ use super::parse::{
 };
 use super::{directory, hub, posts, standing};
 use crate::error::{Code, Failure};
-use crate::store::{self, Listed, Readers, Shown};
+use crate::store::{self, Listed, Own, Readers, Shown};
 use crate::text;
 
 /// A read makes at most three attempts to assemble a page whose comments
 /// agree with the directory's standings.
 const READ_ATTEMPTS: usize = 3;
+
+/// The 503 answer of a read of one's own comments.
+const NO_ANSWERS: &str = "`hub_key_unusable`: the directory cannot serve with its current \
+    configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in \
+    `Retry-After`. A database failure can also return 503.";
 
 /// Whether the directory's `standings` let the hub serve `shown`: its
 /// signing key acts for its writer, and no revocation is recorded at or
@@ -89,6 +94,21 @@ async fn directory_answers(
         key_standings,
         hub_key_certificates,
     }))
+}
+
+/// The directory answers for the device keys that signed the writer's own
+/// comments `own`, revoked ones included.
+async fn own_directory(state: &AppState, own: &[Own]) -> Result<CommentDirectory, Failure> {
+    if own.is_empty() {
+        return Ok(CommentDirectory::default());
+    }
+    let signers: Vec<KeyId> = own.iter().map(|own| own.signer_key_id).collect();
+    let answers = hub(state)?.answers(state, &signers, &[]).await?;
+    let encoded = |list: &[Vec<u8>]| list.iter().map(|bytes| text::base64(bytes)).collect();
+    Ok(CommentDirectory {
+        key_standings: encoded(&answers.key_standings),
+        hub_key_certificates: encoded(&answers.hub_key_certificates),
+    })
 }
 
 /// Read one of the caller's comments.
@@ -207,6 +227,8 @@ pub(super) async fn get_comment(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 500, description = "Internal error.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = NO_ANSWERS, body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
     ),
 )]
 pub(super) async fn get_withheld(
@@ -224,6 +246,7 @@ pub(super) async fn get_withheld(
         &comment_id,
     )
     .await?;
+    let directory = own_directory(&state, std::slice::from_ref(&own)).await?;
     Ok(Json(WithheldComment {
         comment_id: own.comment_id.to_text(),
         post_id: own.post_id.to_text(),
@@ -236,6 +259,7 @@ pub(super) async fn get_withheld(
             ))?
             .as_secs(),
         comment: text::base64(&own.envelope),
+        directory,
     }))
 }
 
@@ -284,6 +308,8 @@ pub(super) async fn get_withheld(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 500, description = "Internal error.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = NO_ANSWERS, body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
     ),
 )]
 pub(super) async fn list_mine(
@@ -304,6 +330,7 @@ pub(super) async fn list_mine(
     .await?;
     Ok(Json(MyComments {
         comments: list.iter().map(own_view).collect::<Result<_, _>>()?,
+        directory: own_directory(&state, &list).await?,
         next_cursor: next.map(mine_cursor),
     }))
 }

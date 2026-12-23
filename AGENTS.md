@@ -27,6 +27,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No hand-written `unsafe`, except in `crates/ws-native`: the entry that Swift and Kotlin call, and the example that the tests load | `unsafe_code = "forbid"` in `Cargo.toml`, `"deny"` in `crates/ws-native/Cargo.toml` |
 | The native client core behaves as the WebAssembly one, and the generated bindings fit the library | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:native` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
+| Every npm package and crate that ships has a licence text, and the notices the apps show are the ones of what ships | `node scripts/notices.mjs --check`, CI job `js` |
 | No secrets in the history | CI job `secrets` (trufflehog) |
 | No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
 | The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |
