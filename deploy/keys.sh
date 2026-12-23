@@ -59,7 +59,7 @@ pack)
   . "$site"
   for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}"; do
     case $name in
-    # Both servers get the site file, and Caddy too.
+    # Both servers get the site file.
     DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
@@ -135,7 +135,7 @@ EOF
     "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"
   cat >"$dir/hub/worker.env" <<EOF
 $database_url
-$(settings '^WS_(APPLE_PUSH|DATABASE|LOG)_')
+$(settings '^WS_(APPLE_PUSH|DATABASE|LOG|REPORTER)_')
 $reviewer
 $push
 EOF
