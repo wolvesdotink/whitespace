@@ -17,13 +17,23 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
     let mut posts = Vec::new();
     let mut cases = Vec::new();
     let author = common::devices::hex(site.owner.account.as_bytes());
-    for text in ["Good night.", "My brother again.", "Such a brother."] {
+    for text in [
+        "Good night.",
+        "My brother again.",
+        "Such a brother.",
+        "A poem.",
+    ] {
         posts.push(publish(&site.setup, &site.owner, text).await);
     }
     for post in &posts[1..] {
         let content = json!({"kind": "post", "post_id": post, "author": author});
         cases.push(site.case_of(json!({ "post_id": post }), content).await);
     }
+    let removal = json!({"outcome": "removed", "ground": "guideline", "rule": "harassment",
+                         "explanation": "It mocks a person."});
+    site.decide(&cases[2], removal.clone()).await;
+    site.reverse(&site.owner, json!({"case_id": cases[2]}), None)
+        .await;
     let served = site
         .setup
         .send(common::get(&format!("/posts/{}", posts[1])));
@@ -40,7 +50,7 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
     .fetch_one(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(told, 3);
+    assert_eq!(told, 4);
     let round = async || {
         let released = ws_posts::release_kept(&site.setup.state).await;
         assert_eq!(released, Ok(()));
@@ -59,6 +69,7 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
         shown(&cases[0]).await,
         (json!("deleted"), served["post"].clone())
     );
+    assert_eq!(shown(&cases[2]).await.0, "gone", "a reversed removal");
 
     // Nobody else can tell it from a post that no one reported.
     for post in &posts {
@@ -79,7 +90,7 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
         let names = of.as_object().into_iter().flatten();
         names.map(|(name, _)| name.clone()).collect::<Vec<_>>()
     };
-    assert_eq!(deleted.len(), 3, "{export}");
+    assert_eq!(deleted.len(), 4, "{export}");
     for (post, id) in deleted.iter().zip(&posts) {
         // In the order of publication, as deleted posts are.
         assert_eq!(post.pointer("/data/post_id"), Some(&json!(id)));
@@ -95,8 +106,6 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
     // can read it from then on, may complain.
     let cleared = json!({"outcome": "no_action", "explanation": "It names nobody."});
     site.decide(&cases[0], cleared).await;
-    let removal = json!({"outcome": "removed", "ground": "guideline", "rule": "harassment",
-                         "explanation": "It mocks a person."});
     let removed = site.decide(&cases[1], removal).await;
     assert_eq!(removed["withheld"], true);
     for (days, state) in [(183, "withheld_deleted"), (184, "gone")] {

@@ -755,7 +755,7 @@ pub enum PostStanding {
     Published,
     /// A moderator's removal withholds it.
     Withheld,
-    /// A removal withholds it, and its author deleted it since: the hub
+    /// A removal withholds it, and its author deleted it: the hub
     /// keeps it for a complaint, and
     /// [`lift`](PublishedPosts::lift) deletes it.
     WithheldDeleted,
@@ -1260,7 +1260,7 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     /// particular order: one whose case is open or whose decision an open
     /// complaint contests, and one a moderator decided about in the last 184
     /// days, in which a person may still complain. Of content its author
-    /// `deleted`, only a removal counts among those decisions.
+    /// `deleted`, only a removal that stands counts among those decisions.
     ///
     /// Locks nothing. A caller at `READ COMMITTED` that holds the lock under
     /// which a report finds the content sees every report that found it.

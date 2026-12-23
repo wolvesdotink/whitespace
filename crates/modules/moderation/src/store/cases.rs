@@ -480,7 +480,9 @@ pub(crate) async fn needed(
          WHERE c.kind IN ('post', 'story') AND c.content_id = ANY($1)
            AND (d.case_id IS NULL
                 OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
-                   AND (NOT $3 OR d.outcome = 'removed')
+                   AND (NOT $3 OR d.outcome = 'removed'
+                        AND NOT EXISTS (SELECT FROM moderation.complaints k
+                                        WHERE k.case_id = c.case_id AND k.outcome = 'reversed'))
                 OR EXISTS (SELECT FROM moderation.complaints k
                            WHERE k.case_id = c.case_id AND k.state = 'open'))",
     )

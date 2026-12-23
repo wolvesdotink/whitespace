@@ -963,7 +963,8 @@ pub(crate) async fn delete(
 
 /// One round of the module's task: deletes each post its author deleted that
 /// was kept for a case, or withheld by a removal, once `cases` need it no
-/// more.
+/// more. Asks again under the post's lock, for a removal or a complaint that
+/// came since.
 pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(), Failure> {
     let mut conn = pool.acquire().await?;
     let rows: Vec<Vec<u8>> =
@@ -985,7 +986,9 @@ pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(
         .bind(&id.to_bytes()[..])
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(account) = account {
+        if let Some(account) = account
+            && cases.needed(&mut tx, &[*id], true).await?.is_empty()
+        {
             delete_row(&mut tx, id, &text::account_from_db(&account)?).await?;
         }
         tx.commit().await?;

@@ -4,12 +4,14 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use axum::body::Body;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 use sqlx::PgPool;
-use ws_core::{PostRemoved, PostStanding, PublishedPosts};
+use ws_core::{AppState, ContentCases, LookupFuture, PostRemoved, PostStanding, PublishedPosts};
 use ws_posts::{Code, PostsRecords};
 use ws_protocol::ContentId;
 use ws_protocol::post::AspectRatio;
@@ -304,7 +306,10 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         unknown,
         "revoked"
     );
-    // The moderator of its case still reads it, with its manifest.
+    // The moderator of its case still reads it, with its manifest, also after
+    // a round that a complaint came into.
+    let state = AppState::new(site.pool.clone()).with_content_cases(Late::default());
+    assert_eq!(ws_posts::release_kept(&state).await, Ok(()));
     let mut conn = site
         .pool
         .acquire()
@@ -318,6 +323,26 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
     assert_eq!(held.standing, PostStanding::WithheldDeleted);
     assert_eq!(held.envelope, envelope);
     assert_eq!(held.manifest.map(|m| m.envelope), Some(manifest));
+}
+
+/// Cases that need nothing when first asked, and everything from then on.
+#[derive(Default)]
+struct Late(AtomicBool);
+
+impl ContentCases for Late {
+    fn needed<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        content_ids: &'a [ContentId],
+        _deleted: bool,
+    ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>> {
+        let ids = if self.0.swap(true, Ordering::Relaxed) {
+            content_ids
+        } else {
+            &[]
+        };
+        Box::pin(async move { Ok(ids.iter().map(|id| (*id, [1; 16])).collect()) })
+    }
 }
 
 /// Withholds `post` for `case` through `PublishedPosts`, as a decision
