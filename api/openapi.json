@@ -3507,7 +3507,7 @@
           "legal"
         ],
         "summary": "A legal text of the operator.",
-        "description": "The legal notice, the privacy statement, the terms, the community\nguidelines or the contact points, in the language asked for, or in the\nother one where the operator publishes only that. The same for every\ncaller, without a signature. A hub publishes all five or none.",
+        "description": "The legal notice, the privacy statement, the terms, the community\nguidelines, the contact points or the terms for people who give money, in\nthe language asked for, or in the other one where the operator publishes\nonly that. The same for every caller, without a signature. A hub publishes\nthe first five or none, and the last only where it takes payments.",
         "operationId": "legal_text",
         "parameters": [
           {
@@ -3531,7 +3531,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms.",
+            "description": "The text. `Cache-Control: public, max-age=300`, and `no-cache` for both terms.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3541,7 +3541,7 @@
             }
           },
           "404": {
-            "description": "`no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language.",
+            "description": "`no_legal_texts`: the operator of this hub publishes none, or no terms for people who give money. Without a code: there is no such document or language.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11009,7 +11009,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or no terms for supporters.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11184,7 +11184,7 @@
             }
           },
           "409": {
-            "description": "`words_outdated`: the hub asks for other words. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why.",
+            "description": "`words_outdated`: the hub asks for other words. `terms_not_current`: the hub serves other terms now, show them first. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11234,7 +11234,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
+            "description": "`payments_off`: the hub has no payment provider, or no terms for supporters. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20765,7 +20765,8 @@
           "privacy",
           "terms",
           "guidelines",
-          "contact"
+          "contact",
+          "support"
         ]
       },
       "LegalLanguage": {
@@ -25114,7 +25115,8 @@
           "amount",
           "visibility",
           "adult",
-          "words"
+          "words",
+          "terms"
         ],
         "properties": {
           "adult": {
@@ -25134,6 +25136,10 @@
           "recipient": {
             "type": "string",
             "description": "The account of the person who gets the money, 32 lowercase hex digits."
+          },
+          "terms": {
+            "type": "string",
+            "description": "The terms the giver agreed to: the SHA-256 of the whole body of the\nhub's answer to `GET /legal/support/{language}`, 64 lowercase hex\ndigits. A repeat keeps those of the first request."
           },
           "visibility": {
             "$ref": "#/components/schemas/Visibility"
@@ -25267,6 +25273,7 @@
           "visibility",
           "amount",
           "state",
+          "terms",
           "opened_at",
           "expires_at"
         ],
@@ -25326,6 +25333,10 @@
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"
+          },
+          "terms": {
+            "type": "string",
+            "description": "The terms the giver agreed to, see `POST /payments/support`."
           },
           "visibility": {
             "$ref": "#/components/schemas/Visibility"

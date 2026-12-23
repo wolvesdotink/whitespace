@@ -13,6 +13,7 @@ Whoever runs a hub owes its readers five texts. This page says where they go, wh
 | Terms | `terms.en.md` | `terms.de.md` |
 | Community guidelines | `guidelines.en.md` | `guidelines.de.md` |
 | Contact points for users and for authorities | `contact.en.md` | `contact.de.md` |
+| Terms for people who give money, only on a hub that takes payments | `support.en.md` | `support.de.md` |
 
 The first line of a file is the day from which the text applies, and the rest is text:
 
@@ -33,14 +34,15 @@ in it stays, so a postal address keeps its lines.
 - A link goes to an `https://`, `mailto:` or `tel:` address in ASCII, without spaces, backslashes or a user name before the host. A `)` in it is written `%29`.
 - Everything else, HTML included, shows as it is written.
 - The app puts the document's name above the text, so a file needs no heading with it.
-- The hub reads the folder once, at start. A changed text needs a restart. Readers can see the old one for five more minutes, except the terms, which the app reads past every cache.
-- The hub does not start when a document has no file, when the name of a `.md` file is none of the ten, or when a file has no date, no text or a link to another kind of address. Its message names the file and the reason.
+- The hub reads the folder once, at start. A changed text needs a restart. Readers can see the old one for five more minutes, except the terms and the terms for supporters, which the app reads past every cache.
+- The hub does not start when one of the first five has no file, when the name of a `.md` file is none of these, or when a file has no date, no text or a link to another kind of address. Its message names the file and the reason.
 - When a document exists in one language only, readers of the other get it with a sentence that says so. The welcome screen says the same about the terms.
 - The word `none` in place of the folder is for development and tests: the hub publishes no texts, takes new accounts without an acceptance and records none. It logs one warning at start, and the app says that this server publishes none of the five.
+- A hub without the terms for supporters takes no support: nobody sees "Support", as if it had no payment provider.
 
-The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, `/legal-texts/terms`, `/legal-texts/guidelines` and `/legal-texts/contact`, to anyone, without an account.
+The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, `/legal-texts/terms`, `/legal-texts/guidelines`, `/legal-texts/contact` and `/legal-texts/support`, to anyone, without an account.
 
-**Keep every earlier version with its dates.** The hub keeps the terms somebody accepted, see the next section, and of every other text only the current one.
+**Keep every earlier version with its dates.** The hub keeps the terms somebody accepted and the terms for supporters somebody agreed to, see the next two sections, and of every other text only the current one.
 
 ## Which terms a person accepted
 
@@ -60,7 +62,18 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 
 **Nobody is asked twice.** The notice asks for no consent and blocks nothing, and signing in with the 24 words accepts nothing. The record names the terms the account was made under, and no later ones. Whether that is enough is for the lawyer, see the questions below.
 
+## Terms for supporters
+
+A person agrees to them with each payment, and the hub keeps the version with it, computed as for the terms and with the text in `payments.terms_texts`. They have to say at least:
+
+- That support is a gift to a person who gives nothing for it, and that a payment is final except after fraud or a technical error.
+- That the operator takes the payment, keeps a commission and passes the rest on after seven days at the earliest.
+- When the money goes back: the recipient's account is deleted before that day, or they still cannot receive it 60 days after the payment.
+- Which rights of a consumer apply, which is question 7 for the lawyer in [decision 0006](decisions/0006-money.md).
+
 ## Legal notice
+
+A receipt for support holds this text as the name of who took the payment. The text has to name at least:
 
 - Who runs the server: name, legal form, address, who represents it, register and number, VAT id where there is one.
 - An email address and a second fast way to reach the operator.

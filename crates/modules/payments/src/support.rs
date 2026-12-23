@@ -25,6 +25,7 @@ use crate::book::Book;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
 use crate::store::{self, Recipient, clock, open_payment, seconds};
+use crate::terms::giving;
 use crate::transfers::{DAY, ask};
 use crate::words::{BackReason, Kind, SupportState, Visibility};
 use crate::{PaymentService, log_word};
@@ -61,6 +62,10 @@ struct SupportInput {
     adult: bool,
     /// The version of the words the giver read for this: 1.
     words: i32,
+    /// The terms the giver agreed to: the SHA-256 of the whole body of the
+    /// hub's answer to `GET /legal/support/{language}`, 64 lowercase hex
+    /// digits. A repeat keeps those of the first request.
+    terms: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -87,6 +92,8 @@ pub(crate) struct SupportView {
     state: SupportState,
     /// Why money of it goes or went back to the giver. `null` if none does.
     gone_back: Option<BackReason>,
+    /// The terms the giver agreed to, see `POST /payments/support`.
+    terms: String,
     /// When the giver asked for it, in Unix seconds.
     opened_at: i64,
     /// Until when they can or could pay, in Unix seconds.
@@ -108,6 +115,7 @@ impl SupportView {
             recipient: support.other,
             visibility: support.visibility,
             amount: support.amount,
+            terms: support.terms,
             opened_at: support.opened_at,
             expires_at: support.expires_at,
             paid_at: support.paid_at,
@@ -126,6 +134,7 @@ impl SupportView {
     responses(
         (status = 200, description = "The page to pay on.", body = SupportCheckout),
         (status = 409, description = "`words_outdated`: the hub asks for other words. \
+            `terms_not_current`: the hub serves other terms now, show them first. \
             `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can \
             pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can \
             give in a day, with their open pages. `cannot_receive`: this account cannot be \
@@ -133,7 +142,8 @@ impl SupportView {
             body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`amount_too_small`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "`payments_off`: the hub has no payment provider. \
+        (status = 503, description = "`payments_off`: the hub has no payment provider, or no \
+            terms for supporters. \
             `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
@@ -145,7 +155,7 @@ async fn give(
 ) -> Result<Json<SupportCheckout>, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
     no_query::<Code>(&signed)?;
-    let service = service(&state)?;
+    let (service, terms) = giving(&state)?;
     let input = serde_json::from_slice::<SupportInput>(signed.body()).ok();
     let input = input.filter(|input| input.adult).and_then(|input| {
         let id = Uuid::from_bytes(parse_hex(input.id.as_bytes())?);
@@ -162,6 +172,22 @@ async fn give(
         return refuse(Code::AmountTooSmall, "It starts at 2.00 euros.");
     }
     let (pool, giver) = (state.pool(), signed.caller().account());
+    let version = &input.terms;
+    let agreed = if let Some(text) = terms.text(version) {
+        let keep = "INSERT INTO payments.terms_texts VALUES ($1, $2) ON CONFLICT DO NOTHING";
+        let keep = sqlx::query(keep).bind(version).bind(text);
+        keep.execute(pool).await?;
+        true
+    } else {
+        // A repeat stands under the terms of its first request.
+        let stored =
+            "SELECT EXISTS (SELECT FROM payments.support WHERE payment = $1 AND terms = $2)";
+        let stored = sqlx::query_scalar(stored).bind(id).bind(version);
+        stored.fetch_one(pool).await?
+    };
+    if !agreed {
+        return refuse(Code::TermsNotCurrent, "Show the current terms first.");
+    }
     let (mut checkout, mut expires_at) =
         store(&state, service, id, (&giver, &recipient), &input).await?;
     if checkout.is_none() {
@@ -289,19 +315,20 @@ async fn store(
     // A session keeps its end. Without one, this is a new attempt, which the
     // end of an earlier one, before a closing was reversed, does not touch.
     let (as_stored, checkout, end): (bool, Option<String>, i64) = sqlx::query_as(
-        "INSERT INTO payments.support AS s (payment, giver, visibility, words, expires_at) \
-         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5) ON CONFLICT (payment) DO UPDATE SET \
+        "INSERT INTO payments.support AS s (payment, giver, visibility, words, expires_at, terms) \
+         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5, $6) ON CONFLICT (payment) DO UPDATE SET \
              expires_at = CASE WHEN s.checkout_id IS NULL \
                  THEN EXCLUDED.expires_at ELSE s.expires_at END, \
              ended = s.ended AND s.checkout_id IS NOT NULL, \
              next_try = CASE WHEN s.checkout_id IS NOT NULL THEN s.next_try END \
-         RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}', checkout_id, expires_at",
+         RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}' AND terms = $6, checkout_id, expires_at",
     )
     .bind(id)
     .bind(giver_row)
     .bind(Jsonb(input.visibility))
     .bind(WORDS)
     .bind(seconds(now).saturating_add(OPEN_FOR))
+    .bind(&input.terms)
     .fetch_one(&mut *tx)
     .await?;
     if !same || !as_stored {
@@ -360,6 +387,7 @@ pub(crate) struct Support {
     pub(crate) currency: String,
     pub(crate) visibility: Visibility,
     pub(crate) words: i32,
+    pub(crate) terms: String,
     pub(crate) opened_at: i64,
     pub(crate) expires_at: i64,
     pub(crate) paid_at: Option<i64>,

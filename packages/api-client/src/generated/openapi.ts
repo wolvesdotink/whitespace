@@ -978,9 +978,10 @@ export interface paths {
         /**
          * A legal text of the operator.
          * @description The legal notice, the privacy statement, the terms, the community
-         *     guidelines or the contact points, in the language asked for, or in the
-         *     other one where the operator publishes only that. The same for every
-         *     caller, without a signature. A hub publishes all five or none.
+         *     guidelines, the contact points or the terms for people who give money, in
+         *     the language asked for, or in the other one where the operator publishes
+         *     only that. The same for every caller, without a signature. A hub publishes
+         *     the first five or none, and the last only where it takes payments.
          */
         get: operations["legal_text"];
         put?: never;
@@ -5502,7 +5503,7 @@ export interface components {
          * @description A document every operator owes its readers.
          * @enum {string}
          */
-        LegalDocument: "legal-notice" | "privacy" | "terms" | "guidelines" | "contact";
+        LegalDocument: "legal-notice" | "privacy" | "terms" | "guidelines" | "contact" | "support";
         /**
          * @description A language the app ships.
          * @enum {string}
@@ -7936,6 +7937,12 @@ export interface components {
             id: string;
             /** @description The account of the person who gets the money, 32 lowercase hex digits. */
             recipient: string;
+            /**
+             * @description The terms the giver agreed to: the SHA-256 of the whole body of the
+             *     hub's answer to `GET /legal/support/{language}`, 64 lowercase hex
+             *     digits. A repeat keeps those of the first request.
+             */
+            terms: string;
             visibility: components["schemas"]["Visibility"];
             /**
              * Format: int32
@@ -8035,6 +8042,8 @@ export interface components {
             /** @description The account it is for, 32 lowercase hex digits, or `null` if it is deleted. */
             recipient?: string | null;
             state: components["schemas"]["SupportState"];
+            /** @description The terms the giver agreed to, see `POST /payments/support`. */
+            terms: string;
             visibility: components["schemas"]["Visibility"];
         };
         /** @description How a moderator, whom the staff log names, ended a suspension early. */
@@ -10277,13 +10286,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms. */
+            /** @description The text. `Cache-Control: public, max-age=300`, and `no-cache` for both terms. */
             200: {
                 content: {
                     "application/json": components["schemas"]["LegalText"];
                 };
             };
-            /** @description `no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language. */
+            /** @description `no_legal_texts`: the operator of this hub publishes none, or no terms for people who give money. Without a code: there is no such document or language. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14545,7 +14554,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /** @description `payments_off`: the hub has no payment provider, or no terms for supporters. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14642,7 +14651,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `words_outdated`: the hub asks for other words. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. */
+            /** @description `words_outdated`: the hub asks for other words. `terms_not_current`: the hub serves other terms now, show them first. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14672,7 +14681,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
+            /** @description `payments_off`: the hub has no payment provider, or no terms for supporters. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

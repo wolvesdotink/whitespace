@@ -119,7 +119,9 @@ it("sends somebody back to the app from a browser that has no account", async ()
 
 it("tells a closed hub from no statement, and opens no page but an https one", async () => {
   const asked = (...answers: Parameters<typeof clientAnswering>) =>
-    moneyApi(clientAnswering(...answers), storedPayment(undefined).of(OWN));
+    moneyApi(clientAnswering(...answers), storedPayment(undefined).of(OWN), {
+      versionOf: () => "",
+    });
   const none = { status: 200, body: { state: null, countries: ["DE"] } };
   expect(await asked(none).readReceiving()).toEqual(
     answer({ state: "not_begun", countries: ["DE"] }),

@@ -22,9 +22,16 @@ const PAGE = "https://provider.example/pay/1";
 const TERMS = { minimum: 200, maximum: 25_000, commission: 825 };
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
-const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed" } as const;
+const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed", terms: "t1" } as const;
 const view = (state: GivenPayment["state"], expires_at = 4_000_000_000) =>
   answer<GivenPayment>({ ...GIVEN, id: ID, state, expires_at, opened_at: 1 });
+const TEXT = { applies_from: "2027-01-01", language: "en", blocks: [] } as const;
+const device = { versionOf: () => "" };
+
+const mockLegal = jest.fn();
+jest.mock("../legal/useLegalText", () => ({
+  readLegalText: (...asked: unknown[]) => mockLegal(...asked),
+}));
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 const type = (text: string) => fireEvent.changeText(screen.getByTestId("amount"), text);
 
@@ -35,6 +42,7 @@ const kept = () => storedPayment(memoryStorage()).of(OWN);
 const opened = jest.spyOn(Linking, "openURL");
 beforeEach(() => {
   opened.mockReset().mockResolvedValue(undefined);
+  mockLegal.mockReset().mockResolvedValue({ kind: "ready", text: TEXT });
 });
 
 /** A hub on which Mira can receive money, and, with `id`, the payment this device has under way. */
@@ -62,7 +70,7 @@ it("offers support where the hub says that this account can give it, and nowhere
   });
   expect(await screen.findAllByRole("link", { name: en["money.support"] })).toHaveLength(1);
   const refusing = clientAnswering({ status: 200, body: { can_receive: false } });
-  expect(await moneyApi(refusing, kept()).readTerms(MIRA)).toEqual(answer(null));
+  expect(await moneyApi(refusing, kept(), device).readTerms(MIRA)).toEqual(answer(null));
 });
 
 it("takes an amount within the limits, says who keeps what, and leaves for the provider", async () => {
@@ -83,7 +91,7 @@ it("takes an amount within the limits, says who keeps what, and leaves for the p
   expect(await screen.findByText(/not confirmed/)).toBeOnTheScreen();
   expect(opened.mock.calls).toEqual([[PAGE]]);
   expect(posts(memory)).toEqual([
-    expect.stringMatching(`^POST /payments/support [0-9a-f]{32} ${MIRA} 1050 unnamed$`),
+    expect.stringMatching(`^POST /payments/support [0-9a-f]{32} ${MIRA} 1050 unnamed .*2027-01-01`),
   ]);
 });
 
@@ -99,6 +107,34 @@ it("repeats a lost request as the same payment, and another amount as a new one"
   const [first, second, third] = posts(memory).map((request) => request.split(" ")[2]);
   expect(second).toBe(first);
   expect(third).not.toBe(first);
+});
+
+it("asks again under the new terms once the hub says that they changed", async () => {
+  const storage = memoryStorage();
+  const memory = hub(undefined, storage);
+  memory.queue("readTerms", answer(TERMS));
+  memory.queue("pay", refused({ kind: "payment", code: "terms_not_current" }), answer(PAGE));
+  await open(memory);
+  await type("10");
+  mockLegal.mockResolvedValue({ kind: "ready", text: { ...TEXT, applies_from: "2027-02-02" } });
+  await press(en["money.toProvider"]);
+  expect(await screen.findByText(en["money.error.terms"])).toBeOnTheScreen();
+  // As `moneyApi` does for a payment that the hub refused.
+  storedPayment(storage).of(OWN).clear();
+  await press(en["money.toProvider"]);
+  await waitFor(() => expect(opened).toHaveBeenCalled());
+  const [first, second] = posts(memory);
+  expect(second).toContain("2027-02-02");
+  expect(second?.split(" ")[2]).not.toBe(first?.split(" ")[2]);
+});
+
+it("takes no money on a hub without terms for supporters", async () => {
+  const memory = hub();
+  mockLegal.mockResolvedValue({ kind: "none" });
+  await renderScreens(memory.api, {
+    index: () => <SupportScreen api={memory.api} handle="mira" />,
+  });
+  expect(await screen.findByText(en["money.error.cannotReceive"])).toBeOnTheScreen();
 });
 
 it("says before it leaves that a browser which stores nothing cannot tell of the payment", async () => {
@@ -167,7 +203,7 @@ it.each([
 it("keeps the id of a payment only from before its request until its end is known", async () => {
   const id = kept();
   const money = (...answers: Parameters<typeof clientAnswering>) =>
-    moneyApi(clientAnswering(...answers), id);
+    moneyApi(clientAnswering(...answers), id, device);
   const pay = (payment: string, ...answers: Parameters<typeof clientAnswering>) =>
     money(...answers).pay({ ...GIVEN, id: payment });
   const read = (body: object) => money({ status: 200, body }).readPayment(ID);

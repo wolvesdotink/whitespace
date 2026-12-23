@@ -813,6 +813,7 @@ export const paymentProblemCodes = [
   "account_deleted",
   "payments_off",
   "words_outdated",
+  "terms_not_current",
   "country_not_supported",
   "country_fixed",
   "not_started",

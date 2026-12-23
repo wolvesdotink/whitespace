@@ -1,4 +1,4 @@
-import { Checkbox, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { Checkbox, Panel, PillButton, Text, TextField, TextLink } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -8,6 +8,8 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { formatRate } from "../costs/format";
 import { isolate } from "../i18n/isolate";
+import { legalHref } from "../legal/routes";
+import { type LegalText, readLegalText } from "../legal/useLegalText";
 import { newCreationKey } from "../members/CreateScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
@@ -45,16 +47,24 @@ export function SupportLink({ api, profile }: { api: AccountApi; profile: Public
 export function SupportScreen({ api, handle }: { api: AccountApi; handle: string }) {
   const intl = useIntl();
   const leave = useLeave();
+  const language = intl.locale.startsWith("de") ? "de" : "en";
   const read = useCallback(async () => {
     const profile = await api.readProfileByHandle(handle);
     if (!profile.ok) return profile;
     if (profile.value === null) return { ok: true as const, value: null };
-    const terms = await api.money.readTerms(profile.value.account);
+    const [terms, legal] = await Promise.all([
+      api.money.readTerms(profile.value.account),
+      readLegalText("support", language),
+    ]);
     if (!terms.ok) return terms;
-    return { ok: true as const, value: { profile: profile.value, terms: terms.value } };
-  }, [api, handle]);
+    if (legal.kind === "error") return { ok: false as const, problem: legal.problem };
+    // Without a text to agree to, the hub takes no support.
+    const text = legal.kind === "ready" ? legal.text : null;
+    const value = { profile: profile.value, terms: text && terms.value, text };
+    return { ok: true as const, value };
+  }, [api, handle, language]);
   const [answer, again] = useRead(read, false);
-  if (answer?.ok && answer.value !== null) return <Support api={api} {...answer.value} />;
+  if (answer?.ok && answer.value !== null) return <Support {...{ api, again, ...answer.value }} />;
   return (
     <ActionScreen testID="support" back={leave}>
       <Panel gap="lg">
@@ -88,10 +98,14 @@ function Support({
   api,
   profile,
   terms,
+  text,
+  again,
 }: {
   api: AccountApi;
   profile: PublicProfile;
   terms: Terms | null;
+  text: LegalText | null;
+  again: () => void;
 }) {
   const intl = useIntl();
   const leave = useLeave();
@@ -111,9 +125,9 @@ function Support({
       </Text>
     </View>
   );
-  if (terms !== null && id === null) {
-    const { account } = profile;
-    return <GiveForm {...{ api, recipient: account, name, terms, title, onLeft: setId }} />;
+  if (terms !== null && text !== null && id === null) {
+    const form = { api, recipient: profile.account, name, terms, text, title };
+    return <GiveForm {...form} onLeft={setId} onChanged={again} />;
   }
   return (
     <ActionScreen
@@ -144,20 +158,27 @@ function GiveForm({
   recipient,
   name,
   terms,
+  text: legal,
   title,
   onLeft,
+  onChanged,
 }: {
   api: AccountApi;
   recipient: string;
   /** Isolated, to go into a sentence. */
   name: string;
   terms: Terms;
+  /** What the person agrees to. */
+  text: LegalText;
   title: ReactNode;
   /** This payment is under way, or nobody can pay it any more. */
   onLeft: (id: string) => void;
+  /** The hub serves another text now. */
+  onChanged: () => void;
 }) {
   const intl = useIntl();
   const leave = useLeave();
+  const linkTo = useLinkTo();
   const [text, setText] = useState("");
   const [visibility, setVisibility] = useState<(typeof VISIBILITIES)[number]>("recipient");
   const [adult, setAdult] = useState(false);
@@ -183,7 +204,8 @@ function GiveForm({
     // Another tab began one meanwhile.
     if (now !== null && now !== earlier && now !== last?.id) return onLeft(now);
     const same = last?.amount === cents && last.visibility === visibility;
-    const payment = same ? last : { id: newCreationKey(), recipient, amount: cents, visibility };
+    const fresh = { id: newCreationKey(), terms: api.money.versionOf(legal) };
+    const payment = same ? last : { ...fresh, recipient, amount: cents, visibility };
     attempt.current = payment;
     setAsking(true);
     setProblem(null);
@@ -191,8 +213,13 @@ function GiveForm({
     setAsking(false);
     if (here.signal.aborted) return;
     if (!page.ok && isClosed(page.problem)) onLeft(payment.id);
-    else if (!page.ok) setProblem(page.problem);
-    else if (api.money.underWay() !== payment.id && !warned) {
+    else if (!page.ok) {
+      setProblem(page.problem);
+      if (page.problem.kind === "payment" && page.problem.code === "terms_not_current") {
+        attempt.current = null;
+        onChanged();
+      }
+    } else if (api.money.underWay() !== payment.id && !warned) {
       // The next press leaves.
       setWarned(true);
       setProblem({ kind: "payment", code: "not_kept" });
@@ -213,6 +240,18 @@ function GiveForm({
               {intl.formatMessage({ id: "money.give.missing" })}
             </Text>
           )}
+          <Text>
+            {intl.formatMessage(
+              { id: "money.give.terms" },
+              {
+                terms: (words: ReactNode[]) => (
+                  <TextLink key="terms" {...linkTo(legalHref("support"))}>
+                    {words.join("")}
+                  </TextLink>
+                ),
+              },
+            )}
+          </Text>
           <PillButton
             variant="primary"
             label={intl.formatMessage({ id: asking ? "money.opening" : "money.toProvider" })}

@@ -31,11 +31,12 @@ async fn anyone_reads_a_text_in_their_language_or_in_the_only_one_there_is() {
         ("terms/de", "de"),
         ("privacy/de", "en"),
         ("legal-notice/en", "de"),
+        ("support/en", "en"),
     ] {
         let reply = send(&app, get(&format!("/legal/{asked}"))).await;
         assert_eq!(reply.status, StatusCode::OK, "{asked}");
-        // A person who agrees to the terms agrees to the ones of now.
-        let cache = if asked.starts_with("terms") {
+        // A person who agrees to a text agrees to the one of now.
+        let cache = if asked.starts_with("terms") || asked.starts_with("support") {
             "no-cache"
         } else {
             "public, max-age=300"

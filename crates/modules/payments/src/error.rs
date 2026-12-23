@@ -13,6 +13,7 @@ pub(crate) enum Code {
     AccountDeleted,
     PaymentsOff,
     WordsOutdated,
+    TermsNotCurrent,
     CountryNotSupported,
     CountryFixed,
     NotStarted,
@@ -41,7 +42,7 @@ impl From<crate::Error> for Failure {
 impl RefusalCode for Code {
     const MODULE: &'static str = "payments";
     const MALFORMED: Self = Self::Malformed;
-    // The module has no lists.
+    // A client takes a cursor from the page before, so it has no use for more.
     const INVALID_CURSOR: Self = Self::Malformed;
     const INVALID_LIMIT: Self = Self::Malformed;
     const ACCOUNT_DELETED: Self = Self::AccountDeleted;
@@ -52,6 +53,7 @@ impl RefusalCode for Code {
             Self::AccountDeleted => "account_deleted",
             Self::PaymentsOff => "payments_off",
             Self::WordsOutdated => "words_outdated",
+            Self::TermsNotCurrent => "terms_not_current",
             Self::CountryNotSupported => "country_not_supported",
             Self::CountryFixed => "country_fixed",
             Self::NotStarted => "not_started",
@@ -74,6 +76,7 @@ impl RefusalCode for Code {
             Self::PaymentNotFound => StatusCode::NOT_FOUND,
             Self::CountryNotSupported | Self::AmountTooSmall => StatusCode::UNPROCESSABLE_ENTITY,
             Self::WordsOutdated
+            | Self::TermsNotCurrent
             | Self::CountryFixed
             | Self::NotStarted
             | Self::CannotReceive

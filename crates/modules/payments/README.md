@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists of step 14, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -54,7 +54,7 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 
 ## Supporting a person
 
-`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult` and the version of the `words`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
+`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult`, the version of the `words` and the version of the `terms`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
 
 **The statement** is `adult`, of which the hub takes only `true`. The hub keeps the version with the payment, and `opened_at` is its time. It says, in version 1:
 
@@ -63,6 +63,8 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 > Ich bin 18 oder älter.
 
 Other words need a new version in `WORDS` of `support.rs`. The ones for receiving have a version of their own.
+
+**The terms** are the operator's text, which `GET /legal/support/{language}` serves. `terms` is the SHA-256 of that whole answer, as for the terms of an account ([docs/legal-texts.md](../../../docs/legal-texts.md)). The hub refuses a version it does not serve now with `terms_not_current`, but takes a repeat under the terms of its first request. It keeps the version with the payment and the text itself once, in `payments.terms_texts`, for good.
 
 **The visibility** is stored with the payment and cannot change. The request has to name one; a screen proposes `recipient`. The recipient's list keeps to it. No list for others exists yet.
 
@@ -80,7 +82,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `terms`, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|

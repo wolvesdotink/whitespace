@@ -22,7 +22,7 @@ test("a person reads what they got, and keeps a receipt of what they gave @deskt
   const other = await hubAccountOf(stack.hubUrl, profile.handle);
   const both = { visibility: "recipient", amount: 1000, commission: 100, paid_at: NOON };
   const got = { ...both, fee: 50, share: 850, due_at: NOON + 7 * 86_400, giver: other };
-  const gave = { ...both, recipient: other, opened_at: NOON, expires_at: NOON };
+  const gave = { ...both, recipient: other, terms: "", opened_at: NOON, expires_at: NOON };
   await page.route("**/payments/onboarding", (route) =>
     route.fulfill({ json: { state: "enabled", countries: ["DE"] } }),
   );

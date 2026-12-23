@@ -68,6 +68,7 @@ pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
     needs_staff, open_payment,
 };
+pub use terms::SupportTerms;
 pub use totals::LedgerTotals;
 pub use transfers::transfer_step;
 
@@ -129,6 +130,7 @@ impl Module for Payments {
             Migration::new(7, "platform_share", share),
             Migration::new(8, "reconciliation", reconciliation),
             Migration::new(9, "lists", include_str!("../migrations/0009_lists.sql")),
+            Migration::new(10, "terms", include_str!("../migrations/0010_terms.sql")),
         ]
     }
 

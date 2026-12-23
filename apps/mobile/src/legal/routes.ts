@@ -16,9 +16,12 @@ export const LEGAL_DOCUMENTS = [
   ["contact", "legal.contact"],
 ] as const satisfies readonly (readonly [LegalDocument, MessageId])[];
 
+/** The terms for supporters, which only the form to give money leads to. */
+const SUPPORT = ["support", "legal.support"] as const;
+
 /** The text that the address of `src/app/legal-texts/[document].tsx` names, if any. */
 export function legalDocumentOf(param: string | undefined) {
-  return LEGAL_DOCUMENTS.find(([document]) => document === param);
+  return [...LEGAL_DOCUMENTS, SUPPORT].find(([document]) => document === param);
 }
 
 // The path begins otherwise than the hub's `/legal`, which the servers in
