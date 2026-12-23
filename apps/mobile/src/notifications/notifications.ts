@@ -80,7 +80,7 @@ type KindWords = {
  * page, not to the one statement or report: neither page has an address for
  * one, and an id in the address would stay in the browser's history.
  */
-const KINDS: ReadonlyMap<string, KindWords> = new Map([
+const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
   [
     "post_removed",
     {
@@ -130,6 +130,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
     },
   ],
   [
+    "suspension_ended",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.suspensionEnded",
+      links: [{ label: "statements.link", href: "/decisions" }],
+    },
+  ],
+  [
     "account_closed",
     {
       members: new Set(["kind", "case_id"]),
@@ -162,6 +170,25 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
       members: new Set(["kind", "post_id"]),
       sentence: "notifications.postCommented",
       links: [{ label: "comments.open", href: commentsHref }],
+    },
+  ],
+  [
+    "comment_not_published",
+    {
+      members: new Set(["kind", "post_id"]),
+      sentence: "notifications.commentNotPublished",
+      links: [{ label: "comments.open", href: (post) => commentsHref(post) }],
+    },
+  ],
+  [
+    "appeal_decided",
+    {
+      members: new Set(["kind", "post_id"]),
+      sentence: "notifications.appealDecided",
+      links: [
+        { label: "comments.open", href: (post) => commentsHref(post) },
+        { label: "statements.link", href: "/decisions" },
+      ],
     },
   ],
   // The follower's name is the link: see `NotificationsScreen`.

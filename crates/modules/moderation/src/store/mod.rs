@@ -20,8 +20,10 @@
 //! 5. the case row, and of several the one that opened first;
 //! 6. the case's report rows, by report id;
 //! 7. the complaint row, and of several by complaint id;
-//! 8. the author's device keys, through
-//!    [`ws_core::AccountSuspension::suspend`], and then the hub clock;
+//! 8. the author's account and device keys, through
+//!    [`ws_core::AccountSuspension::suspend`] or
+//!    [`lock`](ws_core::AccountSuspension::lock), then the suspension that
+//!    [`lift`](ws_core::AccountSuspension::lift) ends, and then the hub clock;
 //! 9. the staff log, last, held until the commit.
 //!
 //! | Transaction | Locks |
@@ -31,7 +33,9 @@
 //! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | 2 the complainant; 7, by inserting it |
-//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; 9 |
+//! | [`complain_with_code`] | 7, by inserting it |
+//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; of 8 the suspension alone, for the author's; 9 |
+//! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`], [`read_case_organisation`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7 |
 //! | [`clear_contacts`], one batch | 6 |
@@ -76,6 +80,7 @@ mod earlier;
 mod own;
 mod reports;
 mod reversal;
+mod suspension;
 
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -96,7 +101,8 @@ pub(crate) use cases::{
     read_case_organisation, read_case_post, read_case_profile, read_case_story,
 };
 pub(crate) use complaints::{
-    ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,
+    ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
+    decide_complaint, open_complaints,
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
@@ -104,6 +110,7 @@ pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };
 pub(crate) use reports::{Report, Reported, Reporting, report};
+pub(crate) use suspension::end_suspension;
 
 /// A report the hub holds: its id and when the hub received it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +119,7 @@ pub(crate) struct Received {
     pub(crate) received_at: i64,
 }
 
-/// Who reports, and reads what became of it.
+/// Who reports, reads what became of it and complains about the decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Person {
     /// A signed-in account.

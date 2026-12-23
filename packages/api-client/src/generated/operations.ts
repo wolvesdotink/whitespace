@@ -521,6 +521,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/suspension-end": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/complaints": {
     "get": {
       "signed": true,
@@ -546,6 +555,15 @@ export const operationTable = {
     }
   },
   "/moderation/open-reports": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/moderation/open-reports/complaint": {
     "post": {
       "signed": false,
       "success": {

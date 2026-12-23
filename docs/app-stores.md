@@ -42,7 +42,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 `https://<web app>/u/…`, `https://<web app>/post-comments/…` and `https://<web app>/organisation-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation.
 
-The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these two pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
+The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these three pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
 Everything else stays in the browser:
 
@@ -124,7 +124,7 @@ For `guidelines.de.md`:
 
 Sexueller Missbrauch und sexuelle Ausbeutung von Kindern haben auf Whitespace keinen Platz: keine solchen Bilder, Texte oder Zeichnungen, keine sexuellen Bemerkungen über Kinder und kein Kontakt zu ihnen mit dieser Absicht.
 
-- Melde es mit „Melden“ an einem Beitrag, einem Kommentar, einer Story oder einem Profil, in der Kategorie „Sexueller Missbrauch von Kindern“. Dafür fragen wir weder nach deinem Namen noch nach deiner E-Mail-Adresse.
+- Melde es mit „Melden“ an einem Beitrag, einem Kommentar, einer Story, einem Profil oder der öffentlichen Seite einer Organisation, in der Kategorie „Sexueller Missbrauch von Kindern“. Dafür fragen wir weder nach deinem Namen noch nach deiner E-Mail-Adresse.
 - Ohne Konto kannst du einen Beitrag, einen Kommentar oder ein Profil auf der Seite „Inhalte ohne Konto melden“ melden.
 - Ein Mensch sieht sich jede Meldung an. Was gegen diese Regel verstößt, wird entfernt, und wer es veröffentlicht hat, kann gesperrt werden.
 - Unser Kontakt für den Schutz von Kindern: [Name und E-Mail-Adresse]
@@ -210,12 +210,12 @@ Somebody who lost the 24 words cannot sign the deletion. The operator then acts 
 
 ## The reviewers' account
 
-An account signs in with a handle and 24 words, and there is no password. **Owner:** create one on the real hub, with a profile, a few posts and photos and an account it follows, and enter the handle and the words in the two consoles, nowhere else. Whoever has the words can delete the account, so make it for this alone.
+An account signs in with its 24 words alone, and there is no password. **Owner:** create one on the real hub, with a profile, a few posts and photos and an account it follows, and enter the words in the two consoles, nowhere else. A console that also asks for a user name gets the handle, which the app does not ask for. Whoever has the words can delete the account, so make it for this alone.
 
 Notes for the reviewers, in English for both stores:
 
 ```text
-Sign in: on the first screen choose "I already have an account", then enter the handle as user name and the 24 words as recovery phrase. There is no password.
+Sign in: on the first screen choose "I already have an account", then enter the 24 words as recovery phrase. The app asks for no user name and no password.
 Report: at a post, a comment, a story or an account's page. Block: an account's page.
 Delete the account: profile, "Your account", "Delete your account". A device that signed in with the words can do it after 14 days, and the screen names the day. To see a deletion at once, create an account in the app and delete that one.
 Notifications: the app offers them after the sign-in. They tell a person that another device signed in to their account.

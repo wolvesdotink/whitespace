@@ -25,6 +25,7 @@ import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
+import NewRecoveryWordsScreen from "../app/new-recovery-words";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import CostsScreen from "../app/platform-costs";
@@ -53,6 +54,7 @@ export const ROUTES = {
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
   "free-software": FreeSoftwareScreen,
+  "new-recovery-words": NewRecoveryWordsScreen,
   followers: FollowersScreen,
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,

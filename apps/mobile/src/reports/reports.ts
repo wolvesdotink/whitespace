@@ -5,6 +5,7 @@
 import type { Subject } from "../report/report";
 import type { AccountApi, Outcome, OwnReport } from "../session/controller";
 import { newestFirst, type Page } from "../state/pagedList";
+import type { LodgedComplaint } from "../statements/lodgeComplaint";
 import {
   type ComplaintText,
   complaintText,
@@ -19,6 +20,13 @@ export type ReportEntry = {
   readonly id: string;
   readonly report: OwnReport;
 };
+
+/** `entry` once the hub took the complaint about its decision. */
+export function withComplaint(entry: ReportEntry, complaint: LodgedComplaint): ReportEntry {
+  const { decision } = entry.report;
+  if (decision == null) return entry;
+  return { ...entry, report: { ...entry.report, decision: { ...decision, complaint } } };
+}
 
 /** What `report` names. */
 export function subjectOf(report: OwnReport): Subject {

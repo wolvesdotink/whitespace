@@ -111,7 +111,7 @@ cp -r ~/whitespace-keys/{hub,database} /media/stick/
 
 ### Pushes and the comment reviewer
 
-The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one. The franking keys of an earlier time, which the README's "Changing the franking key" keeps in `WS_HUB_RETIRED_FRANKING_KEYS`, go into `franking.retired`.
+The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one.
 
 | Part | File in `secrets` | In the site file | Without it |
 | --- | --- | --- | --- |
@@ -173,7 +173,25 @@ Type the `staff` of that line into the admin app. You are signed in as the owner
 ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 ```
 
-This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make two accounts, one of them in a private window, report a post of the first with the second and wait five minutes. Decide the case in the admin app afterwards, and delete the second account. This needs `invited`, see below. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a fault, run `systemctl stop ws@worker` on the hub: within seven minutes a line says that it does not run, and after `systemctl start ws@worker` another says that this is over. To see the alert of a waiting case, make two accounts, one of them in a private window, report a post of the first with the second and wait five minutes. Decide the case in the admin app afterwards, and delete the second account. This needs `invited`, see below. Run this drill once a month on both servers.
+
+### What only a watch from outside notices
+
+Each server looks at itself and at the hub's public address, so the hub's loss is told by the database server. The servers cannot tell you that:
+
+- both are gone, or the provider's network or account is;
+- the database server is switched off: the hub then says that its own address does not answer, but nothing once both are quiet;
+- the hub answers the servers and nobody else, because the domain, the DNS or a route on the way is broken;
+- the alert address takes no more lines, or an alert no longer reaches your phone.
+
+So let something watch from another provider's network that shares nothing with the two servers: an uptime service, or a small machine of your own with a timer and `curl`. It has to:
+
+1. ask for `https://hub.example.org/costs/months?limit=1` every five minutes. That answer comes from the database, is public and holds nothing of a person. Anything but status 200 within 30 seconds, twice in a row, is a fault. `/readyz` answers 404 from outside;
+2. ask for `https://app.example.org/` and `https://admin.example.org/` the same way;
+3. warn when a TLS certificate has less than ten days left;
+4. reach you on a way of its own, not through `ALERT_URL`.
+
+Stop Caddy on the hub for ten minutes once, before you open it to others, and see that the alert arrives.
 
 ## Open the hub step by step
 
@@ -202,9 +220,10 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
+| Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review for more than an hour. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a service that failed or keeps restarting, a failed background step, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -239,6 +258,19 @@ ssh root@<server> 'resize2fs "$(findmnt -nro SOURCE /srv/whitespace)"'
 ```
 
 A volume never shrinks again. How many accounts fill one depends on `WS_STORAGE_MAX_ACCOUNT_BYTES`: the site file has the arithmetic.
+
+## Change the franking key
+
+The key tags each encrypted message, so that a receiver can report it. No date asks for a new one. [Changing the franking key](../README.md#changing-the-franking-key) in the README says what each key does. The keys before the current one stay in `franking.retired`, one on each line: without them nobody can report the messages of their time.
+
+```sh
+# offline machine
+umask 077
+cat ~/whitespace-keys/secrets/franking.key >> ~/whitespace-keys/secrets/franking.retired
+openssl rand -hex 32 > ~/whitespace-keys/secrets/franking.key
+```
+
+Then copy `~/whitespace-keys` to the second disk again, and run `pack` and the commands after it as for a renewal, without `certify`. One round is enough, since one hub process runs. If the current key leaked, leave out the `cat`. If a retired key leaked, change nothing else and delete its line in `franking.retired`.
 
 ## Change a legal text
 
@@ -370,6 +402,8 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **The keys of Apple and Google and the reviewer's token are files beside the other secrets.** `pack` reads them each time, so a renewal of the certificates keeps them, and it says what is missing. Rejected: lines in the site file, which goes to both servers and which people send around.
 - **The database server says that a case waits.** It has the tables, the alert address and `curl`, and it speaks also while the hub or the worker is down. Rejected: the worker, which would need the address, a client for `https` and a table for what it has said. The cost: a script reads the moderation module's tables, and `deploy/prove/run.sh` is what notices when they change.
 - **One alert for all that waits, and the day counts from the last one.** Rejected: a clock for each case, which sends several lines a day about the same queue.
+- **A fault is told when it begins and when it ends.** `watch.sh` keeps on each server the lines it has told. Rejected: a line at each look, which teaches people to ignore them; and a monitoring system, one more service to run, which would be lost with the servers it watches.
+- **Without a reviewer in the site file, waiting comments are no fault.** `pack` and the start of `ws-worker` say so already. A comment the review puts off, because comments are closed or somebody blocks somebody, does not count either: the script repeats the queue's conditions, and `deploy/prove/run.sh` notices when the tables change. Rejected: an alert from the worker, which cannot speak when it is down.
 - **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
 - **Invitations come from a command on the hub's server.** Whoever runs the hub has that access already. Rejected: a page in the admin app, which needs a role, log entries and a route that makes accounts possible, for something one person does a few times. It is the next step once somebody without access to the server invites people.
 

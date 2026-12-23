@@ -153,6 +153,8 @@ pub(crate) struct CaseComplaint {
     pub(crate) party: Party,
     pub(crate) received_at: i64,
     pub(crate) explanation: String,
+    /// Whether it came with the code of a report without an account.
+    pub(crate) without_account: bool,
     pub(crate) decided: Option<ComplaintDecided>,
 }
 
@@ -500,7 +502,7 @@ async fn complaints_of(
     let rows = sqlx::query(
         "SELECT k.complaint_id, k.party, k.received_at, k.explanation, k.outcome, k.reasons,
                 k.staff, k.same_moderator, k.decided_at,
-                r.case_id AS removal_case
+                k.code_digest IS NOT NULL AS without_account, r.case_id AS removal_case
          FROM moderation.complaints k
               LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
          WHERE k.case_id = $1 ORDER BY k.seq",
@@ -516,6 +518,7 @@ async fn complaints_of(
                     .ok_or(Failure::Internal("a stored party is unknown"))?,
                 received_at: row.try_get("received_at")?,
                 explanation: row.try_get("explanation")?,
+                without_account: row.try_get("without_account")?,
                 decided: complaint_decided(row)?,
             })
         })

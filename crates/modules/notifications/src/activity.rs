@@ -1,8 +1,8 @@
-//! Whether what a notification says another account did still stands, from
-//! the modules that own the comment, the follow and the invitation.
+//! Whether what a notification says of a comment, a follow or an invitation
+//! still stands, from the modules that own them.
 
 use sqlx::PgConnection;
-use ws_core::{AppState, without_blocked};
+use ws_core::{AppState, DecidedComment, without_blocked};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -11,8 +11,9 @@ use crate::store::{Stored, Subject};
 const UNWIRED: Failure = Failure::Internal("the app lacks a source of what others did");
 
 /// The `seq` of each of `rows`, the activity of `account`, that its list
-/// leaves out now: a post without a published comment of another account,
-/// a follow that ended, an invitation that is no longer open, comments and
+/// leaves out now, and what became of the comments of `account` that `rows`
+/// name. It leaves out a comment of `account` that is gone, a post without a
+/// published comment of another account, a follow that ended, an invitation that is no longer open, comments and
 /// a follow of accounts that are deleted or closed, and a follow and an
 /// invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
@@ -23,11 +24,13 @@ pub(crate) async fn ended(
     conn: &mut PgConnection,
     account: &AccountId,
     rows: &[Stored],
-) -> Result<Vec<i64>, Failure> {
+) -> Result<(Vec<i64>, Vec<DecidedComment>), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
+    let mut own = Vec::new();
     for row in rows {
         match row.subject {
             Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
+            Subject::CommentDecided(id) => own.extend(ContentId::from_bytes(&id).ok()),
             Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
             Subject::OrganisationInvited(id) => inviting.push(id),
             // A decision always stands.
@@ -46,6 +49,13 @@ pub(crate) async fn ended(
             let post = Subject::PostCommented(comment.post_id.to_bytes());
             (post, Some(comment.writer))
         }));
+    }
+    let mut decided = Vec::new();
+    if !own.is_empty() {
+        let comments = state.published_comments().ok_or(UNWIRED)?;
+        decided = comments.decided_comments(conn, account, &own).await?;
+        let ids = decided.iter().map(|comment| comment.comment_id.to_bytes());
+        stands.extend(ids.map(|id| (Subject::CommentDecided(id), None)));
     }
     if !followers.is_empty() {
         let graph = state.follow_graph().ok_or(UNWIRED)?;
@@ -78,9 +88,10 @@ pub(crate) async fn ended(
         };
         stands = without_blocked(conn, blocks, account, stands, other).await?;
     }
-    Ok(rows
+    let ended = rows
         .iter()
         .filter(|row| stands.iter().all(|(subject, _)| *subject != row.subject))
         .map(|row| row.seq)
-        .collect())
+        .collect();
+    Ok((ended, decided))
 }

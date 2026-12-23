@@ -121,6 +121,7 @@ const PAGE_MESSAGES = {
     words_changed: "organisations.error.wordsChanged",
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
+    website_held: "organisations.error.websiteHeld",
     website_unreachable: "organisations.error.websiteUnreachable",
     website_redirects: "organisations.error.websiteRedirects",
     website_file_missing: "organisations.error.fileMissing",

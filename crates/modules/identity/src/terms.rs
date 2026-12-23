@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use ws_core::{AppState, SignableRequest};
+use ws_protocol::AccountId;
 use ws_protocol::identity::SIGNATURE_HEADER;
 
 use crate::error::{Code, Failure, Place};
+use crate::store;
 use crate::text;
 
 /// How old a person must be to have an account, as the app's sentence says.
@@ -58,6 +60,19 @@ pub(crate) fn check_keepable(request: &SignableRequest) -> Result<(), Failure> {
         return refuse(Code::OverLimit, detail);
     }
     Ok(())
+}
+
+/// The versions of the terms the hub serves now, unless `account` accepted one
+/// of them: then, and on a hub without terms, none.
+pub(crate) async fn changed(state: &AppState, account: &AccountId) -> Result<Vec<String>, Failure> {
+    let Some(CurrentTerms(current)) = state.extension::<CurrentTerms>() else {
+        return Ok(Vec::new());
+    };
+    let accepted = store::accepted_terms(state.pool(), account).await?;
+    if accepted.is_some_and(|version| current.contains_key(&text::hex(&version))) {
+        return Ok(Vec::new());
+    }
+    Ok(current.keys().cloned().collect())
 }
 
 /// An accepted text, with the request that said so.

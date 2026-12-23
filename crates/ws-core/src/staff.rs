@@ -222,6 +222,8 @@ pub enum StaffAction {
     /// A moderator's decision of a moderation case suspended the author of
     /// the removed content for a time.
     AccountSuspend,
+    /// A moderator ended the suspension of a decided case early.
+    SuspensionEnd,
     /// A moderator's decision of a moderation case closed the account of
     /// the removed content's author, after an earlier suspension.
     AccountClose,
@@ -270,6 +272,7 @@ impl StaffAction {
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
         StaffAction::AccountSuspend,
+        StaffAction::SuspensionEnd,
         StaffAction::AccountClose,
         StaffAction::AccountCloseGrave,
         StaffAction::HandleRemove,
@@ -295,6 +298,7 @@ impl StaffAction {
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
             StaffAction::AccountSuspend => "account_suspend",
+            StaffAction::SuspensionEnd => "suspension_end",
             StaffAction::AccountClose => "account_close",
             StaffAction::AccountCloseGrave => "account_close_grave",
             StaffAction::HandleRemove => "handle_remove",
@@ -360,6 +364,7 @@ impl StaffAction {
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::AccountSuspend
+            | StaffAction::SuspensionEnd
             | StaffAction::AccountClose
             | StaffAction::AccountCloseGrave
             | StaffAction::HandleRemove

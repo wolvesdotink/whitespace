@@ -939,7 +939,10 @@ impl Site {
             .register(Media::new())
             .unwrap_or_else(|err| panic!("{err}"));
         let dispatcher = ws_core::Dispatcher::new(
-            AppState::new(self.pool.clone()).with_manifest_users(TestPosts),
+            AppState::new(self.pool.clone())
+                .with_key_directory(TestDirectory)
+                .with_account_standing(TestStanding)
+                .with_manifest_users(TestPosts),
             &registry,
             ws_core::DispatcherConfig::default(),
         )
@@ -948,6 +951,25 @@ impl Site {
             .run_until_idle()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Publishes that a deleted post of `account` named `manifest_id`, as
+    /// the posts module does, and works off the outbox.
+    pub async fn release(&self, account: AccountId, manifest_id: &ContentId) {
+        let event = ws_core::ManifestReleased {
+            manifest_id: manifest_id.to_text(),
+            account: hex(account.as_bytes()),
+        };
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::publish(&mut tx, &event)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        self.run_outbox().await;
     }
 
     /// Whether the erasure of `account` is still pending.

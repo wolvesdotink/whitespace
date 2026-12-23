@@ -109,8 +109,8 @@ EOF
 systemctl enable -q nftables
 systemctl reload-or-restart nftables
 
-install -D -m 755 "$here/check.sh" /opt/whitespace/check.sh
-install -m 644 "$here"/files/whitespace-check.* /etc/systemd/system/
+install -D -m 755 -t /opt/whitespace "$here"/{check,watch}.sh
+install -m 644 "$here"/files/whitespace-{check,watch}.* /etc/systemd/system/
 
 # --- Database ---------------------------------------------------------------
 if has database; then
@@ -234,7 +234,7 @@ if has hub; then
   systemctl start whitespace-files-backup.service
   systemctl enable -q --now whitespace-files-backup.timer
 fi
-systemctl enable -q --now whitespace-check.timer
+systemctl enable -q --now whitespace-{check,watch}.timer
 # Each process says at its start what it can do with its settings, for the
 # operator to read here. One that refuses a setting never gets there.
 for service in "${services[@]}"; do

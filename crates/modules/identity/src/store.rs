@@ -81,7 +81,7 @@
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
-//! | [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
+//! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
@@ -90,9 +90,11 @@
 //! two wait for each other in a cycle. Another module takes its own locks
 //! after [`lock_standing`] and before the clock, and never waits for an
 //! account or device key row while it holds one of its own that the
-//! deletion needs: the deletion needs none. [`suspend`] comes after a
+//! deletion needs: the deletion needs none. [`lock_to_suspend`] comes after a
 //! moderation decision's locks of content and case: who holds a key's row
-//! waits for none of these. After its account row, an
+//! waits for none of these. Rows of `suspensions` come after the keys: the
+//! end of one takes [`lock_to_suspend`] first. A reversal, which lifts without
+//! it, waits for neither an account, a key nor the clock afterwards. After its account row, an
 //! export waits only for the directory's configuration row, and only
 //! while a start that activates holds it, which takes none of these rows
 //! (see [`lock_for_export`]): its `account_ids` lock is `NOWAIT`, and it
@@ -366,8 +368,8 @@ pub(crate) async fn peek_hub_clock(
 
 /// Hands out a fresh account id for `root_key`, which came with this
 /// `invitation` if it needed one, and keeps it open until the returned
-/// expiry. Also deletes a batch of expired reservations. The ids stay
-/// issued, so they are never handed out again.
+/// expiry. Also deletes a batch of expired reservations, and the invitations
+/// that ended long ago. The ids stay issued, so they are never handed out again.
 pub(crate) async fn reserve(
     pool: &PgPool,
     root_key: &[u8],
@@ -393,6 +395,7 @@ pub(crate) async fn reserve(
         .bind(&expired)
         .execute(&mut *tx)
         .await?;
+    invitations::clean_up(&mut tx, clock).await?;
 
     let expires_at = clock.saturating_add(RESERVATION_LIFETIME_SECS);
     // 128 random bits do not collide in practice. The loop makes the
@@ -830,7 +833,7 @@ pub(crate) async fn create_account(
     if refusal.is_none()
         && accepted.is_ok()
         && let Some(hash) = invitation
-        && !invitations::spend(&mut tx, &hash).await?
+        && !invitations::spend(&mut tx, &hash, clock).await?
     {
         accepted = Err(invitations::over());
     }
@@ -907,6 +910,19 @@ async fn record_acceptance(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// The version of the terms `account` accepted, `None` if it accepted none.
+pub(crate) async fn accepted_terms(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT version FROM identity.terms_acceptances WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 /// Version, text, age and time of an acceptance, then the body and the
@@ -1919,8 +1935,8 @@ pub(crate) async fn suspended(
     Ok(ends_at.map(|at| Suspended::Until(UnixTime::from_secs(at))))
 }
 
-/// Suspends `account` for the case `case_id` until `ends_at`, or closes it
-/// with `None`. Returns false if the hub has no such account.
+/// Locks `account` and its keys for the caller that suspends it or ends that.
+/// Returns false if the hub has no such account.
 ///
 /// The lock on the account row waits for a deletion, but not for an export,
 /// which holds the row for as long as a download takes. The locks on the
@@ -1928,23 +1944,37 @@ pub(crate) async fn suspended(
 /// [`lock_key_standing`], and one that locks a key later sees the
 /// suspension. A key enrolled meanwhile is not locked: what it signs may be
 /// published until the decision commits.
+pub(crate) async fn lock_to_suspend(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let found = sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR KEY SHARE")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *conn)
+        .await?;
+    lock_keys(conn, account).await?;
+    Ok(found.rows_affected() == 1)
+}
+
+/// Suspends `account` for the case `case_id` until `ends_at`, or closes it
+/// with `None`, under [`lock_to_suspend`]. Returns false if the hub has no
+/// such account.
 pub(crate) async fn suspend(
     conn: &mut PgConnection,
     account: &AccountId,
     case_id: [u8; 16],
     ends_at: Option<UnixTime>,
 ) -> Result<bool, Failure> {
-    let suspended = sqlx::query(
-        "INSERT INTO identity.suspensions (account, case_id, ends_at)
-         SELECT account, $2, $3 FROM identity.accounts WHERE account = $1 FOR KEY SHARE",
-    )
-    .bind(&account.as_bytes()[..])
-    .bind(&case_id[..])
-    .bind(ends_at.map(|at| to_db(at.as_secs())).transpose()?)
-    .execute(&mut *conn)
-    .await?;
-    lock_keys(conn, account).await?;
-    Ok(suspended.rows_affected() == 1)
+    if !lock_to_suspend(conn, account).await? {
+        return Ok(false);
+    }
+    sqlx::query("INSERT INTO identity.suspensions (account, case_id, ends_at) VALUES ($1, $2, $3)")
+        .bind(&account.as_bytes()[..])
+        .bind(&case_id[..])
+        .bind(ends_at.map(|at| to_db(at.as_secs())).transpose()?)
+        .execute(&mut *conn)
+        .await?;
+    Ok(true)
 }
 
 /// Locks every device key of `account`, in key id order, and returns the ids.

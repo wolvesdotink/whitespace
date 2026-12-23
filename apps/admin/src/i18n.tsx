@@ -11,8 +11,11 @@ import {
 import { type ReactNode, useCallback, useEffect } from "react";
 import { IntlProvider, useIntl } from "react-intl";
 
+export const localeNow = () =>
+  resolveLocale(navigator.languages ?? [], SUPPORTED_LOCALES, DEFAULT_LOCALE);
+
 export function AdminIntl({ children }: { children: ReactNode }) {
-  const locale = resolveLocale(navigator.languages, SUPPORTED_LOCALES, DEFAULT_LOCALE);
+  const locale = localeNow();
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);

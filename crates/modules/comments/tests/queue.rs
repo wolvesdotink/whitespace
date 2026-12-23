@@ -319,6 +319,13 @@ async fn a_comment_the_reviewer_never_answers_becomes_unreviewable_after_five_co
         assert_eq!(body["reason"], serde_json::Value::Null);
         assert_eq!(body["record"], serde_json::Value::Null);
     }
+    let told: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ws_core.events WHERE topic = 'comments.comment_decided'",
+    )
+    .fetch_one(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(told, 2, "each writer is told");
     // It left the queue: no round asks about it again.
     let asked = site.reviewer.inputs().len();
     site.set_time(give_up + 86_400).await;

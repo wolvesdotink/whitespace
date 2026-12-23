@@ -214,6 +214,16 @@ describe("the sentences of a statement", () => {
       ["statements.suspendedWas"],
       ["statements.suspendedUntil", "statements.repeatedBreaches", "statements.priorWarning"],
     ],
+    [
+      "a suspension that a moderator ended before the reversal",
+      {
+        ...REVERSED,
+        suspended_until: DECIDED,
+        suspension_end: { ended_at: DECIDED, reasons: "x" },
+      },
+      ["statements.suspensionEnded"],
+      ["statements.suspendedUntil", "statements.suspendedWas"],
+    ],
     ["a closed account", { account_closed: "grave" }, ["statements.accountClosed"], []],
     [
       "a closed account that a reversal opened",
@@ -436,7 +446,7 @@ describe("the page", () => {
     expect(says(/^Whitespace removed the (name|bio) in your profile on/)).toEqual([2, 0, 2]);
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);
-    expect(says(/The rest of your profile stays public/)).toEqual([1, 0, 0]);
+    expect(says(/The rest of your profile still shows/)).toEqual([1, 0, 0]);
   });
 
   it("shows the reported words of an organisation's page, and what brings it back until it was reversed", async () => {

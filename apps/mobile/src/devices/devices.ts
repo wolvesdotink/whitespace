@@ -1,6 +1,7 @@
 // The device keys of the account, as the hub lists them, and what the app
 // tells the person about them (identity protocol section 6.5, "Notices").
 
+import type { ListedDevice } from "@whitespace/crypto";
 import type { AccountApi } from "../session/controller";
 import { type DeviceValue, storedValue } from "../session/deviceValue";
 import { PagedList } from "../state/pagedList";
@@ -25,6 +26,25 @@ export type Device = {
   readonly endedAt: number | null;
 };
 
+/** The hub's entry of a device, on the device whose key id is `own`. */
+export const deviceOf =
+  (own: string) =>
+  (listed: ListedDevice): Device => ({
+    id: listed.key_id,
+    own: listed.key_id === own,
+    signedInAt: listed.recorded_at,
+    newUntil: listed.new_until ?? null,
+    pausedUntil: listed.revocation_due_at ?? null,
+    endedAt: listed.revoked_at ?? null,
+  });
+
+/** What the hub says of an account to its own devices. */
+export type DeviceList = {
+  readonly devices: readonly Device[];
+  /** The versions of the hub's terms, one for each language, if the account accepted none of them. */
+  readonly changedTerms: readonly string[];
+};
+
 /** What the replacements of the recovery words say of this device (`AccountApi.readReplacements`). */
 export type Replacements = { readonly kept: readonly number[]; readonly endedAt: number | null };
 
@@ -41,17 +61,15 @@ export function blockableFrom(device: Device, own: Device | undefined): number |
 }
 
 /** How many devices the page shows before it offers more. */
-const SHOWN = 50;
+export const SHOWN = 50;
 
 /**
  * The devices of the account, a part at a time. A refresh reads every page of
  * the hub's list, and all of it is the list's `meta`: the notice goes by that,
  * so it also tells of a sign-in that the page does not show yet.
  */
-export function devicesList(
-  api: Pick<AccountApi, "readDevices">,
-): PagedList<Device, readonly Device[]> {
-  let all: readonly Device[] = [];
+export function devicesList(api: Pick<AccountApi, "readDevices">): PagedList<Device, DeviceList> {
+  let all: DeviceList = { devices: [], changedTerms: [] };
   return new PagedList(async (cursor) => {
     if (cursor === null) {
       const answer = await api.readDevices();
@@ -60,12 +78,12 @@ export function devicesList(
     }
     const from = Number(cursor ?? 0);
     const to = from + SHOWN;
-    const nextCursor = to < all.length ? String(to) : null;
-    return { ok: true, value: { items: all.slice(from, to), nextCursor, meta: all } };
+    const nextCursor = to < all.devices.length ? String(to) : null;
+    return { ok: true, value: { items: all.devices.slice(from, to), nextCursor, meta: all } };
   });
 }
 
-/** What the person dismissed on this device: the `ids` of notices, and `someoneElse`. */
+/** What the person dismissed on this device: the `ids` of notices, `someoneElse`, and versions of the terms. */
 export function storedDismissed(storage: KeyValue | undefined): DeviceValue<readonly string[]> {
   return storedValue<readonly string[]>(storage, "whitespace.dismissedDevices", (value) =>
     Array.isArray(value) ? value.filter((id: unknown) => typeof id === "string") : null,
@@ -83,6 +101,9 @@ export type AccountNotice = {
   readonly ids: readonly string[];
   readonly at: number;
 };
+
+/** The id that dismisses the notice of the replacement signed at `at`. */
+export const replacedId = (at: number) => `replaced:${at}`;
 
 /** The id that dismisses the notice of the block that signs `device` out at `until`. */
 export const blockedId = (device: string, until: number) => `blocked:${device}:${until}`;
@@ -109,7 +130,7 @@ export function noticesOf(
   if (since === undefined) return [];
   const others = devices.filter(({ own }) => !own);
   const found = {
-    replaced: (replacements?.kept ?? []).map((at) => ({ id: `replaced:${at}`, at })),
+    replaced: (replacements?.kept ?? []).map((at) => ({ id: replacedId(at), at })),
     blocked: others.flatMap(({ id, pausedUntil, endedAt }) =>
       pausedUntil !== null && endedAt === null
         ? [{ id: blockedId(id, pausedUntil), at: pausedUntil }]

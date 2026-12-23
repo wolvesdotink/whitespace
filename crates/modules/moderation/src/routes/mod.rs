@@ -30,10 +30,10 @@ pub use bodies::{
     CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead, OwnOrganisationReport,
-    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
-    StatementOrganisation,
+    NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
+    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    Statement, StatementList, StatementOrganisation, SuspensionEnd,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -43,8 +43,9 @@ pub use parse::EXPLANATION_MAX_CHARS;
 /// client address as every staff route; the author's statements and the
 /// reporter's reports are `account_read`, as every signed read of the
 /// caller's own records. A report without an account is `open_report`, spent
-/// against the client address; the read by its code is `post_read`, as
-/// other unsigned reads by an id.
+/// against the client address, and so is a complaint with its code, which a
+/// moderator reads too; the read by the code is `post_read`, as other
+/// unsigned reads by an id.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(people::post_report)))
@@ -53,6 +54,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
                 .routes(limited(
                     LimitClass::OpenReport,
                     routes!(open::post_open_report),
+                ))
+                .routes(limited(
+                    LimitClass::OpenReport,
+                    routes!(open::post_open_complaint),
                 ))
                 .layer(DefaultBodyLimit::max(open::REPORT_BODY_LIMIT)),
         )
@@ -76,14 +81,15 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(staff::get_case_organisation),
         ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
+        .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_statements),
         )))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_own_reports),
-        ))
+        )))
         .routes(open_to_closed(limited(
             LimitClass::Report,
             routes!(people::post_complaint),

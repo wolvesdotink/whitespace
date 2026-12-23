@@ -198,6 +198,22 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
     let refused = site.setup.send(send()).await;
     assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
     site.verify(&org).await;
+    // While the only owner's account is closed nobody reads the page, until
+    // the closing is reversed.
+    let close = "INSERT INTO identity.suspensions SELECT account, account, NULL
+                 FROM organisations.members";
+    for (sql, shown) in [(close, false), ("DELETE FROM identity.suspensions", true)] {
+        let done = sqlx::query(sql).execute(site.setup.state.pool()).await;
+        done.unwrap();
+        assert_eq!(site.shown(&org).await, shown);
+        if !shown {
+            let mut changing = site.setup.state.pool().begin().await.unwrap();
+            let lock = sqlx::query("SELECT 1 FROM organisations.organisations FOR UPDATE");
+            lock.execute(&mut *changing).await.unwrap();
+            let refused = site.setup.send(send()).await;
+            assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
+        }
+    }
     let taken = site.setup.send(send()).await;
     assert_eq!(taken.status, StatusCode::CREATED, "{:?}", taken.body);
 }
@@ -332,7 +348,8 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     let about = json!({"kind": "organisation_removed", "case_id": reversed["removal_case_id"]});
     assert_eq!(site.told(&site.owner).await, [about]);
 
-    // A removal of an organisation that closed withholds nothing.
+    // A removal of an organisation that closed withholds nothing, and holds
+    // the website of the reported page.
     site.reverse(
         &site.owner,
         json!({"case_id": reversed["removal_case_id"]}),
@@ -347,4 +364,9 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
         site.decide(&case_id, removed()).await["withheld"],
         json!(false)
     );
+    let held: Vec<String> = sqlx::query_scalar("SELECT website FROM organisations.held_websites")
+        .fetch_all(site.setup.state.pool())
+        .await
+        .unwrap();
+    assert_eq!(held, ["https://example.org"]);
 }

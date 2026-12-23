@@ -1,12 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type MessageFormatElement, parse, TYPE } from "@formatjs/icu-messageformat-parser";
-import { SUPPORTED_LOCALES } from "@whitespace/i18n";
+import { MESSAGES, SUPPORTED_LOCALES } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 
 const dir = join(__dirname, "../../../../packages/i18n/messages");
-/** The catalogues of a folder by locale: this app's, or the admin app's in `admin/`. */
+/** The catalogues of a folder by locale. */
 function catalogsIn(folder: string): Record<string, Record<string, string>> {
   const files = readdirSync(folder).filter((f) => f.endsWith(".json"));
   return Object.fromEntries(
@@ -16,9 +16,11 @@ function catalogsIn(folder: string): Record<string, Record<string, string>> {
     ]),
   );
 }
-const catalogs = catalogsIn(dir);
-const source = catalogs["en"] ?? {};
-const apps = { app: catalogs, "admin app": catalogsIn(join(dir, "admin")) };
+const apps = {
+  app: catalogsIn(dir),
+  phone: catalogsIn(join(dir, "phone")),
+  "admin app": catalogsIn(join(dir, "admin")),
+};
 
 const KIND: Record<number, string> = {
   [TYPE.argument]: "argument",
@@ -75,12 +77,12 @@ describe("message files", () => {
 
   it("gives each button a name for screen readers that holds the words of its label, in every language", () => {
     const missing: string[] = [];
-    for (const [locale, messages] of Object.entries(catalogs)) {
+    for (const [locale, messages] of Object.entries(MESSAGES)) {
       const intl = createIntl({ locale, messages });
       for (const { label, name } of Object.values(NAMED_LABELS)) {
         // Every argument of the name stands for a value the screen passes.
         const values = Object.fromEntries(
-          [...argumentsOf(parse(source[name] ?? ""))].map((argument) => [
+          [...argumentsOf(parse(MESSAGES.en[name]))].map((argument) => [
             argument.split(":")[0],
             "VALUE",
           ]),
@@ -100,7 +102,7 @@ describe("message files", () => {
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");
     allowed.push("push.off", "push.on", "push.denied", "push.homeScreen");
-    const wrong = Object.entries(catalogs).flatMap(([locale, messages]) =>
+    const wrong = Object.entries(MESSAGES).flatMap(([locale, messages]) =>
       Object.entries(messages)
         .filter(([id, text]) => /browser/i.test(text) && !allowed.some((a) => id.startsWith(a)))
         .map(([id]) => `${locale} ${id}`),
@@ -130,6 +132,11 @@ describe("message files", () => {
       const { source: expected, translation: actual } = compareArguments(en[id] ?? "", message);
       expect({ id, args: actual }).toEqual({ id, args: expected });
     }
+  });
+
+  it("has no key both in the app's files and in the phone's", () => {
+    const app = apps.app["en"] ?? {};
+    expect(Object.keys(apps.phone["en"] ?? {}).filter((id) => id in app)).toEqual([]);
   });
 
   it("reports an argument that changes kind", () => {

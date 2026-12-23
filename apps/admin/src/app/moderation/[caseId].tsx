@@ -4,7 +4,7 @@
 // report, a name and an email address: this screen shows them as plain text
 // and keeps them in its own state only, which goes with the screen.
 
-import type { StaffClient } from "@whitespace/crypto";
+import { type StaffClient, systemClock } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, webElement } from "@whitespace/ui";
 import { router, useLocalSearchParams } from "expo-router";
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -40,6 +40,7 @@ import { caseOutcomesFor } from "../../moderation/decision";
 import { delistedOf } from "../../moderation/images";
 import { useImageFrames } from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
+import { SuspensionEndForm } from "../../moderation/SuspensionEndForm";
 import {
   authorOf,
   type CaseView,
@@ -52,6 +53,7 @@ import {
   plain,
   reversedOf,
   type Shown,
+  suspensionRuns,
   when,
   word,
 } from "../../moderation/words";
@@ -153,6 +155,11 @@ function CaseScreen({ caseId }: { caseId: string }) {
                   />
                 )
           }
+          onSuspensionEnded={(decision) => {
+            setRead((now) => (typeof now === "object" && now ? { ...now, decision } : now));
+            setDecided("here");
+            announce("suspension.done");
+          }}
           focusDecision={decided !== null}
           complaints={(content) =>
             read.complaints.map((complaint) => {
@@ -229,6 +236,7 @@ function CaseBody({
   hub,
   client,
   form,
+  onSuspensionEnded,
   focusDecision,
   complaints,
 }: {
@@ -237,6 +245,7 @@ function CaseBody({
   client: StaffClient;
   /** The form for an open case, given what the case names and what shows of it. */
   form: ((content: Shown) => ReactNode) | null;
+  onSuspensionEnded: (decision: Decision) => void;
   focusDecision: boolean;
   /** The complaints, given what the case names, `null` for a kind this version does not know. */
   complaints: (content: Shown | null) => readonly ReactNode[];
@@ -329,11 +338,16 @@ function CaseBody({
       ))}
       {view.decision != null && (
         <DecisionPanel
+          // The end of the suspension takes focus anew.
+          key={view.decision.suspension_end?.ended_at}
           decision={view.decision}
           kind={kind}
           reversed={reversed}
           focus={focusDecision}
         />
+      )}
+      {suspensionRuns(view, systemClock()) && (
+        <SuspensionEndForm client={client} caseId={view.case_id} onEnded={onSuspensionEnded} />
       )}
       {kind === "post" && (
         <ReportedPost
@@ -413,6 +427,9 @@ function DecisionPanel({
         {(kind === null ? [] : decisionNotes(t, decision, reversed, kind)).map(([id, values]) => (
           <Text key={id}>{t(id, values)}</Text>
         ))}
+        {decision.suspension_end != null && (
+          <Quoted label={t("suspension.reasons")} text={decision.suspension_end.reasons} />
+        )}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
         <Text>
           {t("case.decided", { decided: when(intl, decision.decided_at), staff: decision.staff })}
@@ -458,6 +475,7 @@ function ComplaintPanel({
           {t("complaint.from", words)}
         </Text>
       </View>
+      {complaint.without_account && <Text>{t("case.without_account")}</Text>}
       <Quoted label={t("complaint.text")} text={complaint.explanation} />
       {first && <Notice text={t("complaint.decided_first")} />}
       {decision != null && (

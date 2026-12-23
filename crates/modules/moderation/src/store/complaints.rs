@@ -1,7 +1,7 @@
 //! Complaints against decisions, and their decisions.
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, PublishedOrganisations, StaffAction, StaffCaller, StaffId, StaffLog,
     StaffLogEntry, StaffResource,
@@ -13,8 +13,8 @@ use super::decisions::{
 };
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{
-    Content, PAGE, Written, begin, content, content_columns, db_now, id16, lock_active, owned,
-    random_id,
+    Content, PAGE, Person, Written, begin, content, content_columns, db_now, id16, lock_active,
+    owned, random_id,
 };
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
@@ -107,27 +107,69 @@ pub(crate) async fn complain(
             .bind(&complainant.as_bytes()[..]),
         ),
     };
-    let found: Option<Vec<u8>> = query.fetch_optional(&mut *tx).await?;
+    let found = query.fetch_optional(&mut *tx).await?;
+    lodge(
+        tx,
+        found,
+        party,
+        &Person::Account(*complainant),
+        explanation,
+    )
+    .await
+}
+
+/// Takes the complaint of a `reporter` without an account against the decision
+/// on the one report their code stands for, or finds the earlier one. A code
+/// that no report has and one whose report is not decided are refused alike.
+pub(crate) async fn complain_with_code(
+    pool: &PgPool,
+    reporter: &Person,
+    explanation: &str,
+) -> Result<Written<Lodged>, Failure> {
+    let mut tx = begin(pool).await?;
+    let found = sqlx::query_scalar(
+        "SELECT d.case_id
+         FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
+         WHERE r.code_digest = $1",
+    )
+    .bind(reporter.columns().1)
+    .fetch_optional(&mut *tx)
+    .await?;
+    lodge(tx, found, Party::Reporter, reporter, explanation).await
+}
+
+/// Stores the complaint of `complainant` as `party` against the decision of
+/// the case `found` and commits, or finds their earlier one.
+async fn lodge(
+    mut tx: Transaction<'_, Postgres>,
+    found: Option<Vec<u8>>,
+    party: Party,
+    complainant: &Person,
+    explanation: &str,
+) -> Result<Written<Lodged>, Failure> {
     let Some(case_id) = found else {
         return Err(Failure::refuse(
             Code::DecisionNotFound,
             "No decision with this id is yours to complain about.",
         ));
     };
+    let (account, digest) = complainant.columns();
     let now = db_now(&mut tx).await?;
     let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "INSERT INTO moderation.complaints
-             (complaint_id, case_id, party, complainant, received_at, explanation, state)
-         VALUES ($1, $2, $3, $4, $5, $6, 'open')
-         ON CONFLICT (case_id, party, complainant) DO NOTHING
+             (complaint_id, case_id, party, complainant, received_at, explanation, state,
+              code_digest)
+         VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)
+         ON CONFLICT DO NOTHING
          RETURNING complaint_id, received_at",
     )
     .bind(&random_id()?[..])
     .bind(&case_id)
     .bind(party.as_str())
-    .bind(&complainant.as_bytes()[..])
+    .bind(account)
     .bind(now)
     .bind(explanation)
+    .bind(digest)
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((id, received_at)) = inserted {
@@ -139,11 +181,12 @@ pub(crate) async fn complain(
     }
     let (id, received_at): (Vec<u8>, i64) = sqlx::query_as(
         "SELECT complaint_id, received_at FROM moderation.complaints
-         WHERE case_id = $1 AND party = $2 AND complainant = $3",
+         WHERE (case_id = $1 AND party = $2 AND complainant = $3) OR code_digest = $4",
     )
     .bind(&case_id)
     .bind(party.as_str())
-    .bind(&complainant.as_bytes()[..])
+    .bind(account)
+    .bind(digest)
     .fetch_one(&mut *tx)
     .await?;
     Ok(Written::Existing(Lodged {
@@ -316,9 +359,9 @@ async fn decide_complaint_once(
         }
         // An author's complaint is against a removal that withheld the
         // content, suspended them or closed their account, or both: each lift undoes what there is.
+        // The suspension comes below, after the complaint's row.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
-            with.suspension.lift(&mut tx, case_id).await?;
             None
         }
         (ComplaintOutcome::Upheld, _, _, Some(_))
@@ -368,6 +411,9 @@ async fn decide_complaint_once(
             Code::ComplaintDecided,
             "A moderator decided this complaint before.",
         ));
+    }
+    if (ruling.outcome, party) == (ComplaintOutcome::Reversed, Party::Author) {
+        with.suspension.lift(&mut tx, case_id).await?;
     }
     let same_moderator = row.try_get::<&[u8], _>("staff")? == caller.staff().as_bytes();
     let decided_at: i64 = sqlx::query_scalar(

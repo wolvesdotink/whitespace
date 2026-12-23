@@ -51,6 +51,7 @@ The operator's setting `WS_API_SIGN_UP` reaches the module as the extension `Sig
 - **`invited` is the default.** An operator who forgets the setting gets no crowd, and can let people in without a restart. Rejected: `everybody`, which opens a hub by an oversight; `nobody`, where the first person let in costs a restart; no default, which stops every start for a choice that has a safe answer.
 - **The code comes with the reservation, not with the creation.** A person learns that a code is wrong before the app writes a key down, and the hub keeps the body of the creation as its proof of the accepted terms, where the code would stand in clear beside the account for good.
 - **The account spends the use, in the transaction that creates it.** A retry finds the account and spends nothing. If others took the last use since the reservation, the creation gets 403 `invitation_over` and the reservation closes, as after a refusal of the terms. The app creates the account right after the reservation and shows the recovery phrase only after that, so nobody writes down 24 words for nothing. Rejected: holding a use for each open reservation, where a lost answer would block a code of one use for ten minutes.
+- **An invitation goes 30 days after its date or its last use,** with a later reservation, as reservations that ended do. Until then its code gets `invitation_over`, so that whoever has an old code asks for a new one instead of looking for a mistake in what they typed. Rejected: deleting it with its last use, after which it reads as unknown; keeping it for good, which nothing needs.
 - **Setting and end count at the reservation alone.** Who reserved before a change has ten minutes to finish.
 - **The hub stores the SHA-256 of a code, and not which account came with it.** The reservation holds the hash and goes when the account comes, or, if none does, with a later reservation once it expired. Nobody needs the link, and it would tell who knows whom. A code has 60 random bits, so a plain hash is enough: guessing goes through the rate limit, and who steals the database gains nothing worth 2^60 hashes.
 - **The hub reads a code generously:** in any case, without hyphens, with O for 0 and I or L for 1, or inside its link. The codes hold none of these letters.
@@ -58,6 +59,8 @@ The operator's setting `WS_API_SIGN_UP` reaches the module as the extension `Sig
 ## The accepted terms
 
 When the operator publishes terms, the hub binary installs their texts as `CurrentTerms`. `POST /identity/accounts` then takes `terms`, `{"version": "<64 hex digits>", "minimum_age": 16}`, and refuses a new account without it, with a version it does not serve now or with another age: 409 `terms_not_current`. [What the operator must write](../../../docs/legal-texts.md#which-terms-a-person-accepted) defines the version. Without `CurrentTerms` the hub records nothing, and an acceptance is refused with the same code.
+
+Each page of [the account's device keys](#the-list-of-an-accounts-device-keys) names in `changed_terms` the versions the hub serves now if the account accepted none of them, and else nothing. The app shows its notice of new terms by it.
 
 - **The first copy of a creation decides, and its answer is final.** The hub checks the terms while it holds the reservation, after every other check, and a refusal closes the reservation. So a copy that comes after an account was made gets 200, also when the terms changed in between, and a copy that comes after a refusal gets 404 `unknown_account`. The client can then drop the keys. Rejected: leaving the reservation open, where an old copy on its way could still make an account whose keys are gone.
 - **A creation takes no query and a body of at most 32 KiB.** The hub keeps the body and the signature as its proof, and the signature covers the query too. Rejected: a column for a query that no client sends.
@@ -87,7 +90,7 @@ Decisions:
 
 - **One pass for everybody.** Rejected: a pass for each person, whose bytes would tie that person's reads together; blind signatures, of which none in use withstands a quantum computer; signed reads, which tell the hub who reads what.
 - **`sign_in_required` tells that the post or the account exists.** A person who opens a link learns that signing in helps. Rejected: the 404 of a missing post, which tells them that it is gone.
-- **A stranger's read is bounded.** A search ends for a reader without a pass once it looked at about 1,000 matches, and the list of a post's comments after about 1,000 comments, also if open ones follow. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. Rejected: a short page with a cursor, which would name a closed account.
+- **A read ends after about 1,000 rows, also if open ones follow:** a search for every reader, and the list of a post's comments for one without a pass. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. The cost: a person whose name follows 1,000 hidden ones is found only with more of the name or the handle. Rejected: a short page with a cursor, which would name a closed account.
 - **The lookup of an account by its root key answers for every account.** A new device asks it before it has a key to sign with (section 6.3 of the identity protocol). It names the account id alone, to somebody who has the root key.
 
 ## A new device
@@ -148,10 +151,11 @@ A request that passed the check just before the decision does not publish after 
 
 A decision can also close an account for good. A closed account is one with a row in `suspensions` that has no end, so a closing takes the locks of a suspension, and one complaint, one export and one deletion cover both.
 
-- **What it may do.** The verifier refuses every signed request with 403 `account_closed`, unless the route is wrapped in `ws_core::open_to_closed`. These routes are: the person's own profile, notifications, statements of reasons and withheld posts and comments, a complaint, and the export. Signing in on a new device, signing out, revoking a device and deleting the account check the account's keys and never pass there.
+- **What it may do.** The verifier refuses every signed request with 403 `account_closed`, unless the route is wrapped in `ws_core::open_to_closed`. These routes are: the person's own profile, notifications, statements of reasons, withheld posts and comments, and own reports with their decisions, a complaint, and the export. Signing in on a new device, signing out, revoking a device and deleting the account check the account's keys and never pass there.
 - **What others see.** `AccountStanding::hidden` answers the public reads which accounts are deleted or closed, in one query, and they leave both out. Keys stay readable, since a verifier needs them for what was signed before, and so does the account id behind a handle, since a sign-in with the recovery phrase starts there. The handle stays taken and media stays stored.
 - **New acts on what is hidden.** The hub refuses a report of it, a comment under and a like of a closed account's post, a follow of the account, its key packages and its adding to a chat, as for a deleted account. Taking back a like or a follow still works.
-- **An organisation or a project can be left with a closed owner alone.** Its last owner counts as an owner also while their account is closed, and nobody is told. It goes on without one until a complaint opens the account.
+- **An organisation or a project can be left with a closed owner alone.** Its last owner counts as an owner also while their account is closed, and nobody is told. It goes on without one until a complaint opens the account. Until then the [page of the organisation](../organisations/README.md#who-sees-what) is its members' alone.
+- **Money.** [Nobody can support the account](../payments/README.md#closed-accounts), and what was paid before stays.
 
 Decisions:
 
@@ -232,7 +236,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id), `signed_in_only` (whether the account shows what it publishes only to people who are signed in) |
 | `terms` (one, or none if the hub published no terms) | `version`, `text` (the answer whose SHA-256 the version is), `minimum_age`, `accepted_at`, `request`: `body` and `signature` (the `Whitespace-Signature` header) of the request that created the account |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation`, `sign_out` or `root_key_change`), `envelope` (`null` for a root key change), `change` (the number of the root key change, else `null`), `recorded_at` (R); `waiting_revocation`: `null` or `envelope` and `due_at` |
-| `suspension` (one per suspension or closing that no complaint ended) | `case_id`, `ends_at`, null for a closing |
+| `suspension` (one per suspension or closing that neither a complaint nor a moderator ended) | `case_id`, `ends_at`, null for a closing |
 | `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 

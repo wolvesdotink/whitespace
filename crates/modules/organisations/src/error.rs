@@ -79,6 +79,9 @@ pub enum Code {
     WebsiteMissing,
     /// `website_changed`: the website changed while the hub checked it.
     WebsiteChanged,
+    /// `website_held`: a moderator removed the page of an organisation that
+    /// was verified with this website.
+    WebsiteHeld,
     /// `website_unreachable`: the hub got no answer from the website.
     WebsiteUnreachable,
     /// `website_redirects`: the website answers with a redirect.
@@ -130,6 +133,7 @@ impl RefusalCode for Code {
             Self::WordsChanged => "words_changed",
             Self::WebsiteMissing => "website_missing",
             Self::WebsiteChanged => "website_changed",
+            Self::WebsiteHeld => "website_held",
             Self::WebsiteUnreachable => "website_unreachable",
             Self::WebsiteRedirects => "website_redirects",
             Self::WebsiteFileMissing => "website_file_missing",
@@ -172,7 +176,8 @@ impl RefusalCode for Code {
             | Self::LegalNoticeMissing
             | Self::WordsChanged
             | Self::WebsiteMissing
-            | Self::WebsiteChanged => StatusCode::CONFLICT,
+            | Self::WebsiteChanged
+            | Self::WebsiteHeld => StatusCode::CONFLICT,
             Self::WebsiteCheckBusy => StatusCode::SERVICE_UNAVAILABLE,
         }
     }

@@ -160,7 +160,8 @@
 //!
 //! A publication publishes `posts.post_published` and a deletion
 //! `posts.post_deleted` through the outbox, in the same transaction, see
-//! [`events`]. A retry, a second deletion, and a refused or failed request
+//! [`events`]. When the deleted post named a manifest, it publishes
+//! `media.manifest_released` too. A retry, a second deletion, and a refused or failed request
 //! publish nothing.
 //!
 //! # Withheld posts

@@ -416,7 +416,7 @@ export function reversedOf(view: CaseView): boolean {
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
  * chose. Last, until when it suspended the author, or that it closed their
- * account and why, and that a reversal ended that.
+ * account and why, and that a reversal or a moderator ended that.
  */
 export function decisionNotes(
   t: (id: AdminMessageId) => string,
@@ -441,7 +441,10 @@ export function decisionNotes(
   if (kept.length > 0) notes.push(["case.fields_kept", fieldValues(t, kept)]);
   if (decision.suspended_until != null) {
     const until = decision.suspended_until * 1000;
-    notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);
+    const end = decision.suspension_end;
+    if (end != null)
+      notes.push(["case.suspension_ended", { kind, until, ended: end.ended_at * 1000 }]);
+    else notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);
     const count = decision.counted_removals ?? null;
     if (!reversed)
       notes.push(
@@ -451,6 +454,12 @@ export function decisionNotes(
   if (basis !== null)
     notes.push([reversed ? "case.closing_reversed" : "case.account_closed", { kind, basis }]);
   return notes;
+}
+
+/** Whether the decision's suspension runs at `now`, in seconds, as far as the case tells. */
+export function suspensionRuns(view: CaseView, now: number): boolean {
+  const { suspended_until: until, suspension_end: end } = view.decision ?? {};
+  return until != null && until > now && end == null && !reversedOf(view);
 }
 
 function outcomeOf(decision: Decision | null): string | null {

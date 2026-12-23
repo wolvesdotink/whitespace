@@ -389,7 +389,7 @@ impl PublishedComments for Comments {
 
     fn set_appeal<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
+        _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _comment_id: &'a ContentId,
         _appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
@@ -504,6 +504,7 @@ impl PublishedOrganisations for NoOrganisations {
         &'a self,
         _: &'a mut PgConnection,
         _: &'a [u8; 16],
+        _: Option<&'a str>,
         _: [u8; 16],
     ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
         Box::pin(async { Ok(None) })
@@ -602,6 +603,9 @@ pub struct NoSuspensions;
 
 #[expect(clippy::unimplemented, reason = "no test of the module suspends")]
 impl ws_core::AccountSuspension for NoSuspensions {
+    fn lock<'a>(&'a self, _: &'a mut PgConnection, _: &'a AccountId) -> LookupFuture<'a, bool> {
+        unimplemented!()
+    }
     fn suspend<'a>(
         &'a self,
         _: &'a mut PgConnection,

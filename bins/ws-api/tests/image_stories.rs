@@ -89,6 +89,18 @@ impl Hub {
         self.setup.call(device, "DELETE", &path).await
     }
 
+    async fn run_outbox(&self) {
+        Dispatcher::new(
+            ws_app::handler_state(self.setup.state.pool().clone()),
+            &manual_registry(&self.clock),
+            DispatcherConfig::default(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"))
+        .run_until_idle()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
     /// The newest story of the first account of `reader`'s row.
     async fn row_head(&self, reader: &Device) -> serde_json::Value {
         let row = self.setup.call(reader, "GET", "/stories/following").await;
@@ -318,18 +330,42 @@ async fn a_removal_of_an_image_story_can_delist_its_picture(pool: PgPool) {
         setup.send(common::get(&object)).await.status,
         StatusCode::OK
     );
-    let registry = manual_registry(&hub.clock);
-    Dispatcher::new(
-        ws_app::handler_state(setup.state.pool().clone()),
-        &registry,
-        DispatcherConfig::default(),
-    )
-    .unwrap_or_else(|err| panic!("{err}"))
-    .run_until_idle()
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
+    hub.run_outbox().await;
     assert_eq!(
         setup.send(common::get(&object)).await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+/// The handlers of the worker know the posts and the stories: a photo that
+/// two stories show stays until both are deleted, and then leaves.
+#[sqlx::test(migrations = false)]
+async fn a_deleted_storys_picture_leaves_with_the_last_story_that_shows_it(pool: PgPool) {
+    // check-allow(test-clock): the worker's state reads the real time, and the
+    // hub starts from it.
+    let at = now().as_secs();
+    let hub = Hub::start(pool, at).await;
+    let setup = &hub.setup;
+    let author = setup.device().await;
+    let photo = png(PORTRAIT, 1);
+    let content = hub.photo_story(&author, &[&photo], Some(at + DAY)).await;
+    let object = format!(
+        "/hosted-storage/v1/objects/{}",
+        ContentId::of(&photo).to_text()
+    );
+    let mut stories = Vec::new();
+    for made in [at, at + 1] {
+        let story = signed(&author, made, content.clone());
+        assert_eq!(
+            put(setup, &author, &story).await.status,
+            StatusCode::CREATED
+        );
+        stories.push(format!("/stories/{}", id(&story)));
+    }
+    for (path, then) in stories.iter().zip([StatusCode::OK, StatusCode::NOT_FOUND]) {
+        let deleted = setup.call(&author, "DELETE", path).await;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+        hub.run_outbox().await;
+        assert_eq!(setup.send(common::get(&object)).await.status, then);
+    }
 }

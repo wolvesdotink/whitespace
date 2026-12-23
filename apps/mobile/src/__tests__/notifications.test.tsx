@@ -78,6 +78,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "a suspension that a moderator ended",
+    { kind: "suspension_ended", case_id: CASE },
+    "notifications.suspensionEnded",
+    ["/decisions"],
+  ],
+  [
     "a closed account",
     { kind: "account_closed", case_id: CASE },
     "notifications.accountClosed",
@@ -124,6 +130,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     { kind: "post_commented", post_id: POST },
     "notifications.postCommented",
     [`/post-comments/${POST}?author=${OWN}`],
+  ],
+  [
+    "a comment that was not published",
+    { kind: "comment_not_published", post_id: POST },
+    "notifications.commentNotPublished",
+    [`/post-comments/${POST}`],
+  ],
+  [
+    "a decided appeal",
+    { kind: "appeal_decided", post_id: POST },
+    "notifications.appealDecided",
+    [`/post-comments/${POST}`, "/decisions"],
   ],
   ["a follower", { kind: "followed", account: ADA }, "notifications.followed", []],
   [

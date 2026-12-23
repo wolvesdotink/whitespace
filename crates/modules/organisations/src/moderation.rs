@@ -2,17 +2,16 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    HeldOrganisation, LookupError, LookupFuture, OrganisationStanding, OrganisationWords,
-    PublishedOrganisations,
+    AccountStanding, HeldOrganisation, LookupError, LookupFuture, OrganisationStanding,
+    OrganisationWords, PublishedOrganisations,
 };
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
-use crate::store::{Organisation, ROLE_OWNER, id, load};
+use crate::store::{Organisation, ROLE_OWNER, id, load, with_open_owner};
 
-/// The module's [`PublishedOrganisations`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct OrganisationRecords;
+/// The module's [`PublishedOrganisations`], with the standing of the owners.
+pub struct OrganisationRecords(pub Box<dyn AccountStanding>);
 
 fn lookup_error(failure: Failure) -> LookupError {
     match failure {
@@ -40,6 +39,12 @@ impl PublishedOrganisations for OrganisationRecords {
         organisation: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<OrganisationWords>> {
         Box::pin(async move {
+            // Asked before the lock too, which a page nobody is shown must not
+            // wait for.
+            let open = with_open_owner(conn, &*self.0, &[*organisation]).await?;
+            if open.is_empty() {
+                return Ok(None);
+            }
             // Every write of the page locks this row first. Without the lock
             // there are no words, also when the page became public since.
             let locked = sqlx::query(
@@ -51,7 +56,11 @@ impl PublishedOrganisations for OrganisationRecords {
             .bind(&organisation[..])
             .execute(&mut *conn)
             .await?;
-            if locked.rows_affected() == 0 {
+            if locked.rows_affected() == 0
+                || with_open_owner(conn, &*self.0, &[*organisation])
+                    .await?
+                    .is_empty()
+            {
                 return Ok(None);
             }
             let found = load(conn, None, organisation).await.map_err(lookup_error)?;
@@ -83,6 +92,7 @@ impl PublishedOrganisations for OrganisationRecords {
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
+        reported_website: Option<&'a str>,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
         Box::pin(async move {
@@ -92,6 +102,21 @@ impl PublishedOrganisations for OrganisationRecords {
             )
             .bind(&organisation[..])
             .bind(&case_id[..])
+            .execute(&mut *conn)
+            .await?;
+            // The website the page was reported with, and the one it has now:
+            // its owner can have changed it or closed the organisation since.
+            sqlx::query(
+                "WITH now AS (SELECT website FROM organisations.verified_websites
+                              WHERE organisation = $1 FOR UPDATE)
+                 INSERT INTO organisations.held_websites (website, case_id)
+                 SELECT replace(website, '://www.', '://'), $2
+                 FROM (SELECT website FROM now UNION SELECT $3) w WHERE website IS NOT NULL
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&organisation[..])
+            .bind(&case_id[..])
+            .bind(reported_website)
             .execute(&mut *conn)
             .await?;
             if found.rows_affected() == 0 {
@@ -124,8 +149,12 @@ impl PublishedOrganisations for OrganisationRecords {
             )
             .bind(&organisation[..])
             .bind(&case_id[..])
-            .execute(conn)
+            .execute(&mut *conn)
             .await?;
+            sqlx::query("DELETE FROM organisations.held_websites WHERE case_id = $1")
+                .bind(&case_id[..])
+                .execute(conn)
+                .await?;
             Ok(())
         })
     }

@@ -43,8 +43,10 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "POST /identity/account-lookups",
     "POST /identity/accounts/{account}/sign-outs",
     "POST /identity/reservations",
-    // A report without an account, and what became of the one a code names.
+    // A report without an account, a complaint with its code, and what became
+    // of the one a code names.
     "POST /moderation/open-reports",
+    "POST /moderation/open-reports/complaint",
     "POST /moderation/open-reports/state",
     "POST /payments/webhook",
     "GET /storage/v1/providers/{provider_id}/delistings",
@@ -434,9 +436,10 @@ async fn nobody_acts_anew_on_what_a_closed_account_published(pool: PgPool) {
     }
 }
 
-/// Both bounds are 1000. The open items come after more than that.
+/// Both bounds are 1000. The open items come after more than that. In a search
+/// closed accounts count for a reader with a pass too.
 #[sqlx::test(migrations = false)]
-async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
+async fn nobody_can_make_one_read_go_through_everything(pool: PgPool) {
     let site = Site::start(&pool).await;
     for sql in [
         "ALTER TABLE identity.accounts DROP CONSTRAINT accounts_creation_key_id_fkey",
@@ -466,4 +469,9 @@ async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
     let pass = site.pass(&site.setup, 0).await;
     let page = site.read(search, Some(&pass)).await.json();
     assert!(!page["next_cursor"].is_null(), "{page:#}");
+    let close = "INSERT INTO identity.suspensions SELECT account, account, NULL FROM crowd";
+    run(&pool, close).await;
+    let page = site.read(search, Some(&pass)).await.json();
+    assert_eq!(page["profiles"], json!([]));
+    assert!(page["next_cursor"].is_null(), "{page:#}");
 }

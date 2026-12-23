@@ -109,6 +109,28 @@ it("takes the post away when its author is blocked from here, and brings it back
   expect(screen.getByTestId("comment-writer")).toBeOnTheScreen();
 });
 
+it("offers the like and the report on another account's post, and says so when the like finds it gone", async () => {
+  await renderComments(memoryApi(world()), OWN_POST);
+  await screen.findByText("My own post.");
+  expect(screen.queryByTestId("like-control")).toBeNull();
+  expect(screen.queryByTestId("report-link")).toBeNull();
+  await screen.unmount();
+
+  const memory = memoryApi(world());
+  await renderComments(memory);
+  const report = { name: `Report the post by ${inSentence(LONG_NAME)}` };
+  expect(await screen.findByRole("link", report)).toBeOnTheScreen();
+  expect(await screen.findByText("The light is lovely.")).toBeOnTheScreen();
+  const like = await screen.findByRole("button", { name: en["like.toggle"] });
+  memory.world.posts.set(B, []);
+  await fireEvent.press(like);
+  const page = within(screen.getByTestId("comments"));
+  expect(await page.findByText(en["problem.postGone"])).toBeOnTheScreen();
+  expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
+  expect(screen.queryByText("The light is lovely.")).toBeNull();
+  expect(screen.queryByRole("button", { name: en["comments.loadMore"] })).toBeNull();
+});
+
 it("says that some comments could not be checked, without a number, and pages on past them", async () => {
   const memory = memoryApi(world());
   memory.queue("readComments", {

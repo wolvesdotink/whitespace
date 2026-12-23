@@ -11,6 +11,7 @@ import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { FeedScreen } from "../feed/FeedScreen";
 import { isolate } from "../i18n/isolate";
+import { Timeline } from "../page/Timeline";
 import type { Post } from "../session/controller";
 import { imagePost, memoryApi, profileOf, textPost } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
@@ -66,12 +67,16 @@ async function renderFeed(post: Post): Promise<void> {
     posts: new Map([[ADA, [post]]]),
     following: [ADA],
   });
+  await renderPage(() => <FeedScreen api={memory.api} />);
+}
+
+async function renderPage(Screen: ComponentType): Promise<void> {
   process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   const routes = {
-    index: wrap(() => <FeedScreen api={memory.api} />),
+    index: wrap(Screen),
     "u/[handle]": () => <Text>page</Text>,
   };
   await act(async () => root?.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
@@ -93,6 +98,33 @@ it("says in a post's name and between its texts that a part needs a newer versio
   const article = await findByLabel(`Ada, Before., ${missing}`);
   expect(article.getAttribute("role")).toBe("article");
   expect(article.textContent).toContain(`Before.${missing}After.`);
+});
+
+function Faulty(): never {
+  throw new Error("broken");
+}
+
+it("puts a sentence in the place of an entry that cannot be drawn, without its name, and shows the others", async () => {
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  const entry = { kind: "text", date: "1 Dec 2026", byline: { name: "Ada" } } as const;
+  const items = [
+    { ...entry, id: "a", text: "Hidden.", menu: <Faulty /> },
+    { ...entry, id: "b", text: "Still here." },
+  ];
+  const texts = { rule: "", label: "Posts", readMore: "", showLess: "", testID: "timeline" };
+  await renderPage(() => (
+    <Timeline
+      {...texts}
+      header={<Text>header</Text>}
+      items={items}
+      status={{ kind: "ready" }}
+      more={{ kind: "end" }}
+    />
+  ));
+  expect((await findByLabel("Ada, Still here.")).textContent).toContain("Still here.");
+  const [failed] = document.querySelectorAll('[role="article"]');
+  expect(failed?.textContent).toBe(en["drawingError.entry"]);
+  expect(failed?.getAttribute("aria-label")).toBeNull();
 });
 
 const UNSUPPORTED = { kind: "unsupported" } as const;

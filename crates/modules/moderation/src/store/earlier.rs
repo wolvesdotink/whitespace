@@ -137,7 +137,8 @@ fn counted(removals: &[Removal]) -> Vec<(Ground, i64)> {
 
 /// What counts in the case `case_id`. A removal that withheld nothing is no
 /// warning, since its author may never have read of it, and neither is a
-/// decision that a complaint reversed. A removal counts for as long as it can
+/// decision that a complaint reversed. A suspension that a moderator ended
+/// counts no more, and its removal does. A removal counts for as long as it can
 /// be contested, [`COMPLAINT_SECS`].
 pub(super) async fn earlier(
     conn: &mut PgConnection,
@@ -150,7 +151,7 @@ pub(super) async fn earlier(
         ", c.case_id = $1 AS present, c.sent_at, c.opened_at, d.ground,
                 coalesce(d.decided_at, 0) AS decided_at, coalesce(d.withheld, false) AS withheld,
                 coalesce(d.withheld_fields, '{}') AS withheld_fields,
-                d.suspended_until IS NOT NULL AS suspends,
+                d.suspended_until IS NOT NULL AND d.suspension_ended_at IS NULL AS suspends,
                 d.decided_at >= floor(extract(epoch FROM now()))::bigint - $2 AS recent
          FROM moderation.cases p JOIN moderation.cases c ON c.author = p.author
               LEFT JOIN moderation.decisions d ON d.case_id = c.case_id

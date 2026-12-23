@@ -53,7 +53,7 @@ mod publish;
 mod read;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, KeyDirectory, LookupError, Standing, StoryCases};
+use ws_core::{AccountStanding, KeyDirectory, LookupError, ManifestReleased, Standing, StoryCases};
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -138,7 +138,8 @@ fn account_deleted() -> Failure {
 }
 
 /// Deletes the story `story_id` of `account` (section 5 of the stories
-/// protocol, as posts section 5.3). Deleting a deleted story succeeds.
+/// protocol, as posts section 5.3) and publishes [`ManifestReleased`] if it
+/// named a manifest. Deleting a deleted story succeeds.
 ///
 /// # Errors
 ///
@@ -153,8 +154,8 @@ pub(crate) async fn delete(
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
     lock_story(&mut tx, story_id).await?;
-    let owner: Option<Vec<u8>> = sqlx::query_scalar(concat!(
-        "SELECT account FROM stories.stories WHERE story_id = $1 AND ",
+    let row: Option<(Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(concat!(
+        "SELECT account, manifest_id FROM stories.stories WHERE story_id = $1 AND ",
         author_sees!(),
         " FOR UPDATE"
     ))
@@ -165,12 +166,12 @@ pub(crate) async fn delete(
     if standings.contains(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    if owner.as_deref() != Some(&account.as_bytes()[..]) {
+    let Some((_, manifest)) = row.filter(|(owner, _)| owner == account.as_bytes()) else {
         return Err(Failure::refuse(
             Code::StoryNotFound,
             "No story of this account has this id.",
         ));
-    }
+    };
     sqlx::query(
         "UPDATE stories.stories
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL, manifest_id = NULL
@@ -179,6 +180,15 @@ pub(crate) async fn delete(
     .bind(&story_id.to_bytes()[..])
     .execute(&mut *tx)
     .await?;
+    if let Some(manifest) = manifest {
+        let event = ManifestReleased {
+            manifest_id: content_id_from_db(&manifest)?.to_text(),
+            account: crate::routes::hex(account.as_bytes()),
+        };
+        ws_core::publish(&mut tx, &event)
+            .await
+            .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    }
     tx.commit().await?;
     Ok(())
 }
