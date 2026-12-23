@@ -2015,6 +2015,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/transparency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The transparency numbers of every year the operator published, for
+         *     everybody and without signing in.
+         */
+        get: operations["list_years"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/transparency/{year}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The transparency numbers of any counted year, also the running one.
+         *     Requires `read_staff_log`.
+         */
+        get: operations["get_year"];
+        put?: never;
+        /**
+         * Publish the transparency numbers of a finished year, for good. Requires
+         *     `manage_staff`.
+         * @description Everybody then reads what the staff read shows as `public`. Writes
+         *     `transparency_publish` with the year to the staff log.
+         */
+        post: operations["publish_year"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications/mine": {
         parameters: {
             query?: never;
@@ -6389,6 +6435,11 @@ export interface components {
             /** @description The node's provider id, 64 lowercase hex digits. */
             provider_id: string;
         };
+        /**
+         * @description Some of what a transparency report asks for and the hub does not count.
+         * @enum {string}
+         */
+        NotCounted: "authority_orders" | "media_checks" | "trusted_flaggers" | "unfounded_reports" | "out_of_court_disputes" | "monthly_users" | "automation_accuracy";
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -7879,7 +7930,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -8294,6 +8345,27 @@ export interface components {
             /** @description The moderator's reasons. */
             reasons: string;
         };
+        /** @description How often something happened in a year, in all and by kind. */
+        Tally: {
+            /**
+             * @description Each kind that happened. None beside a null total or one above zero
+             *     means that all are left out.
+             */
+            kinds: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description Of decisions, the middle time from the first report, the complaint or
+             *     the appeal until them. The published one is rounded up to whole hours.
+             */
+            median_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description The sum of the kinds, or null when it is left out as small.
+             */
+            total?: number | null;
+        };
         /** @description What the person who creates an account agreed to. */
         TermsAcceptance: {
             /**
@@ -8314,6 +8386,78 @@ export interface components {
          * @enum {string}
          */
         TransferState: "scheduled" | "held" | "sent" | "confirmed" | "failed" | "cancelled";
+        /** @description The numbers of a year for staff. */
+        TransparencyDraft: {
+            /** @description Every number as it is now. The small ones can point at a person. */
+            exact: components["schemas"]["TransparencyNumbers"];
+            /** @description What everybody reads, once the year is published or since. */
+            public: components["schemas"]["TransparencyNumbers"];
+            /**
+             * Format: int64
+             * @description When the year was published, in seconds since the Unix epoch, or null.
+             */
+            published_at?: number | null;
+        };
+        /**
+         * @description What moderators and the comment reviewer did in one UTC year. Section 9 of
+         *     docs/protocol/moderation.md lists the kinds and what counts when.
+         */
+        TransparencyNumbers: {
+            /** @description Appeals decided by a moderator: the verdict `stands` or is `reversed`. */
+            appeal_decisions: components["schemas"]["Tally"];
+            /** @description Appeals received against the reviewer's verdict on a comment. */
+            appeals: components["schemas"]["Tally"];
+            /** @description Complaints decided: the decision contested `stands` or is `reversed`. */
+            complaint_decisions: components["schemas"]["Tally"];
+            /** @description Complaints received against decisions of moderators. */
+            complaints: components["schemas"]["Tally"];
+            /** @description Decisions of cases that reports opened, also those reversed later. */
+            decisions: components["schemas"]["Tally"];
+            /**
+             * @description Suspensions and closures of accounts by removals, also those reversed
+             *     or ended early later.
+             */
+            measures: components["schemas"]["Tally"];
+            /**
+             * @description Some of what such a report also asks for and the hub does not count,
+             *     which says nothing of whether it happened. The categories of illegal
+             *     content removed and the action taken on each notice are missing too.
+             */
+            not_counted: components["schemas"]["NotCounted"][];
+            /** @description Reports received, by ground and category. */
+            reports: components["schemas"]["Tally"];
+            /** @description The verdicts of the reviewer on comments, which no person made. */
+            reviewer: components["schemas"]["Tally"];
+            /**
+             * @description The first day of the year that `reviewer` counts, `YYYY-MM-DD`. The
+             *     other numbers count from 1 January.
+             */
+            reviewer_counted_from: string;
+        };
+        /**
+         * @description The numbers of a year as everybody reads them, without a total from 1 to 4
+         *     and without the kinds of a tally of which one is that small. They never
+         *     change.
+         */
+        TransparencyYear: {
+            /** @description The numbers. */
+            numbers: components["schemas"]["TransparencyNumbers"];
+            /**
+             * Format: int64
+             * @description When the operator published them, in seconds since the Unix epoch.
+             */
+            published_at: number;
+            /**
+             * Format: int32
+             * @description The UTC year.
+             */
+            year: number;
+        };
+        /** @description The years the operator published. */
+        TransparencyYears: {
+            /** @description Newest first. A year that is missing is not published. */
+            years: components["schemas"]["TransparencyYear"][];
+        };
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
          *     decimal digits, as strings, so that large totals keep every digit in
@@ -13036,6 +13180,141 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_years: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The published years. A cache may keep them for five minutes. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["TransparencyYears"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_year: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The UTC year, four digits. */
+                year: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The numbers of the year. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["TransparencyDraft"];
+                };
+            };
+            /** @description `malformed`: the year is not four digits from 2000 on. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `read_staff_log`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `year_not_counted`: the year ended before the hub began to count, or it has not begun. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_year: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The UTC year, four digits. */
+                year: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The year was published before: the first, unchanged. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["TransparencyYear"];
+                };
+            };
+            /** @description The year is published now. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["TransparencyYear"];
+                };
+            };
+            /** @description `malformed`: the year is not four digits from 2000 on. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `manage_staff`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `year_not_counted`: the year ended before the hub began to count. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `year_not_over`: the year can be published from 2 January after it, in UTC. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

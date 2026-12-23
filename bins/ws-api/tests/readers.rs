@@ -48,6 +48,8 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "POST /moderation/open-reports",
     "POST /moderation/open-reports/complaint",
     "POST /moderation/open-reports/state",
+    // Counts of a published year, without any person or content.
+    "GET /moderation/transparency",
     "POST /payments/webhook",
     "GET /storage/v1/providers/{provider_id}/delistings",
 ];

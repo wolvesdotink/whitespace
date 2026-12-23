@@ -40,9 +40,9 @@ use ws_core::{
     AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldPage, HeldPost, HeldProfile,
     HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, PageWords, Problem,
     ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
-    PublishedProfiles, PublishedStories, RequestVerifier, StaffAction, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    PublishedProfiles, PublishedStories, RequestVerifier, ReviewCounts, StaffAction, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
+    Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -278,6 +278,20 @@ impl PublishedPosts for Posts {
 pub struct Comments;
 
 impl PublishedComments for Comments {
+    /// The counting began on 1 March 2025; each year has 41 verdicts.
+    fn review_counts<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        year: i32,
+    ) -> LookupFuture<'a, Option<ReviewCounts>> {
+        let month = if year == 2025 { "03" } else { "01" };
+        let counts = ReviewCounts {
+            counted_from: format!("{year}-{month}-01"),
+            verdicts: vec![("published".to_owned(), 40), ("held_threat".to_owned(), 1)],
+        };
+        Box::pin(async move { Ok((year >= 2025).then_some(counts)) })
+    }
+
     fn published_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,

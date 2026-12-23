@@ -127,7 +127,7 @@ pub(crate) use moderation::{
 };
 pub(crate) use queue::{
     Applied, Due, Failed, MAX_REVIEW_DELAY, apply, claim, clock, defer, fail, may_publish,
-    record_health,
+    record_health, review_counts,
 };
 pub(crate) use read::{
     Listed, MinePlace, Page, Readers, Shown, may_serve, mine, page, read_own, read_withheld,

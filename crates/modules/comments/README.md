@@ -240,6 +240,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Rephrase and delete stay allowed while an appeal is open | The writer may still fix or withdraw the comment, and the moderator then reads `gone` | Locking the comment, which would take the faster way out from the writer |
 | The comments module publishes through methods on `PublishedComments` in one step | The upheld appeal calls the same publish step as the review's pass, so the two cannot drift | An outbox event, after which a decision could say "upheld" while the comment stays hidden |
 | No complaint against an appeal's decision | The appeal is itself the review of the reviewer model's verdict, and the platform does not take another. The legal reading is the owner's to confirm with a lawyer | A second instance for a decision that is itself the review of the reviewer model's |
+- **How often the reviewer gave each verdict is counted in `comments.review_counts`,** by UTC year, in the transaction that records the verdict and as its last lock, so each comment's verdict counts once. A verdict goes with its comment, so the yearly transparency numbers could not be counted later. The row names no comment and no account, and stays. Rejected: keeping the verdict of a deleted comment; and an event for the moderation module, which would count again when it is delivered twice.
 
 ## Account deletion
 

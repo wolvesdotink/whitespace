@@ -625,6 +625,29 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/transparency": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/transparency/{year}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/notifications/mine": {
     "get": {
       "signed": true,

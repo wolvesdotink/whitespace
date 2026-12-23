@@ -43,7 +43,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CommentOf, DecidedComment, HeldComment, KeyDirectory, LookupError,
-    LookupFuture, Migration, Module, PublishedComments, Subscription, Task,
+    LookupFuture, Migration, Module, PublishedComments, ReviewCounts, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -102,6 +102,11 @@ impl Module for Comments {
                 6,
                 "comments kept for a case",
                 include_str!("../migrations/0006_kept.sql"),
+            ),
+            Migration::new(
+                7,
+                "how often the reviewer gave each verdict",
+                include_str!("../migrations/0007_review_counts.sql"),
             ),
         ]
     }
@@ -209,6 +214,14 @@ impl PublishedComments for CommentRecords {
                 .await
                 .map_err(lookup_error)
         })
+    }
+
+    fn review_counts<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        year: i32,
+    ) -> LookupFuture<'a, Option<ReviewCounts>> {
+        Box::pin(async move { store::review_counts(conn, year).await.map_err(lookup_error) })
     }
 
     fn held_comment<'a>(

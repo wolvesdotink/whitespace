@@ -706,6 +706,8 @@ export const moderationProblemCodes = [
   "organisation_not_found",
   "project_not_found",
   "report_not_found",
+  "year_not_counted",
+  "year_not_over",
 ] as const;
 
 /**

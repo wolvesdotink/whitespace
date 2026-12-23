@@ -44,6 +44,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   transfers_suspend: "log.action.transfers_suspend",
   transfers_resume: "log.action.transfers_resume",
   payment_close: "log.action.payment_close",
+  transparency_publish: "log.action.transparency_publish",
 };
 
 /**
