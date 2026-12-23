@@ -12,16 +12,14 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use ws_core::ConnectedNodes;
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, Step, Trial};
+use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Step, Trial};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
-use ws_protocol::{
-    AccountId, ConnectionStatement, KeyId, ProviderId, UnixTime, encode_connect_code,
-};
+use ws_protocol::http::LeaseResult;
+use ws_protocol::{AccountId, ContentId, ProviderId};
 
 use common::*;
 
-const URL: &str = "https://node.example.org";
+const URL: &str = NODE_URL;
 const DAY: u64 = 86_400;
 
 /// What the hub meets at every address: it passes every check unless
@@ -57,26 +55,24 @@ impl NodeAccess for FakeNode {
     fn confirm<'a>(&'a self, _: &'a CheckedAddress, _: ProviderId) -> NodeFuture<'a> {
         self.answer()
     }
-}
 
-fn identity(seed: u8) -> SigningKey {
-    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[seed; 32])
-}
+    fn fetch<'a>(
+        &'a self,
+        _: &'a CheckedAddress,
+        _: ContentId,
+        _: u64,
+    ) -> NodeFuture<'a, NodeObject> {
+        panic!("no upload goes to a node here")
+    }
 
-fn root() -> SigningKey {
-    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[9; 32])
+    fn lease<'a>(&'a self, _: &'a CheckedAddress, _: Vec<u8>) -> NodeFuture<'a, LeaseResult> {
+        panic!("no lease goes to a node here")
+    }
 }
 
 /// The code that the node of `seed` prints for `account` at `at`.
 fn code(seed: u8, account: AccountId, url: &str, at: u64) -> String {
-    code_for(&root(), seed, account, url, at)
-}
-
-fn code_for(root: &SigningKey, seed: u8, account: AccountId, url: &str, at: u64) -> String {
-    let (root, at) = (KeyId::of(root.verifying_key()), UnixTime::from_secs(at));
-    let statement = ConnectionStatement::new(root, account, url.as_bytes(), at).unwrap();
-    let key = identity(seed);
-    encode_connect_code(&statement.sign(&key).unwrap(), key.verifying_key()).unwrap()
+    connect_code(&hub_root(), seed, account, url, at)
 }
 
 /// A site whose hub reaches `node`. Accounts 1 and 2 exist.
@@ -87,14 +83,9 @@ struct World {
 
 impl World {
     async fn start(pool: PgPool) -> Self {
-        let mut site = Site::start(pool).await;
         let node = Arc::new(FakeNode::default());
-        let nodes = Nodes::with_access(root().verifying_key(), node.clone());
-        site.state = site.state.clone().with_extension(nodes);
-        let mut registry = ws_core::ModuleRegistry::new();
-        registry.register(ws_media::Media::new()).unwrap();
-        let (router, _) = registry.router().split_for_parts();
-        site.router = router.with_state(site.state.clone());
+        let nodes = Nodes::with_access(hub_root().verifying_key(), node.clone());
+        let site = Site::start(pool).await.with_nodes(nodes);
         for seed in [1, 2] {
             site.creator(account(seed), seed).await;
         }
@@ -142,7 +133,7 @@ impl World {
 
     /// The address the directory gets for the node of `seed`.
     async fn address(&self, seed: u8) -> Option<String> {
-        let id = ProviderId::of(identity(seed).verifying_key());
+        let id = node_id(seed);
         let mut conn = self.site.pool.acquire().await.unwrap();
         let node = ws_media::MediaRecords.node_address(&mut conn, &id).await;
         node.unwrap().map(|node| node.base_url)
@@ -184,7 +175,7 @@ fn wait(reply: &Reply) -> u64 {
 #[sqlx::test(migrations = false)]
 async fn a_person_connects_a_node_and_only_they_see_it(pool: PgPool) {
     let world = World::start(pool).await;
-    let id = hex(KeyId::of(identity(1).verifying_key()).as_bytes());
+    let id = hex(node_id(1).as_bytes());
     let list = format!("/storage/v1/providers/{id}/delistings?after=0");
     let read = world.site.call("GET", &list, None).await;
     read.assert_refused(StatusCode::NOT_FOUND, "not_found");
@@ -212,7 +203,7 @@ async fn a_code_that_does_not_hold_contacts_nobody(pool: PgPool) {
     let world = World::start(pool).await;
     let me = account(1);
     let good = code(1, me, URL, START);
-    let other_hub = code_for(&identity(1), 1, me, URL, START);
+    let other_hub = connect_code(&node_identity(1), 1, me, URL, START);
     let private = code(1, me, "https://10.0.0.1", START);
     for (code, expected) in [
         (code(1, account(2), URL, START), "wrong_account"),
@@ -404,7 +395,7 @@ async fn a_deleted_account_leaves_no_record_of_its_node(pool: PgPool) {
     }
     let export = world.site.export(account(1)).await;
     let node = json!({"kind": "node", "data": {
-        "provider_id": hex(KeyId::of(identity(1).verifying_key()).as_bytes()),
+        "provider_id": hex(node_id(1).as_bytes()),
         "base_url": URL, "last_connected_at": START,
         "attempts": 0, "attempts_since": START,
     }});

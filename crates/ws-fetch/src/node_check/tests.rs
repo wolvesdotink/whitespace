@@ -137,13 +137,12 @@ async fn check(
     check_from(addr, fault, pause, false).await
 }
 
-/// The same, `confined` to a fetch process on a socket of its own.
-async fn check_from(
+/// A node at `addr` with `fault`, and the way to it.
+fn fake(
     addr: &str,
     fault: Option<Fault>,
     pause: Duration,
-    confined: bool,
-) -> (Result<(), NodeCheckError>, Vec<String>) {
+) -> (Arc<FakeNode>, impl Fn() -> Direct + Send + 'static) {
     let issued = rcgen::generate_simple_self_signed([NAME.to_owned()]).unwrap();
     let key = rustls::pki_types::PrivateKeyDer::try_from(issued.signing_key.serialize_der());
     let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -161,7 +160,6 @@ async fn check_from(
         .with_root_certificates(roots)
         .with_no_client_auth();
 
-    let grant_key = grant_key();
     let node = Arc::new(FakeNode {
         addr: addr.parse().unwrap(),
         fault,
@@ -170,10 +168,22 @@ async fn check_from(
         object: Mutex::default(),
         tls: TlsAcceptor::from(Arc::new(server)),
     });
-    let slots = Slots::new(NonZeroU32::MIN, NonZeroU32::MIN);
     let tls = TlsConnector::from(Arc::new(client));
     let at = Arc::clone(&node);
     let direct = move || Direct::on(Box::new(Arc::clone(&at)), tls.clone());
+    (node, direct)
+}
+
+/// The same check, `confined` to a fetch process on a socket of its own.
+async fn check_from(
+    addr: &str,
+    fault: Option<Fault>,
+    pause: Duration,
+    confined: bool,
+) -> (Result<(), NodeCheckError>, Vec<String>) {
+    let grant_key = grant_key();
+    let (node, direct) = fake(addr, fault, pause);
+    let slots = Slots::new(NonZeroU32::MIN, NonZeroU32::MIN);
     let socket = std::env::temp_dir().join(format!("ws-fetch-{}.sock", std::process::id()));
     let fetcher = if confined {
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -270,4 +280,27 @@ async fn all_steps_share_one_deadline() {
     let (checked, _) = check(GLOBAL, None, Duration::from_secs(9)).await;
     assert_eq!(checked, Err(NodeCheckError::Failed(Step::Lease)));
     assert_eq!(start.elapsed(), Duration::from_secs(20));
+}
+
+/// A node that lies about a size is no silent one, and its bytes past the
+/// size are not read.
+#[tokio::test(start_paused = true)]
+async fn an_object_is_there_or_gone_or_of_another_size() {
+    use NodeObject::{Absent, Bytes, OtherSize};
+    let id = ContentId::of(&[7; 9]);
+    let silent = NodeCheckError::Unreachable(FetchError::Unavailable);
+    let answers: [(Wrong, _); 5] = [
+        (|_| (200, vec![7; 9]), Ok(Bytes(vec![7; 9].into()))),
+        (|_| (200, vec![7; 8]), Ok(OtherSize)),
+        (|_| (200, vec![7; 10]), Ok(OtherSize)),
+        (|_| (404, Vec::new()), Ok(Absent)),
+        (|_| (503, Vec::new()), Err(silent)),
+    ];
+    let address = check_address(&format!("https://{NAME}")).unwrap();
+    for (answer, expected) in answers {
+        let (_, direct) = fake(GLOBAL, Some(("/v1/objects/", answer)), Duration::ZERO);
+        let slots = Slots::new(NonZeroU32::MIN, NonZeroU32::MIN);
+        let fetcher = Fetcher::with_direct(direct(), slots);
+        assert_eq!(fetch_object(&fetcher, &address, id, 9).await, expected);
+    }
 }

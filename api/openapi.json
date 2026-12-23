@@ -2048,7 +2048,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The entry. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0.",
+            "description": "The entry. `Cache-Control: public, max-age=N, s-maxage=300`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer. Without `s-maxage` if N is at most 300, and `no-store` if it is 0.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3654,6 +3654,16 @@
               }
             }
           },
+          "422": {
+            "description": "`node_unreachable`: the hub names no address for the account's storage node now. `node_photos_only`: a node holds no video and no sound yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "`rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "headers": {
@@ -3802,7 +3812,7 @@
           "media"
         ],
         "summary": "Register a media manifest.",
-        "description": "The body carries the manifest envelope the creator's device key signed.\nThe request must be signed by a device key of the manifest's account\nand binds the manifest id in its path. The hub runs, in this order, and\nthe first check that fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The manifest id in the path against the content id of the envelope:\n   `manifest_id_mismatch`.\n3. The envelope layout.\n4. For a known manifest id, the hub verifies the signature and account\n   against the recorded acceptance and returns the original receipt or\n   `manifest_deleted`.\n5. For a new manifest id, it verifies the signature, account and time\n   bounds before continuing.\n6. Every entry lists no location or only the hosted provider:\n   `unsupported_location`.\n7. The publish gate, gate steps 1 to 3. An entry of a type other than\n   JPEG, PNG, WebP and, for an original, MP4 and audio MP4 is refused\n   with `media_type_not_supported` before anything is fetched. The hub then asks the provider, without\n   reading the bytes, whether it serves every object at its entry's\n   size. It refuses objects it does not serve with `objects_missing`,\n   then objects it serves with another size with `size_mismatch`. Only\n   then does it use each object's kept verdict, or fetch the object,\n   verify it (`hash_mismatch`), scan it and keep the verdict, one\n   object after the other. A scan's refusal has a code that starts\n   with `image_` and names the objects refused for that reason. The\n   request stays open while the hub scans: a 12-megapixel photo takes\n   about 0.3 seconds, and other accounts' scans can make it wait for a\n   slot. A scan that has started goes on when the request ends, such\n   as at the request timeout, and keeps its verdict, so a retry goes\n   on from there. An original that is a video or a file of sound is not\n   scanned here: the account must hold it at the provider, else\n   `objects_missing`, and its scan must have accepted it, see\n   `PUT /media/scans/{media_type}/{content_id}`. While there is no\n   verdict the hub scans it in the background and answers\n   `scan_pending`; its refusals have a code that starts with `video_`.\n8. Gate step 4. The hub sends one lease for the intended retention.\n   The in-process provider applies the lease only when every listed\n   object is present at the atomic lease decision. An\n   `objects_missing` refusal from this decision leaves existing holds\n   unchanged and creates no holds. A subsequent loss can make an object\n   unavailable after that decision. `storage_full` means the provider\n   refused the lease for the account's byte limit and changed nothing.\n   If the provider applies a lease and the hub later refuses or fails\n   to record the registration, the resulting holds can remain\n   chargeable through the applied lease's deadline plus provider clock\n   skew. Refusals about objects list the affected content ids in\n   `objects`.\n9. The hub reads its clock for the receipt time and checks step 5 again\n   at it.\n10. The hub signs and leases what it derived from each video. Only then\n   it answers 201. If the provider no longer holds the segments, or if\n   this step fails, the manifest stays accepted and the answer is the\n   refusal, `scan_pending` for lost segments, which the hub makes again.\n   Sending the same manifest again finishes the step and answers 200.\n\nSee the module README for the scan, its bounds and its refusals.",
+        "description": "The body carries the manifest envelope the creator's device key signed.\nThe request must be signed by a device key of the manifest's account\nand binds the manifest id in its path. The hub runs, in this order, and\nthe first check that fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The manifest id in the path against the content id of the envelope:\n   `manifest_id_mismatch`.\n3. The envelope layout.\n4. For a known manifest id, the hub verifies the signature and account\n   against the recorded acceptance and returns the original receipt or\n   `manifest_deleted`.\n5. For a new manifest id, it verifies the signature, account and time\n   bounds before continuing.\n6. Every entry lists only the provider the account uploads to now. An\n   entry may list none if that is the hosted provider:\n   `unsupported_location`.\n7. The publish gate, gate steps 1 to 3. An entry of a type other than\n   JPEG, PNG, WebP and, for an original, MP4 and audio MP4 is refused\n   with `media_type_not_supported` before anything is fetched. The hub then asks the provider, without\n   reading the bytes, whether it serves every object at its entry's\n   size. It refuses objects it does not serve with `objects_missing`,\n   then objects it serves with another size with `size_mismatch`. Only\n   then does it use each object's kept verdict, or fetch the object,\n   verify it (`hash_mismatch`), scan it and keep the verdict, one\n   object after the other. A scan's refusal has a code that starts\n   with `image_` and names the objects refused for that reason. The\n   request stays open while the hub scans: a 12-megapixel photo takes\n   about 0.3 seconds, and other accounts' scans can make it wait for a\n   slot. A scan that has started goes on when the request ends, such\n   as at the request timeout, and keeps its verdict, so a retry goes\n   on from there. An original that is a video or a file of sound is not\n   scanned here: the account must hold it at the provider, else\n   `objects_missing`, and its scan must have accepted it, see\n   `PUT /media/scans/{media_type}/{content_id}`. While there is no\n   verdict the hub scans it in the background and answers\n   `scan_pending`; its refusals have a code that starts with `video_`.\n   From a storage node the hub takes photos only (`node_photos_only`),\n   and a node that needs more than a few seconds is asked in the\n   background too, with `scan_pending`.\n8. Gate step 4. The hub sends one lease for the intended retention.\n   The in-process provider applies the lease only when every listed\n   object is present at the atomic lease decision. An\n   `objects_missing` refusal from this decision leaves existing holds\n   unchanged and creates no holds. A subsequent loss can make an object\n   unavailable after that decision. `storage_full` means the provider\n   refused the lease for the account's byte limit and changed nothing.\n   If the provider applies a lease and the hub later refuses or fails\n   to record the registration, the resulting holds can remain\n   chargeable through the applied lease's deadline plus provider clock\n   skew. Refusals about objects list the affected content ids in\n   `objects`.\n9. The hub reads its clock for the receipt time and checks step 5 again\n   at it.\n10. The hub signs and leases what it derived from each video. Only then\n   it answers 201. If the provider no longer holds the segments, or if\n   this step fails, the manifest stays accepted and the answer is the\n   refusal, `scan_pending` for lost segments, which the hub makes again.\n   Sending the same manifest again finishes the step and answers 200.\n\nSee the module README for the scan, its bounds and its refusals.",
         "operationId": "put_manifest",
         "parameters": [
           {
@@ -3886,7 +3896,7 @@
             }
           },
           "409": {
-            "description": "`objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. `scan_pending`: the hub has not finished the videos in `objects`; wait, upload nothing again and send the manifest again.",
+            "description": "`objects_missing`: the provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. `scan_pending`: the hub has not finished the videos in `objects`, or the photos on the account's storage node; wait, upload nothing again and send the manifest again.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -3924,7 +3934,7 @@
             }
           },
           "422": {
-            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`.",
+            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` do not name the provider the account uploads to now; upload them again and sign a new manifest. `size_mismatch`, `hash_mismatch`: the provider serves other bytes for the objects in `objects`. `node_unreachable`: no usable answer came from the account's storage node. `node_refused`: the node does not serve the account or the hub. `node_photos_only`: a node holds no video and no sound yet. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19789,7 +19799,7 @@
         "properties": {
           "base_url": {
             "type": "string",
-            "description": "The hosted provider's base URL (section 3 of\ndocs/protocol/storage-http.md). The app uploads to it."
+            "description": "That provider's base URL (section 3 of\ndocs/protocol/storage-http.md). The app uploads to it."
           },
           "expires_at": {
             "type": "integer",
@@ -19807,7 +19817,7 @@
           },
           "provider_id": {
             "type": "string",
-            "description": "The provider id of the hosted provider, the only provider that\naccepts the grant, 64 lowercase hex digits."
+            "description": "The provider the account uploads to now, its own storage node or the\nhosted one, and the only one that accepts the grant, 64 lowercase hex\ndigits."
           }
         }
       },
@@ -21494,7 +21504,7 @@
             "items": {
               "$ref": "#/components/schemas/LocationView"
             },
-            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from. Empty for an object\nthat is lost, unconfirmed or delisted."
+            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from. Empty for an object\nthat is lost, unconfirmed or delisted, and while the hub suspends the\nstorage node that holds it."
           },
           "lost": {
             "type": "boolean",

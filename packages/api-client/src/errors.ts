@@ -453,6 +453,7 @@ export const mediaProblemCodes = [
   "node_refused",
   "node_check_failed",
   "node_conflict",
+  "node_photos_only",
   "scan_not_found",
   "scan_pending",
   "scan_failed",

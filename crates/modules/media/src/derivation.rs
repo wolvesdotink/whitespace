@@ -187,7 +187,7 @@ pub fn store_derived(
 
 /// The error for an upload of the hub's own that the hosted provider refused
 /// with `code`.
-pub(crate) fn refused_upload(code: &'static str) -> DerivationError {
+fn refused_upload(code: &'static str) -> DerivationError {
     match code {
         "delisted" => DerivationError::Refused(Code::Delisted),
         "account_not_served" => DerivationError::Refused(Code::AccountDeleted),

@@ -692,6 +692,30 @@ describe("the hub's registration answers", () => {
     expectConverged(world);
   });
 
+  test("unsupported_location uploads all of them again, for a new manifest", async () => {
+    const { world, run } = harness();
+    world.once("PUT /media/manifests/", () => {
+      world.objects.clear();
+      return problem(422, "unsupported_location");
+    });
+    const result = expectPublished(await run(prepared()));
+    expect(world.sent("POST provider:/v1/uploads")).toHaveLength(4);
+    expect(world.objects.size).toBe(2);
+    expect(result.pending.retired).toEqual([]);
+    const sent = world.sent("PUT /media/manifests/").map((request) => request.url);
+    expect(new Set(sent).size).toBe(2);
+  });
+
+  test("scan_pending waits as long as the hub says", async () => {
+    const { world, run, again } = harness();
+    world.once("PUT /media/manifests/", () =>
+      problem(409, "scan_pending", {}, { "Retry-After": "10" }),
+    );
+    expect(await run(prepared())).toMatchObject({ kind: "retry", after: 10 });
+    expectPublished(await again());
+    expectConverged(world);
+  });
+
   test("a scan refusal names the image to replace", async () => {
     const { world, run } = harness();
     const refused = crypto.contentIdText(first);
@@ -1274,7 +1298,6 @@ describe("abandoning", () => {
     ["account_deleted", 410, "abandoned"],
     ["too_large", 413, "abandoned"],
     ["expired", 422, "abandoned"],
-    ["unsupported_location", 422, "abandoned"],
     ["media_type_not_supported", 422, "abandoned"],
     ["image_location_metadata", 422, "abandoned"],
     ["image_over_limit", 422, "abandoned"],
@@ -1283,6 +1306,7 @@ describe("abandoning", () => {
     ["size_mismatch", 422, "in_flight"],
     ["hash_mismatch", 422, "in_flight"],
     ["not_yet_valid", 422, "in_flight"],
+    ["unsupported_location", 422, "in_flight"],
     ["newer_code", 409, "in_flight"],
     ["wrong_signer", 401, "device_not_accepted"],
     ["expired", 401, "retry"],

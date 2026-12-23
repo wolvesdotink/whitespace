@@ -272,7 +272,7 @@ async fn a_provider_entry_comes_from_the_settings(pool: PgPool) {
             hex(provider.as_bytes())
         ))
         .await;
-    assert_eq!(reply.cache_control(), "public, max-age=43200");
+    assert_eq!(reply.cache_control(), "public, max-age=43200, s-maxage=300");
     let entry = SignedProviderEntry::from_bytes(&reply.bytes("entry"))
         .unwrap_or_else(|err| panic!("{err}"));
     let quill = site.account(1).await;

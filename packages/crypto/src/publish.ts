@@ -449,7 +449,10 @@ export type RetryReason =
   | "unavailable"
   /** An earlier upload under the same grant may still be running (binding section 5.5). */
   | "upload_running"
-  /** The hub still checks a video or a file of sound (`scan_pending`). This is no failure. */
+  /**
+   * The hub still checks a video or a file of sound, or still fetches photos
+   * from the account's own node (`scan_pending`). This is no failure.
+   */
   | "scan_pending"
   /** An answer that should not come, such as an object missing again right after its upload. */
   | "unexpected"
@@ -896,7 +899,6 @@ function neverRegisters(error: ApiProblem): boolean {
   const code = knownCode(error, mediaProblemCodes);
   return (
     code === "expired" ||
-    code === "unsupported_location" ||
     code === "media_type_not_supported" ||
     (code?.startsWith("image_") ?? false) ||
     (code?.startsWith("video_") ?? false)
@@ -1497,7 +1499,9 @@ class Run {
       const error = answer.error;
       // This copy is settled: only an earlier one may still arrive.
       if (answered(error)) await this.set({ manifest: manifest });
-      const lost = lostOriginals(error);
+      // The account uploads to another provider now, which holds nothing of the post.
+      const moved = error instanceof ApiProblem && error.is("unsupported_location");
+      const lost = moved ? Object.keys(this.pending.uploads) : lostOriginals(error);
       if (lost.length > 0 && this.#resets === 0) {
         this.#resets += 1;
         const uploads = { ...this.pending.uploads };
@@ -1510,7 +1514,10 @@ class Run {
             };
           }
         }
-        await this.set({ uploads: Object.freeze(uploads) });
+        await this.set({
+          uploads: Object.freeze(uploads),
+          ...(moved && { provider: null, manifest: null, retired: retire(this.pending) }),
+        });
         for (const one of originals(this.pending.blocks)) await this.upload(one);
         continue;
       }

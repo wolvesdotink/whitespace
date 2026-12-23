@@ -112,10 +112,11 @@ pub struct GrantView {
     pub grant: String,
     /// The grant id, 32 lowercase hex digits.
     pub grant_id: String,
-    /// The provider id of the hosted provider, the only provider that
-    /// accepts the grant, 64 lowercase hex digits.
+    /// The provider the account uploads to now, its own storage node or the
+    /// hosted one, and the only one that accepts the grant, 64 lowercase hex
+    /// digits.
     pub provider_id: String,
-    /// The hosted provider's base URL (section 3 of
+    /// That provider's base URL (section 3 of
     /// docs/protocol/storage-http.md). The app uploads to it.
     pub base_url: String,
     /// When the grant stops being valid, by the hub clock, in seconds since
@@ -158,7 +159,8 @@ pub struct ObjectView {
     pub role: u8,
     /// Where to fetch the object. A viewer verifies the bytes against the
     /// content id and size, wherever they come from. Empty for an object
-    /// that is lost, unconfirmed or delisted.
+    /// that is lost, unconfirmed or delisted, and while the hub suspends the
+    /// storage node that holds it.
     pub locations: Vec<LocationView>,
     /// `lost` means the latest recorded acknowledgement reported the
     /// object absent. A lost object has no location.
@@ -270,7 +272,7 @@ fn hosted(state: &AppState) -> Result<&HostedMedia, Failure> {
     })
 }
 
-/// Every object is at the hosted provider, the one the lease named.
+/// The hosted provider, if it is the one the lease named.
 fn location(hosted: &HostedMedia, provider: ProviderId) -> Option<LocationView> {
     (hosted.provider_id() == provider).then(|| LocationView {
         provider_id: text::hex(provider.as_bytes()),
@@ -374,6 +376,14 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
             content_type = "application/problem+json",
         ),
         (
+            status = 422,
+            description = "`node_unreachable`: the hub names no address for the account's \
+                           storage node now. `node_photos_only`: a node holds no video and no \
+                           sound yet.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 429,
             description = "`rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`.",
             body = Problem,
@@ -401,11 +411,13 @@ async fn post_grant(
     let object = text::parse_content_id(&body.content_id)
         .ok_or_else(|| malformed("content_id is 66 lowercase hex digits."))?;
     let hosted = hosted(&state)?;
+    let node = crate::nodes::target(&state, &signed.caller().account()).await?;
     let issued = store::grant(
         state.pool(),
         directory(&state)?,
         standing(&state)?,
         hosted,
+        node.as_ref(),
         &signed.caller(),
         GrantRequest {
             object,
@@ -418,8 +430,8 @@ async fn post_grant(
     Ok(Json(GrantView {
         grant: text::base64(&issued.envelope),
         grant_id: text::hex(issued.id.as_bytes()),
-        provider_id: text::hex(hosted.provider_id().as_bytes()),
-        base_url: hosted.base_url().to_owned(),
+        provider_id: text::hex(issued.provider.as_bytes()),
+        base_url: node.map_or_else(|| hosted.base_url().to_owned(), |node| node.base_url),
         expires_at: issued.expires_at.as_secs(),
     }))
 }
@@ -440,7 +452,8 @@ async fn post_grant(
 ///    `manifest_deleted`.
 /// 5. For a new manifest id, it verifies the signature, account and time
 ///    bounds before continuing.
-/// 6. Every entry lists no location or only the hosted provider:
+/// 6. Every entry lists only the provider the account uploads to now. An
+///    entry may list none if that is the hosted provider:
 ///    `unsupported_location`.
 /// 7. The publish gate, gate steps 1 to 3. An entry of a type other than
 ///    JPEG, PNG, WebP and, for an original, MP4 and audio MP4 is refused
@@ -462,6 +475,9 @@ async fn post_grant(
 ///    `PUT /media/scans/{media_type}/{content_id}`. While there is no
 ///    verdict the hub scans it in the background and answers
 ///    `scan_pending`; its refusals have a code that starts with `video_`.
+///    From a storage node the hub takes photos only (`node_photos_only`),
+///    and a node that needs more than a few seconds is asked in the
+///    background too, with `scan_pending`.
 /// 8. Gate step 4. The hub sends one lease for the intended retention.
 ///    The in-process provider applies the lease only when every listed
 ///    object is present at the atomic lease decision. An
@@ -528,13 +544,13 @@ async fn post_grant(
         ),
         (
             status = 409,
-            description = "`objects_missing`: the hosted provider does not hold the objects in \
+            description = "`objects_missing`: the provider does not hold the objects in \
                            `objects`; upload them again under new grants. `storage_full`: the \
-                           hosted provider refused a lease because the account's holds would \
+                           provider refused a lease because the account's holds would \
                            pass its byte limit; delete media to free space. \
                            `manifest_deleted`: the manifest id was deleted and is never \
                            accepted again. `scan_pending`: the hub has not finished the videos \
-                           in `objects`; wait, upload nothing again and send the manifest \
+                           in `objects`, or the photos on the account's storage node; wait, upload nothing again and send the manifest \
                            again.",
             body = Problem,
             content_type = "application/problem+json",
@@ -558,9 +574,14 @@ async fn post_grant(
             description = "`not_yet_valid`: created at is more than 300 seconds after the hub \
                            clock. `expired`: a story whose expiry time has passed, or whose \
                            created at lies 300 seconds or more before the hub clock. \
-                           `unsupported_location`: the entries in `objects` list another \
-                           provider. `size_mismatch`, `hash_mismatch`: the hosted provider \
+                           `unsupported_location`: the entries in `objects` do not name the \
+                           provider the account uploads to now; upload them again and sign a \
+                           new manifest. `size_mismatch`, `hash_mismatch`: the provider \
                            serves other bytes for the objects in `objects`. \
+                           `node_unreachable`: no usable answer came from the account's \
+                           storage node. `node_refused`: the node does not serve the account \
+                           or the hub. `node_photos_only`: a node holds no video and no \
+                           sound yet. \
                            `media_type_not_supported`: the entries in `objects` have a type \
                            the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and \
                            audio MP4 originals. `video_too_long`, `video_too_large`, \
@@ -607,16 +628,7 @@ async fn put_manifest(
         ));
     }
     let manifest = SignedManifest::from_bytes(&envelope).map_err(Failure::protocol)?;
-    let outcome = store::register(
-        state.pool(),
-        directory(&state)?,
-        standing(&state)?,
-        hosted(&state)?,
-        &signed.caller(),
-        &manifest,
-        &shared.env,
-    )
-    .await?;
+    let outcome = store::register(&state, &signed.caller(), &manifest, &shared.env).await?;
     let (Outcome::Registered(receipt) | Outcome::Existing(receipt)) = &outcome;
     hub(&state)?
         .attach_videos(
@@ -731,8 +743,19 @@ async fn get_manifest(
     )
     .await?
     .ok_or_else(not_found)?;
-    let location = |provider| location(hosted, provider);
     let derivations = derivation_views(&served.derivations, hosted);
+    // A manifest has one lease, so its objects have one provider.
+    let location = match served.objects.first().map(|object| object.provider_id) {
+        Some(provider) if provider != hosted.provider_id() => {
+            let mut conn = state.pool().acquire().await?;
+            let node = store::nodes::address(&mut conn, &provider).await?;
+            node.map(|node| LocationView {
+                provider_id: text::hex(provider.as_bytes()),
+                base_url: node.base_url,
+            })
+        }
+        provider => provider.and_then(|provider| location(hosted, provider)),
+    };
     let objects = served
         .objects
         .iter()
@@ -749,7 +772,7 @@ async fn get_manifest(
             // greatest acknowledged retention deadline passes.
             locations: object
                 .available()
-                .then(|| location(object.provider_id))
+                .then(|| location.clone())
                 .flatten()
                 .into_iter()
                 .collect(),

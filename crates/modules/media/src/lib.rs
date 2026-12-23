@@ -83,8 +83,8 @@
 //!
 //! A person connects a node of their own with the code it printed, see
 //! [`Nodes`]. [`check_nodes`] asks every connected node once a day whether
-//! it still answers. Uploads do not go to a node yet. [`store_preview`]
-//! keeps the small preview of an image on a node, for moderators.
+//! it still answers, and [`renew_node_leases`] renews what is there. New
+//! uploads go to a node only with [`Nodes::with_uploads`].
 //!
 //! # Account deletion
 //!
@@ -113,10 +113,8 @@
 //!   `media_type_not_supported`.
 //! - A scan of what an image or a video shows (moderation). The scans check
 //!   the structure, the limits and the metadata.
-//! - Previews in the feed (posts section 10.4), and [`store_preview`] for
-//!   what the scan yields: the scanner drops the preview it encodes.
-//! - Providers other than the hosted one. An entry that lists another
-//!   provider is refused with `unsupported_location`.
+//! - Previews in the feed (posts section 10.4).
+//! - Videos and sound on storage nodes.
 //! - Usage metering.
 //! - Telling a provider the hub does not run that an account was deleted.
 //! - Application-layer confidentiality for unpublished media. An observer
@@ -188,14 +186,13 @@ pub use hosted::{
     MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
-pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes};
+pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
 pub use records::{Delister, MediaRecords};
 pub use routes::{
     BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE, NewManifest,
     NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
-pub use store::previews::store_preview;
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime, renewed_objects,
@@ -379,6 +376,7 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
         state.pool(),
         directory,
         hosted,
+        None,
         RENEW_BATCH,
         &Env::default(),
     )

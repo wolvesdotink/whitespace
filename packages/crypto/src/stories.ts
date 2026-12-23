@@ -379,9 +379,13 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Ima
     const halt = hubHalt(error, storyProblemCodes);
     if (halt.kind === "refused" && (state.story === null || provesUnpublished(error))) {
       set({ manifest: null, story: null });
-      // The hub takes media from another provider now: the next call asks for its grant.
+      // The account uploads to another provider now, which does not hold the picture.
       if (error instanceof ApiProblem && error.is("unsupported_location")) {
         set({ upload: { step: "needs_grant", altered: 0 }, provider: null });
+        if (!uploadedAgain) {
+          uploadedAgain = true;
+          return null;
+        }
       }
     }
     return end(halt);
