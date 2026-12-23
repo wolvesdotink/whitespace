@@ -1,7 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback } from "react";
+import { useRouter } from "expo-router";
 import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
@@ -79,15 +78,8 @@ function SignedInDevice({
   // hub first, so the question says so, and closes if that changes while
   // it is open.
   const atStake = useSnapshot(storesFor(state.api).draft).pending !== "none";
-  // One question to the hub each time this page comes to the front, and at
-  // no other time: no timer, no other screen (app README, "Decisions").
-  const mark = storesFor(state.api).newNotifications;
-  const fresh = useSnapshot(mark);
-  useFocusEffect(
-    useCallback(() => {
-      void mark.check();
-    }, [mark]),
-  );
+  // The tab bar asks the hub (`useNewMark`).
+  const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const asks: MessageId[] = ["account.confirm"];
   if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");

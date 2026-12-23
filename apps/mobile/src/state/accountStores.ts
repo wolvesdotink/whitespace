@@ -176,7 +176,12 @@ export function storesFor(api: AccountApi): AccountStores {
     statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
     reports: new PagedList((cursor) => readReportsPage(api, cursor)),
     notifications: new PagedList((cursor) =>
-      readNotificationsPage(api, cursor, (id) => newNotifications.shown(id)),
+      readNotificationsPage(
+        api,
+        cursor,
+        (accounts) => bylinesOf(api, accounts),
+        (id) => newNotifications.shown(id),
+      ),
     ),
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     projects: new PagedList((cursor) => api.projects.list(cursor)),

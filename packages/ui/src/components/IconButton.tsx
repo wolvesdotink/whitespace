@@ -1,11 +1,12 @@
 import type { ComponentRef, Ref } from "react";
-import { Platform, Pressable } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { SURFACES } from "../tokens/colors";
 import { type LinkTarget, linkPressable } from "./link";
+import { Mark } from "./Mark";
 
 type IconButtonCommon = {
   icon: IconName;
@@ -20,6 +21,8 @@ type IconButtonCommon = {
    * muted colour.
    */
   disabled?: boolean;
+  /** Draws a dot on the icon: something is new there. `label` must say it too. */
+  mark?: boolean;
   testID?: string;
   /** The pressable view, for a screen that moves focus back to the button. */
   ref?: Ref<ComponentRef<typeof Pressable>>;
@@ -50,7 +53,7 @@ export type IconButtonProps = IconButtonCommon &
  * icon and the pressed state take the colours of the surface it sits on.
  */
 export function IconButton(props: IconButtonProps) {
-  const { icon, label, disabled = false, testID, ref } = props;
+  const { icon, label, disabled = false, mark = false, testID, ref } = props;
   const active = props.role === "link" ? undefined : props.active;
   const expanded = props.role === "link" ? undefined : props.expanded;
   const theme = useTheme();
@@ -88,12 +91,15 @@ export function IconButton(props: IconButtonProps) {
         backgroundColor: pressed ? surface.pressed : undefined,
       })}
     >
-      <Icon
-        name={icon}
-        active={active === true}
-        {...(disabled && { color: SURFACES[surface.surface].muted })}
-        decorative
-      />
+      <View>
+        <Icon
+          name={icon}
+          active={active === true}
+          {...(disabled && { color: SURFACES[surface.surface].muted })}
+          decorative
+        />
+        {mark && <Mark />}
+      </View>
     </Pressable>
   );
 }

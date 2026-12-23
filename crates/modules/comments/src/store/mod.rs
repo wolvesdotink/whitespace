@@ -110,7 +110,7 @@ mod read;
 mod write;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, KeyDirectory, ReviewReason, Standing};
+use ws_core::{AccountStanding, CommentPublished, KeyDirectory, ReviewReason, Standing};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
@@ -118,7 +118,7 @@ use crate::text;
 
 pub(crate) use accounts::{Exported, erase, export_page, remove_post};
 pub(crate) use moderation::{
-    appealable, held, lift, publish_appealed, published, set_appeal, withhold,
+    appealable, held, lift, publish_appealed, published, recent_writers, set_appeal, withhold,
 };
 pub(crate) use queue::{
     Applied, Due, Failed, MAX_REVIEW_DELAY, apply, claim, clock, defer, fail, may_publish,
@@ -379,9 +379,10 @@ pub(crate) async fn is_closed(
 /// an upheld appeal call it, so the publish step cannot drift between
 /// the two. The caller holds the switch lock shared and the comment row
 /// locked, and checked that the post, the standings and the switch allow
-/// a publication.
+/// a publication. Publishes `comments.comment_published` for a comment
+/// under another account's post.
 async fn publish_comment(
-    conn: &mut PgConnection,
+    conn: &mut Transaction<'static, Postgres>,
     directory: &dyn KeyDirectory,
     id: &ContentId,
     received_at: UnixTime,
@@ -394,21 +395,34 @@ async fn publish_comment(
          RETURNING last_position",
     )
     .bind(&id.to_bytes()[..])
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut **conn)
     .await?;
     let now = directory
         .hub_clock_at_least(&mut *conn, received_at)
         .await?;
-    sqlx::query(
+    let (post_id, author, writer): (Vec<u8>, Vec<u8>, Vec<u8>) = sqlx::query_as(
         "UPDATE comments.comments
          SET state = 'published', reason = NULL, position = $2,
              published_at = $3, appeal = NULL
-         WHERE comment_id = $1",
+         WHERE comment_id = $1
+         RETURNING post_id, post_account, account",
     )
     .bind(&id.to_bytes()[..])
     .bind(position)
     .bind(text::u64_to_db(now.as_secs())?)
-    .execute(conn)
+    .fetch_one(&mut **conn)
     .await?;
+    if writer != author {
+        let event = CommentPublished {
+            post_id: ws_core::hex(&post_id),
+            author: ws_core::hex(&author),
+        };
+        ws_core::publish(conn, &event)
+            .await
+            .map_err(|err| match err {
+                ws_core::Error::Database(err) => Failure::Database(err),
+                _ => Failure::Internal("an event could not be published"),
+            })?;
+    }
     Ok(())
 }

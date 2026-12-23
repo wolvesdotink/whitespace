@@ -27,6 +27,12 @@
 //! reads in its statements or its reports; the handler of
 //! `moderation.complaint_decided` ([`ws_core::ComplaintDecided`]) writes it.
 //!
+//! Three kinds say what another account did: [`About::PostCommented`], once
+//! per post however many comments it gets, [`About::Followed`] and
+//! [`About::OrganisationInvited`], from [`ws_core::CommentPublished`],
+//! [`ws_core::Followed`] and [`ws_core::AccountInvited`]. The list leaves
+//! out one whose comment, follow or invitation no longer stands.
+//!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
 //! The hub keeps no record of what an account has read, and reading
@@ -65,6 +71,7 @@
     )
 )]
 
+mod activity;
 mod error;
 mod events;
 mod push;
@@ -75,14 +82,14 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AccountSuspended, AppState, CommentRemoved, ComplaintDecided, Migration, Module,
-    OrganisationRemoved, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
-    Task,
+    AccountExport, AccountInvited, AccountSuspended, AppState, CommentPublished, CommentRemoved,
+    ComplaintDecided, Followed, Migration, Module, OrganisationRemoved, PostRemoved,
+    ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
 pub use routes::{About, Notification, NotificationList};
-pub use store::{KEPT, PAGE};
+pub use store::{ACTIVITY_KEPT, KEPT, PAGE};
 
 /// The notifications module.
 #[derive(Debug, Default)]
@@ -152,6 +159,11 @@ impl Module for Notifications {
                 "organisation_removed",
                 include_str!("../migrations/0010_organisation_removed.sql"),
             ),
+            Migration::new(
+                11,
+                "activity",
+                include_str!("../migrations/0011_activity.sql"),
+            ),
         ]
     }
 
@@ -169,6 +181,9 @@ impl Module for Notifications {
             events::notify::<ProfileRemoved>("notify_profile_removed"),
             events::notify::<OrganisationRemoved>("notify_organisation_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
+            events::notify::<CommentPublished>("notify_post_commented"),
+            events::notify::<Followed>("notify_followed"),
+            events::notify::<AccountInvited>("notify_organisation_invited"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

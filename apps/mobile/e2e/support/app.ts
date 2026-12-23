@@ -179,19 +179,10 @@ export async function expectProfileHeader(page: Page, profile: Profile): Promise
   await expect(header.getByText(`@${profile.handle}`, { exact: true })).toBeVisible();
 }
 
-/**
- * From the profile tab: opens the account screen with the gear, and waits
- * for the hub's answer to the one request the screen sends when it comes
- * to the front (whether a notification is new), so that a test which
- * records requests from here on sees none of this screen's.
- */
+/** From the profile tab: opens the account screen with the gear. */
 export async function openAccount(page: Page): Promise<void> {
-  const answered = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/notifications/mine",
-  );
   await page.getByRole("button", { name: text("ownProfile.account") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
-  await answered;
 }
 
 /** This device's sign-out as the hub received and answered it. */
