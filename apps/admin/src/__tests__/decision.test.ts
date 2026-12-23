@@ -59,6 +59,8 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
+  type OrganisationWords,
+  organisationShown,
   type ProfileField,
   type ProfileWords,
   profileSentence,
@@ -91,6 +93,7 @@ const readStory = (state: string, kind: "text" | "image" | null, withoutManifest
   }) as CaseStoryRead;
 const aPost: Shown = { kind: "post", read: null, seen: 0 };
 const aProfile: Shown = { kind: "profile", shown: null };
+const anOrganisation: Shown = { kind: "organisation", shown: null };
 const aComment: Shown = { kind: "comment", shown: null };
 const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   kind: "story",
@@ -148,6 +151,12 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     draft({ ...illegal, delist: true, fields: ["bio", "handle"] }),
     { ok: true, body: { ...illegal, fields: ["handle", "bio"], explanation: why } },
     aProfile,
+  ],
+  [
+    "an organisation's removal against the law, which holds no delisting",
+    draft({ ...illegal, delist: true }),
+    { ok: true, body: { ...illegal, explanation: why } },
+    anOrganisation,
   ],
   [
     "a profile's removal without a part chosen",
@@ -669,6 +678,39 @@ test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
     unseen,
   );
+});
+
+// The same for the reported organisation, whose removal holds whatever its page says by then.
+type OrganisationRead = Parameters<typeof organisationShown>[0];
+const notice = { entity: "Fern Ltd", address: "1 Example Street", contact: "office@example.org" };
+const words = {
+  name: "Fern",
+  description: "",
+  website: "https://example.org",
+  legal_notice: notice,
+};
+const organisation = (state: string, now: OrganisationWords | null) =>
+  ({ ok: true, data: { organisation_id: "0f", state, reported: words, now } }) as OrganisationRead;
+const moved = { ...words, legal_notice: { ...notice, address: "2 Example Street" } };
+const withholds = /^Removing hides the page at once .+ It suspends nobody and closes no account/;
+test.each<[string, OrganisationRead, OrganisationWords | null, RegExp, boolean]>([
+  ["with the reported words", organisation("shown", { ...words }), null, withholds, false],
+  ["with another legal notice", organisation("shown", moved), moved, withholds, false],
+  [
+    "without its website",
+    organisation("unverified", { ...words, website: null }),
+    { ...words, website: null },
+    withholds,
+    false,
+  ],
+  ["that closed", organisation("gone", null), null, /^The organisation has closed/, false],
+  ["not read", { ok: false, error: new ApiNetworkError(false) }, null, withholds, true],
+])("an organisation %s shows as such", (_, read, changed, removing, unseen) => {
+  const shown = organisationShown(read);
+  const content = { kind: "organisation", shown } as const;
+  expect(shown.kind === "organisation" ? shown.changed : null).toEqual(changed);
+  expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
+  expect(unseenOf(t, content) !== null).toBe(unseen);
 });
 
 test("a profile reported without a bio offers no bio to remove", () => {
