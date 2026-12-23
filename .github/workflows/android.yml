@@ -13,11 +13,23 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/android.yml
   push:
     branches: [main]
@@ -28,11 +40,23 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/android.yml
 
 permissions:
@@ -65,6 +89,18 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: pnpm install --frozen-lockfile
+      # crates/ws-native. The toolchain is the one rust-toolchain.toml pins,
+      # and the NDK the one React Native 0.88 builds with, which sdkmanager
+      # checks against Google's index.
+      - name: Install the Rust toolchain and the NDK
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the native client core
+        run: apps/mobile/scripts/build-native.sh android
       # The android folder is not committed. Prebuild creates it from app.json.
       - name: Generate the Android project
         working-directory: apps/mobile

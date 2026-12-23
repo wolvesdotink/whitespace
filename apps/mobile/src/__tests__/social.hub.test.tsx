@@ -101,7 +101,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
 
   // Explore searches for the author's handle; the reader follows.
-  await fireEvent.press(await button("Explore, tab, 2 of 5"));
+  await fireEvent.press(await button("Explore, tab, 2 of 4"));
   await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@poster.one");
   await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
   expect(await screen.findByTestId("search-results")).toBeOnTheScreen();
@@ -119,16 +119,16 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
 
   // The follow made the feed stale, so the home tab reads it again.
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
-  await fireEvent.press(await button("Home, tab, 1 of 5"));
+  await fireEvent.press(await button("Home, tab, 1 of 4"));
   expect(await text("Hello, followers.")).toBeOnTheScreen();
   expect(screen.getByText("Poster One")).toBeOnTheScreen();
 
   // The own numbers count the follow.
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
   expect(await text("0 people follow you · You follow 1")).toBeOnTheScreen();
 
   // The author line leads to the page, where the reader unfollows.
-  await fireEvent.press(await button("Home, tab, 1 of 5"));
+  await fireEvent.press(await button("Home, tab, 1 of 4"));
   await fireEvent.press(
     await screen.findByRole(
       "link",
@@ -143,7 +143,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
 
   // The feed is empty again, and the hub agrees.
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
-  await fireEvent.press(await button("Home, tab, 1 of 5"));
+  await fireEvent.press(await button("Home, tab, 1 of 4"));
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
@@ -154,7 +154,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   // unblock, the read says not blocked.
 
   // Open the author's page and follow again, to show that the block ends it.
-  await fireEvent.press(await button("Explore, tab, 2 of 5"));
+  await fireEvent.press(await button("Explore, tab, 2 of 4"));
   await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@poster.one");
   await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
   expect(await screen.findByTestId("search-results")).toBeOnTheScreen();

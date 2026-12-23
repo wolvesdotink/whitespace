@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited};
+use ws_core::{
+    AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited, open_to_closed,
+};
 
 use crate::error::{Code, Failure};
 use crate::push;
@@ -17,7 +19,10 @@ use crate::store::{self, Stored, Subject};
 /// records. A registration has a class of its own.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(limited(LimitClass::AccountRead, routes!(list_own)))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(list_own),
+        )))
         .routes(limited(LimitClass::AccountRead, routes!(push::read_push)))
         .routes(limited(
             LimitClass::PushTarget,
@@ -72,10 +77,24 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision removed the page of an organisation the caller
+    /// owned then. Its statement of reasons, which an owner reads, is the one
+    /// with this `case_id` at `GET /moderation/statements`.
+    OrganisationRemoved {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// A moderator's decision suspended the caller's account for a time.
     /// Its statement of reasons, with the end, is the one with this
     /// `case_id` at `GET /moderation/statements`.
     AccountSuspended {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
+    /// A moderator's decision closed the caller's account. Its statement of
+    /// reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    AccountClosed {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
@@ -122,7 +141,13 @@ pub(crate) fn view(stored: Stored) -> Notification {
         Subject::ProfileRemoved(case) => About::ProfileRemoved {
             case_id: hex(&case),
         },
+        Subject::OrganisationRemoved(case) => About::OrganisationRemoved {
+            case_id: hex(&case),
+        },
         Subject::AccountSuspended(case) => About::AccountSuspended {
+            case_id: hex(&case),
+        },
+        Subject::AccountClosed(case) => About::AccountClosed {
             case_id: hex(&case),
         },
         Subject::CommentRemoved(case) => About::CommentRemoved {
@@ -171,7 +196,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// Newest first, 50 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
-/// `complaint_decided`, `story_removed`, `profile_removed` and
+/// `complaint_decided`, `story_removed`, `profile_removed`,
+/// `organisation_removed` and
 /// `account_suspended`. Pass `cursor`
 /// from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
 /// newer ones. The hub keeps no record of what the caller read, and

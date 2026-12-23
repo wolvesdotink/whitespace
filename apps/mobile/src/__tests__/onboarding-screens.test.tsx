@@ -6,6 +6,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
+import { AccessibilityInfo } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { Damaged, Pending, SignedOut, StoreFailed, Welcome } from "../onboarding/OnboardingScreens";
@@ -240,6 +241,10 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
       await check(words.join(" "));
       expect([label, screen.queryByText(wrongAt(at)) !== null]).toEqual([label, true]);
     }
+    // The same mistake again is said again.
+    jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    await check([...WORDS, "zone"].join(" "));
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(wrongAt(25));
     expect(onKept).not.toHaveBeenCalled();
     await check(` ${WORDS.join("  ").toUpperCase()}\n`);
     expect(onKept).toHaveBeenCalledTimes(1);
@@ -364,6 +369,7 @@ describe("the profile form", () => {
       bio: null,
       created_at: 0,
       updated_at: 0,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
       ...overrides,
@@ -428,12 +434,29 @@ describe("the profile form", () => {
     [{ field: "handle", code: "handle_removed" }, "profileForm.error.handleRemoved"],
     [{ field: "handle", code: "handle_change_too_soon" }, "profileForm.error.handleTooSoon"],
     [{ field: "display_name", code: "invalid_characters" }, "profileForm.error.nameCharacters"],
+    [{ field: "display_name", code: "value_removed" }, "profileForm.error.nameRemoved"],
     [{ field: "bio", code: "too_long" }, "profileForm.error.bioTooLong"],
+    [{ field: "bio", code: "value_removed" }, "profileForm.error.bioRemoved"],
   ] as const)("puts the hub's refusal %j under its field", async (refusal, id) => {
     const { api: accountApi } = api([{ ok: false, problem: { kind: "field", ...refusal } }]);
     await renderForm(accountApi);
     await fill("quill", "Quill", "");
     expect(await screen.findByText(en[id])).toBeOnTheScreen();
+  });
+
+  it("says which value was removed and sends it only once it changed", async () => {
+    const { api: accountApi, sent } = api([]);
+    const { value: initial } = saved({
+      bio: "Eats moss.",
+      removed_fields: [{ field: "bio", case_id: "1d".repeat(16) }],
+    });
+    await renderForm(accountApi, { initial });
+    expect(screen.getByText(en["profileForm.error.bioRemoved"])).toBeOnTheScreen();
+    await fill("quill", "Quill Fern");
+    await fill("quill", "Quill Fern", "Grows moss.");
+    expect(screen.queryByText(en["profileForm.error.bioRemoved"])).toBeNull();
+    const kept = { handle: "quill", display_name: "Quill Fern" };
+    expect(sent).toEqual([kept, { ...kept, bio: "Grows moss." }]);
   });
 
   it("says when the handle can change again", async () => {

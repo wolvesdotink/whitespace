@@ -14,11 +14,12 @@
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
-use ws_core::{AccountStanding, Page, Position, begin_read_as, begin_write, begin_write_as};
+use ws_core::{
+    AccountStanding, LegalNotice, Page, Position, begin_read_as, begin_write, begin_write_as,
+};
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::routes::LegalNotice;
 
 /// An account that owns this many organisations creates no other. An
 /// owner's invitation or promotion, and the deletion handler, can still
@@ -154,8 +155,17 @@ pub(crate) struct Organisation {
     pub(crate) legal_notice: Option<LegalNotice>,
     /// When the website was verified, if it is.
     pub(crate) verified_at: Option<OffsetDateTime>,
+    /// The moderation cases whose decisions withhold the page.
+    pub(crate) removed_by: Vec<Vec<u8>>,
     /// The caller's role, `None` for someone who is not a member.
     pub(crate) role: Option<i16>,
+}
+
+impl Organisation {
+    /// Whether everyone reads its page.
+    pub(crate) fn shown(&self) -> bool {
+        self.verified_at.is_some() && self.removed_by.is_empty()
+    }
 }
 
 /// Creates an organisation with the caller as its owner. Returns it, and
@@ -249,8 +259,9 @@ pub(crate) async fn create(
     Ok((created, true))
 }
 
-/// The columns of [`read`]: name, description, creation time, website,
-/// legal notice, time of verification and the caller's role.
+/// The columns of [`load`]: name, description, creation time, website,
+/// legal notice, time of verification, the cases that withhold the page and
+/// the caller's role.
 type OrganisationRow = (
     String,
     String,
@@ -260,31 +271,45 @@ type OrganisationRow = (
     Option<String>,
     Option<String>,
     Option<OffsetDateTime>,
+    Vec<Vec<u8>>,
     Option<i16>,
 );
 
-/// The organisation, if the caller is a member or it is verified.
+/// The organisation, if the caller is a member or everyone reads its page.
 pub(crate) async fn read(
     conn: &mut PgConnection,
     caller: &AccountId,
     org: &[u8; 16],
 ) -> Result<Option<Organisation>, Failure> {
+    let found = load(conn, Some(caller), org).await?;
+    Ok(found.filter(|org| org.role.is_some() || org.shown()))
+}
+
+/// The organisation in any state, with the role of `caller` in it. Whoever
+/// serves it to somebody without a role checks [`Organisation::shown`].
+pub(crate) async fn load(
+    conn: &mut PgConnection,
+    caller: Option<&AccountId>,
+    org: &[u8; 16],
+) -> Result<Option<Organisation>, Failure> {
     let row: Option<OrganisationRow> = sqlx::query_as(
         "SELECT o.name, o.description, o.created_at, o.website,
-                o.legal_entity, o.legal_address, o.legal_contact, v.verified_at, m.role
+                o.legal_entity, o.legal_address, o.legal_contact, v.verified_at,
+                o.removed_by, m.role
          FROM organisations.organisations o
          LEFT JOIN organisations.members m ON m.organisation = o.id AND m.account = $2
          LEFT JOIN organisations.verified_websites v ON v.organisation = o.id
-         WHERE o.id = $1 AND (m.role IS NOT NULL OR v.website IS NOT NULL)",
+         WHERE o.id = $1",
     )
     .bind(&org[..])
-    .bind(id(caller))
+    .bind(caller.map(id))
     .fetch_optional(conn)
     .await?;
-    let Some((name, description, created_at, website, entity, address, contact, at, role)) = row
-    else {
+    let Some(row) = row else {
         return Ok(None);
     };
+    let (name, description, created_at, website, entity, address, contact, at, removed_by, role) =
+        row;
     let legal_notice = match (entity, address, contact) {
         (Some(entity), Some(address), Some(contact)) => Some(LegalNotice {
             entity,
@@ -302,6 +327,7 @@ pub(crate) async fn read(
         website,
         legal_notice,
         verified_at: at,
+        removed_by,
         role,
     }))
 }

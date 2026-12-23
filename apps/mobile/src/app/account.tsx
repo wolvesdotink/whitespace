@@ -3,7 +3,7 @@ import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback } from "react";
 import { useIntl } from "react-intl";
-import { Platform } from "react-native";
+import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
@@ -179,8 +179,7 @@ function SignedInDevice({
           <Text variant="title" level={2}>
             {intl.formatMessage({ id: "push.heading" })}
           </Text>
-          {/* No phone takes a push yet, so there is nothing to say of it. */}
-          {Platform.OS === "web" && <PushControl push={storesFor(state.api).push} />}
+          <PushControl push={storesFor(state.api).push} />
           <PillButton
             label={intl.formatMessage({ id: "devices.title" })}
             {...linkTo(DEVICES_PATH)}
@@ -188,6 +187,7 @@ function SignedInDevice({
           />
         </Panel>
       )}
+      <ReadersPanel disabled={busy} />
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">

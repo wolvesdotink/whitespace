@@ -29,22 +29,29 @@ use crate::{SignedStatement, identity_device_key};
 /// [`phrase`](Self::phrase), for the person to write down. A device
 /// stores it only until the person confirmed the phrase (identity section
 /// 6.2); the package README says what each platform can protect.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct RootKey {
     key: SigningKey,
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl RootKey {
     /// Generates a new root key from the platform's secure random source.
     ///
     /// # Errors
     ///
     /// [`Randomness`](crate::ErrorCode::Randomness) if the source fails.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn generate() -> Result<Self> {
         Ok(Self {
             key: SigningKey::generate(ROOT_KEY_ALGORITHM)?,
         })
     }
+}
 
+// Outside the UniFFI interface: on a phone the stored form leaves Rust only
+// sealed (crates/ws-native).
+impl RootKey {
     /// Loads a root key from the bytes that
     /// [`export_for_device_storage`](Self::export_for_device_storage)
     /// returned.
@@ -95,7 +102,10 @@ impl RootKey {
     pub fn export_for_device_storage(&self) -> Vec<u8> {
         stored::write(Kind::Root, &[], self.key.export_seed()).to_vec()
     }
+}
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl RootKey {
     /// The encoded ML-DSA-87 verifying key, tag byte `0x41` included.
     pub fn verifying_key(&self) -> Vec<u8> {
         self.key.verifying_key().as_bytes().to_vec()

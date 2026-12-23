@@ -3,7 +3,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen } from "expo-router/testing-library";
-import { AppState } from "react-native";
+import { AppState, Linking } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
 import { type Device, noticeOf } from "../devices/devices";
@@ -104,7 +104,7 @@ it("follows the browser's settings when the app comes to the front", async () =>
   const api: AccountApi = {
     ...memoryApi({ devices: [own] }).api,
     readPush: async () => ({ ok: true, value: { kinds: [], application_server_key: "k" } }),
-    push: { ...NO_PUSH, permission: () => permission },
+    push: { ...NO_PUSH, permission: async () => permission },
   };
   const index = () => (
     <>
@@ -114,6 +114,10 @@ it("follows the browser's settings when the app comes to the front", async () =>
   );
   await renderScreens(api, { index });
   expect(await screen.findByText(en["push.denied"])).toBeOnTheScreen();
+  // The phone asks no second time, so this is the only way out.
+  const settings = jest.spyOn(Linking, "openSettings").mockResolvedValue();
+  await fireEvent.press(screen.getByRole("button", { name: en["push.settings"] }));
+  expect(settings).toHaveBeenCalledTimes(1);
   permission = "default";
   await toFront();
   expect(screen.queryByText(en["push.denied"])).toBeNull();

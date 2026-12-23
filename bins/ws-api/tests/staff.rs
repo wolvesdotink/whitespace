@@ -190,6 +190,12 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         .send(setup.signed(&author, "DELETE", &post_path, ""))
         .await;
     assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    // The moderator reads the post with the photo's manifest, and that the
+    // photo is delisted.
+    let read = format!("{path}/post");
+    let (_, held) = staff_call(&setup, by_moderator, "GET", &read, None).await;
+    assert!(held["manifest"].is_string(), "{held}");
+    assert_eq!(held["delisted"], json!([ContentId::of(&photo).to_text()]));
     // The decision listed the photo in its own transaction: with no
     // delivery yet, the hub grants the bytes to nobody.
     let grant_body = json!({"content_id": ContentId::of(&photo).to_text(), "size": photo.len(),
@@ -286,8 +292,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     };
     assert_eq!(status, StatusCode::OK, "{log}");
     assert_eq!(
-        [entry(0), entry(1), entry(2), entry(3)],
+        [entry(0), entry(1), entry(2), entry(3), entry(4)],
         [
+            (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("media_delist"), json!(case_id)),
             (json!(moderator_id), json!("case_decide"), json!(case_id)),
             (json!(moderator_id), json!("case_read"), json!(case_id)),
@@ -375,6 +382,13 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
         let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
         assert_eq!((status, &answer), (StatusCode::OK, &expected), "{state}");
     }
+    // The case is not about the post the comment stands under.
+    let path = format!("/moderation/cases/{case_id}/post");
+    let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
+    assert_eq!(
+        (status, &answer["code"]),
+        (StatusCode::NOT_FOUND, &json!("post_not_found"))
+    );
     // Each read wrote `case_read` for the case, after the decision's
     // `case_decide`, and nothing more.
     let (_, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
@@ -390,6 +404,78 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
     assert_eq!(
         actions,
         [read.clone(), read.clone(), decided, read.clone(), read]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_moderator_reads_the_post_of_a_case_in_each_state_with_the_bytes_everyone_got(
+    pool: PgPool,
+) {
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
+    let owner_id = enrolled_owner(&setup, &owner).await;
+    let by_owner = (&owner, owner_id.as_str());
+    let (author, reporter) = (setup.device().await, setup.device().await);
+    let mut cases = Vec::new();
+    for text in ["A call for violence.", "Another one.", "And one more."] {
+        let post = publish(&setup, &author, text).await;
+        let report = json!({"post_id": post, "category": "hate", "ground": "guideline",
+                            "explanation": "It calls for violence."});
+        let request = setup.signed(
+            &reporter,
+            "POST",
+            "/moderation/reports",
+            &report.to_string(),
+        );
+        assert_eq!(setup.send(request).await.status, StatusCode::CREATED);
+        let (_, queue) = staff_call(&setup, by_owner, "GET", "/moderation/cases", None).await;
+        let case = queue["cases"].as_array().and_then(|cases| cases.last());
+        let case_id = case.unwrap_or(&Value::Null)["case_id"].clone();
+        cases.push((
+            format!("/posts/{post}"),
+            case_id.as_str().unwrap_or_default().to_owned(),
+        ));
+    }
+    let [removed, deleted, left] = &cases[..] else {
+        panic!("{cases:?}")
+    };
+    let read = async |case_id: &str| {
+        let path = format!("/moderation/cases/{case_id}/post");
+        let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        answer
+    };
+    let served = setup.send(common::get(&removed.0)).await.json();
+    let account = hex(author.account.as_bytes());
+    let mut expected = json!({"author": account, "state": "published", "post": served["post"],
+                              "record": served["publication"], "manifest": null, "delisted": [],
+                              "directory": served["directory"]});
+    assert_eq!(read(&removed.1).await, expected);
+    let removal = json!({"outcome": "removed", "ground": "guideline", "rule": "hate",
+                         "explanation": "It calls for violence."});
+    let decide = format!("/moderation/cases/{}/decision", removed.1);
+    let (status, body) = staff_call(&setup, by_owner, "POST", &decide, Some(removal)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    expected["state"] = json!("withheld");
+    assert_eq!(read(&removed.1).await, expected);
+    for (path, _) in [removed, deleted] {
+        let deletion = setup.call(&author, "DELETE", path).await;
+        assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    }
+    expected["state"] = json!("withheld_deleted");
+    assert_eq!(read(&removed.1).await, expected);
+    let gone = json!({"author": account, "state": "gone", "post": null, "record": null,
+                      "manifest": null, "delisted": [],
+                      "directory": {"key_standings": [], "hub_key_certificates": []}});
+    assert_eq!(read(&deleted.1).await, gone);
+    // The author's account goes, and no handler has erased the posts yet.
+    let reply = setup.send(setup.deletion(&author)).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED);
+    assert_eq!(read(&left.1).await, gone);
+    let (_, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
+    assert_eq!(
+        (&log["entries"][0]["action"], &log["entries"][0]["resource"]),
+        (&json!("case_read"), &json!(left.1))
     );
 }
 

@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
@@ -31,8 +31,15 @@ import { AccountNotices } from "../devices/AccountNotices";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
+import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
 import { OPEN_REPORT_PATH } from "../report/openReport";
-import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
+import {
+  isVisitor,
+  needsOnboarding,
+  SessionProvider,
+  useSession,
+} from "../session/SessionProvider";
+import { storesFor } from "../state/accountStores";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -204,14 +211,27 @@ function ThemedApp() {
  */
 function Navigation() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const { state } = useSession();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
+  // Before any list needs them, so the signed read stands beside no
+  // unsigned one (app README, "Decisions").
+  const api = state.status === "signed_in" ? state.api : null;
+  useEffect(() => {
+    if (api !== null) void storesFor(api).blockStore.readAll();
+  }, [api]);
   // Onboarding replaces the tabs while this device can hold an account and
   // holds none that is signed in and set up. Where no account can exist, the
   // tabs show. While the session loads, which reads only this device, a
   // plain cover lies over the tabs, so they do not flash up before onboarding.
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
+  const { status } = state;
+  const needsAccount = useWantedPage(
+    status === "loading" ? status : isVisitor(state) ? "visitor" : "other",
+    status === "signed_in" ? state.api.account : null,
+    signedIn,
+  );
   // The public pages read nothing of this device, so the cover leaves them
   // be: a link to one does not wait for the client core.
   const pathname = usePathname();
@@ -237,14 +257,28 @@ function Navigation() {
         aria-hidden={loading}
         importantForAccessibility={loading ? "no-hide-descendants" : "auto"}
       >
-        <Routes
-          onboarding={onboarding}
-          signedIn={signedIn}
-          withAccount={state.status === "signed_in"}
-          withPhrase={state.status === "signed_in" && state.phraseDue}
-          empty={state.status === "none"}
-        />
+        <PageNeedsAccount value={needsAccount}>
+          <Routes
+            onboarding={onboarding}
+            signedIn={signedIn}
+            withAccount={state.status === "signed_in"}
+            withPhrase={state.status === "signed_in" && state.phraseDue}
+            empty={state.status === "none"}
+            visitor={isVisitor(state)}
+          />
+        </PageNeedsAccount>
       </View>
+      {/* Lists scroll to the top edge, so their text would run through the clock. */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          width: "100%",
+          height: insets.top,
+          backgroundColor: colors.frame,
+          pointerEvents: "none",
+        }}
+      />
       {loading && <LoadingCover />}
       {state.status === "signed_in" && <Announcements api={state.api} />}
       {state.status === "signed_in" && <UnloadGuard api={state.api} />}
@@ -281,6 +315,7 @@ function Routes({
   withAccount,
   withPhrase,
   empty,
+  visitor,
 }: {
   onboarding: boolean;
   signedIn: boolean;
@@ -289,6 +324,8 @@ function Routes({
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
   empty: boolean;
+  /** The app is open for a person without an account, see `isVisitor`. */
+  visitor: boolean;
 }) {
   const intl = useIntl();
   return (
@@ -300,10 +337,6 @@ function Routes({
           it cannot show yet. */}
       <Stack.Protected guard={!onboarding} redirectTo="welcome">
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen
-          name="u/[handle]"
-          options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
-        />
         <Stack.Screen
           name="followers"
           options={{ title: intl.formatMessage({ id: "people.followersTitle" }) }}
@@ -323,10 +356,6 @@ function Routes({
         <Stack.Screen
           name="likes/[post]"
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
-        />
-        <Stack.Screen
-          name="post-comments/[post]"
-          options={{ title: intl.formatMessage({ id: "comments.title" }) }}
         />
         <Stack.Screen
           name="hidden-comments/[post]"
@@ -365,6 +394,17 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "newProject.title" }) }}
         />
       </Stack.Protected>
+      {/* What people share: a device without an account reads these too. */}
+      <Stack.Protected guard={!onboarding || visitor} redirectTo="welcome">
+        <Stack.Screen
+          name="u/[handle]"
+          options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="post-comments/[post]"
+          options={{ title: intl.formatMessage({ id: "comments.title" }) }}
+        />
+      </Stack.Protected>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen
           name="edit-profile"
@@ -379,6 +419,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "report.storyTitle" }) }}
         />
         <Stack.Screen
+          name="report/profile/[account]"
+          options={{ title: intl.formatMessage({ id: "report.profileTitle" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
@@ -389,7 +433,9 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "welcome.tabTitle" }) }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={empty}>
+      {/* From a visitor's page no welcome screen lies below, and the profile
+          step after signing in shows there. */}
+      <Stack.Protected guard={empty} redirectTo="welcome">
         <Stack.Screen
           name="sign-in-with-phrase"
           options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
@@ -414,6 +460,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "exportData.title" }) }}
         />
         <Stack.Screen
+          name="who-can-see"
+          options={{ title: intl.formatMessage({ id: "readers.title" }) }}
+        />
+        <Stack.Screen
           name="decisions"
           options={{ title: intl.formatMessage({ id: "statements.title" }) }}
         />
@@ -434,8 +484,8 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
-      {/* The platform's costs, its operator's legal texts and a report
-          without an account are public: open in every state. A guard
+      {/* The platform's costs, its operator's legal texts, a report without
+          an account and an invitation link are public: open in every state. A guard
           that closes falls back to the first open route in the router's
           order (groups, then shorter names), so a public route needs a
           name longer than "welcome". */}
@@ -444,6 +494,10 @@ function Routes({
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
       />
       <Stack.Screen name="legal-texts/[document]" />
+      <Stack.Screen
+        name="invitation"
+        options={{ title: intl.formatMessage({ id: "welcome.invitation" }) }}
+      />
       <Stack.Screen
         name="report-content"
         options={{ title: intl.formatMessage({ id: "openReport.title" }) }}

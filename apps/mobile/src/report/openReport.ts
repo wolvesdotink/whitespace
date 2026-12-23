@@ -11,7 +11,8 @@ import type { ReportEntry } from "../reports/reports";
 import { isPostId, type NewReport, type Outcome, type ReportReceipt } from "../session/controller";
 import { problemOf } from "../session/problems";
 import { publicHubUrl } from "../session/publicHub";
-import { timedFetch } from "../session/transport";
+import { timedFetch, uncached } from "../session/transport";
+import { webAddress } from "../share/webAddress";
 import type { Subject } from "./report";
 
 export const OPEN_REPORT_PATH = "/report-content" satisfies Href;
@@ -27,7 +28,34 @@ function nothing(error: ApiError): Outcome<null> {
 
 function openHub() {
   const baseUrl = publicHubUrl();
-  return baseUrl === null ? null : createApiClient({ baseUrl, fetch: timedFetch() });
+  return baseUrl === null ? null : createApiClient({ baseUrl, fetch: uncached(timedFetch()) });
+}
+
+/**
+ * The report without an account, with the address of `page` filled in. An
+ * installed app without the web app's address writes the hub's instead:
+ * the form there reads only what follows it.
+ */
+export function openReportHref(page: Href): Href {
+  const address = webAddress(page) ?? webAddress(page, publicHubUrl() ?? undefined);
+  return address === null ? OPEN_REPORT_PATH : { pathname: OPEN_REPORT_PATH, params: { address } };
+}
+
+/** Whether the hub keeps from people without an account what a read without one asked for. */
+const closed = (error: ApiError) => error.kind === "problem" && error.is("sign_in_required");
+
+/** Whether people without an account get no post or page here, or null when the hub does not say. */
+export async function isClosedToVisitors(
+  content: { post: string } | { handle: string },
+  signal: AbortSignal,
+): Promise<boolean | null> {
+  const hub = openHub();
+  if (hub === null) return null;
+  const read =
+    "post" in content
+      ? await hub.get("/posts/{post_id}", { path: { post_id: content.post }, signal })
+      : await hub.get("/profiles/{handle}", { path: { handle: content.handle }, signal });
+  return read.ok ? false : closed(read.error) ? true : null;
 }
 
 const NO_HUB = { ok: false, problem: { kind: "unexpected" } } as const;
@@ -62,7 +90,9 @@ export function namedBy(
 /**
  * What `address` names, or null when that is nothing the hub publishes. No
  * route reads one comment by its id, so for that the hub says so when it
- * gets the report.
+ * gets the report. A post its author shows to signed-in people only can be
+ * reported too, by its id. A profile cannot: a report names the account, and
+ * the hub does not say which one it is.
  */
 export async function findContent(address: string): Promise<Outcome<Addressed | null>> {
   const named = namedBy(address);
@@ -72,10 +102,12 @@ export async function findContent(address: string): Promise<Outcome<Addressed | 
   if (named.kind === "handle") {
     const read = await hub.get("/profiles/{handle}", { path: { handle: named.handle } });
     if (read.ok) return { ok: true, value: { kind: "profile", account: read.data.account } };
-    return nothing(read.error);
+    return closed(read.error)
+      ? { ok: false, problem: { kind: "signed_in_only" } }
+      : nothing(read.error);
   }
   const read = await hub.get("/posts/{post_id}", { path: { post_id: named.post } });
-  return read.ok ? { ok: true, value: named } : nothing(read.error);
+  return read.ok || closed(read.error) ? { ok: true, value: named } : nothing(read.error);
 }
 
 /** The secret of one report: the hub answers a repeat with it as it answered the first. */

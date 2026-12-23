@@ -21,7 +21,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 410, 413 |
 | `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 410, 413 |
 | `GET /social/blocks` | The accounts the caller blocks, in pages | 200, 400, 401, 410, 413 |
-| `PUT /social/post-likes/{post_id}` | The caller likes the post | 200, 400, 401, 404, 410, 413 |
+| `PUT /social/post-likes/{post_id}` | The caller likes the post | 200, 400, 401, 404, 409, 410, 413 |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like | 204, 400, 401, 410, 413 |
 | `GET /social/post-likes` | Whether the caller likes each post of `post_ids` | 200, 400, 401, 410, 413 |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and the accounts that like it, in pages | 200, 400, 401, 404, 410, 413 |
@@ -50,9 +50,10 @@ Refusals are problem details with a `code`:
 | `cannot_block_self` | 422 | `PUT /social/blocks/{account}` names the caller |
 | `following_limit_reached` | 409 | The caller already follows 5,000 accounts |
 | `follow_not_allowed` | 409 | A block between the two accounts prevents the follow |
+| `like_not_allowed` | 409 | A block between the caller and the post's account prevents the like |
 | `block_limit_reached` | 409 | The caller already has 5,000 blocks |
-| `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted |
-| `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
+| `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted, or a follow one it closed |
+| `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted or closed. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
 
 `post_not_found` is the posts module's code for a post it does not serve, with the same meaning, so a client handles both the same way. `malformed` also answers a post id that is not 66 lowercase hex digits, and a `post_ids` that is missing, empty, longer than 50 ids or holds a malformed one.
 
@@ -66,9 +67,9 @@ The module stores nothing about who looks at what. A read is a query and nothing
 
 ### Blocks
 
-Only the blocker reads its blocks. No route tells anyone else that a block exists, how many an account made or how many name it. The blocked account sees that its follow ended, and a new one is refused with a code that names no reason (`follow_not_allowed`). No route shows the blocker's own number of blocks.
+Only the blocker reads its blocks. No route tells anyone else that a block exists, how many an account made or how many name it. The blocked account sees that its follow and its likes ended, and a new one is refused with a code that names no reason (`follow_not_allowed`, `like_not_allowed`). No route shows the blocker's own number of blocks.
 
-Other modules ask through `ws_core::BlockCheck`, which this module implements: which of up to a page of accounts block the caller or are blocked by it, in one query. It does not say who blocked whom. The organisations module uses it for invitations.
+Other modules ask through `ws_core::BlockCheck`, which this module implements: which of up to a page of accounts block the caller or are blocked by it, in one query. The organisations module uses it for invitations. The comments module and the decision of an appeal ask with `lock_blocked_between`, which says who blocks whom and holds the answer until their transaction ends; no answer of a route passes on which of the two it is.
 
 ### Likes
 
@@ -106,6 +107,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Following oneself | Refused with `cannot_follow_self` (422). `DELETE` and `GET` for oneself answer as for any account the caller does not follow | Accepting it: a follow of oneself means nothing and would count |
 | Accounts that do not exist | Any well-formed account id can be followed or blocked. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
 | A follow of a deleted account | Refused with `account_deleted` (410). The hub's deletion status is public anyway (`GET /identity/accounts/{account}/deletion`), so the answer tells nothing new | Answering as for any account: the edge would land after the deletion and keep the deleted account's id |
+| A closed account | A follow of it and a like of its posts are refused as for a deleted account. The lists and the counts keep it, because a reversal must bring the follow back and the reader must be able to unfollow | Hiding its rows: a filter in the query of each page |
 | Ending a follow with a deleted account | 204 and no change, no event: the deletion handler removes the edge | Removing it in the request: the handler does it anyway, and an event would name the deleted account again |
 | Follow limit | 5,000 accounts per follower, `following_limit_reached` (409) above it. Following an account the caller already follows succeeds at the limit | No limit: one account could store as many rows as it likes |
 | Removing a follower | The follower may follow again at once. To stop it, block the account | A removal that also blocks: the two are separate actions with separate events |
@@ -132,19 +134,20 @@ These are the rules and defaults of the first version. The project owner may cha
 | Total | Stored on the post's row and changed with the like, under the same lock | Counting rows on every read: the cost grows with the likes of a post |
 | How many likes an account may give | No limit but the rate limit, `like`: 120, then one every 5 seconds | A limit like the follow limit: a like is not shown to anyone but its author, so many likes cost only rows, and the rate limit bounds those |
 | What a blocked follow answers | 409 `follow_not_allowed` with "This account cannot follow that account.", the same for both directions: it does not say who blocked whom, or that a block is the reason | The limit's code (`following_limit_reached`): hides nothing and makes a client say something false. A code that names the block: tells a hostile person more than the refusal has to |
+| What a block does to the likes between the two | It removes them in its transaction, in both directions, and refuses new ones. A lift does not bring them back, as it does not bring back the follows | Leaving them, and the app hiding them in the author's list: the total would not match the list, and the person would keep meeting the account they blocked |
 | Whether the blocker can follow the blocked | Neither side can follow while the block stands. A block means "I do not want this account near me", and a follow from the blocker would contradict that | Allowing the blocker to follow: it surprises because the blocker asked for distance |
 | Block limit | 5,000 blocks per account, the same as the follow limit, `block_limit_reached` (409) above it | No limit: one account could store as many rows as it likes |
 | Rate limit class of blocks | `block`, a class of its own: the class says what a suspended account may do, and it may protect itself but not follow | `follow`, which would close blocking to a suspended account |
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
+Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A block then locks the posts whose likes it removes, as described under likes below. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
 
 The limit is read from the follower's locked row, so two follows of one account at once never pass it together. The counts change in the same transaction as the edge, so they never drift from the rows.
 
 A popular account's row is locked by every follow of it, one after the other. That is the cost of exact counts and of the lock order. If it ever limits throughput, the follower count can move to several rows per account that are summed on read.
 
-A like takes, in this order: the post id's lock, shared, through `PublishedPosts::lock_post` (the posts module's deletion and publication take it exclusively); the shared locks on the standing of the liker and of the post's account; then the post's row in `liked_posts`, inserted just before it is locked if it is missing. The like and the total change only while the row is held, so two likes of one account never add two rows, and a like and an unlike of one account end as the one that took the row later. An unlike takes the liker's standing, then the post's row. The handlers lock only rows of `liked_posts`, in ascending post id order. No transaction of this module holds a row and then waits for a post id lock or a standing, so likes and follows cannot wait for each other in a cycle.
+A like takes, in this order: the post id's lock, shared, through `PublishedPosts::lock_post` (the posts module's deletion and publication take it exclusively); the shared locks on the standing of the liker and of the post's account; then the post's row in `liked_posts`, inserted just before it is locked if it is missing. The like and the total change only while the row is held, so two likes of one account never add two rows, and a like and an unlike of one account end as the one that took the row later. An unlike takes the liker's standing, then the post's row. Between the standings and the post's row, a like also takes the rows of `accounts` of the liker and the post's account, shared: a block between the two takes them exclusively, so a block that commits first refuses the like, and one that commits later removes it. A block takes the rows of `liked_posts` after those of `accounts` too, in ascending post id order. The handlers lock only rows of `liked_posts`, in ascending post id order. No transaction of this module holds a row and then waits for a post id lock or a standing, so likes and follows cannot wait for each other in a cycle.
 
 `src/store.rs` explains each step, gives the lock order of every transaction and argues why no edge and no like lands after an account deletion, and no like after its post's deletion. `src/tests/concurrency.rs` and `src/tests/deletion.rs` test the races with hooks and observed lock waits, never with sleeps.
 
@@ -215,9 +218,7 @@ The likes an account's posts received are in its export. The author can read the
 
 ## Not here yet
 
-- Refusing or holding a blocked account's comments under the blocker's posts.
-- Taking a blocked account's likes away.
-- Leaving the blocker's posts out of what the blocked account's feed, explore and profile reads serve, and the reverse.
+- Keeping the blocker's posts from the blocked account. They are public and served without a signature, so a block cannot do that.
 - Blocking by a moderator.
 - Muting.
 - Likes of stories, view counts and notifications of likes.

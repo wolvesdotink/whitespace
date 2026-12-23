@@ -10,6 +10,7 @@ use crate::error::{ErrorCode, Result};
 use crate::media::{self, DraftImage};
 use crate::{SignedManifest, SignedStory};
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl Session {
     /// Builds and signs a text story (stories protocol, section 7) and
     /// returns the envelope, the story id and the JSON body of
@@ -140,7 +141,10 @@ impl Session {
             .with_paid_partnership(paid_partnership);
         self.signed_story(&story)
     }
+}
 
+// Not for bindings: UniFFI exports every method of a block it is on.
+impl Session {
     /// Signs `story` once it passes the hub's publish rule.
     fn signed_story(&self, story: &Story) -> Result<SignedStory> {
         story.check_publishable()?;

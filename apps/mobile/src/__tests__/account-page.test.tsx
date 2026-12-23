@@ -3,7 +3,8 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes } from "@whitespace/ui";
-import { fireEvent, screen } from "expo-router/testing-library";
+import { router, Stack } from "expo-router";
+import { act, fireEvent, screen } from "expo-router/testing-library";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME, RTL_TEXT } from "../testing/fixtures";
 import {
   deferred,
@@ -193,6 +194,13 @@ describe("following", () => {
   });
 });
 
+it("leads from another account's page to the form that reports its profile", async () => {
+  await renderScreens(memoryApi(world()).api, { "report/profile/[account]": () => null }, "/u/noa");
+  const name = `Report the profile of ${inSentence(RTL_NAME)}`;
+  await fireEvent.press(await screen.findByRole("link", { name }));
+  expect(screen).toHavePathname(`/report/profile/${C}`);
+});
+
 describe("a page that is not there", () => {
   it("says no one has an unknown handle", async () => {
     const memory = memoryApi(world());
@@ -289,5 +297,15 @@ describe("a page that is not there", () => {
     await openPage(memoryApi(world()), "/u/quill");
     expect(await screen.findByText("profile screen")).toBeOnTheScreen();
     expect(screen).toHavePathname("/profile");
+  });
+
+  it("leaves a screen alone that opened over the page of the own handle", async () => {
+    const memory = memoryApi(world());
+    const answer = deferred<{ ok: true; value: ReturnType<typeof profileOf> }>();
+    memory.queue("readProfileByHandle", answer.promise);
+    await renderScreens(memory.api, { _layout: () => <Stack /> }, "/u/quill");
+    await act(async () => router.push("/followers"));
+    await act(async () => answer.resolve({ ok: true, value: profileOf(OWN, "quill", "Quill") }));
+    expect(screen).toHavePathname("/followers");
   });
 });

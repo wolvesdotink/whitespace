@@ -142,6 +142,10 @@ fn view(org: store::Organisation) -> OrganisationView {
         website: org.website,
         legal_notice: org.legal_notice,
         created_at: org.role.map(|_| org.created_at.unix_timestamp()),
+        removed_by_cases: match org.role {
+            Some(_) => org.removed_by.iter().map(|case| hex(case)).collect(),
+            None => Vec::new(),
+        },
         role: org.role.map(|role| store::role_name(role).to_owned()),
     }
 }
@@ -204,8 +208,9 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
 /// Read one organisation.
 ///
 /// Returns the organisation if the caller is a member, and its public page
-/// to anyone else once it is verified. For anyone else before that, and for
-/// an id that does not exist, the same 404.
+/// to anyone else once it is verified, unless a moderator removed it. For
+/// anyone else without a public page, and for an id that does not exist, the
+/// same 404.
 #[utoipa::path(
     get, path = "/{id}", tag = "organisations",
     params(("id" = String, Path, description = "The organisation, 32 hex digits.")),

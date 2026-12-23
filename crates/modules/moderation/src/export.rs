@@ -15,7 +15,7 @@ use crate::store::{self, Named};
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
 /// its appeals, by case id, each with its decision, then the words of its
-/// profile that a decision removed, by case id. The format is in the
+/// profile in each case decided with a removal, by case id. The format is in the
 /// crate README.
 pub(crate) struct ReportsExport;
 
@@ -51,7 +51,7 @@ async fn write(
                 "email": email,
             });
             let account = content.author.map(|account| crate::hex(account.as_bytes()));
-            let ids = match content.named {
+            let ids = match &content.named {
                 Named::Post(id) => vec![("post_id", Some(id.to_text()))],
                 Named::Comment {
                     comment_id,
@@ -62,6 +62,9 @@ async fn write(
                 ],
                 Named::Story(id) => vec![("story_id", Some(id.to_text()))],
                 Named::Profile(_) => vec![("account", account)],
+                Named::Organisation { id, .. } => {
+                    vec![("organisation_id", Some(crate::hex(id)))]
+                }
             };
             if let Some(data) = data.as_object_mut() {
                 data.extend(
@@ -144,12 +147,13 @@ async fn write(
         let page = store::export_removed_profiles(conn, account, &after)
             .await
             .map_err(export_error)?;
-        for (case_id, handle, display_name, bio, decided_at) in &page {
+        for (case_id, handle, display_name, bio, fields, decided_at) in &page {
             let data = json!({
                 "case_id": crate::hex(case_id),
                 "handle": handle,
                 "display_name": display_name,
                 "bio": bio,
+                "removed_fields": fields,
                 "decided_at": decided_at,
             });
             sink.record("removed_profile", &data).await?;

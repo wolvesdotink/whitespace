@@ -48,8 +48,8 @@ function hub(...answers: Answer[]) {
 
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 
-async function open() {
-  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, "/report-content");
+async function open(url = "/report-content") {
+  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, url);
   // A real answer's body needs real timers to arrive.
   jest.useRealTimers();
 }
@@ -72,6 +72,16 @@ it.each([
   ["ada", null],
 ])("%s names %j", (address, named) => {
   expect(namedBy(address)).toEqual(named);
+});
+
+it("says how long the hub keeps a name and an email address where it asks for them", async () => {
+  hub({ status: 200, body: { account: "5".repeat(32) } });
+  await open();
+  await name(`${AT}/u/ada`);
+  await press(en["report.category.hate"]);
+  await press(en["report.ground.illegal"]);
+  expect(await screen.findByLabelText(en["report.email"])).toBeOnTheScreen();
+  expect(screen.getByText(en["report.identityHowLong"])).toBeOnTheScreen();
 });
 
 it("gives the code only from the hub's answer, and repeats a lost report as the same one", async () => {
@@ -107,6 +117,24 @@ it("gives the code only from the hub's answer, and repeats a lost report as the 
   expect(sent.some(({ signed }) => signed)).toBe(false);
 });
 
+it("opens the form for a post shown to signed-in people only, from the address a link filled in", async () => {
+  const address = `${AT}/post-comments/${POST}`;
+  const sent = hub(problem(401, "sign_in_required"));
+  await open(`/report-content?address=${encodeURIComponent(address)}`);
+  expect(screen.getByLabelText(en["openReport.address"])).toHaveDisplayValue(address);
+  await press(en["openReport.addressSend"]);
+  expect(await screen.findByRole("button", { name: en["report.category.spam"] })).toBeOnTheScreen();
+  expect(sent.map(({ url }) => url)).toEqual([`https://hub.example/posts/${POST}`]);
+});
+
+it("says that a profile is for signed-in people only, and opens no form for it", async () => {
+  hub(problem(401, "sign_in_required"));
+  await open(`/report-content?address=${encodeURIComponent(`${AT}/u/quill.fern`)}`);
+  await press(en["openReport.addressSend"]);
+  expect(await screen.findByText(en["visitor.signedInOnly"])).toBeOnTheScreen();
+  expect(screen.getByLabelText(en["openReport.address"])).toBeOnTheScreen();
+});
+
 it("shows what became of the report of a code, however it is typed, and says when there is none", async () => {
   const complaint = { state: "by_contact" };
   const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
@@ -117,7 +145,7 @@ it("shows what became of the report of a code, however it is typed, and says whe
   const field = screen.getByLabelText(en["openReport.code"]);
   await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
   await press(en["openReport.codeSend"]);
-  expect(await screen.findByText(/^Whitespace removed the profile on/)).toBeOnTheScreen();
+  expect(await screen.findByText(/decided to remove something from the profile/)).toBeOnTheScreen();
   expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
   expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
   expect(screen.queryByText(/^Reported profile/)).toBeNull();
@@ -125,5 +153,5 @@ it("shows what became of the report of a code, however it is typed, and says whe
   await fireEvent.changeText(field, "f".repeat(32));
   await press(en["openReport.codeSend"]);
   expect(await screen.findByText(en["openReport.codeNothing"])).toBeOnTheScreen();
-  expect(screen.queryByText(/^Whitespace removed the profile on/)).toBeNull();
+  expect(screen.queryByText(/decided to remove something from the profile/)).toBeNull();
 });

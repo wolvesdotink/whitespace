@@ -38,7 +38,7 @@ async fn the_first_put_creates_the_profile_and_every_read_finds_it(pool: PgPool)
             "updated_at": T0,
             "next_handle_change_at": null,
             "held_handles": [],
-            "removed_by_case": null,
+            "removed_fields": [],
         })
     );
     assert_no_count_keys(&own);
@@ -69,7 +69,7 @@ async fn the_first_put_creates_the_profile_and_every_read_finds_it(pool: PgPool)
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_later_put_replaces_the_profile(pool: PgPool) {
+async fn a_later_put_changes_the_members_it_holds(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
     site.put(quill, &body("quill.fern", "Quill", Some("Old bio.")))
@@ -83,7 +83,7 @@ async fn a_later_put_replaces_the_profile(pool: PgPool) {
     let own = reply.assert_status(StatusCode::OK);
     assert_eq!(reply.header("location"), None);
     assert_eq!(own["display_name"], "Quill Fern");
-    assert_eq!(own["bio"], Value::Null, "a missing bio removes the bio");
+    assert_eq!(own["bio"], Value::Null, "a null bio removes the bio");
     assert_eq!(own["created_at"], T0);
     assert_eq!(own["updated_at"], T0 + 60);
 
@@ -96,11 +96,21 @@ async fn a_later_put_replaces_the_profile(pool: PgPool) {
         )
         .await;
     assert_eq!(reply.assert_status(StatusCode::OK)["updated_at"], T0 + 60);
+    // A member that is left out stays as it is.
+    site.put(quill, &json!({"bio": "New bio."}))
+        .await
+        .assert_status(StatusCode::OK);
+    let reply = site.put(quill, &json!({"display_name": "Fern"})).await;
+    let own = reply.assert_status(StatusCode::OK);
+    assert_eq!(
+        (&own["handle"], &own["display_name"], &own["bio"]),
+        (&json!("quill.fern"), &json!("Fern"), &json!("New bio."))
+    );
     // An empty bio is no bio.
     let reply = site
         .put(quill, &body("quill.fern", "Quill Fern", Some("  \n ")))
         .await;
-    assert_eq!(reply.assert_status(StatusCode::OK)["updated_at"], T0 + 60);
+    assert_eq!(reply.assert_status(StatusCode::OK)["bio"], Value::Null);
     site.assert_consistent().await;
 }
 
@@ -238,6 +248,7 @@ async fn bodies_that_do_not_parse_are_malformed(pool: PgPool) {
         r#"{"handle": "quill"}"#.to_owned(),
         r#"{"display_name": "Q"}"#.to_owned(),
         r#"{"handle": 7, "display_name": "Q"}"#.to_owned(),
+        r#"{"handle": null, "display_name": "Q"}"#.to_owned(),
         r#"{"handle": "quill", "display_name": "Q", "bio": 3}"#.to_owned(),
         // The account never comes from the body.
         format!(

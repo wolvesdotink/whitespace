@@ -1,0 +1,11 @@
+[Unit]
+Description=Tells the operator that a case waits for a moderator
+After=postgresql.service network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=/etc/whitespace/site.env
+StateDirectory=whitespace-cases
+StateDirectoryMode=0700
+ExecStart=/opt/whitespace/cases.sh

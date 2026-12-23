@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { Linking, Platform, View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSnapshot } from "../state/accountStores";
 import type { PushStore, PushWords } from "./push";
@@ -21,13 +21,14 @@ const STATES = {
   on: { says: "push.on", press: { what: "turn_off", label: "push.turnOff" } },
   off: { says: "push.off", press: { what: "turn_on", label: "push.turnOn" } },
   unsupported: { says: "push.unsupported", press: null },
+  home_screen: { says: "push.homeScreen", press: null },
   no_key: { says: "push.noKey", press: null },
   denied: { says: "push.denied", press: null },
   refused: { says: "push.refused", press: { what: "check", label: "common.tryAgain" } },
   failed: { says: null, press: { what: "check", label: "common.tryAgain" } },
 } as const;
 
-/** Whether this browser is told of a new sign-in, and the button that changes it. */
+/** Whether this device is told of a new sign-in, and the button that changes it. */
 export function PushControl({ push, offer = false }: { push: PushStore; offer?: boolean }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -47,6 +48,13 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
       {says !== null && <Text aria-live="polite">{intl.formatMessage({ id: says })}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         {press !== null && button(press.label, press.what)}
+        {/* The phone asks no second time: only its settings can change it. */}
+        {state.kind === "denied" && Platform.OS !== "web" && (
+          <PillButton
+            label={intl.formatMessage({ id: "push.settings" })}
+            onPress={() => void Linking.openSettings()}
+          />
+        )}
         {offer && button("push.later", "turn_off")}
       </View>
     </View>

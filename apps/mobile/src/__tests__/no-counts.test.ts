@@ -368,6 +368,11 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The owner's blocked accounts list, which only the own profile opens.",
   },
   {
+    file: "apps/mobile/src/state/blocks.ts",
+    name: "readBlocks",
+    reason: "The owner's blocks, kept private in the store to leave those accounts out of lists.",
+  },
+  {
     file: "apps/mobile/src/people/PeopleList.tsx",
     name: "total",
     reason: "How many accounts like the author's post, shown on the author's list only.",

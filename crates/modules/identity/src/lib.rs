@@ -11,6 +11,7 @@
 //!
 //! | Route | Signed by | Why |
 //! |---|---|---|
+//! | `GET /identity/sign-up` | nobody | Who can create an account, for a person who has none. |
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
 //! | `POST /identity/account-lookups` | nobody | A person who signs in holds only the recovery phrase, and a root key is public. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
@@ -28,7 +29,8 @@
 //!
 //! 1. `POST /identity/reservations` with the root key. The hub draws a
 //!    random account id, records it as issued forever, and keeps it open
-//!    for that root key for [`RESERVATION_LIFETIME_SECS`].
+//!    for that root key for [`RESERVATION_LIFETIME_SECS`]. This is where
+//!    the hub decides who can create an account, see [`SignUp`].
 //! 2. `POST /identity/accounts` with the id and a device certificate signed
 //!    by that root key over it, signed by the device key the certificate
 //!    certifies. The hub verifies the certificate with the reserved root
@@ -36,6 +38,7 @@
 //!    account, the root key and the certificate in one transaction. On a
 //!    hub that publishes terms, the body also names the text the person
 //!    accepted, and the hub records it there too, see [`TermsAcceptance`].
+//!    If the reservation took an invitation, the same transaction spends it.
 //!
 //! No one can squat an id: ids are random and never reused, and a
 //! reservation is useful only to the holder of its root key. No one can
@@ -57,7 +60,8 @@
 //! code of section 16 of the identity protocol, or one of the API codes
 //! `key_in_use`, `root_key_in_use`, `revoked`, `unknown_account`, `account_exists`,
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
-//! `export_busy`, `export_unavailable` and `terms_not_current`. The status
+//! `export_busy`, `export_unavailable`, `terms_not_current`,
+//! `sign_up_closed`, `invitation_unknown` and `invitation_over`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -66,7 +70,7 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience`, `device_too_new` | | 403 |
+//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over` | | 403 |
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
@@ -160,6 +164,7 @@ mod error;
 mod export;
 mod export_route;
 mod hooks;
+mod invitations;
 mod readers;
 mod routes;
 mod store;
@@ -187,17 +192,26 @@ pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
+pub use invitations::{SignUp, invite};
 pub use readers::{Readers, ReadersSetting};
 pub use routes::{
     AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
     ListedDevice, NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewRootKeyChange,
     NewSignOut, Reservation, ReservationRequest, RevocationKindView, RevocationReceipt,
-    RootKeyChangeReceipt, WaitingRevocation,
+    RootKeyChangeReceipt, SignUpView, WaitingRevocation,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use terms::{CurrentTerms, TermsAcceptance};
 pub use text::parse_key_id;
 pub use verifier::IdentityVerifier;
+
+/// The account's own export and deletion without its signature, for a
+/// person who lost their keys. No route leads here, only commands of the
+/// hub binary on the server.
+pub mod operator {
+    pub use crate::export_route::export_unsealed;
+    pub use crate::store::{delete_unsigned, give_reason, recorded_at};
+}
 
 /// The identity module.
 pub struct Identity {
@@ -313,24 +327,39 @@ impl Module for Identity {
                 include_str!("../migrations/0006_readers.sql"),
             ),
             Migration::new(
-                7,
-                "root key changes",
-                include_str!("../migrations/0007_root_key_changes.sql"),
-            ),
-            Migration::new(
-                8,
-                "device keys that a root key change leaves out",
-                include_str!("../migrations/0008_left_out_keys.sql"),
-            ),
-            Migration::new(
                 9,
-                "root keys that a change replaced",
-                include_str!("../migrations/0009_replaced_root_keys.sql"),
+                "closed accounts",
+                include_str!("../migrations/0009_closed_accounts.sql"),
             ),
             Migration::new(
-                10,
+                12,
+                "invitations",
+                include_str!("../migrations/0012_invitations.sql"),
+            ),
+            Migration::new(
+                13,
+                "reasons of the operator's exports and deletions",
+                include_str!("../migrations/0013_operator_reasons.sql"),
+            ),
+            Migration::new(
+                14,
+                "root key changes",
+                include_str!("../migrations/0014_root_key_changes.sql"),
+            ),
+            Migration::new(
+                15,
+                "device keys that a root key change leaves out",
+                include_str!("../migrations/0015_left_out_keys.sql"),
+            ),
+            Migration::new(
+                16,
+                "root keys that a change replaced",
+                include_str!("../migrations/0016_replaced_root_keys.sql"),
+            ),
+            Migration::new(
+                17,
                 "revocations that wait",
-                include_str!("../migrations/0010_waiting_revocations.sql"),
+                include_str!("../migrations/0017_waiting_revocations.sql"),
             ),
         ]
     }

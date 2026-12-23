@@ -27,7 +27,8 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
-use std::time::{Duration, Instant};
+#[path = "../../../../ws-core/tests/support/site.rs"]
+pub mod site;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -36,14 +37,17 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldProfile, HeldStory,
-    LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileWords, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldPost,
+    HeldProfile, HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry,
+    OrganisationWords, Problem, ProfileField, ProfileWords, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
+
+use site::TestBlockCheck;
 
 pub const MODERATOR: [u8; 16] = [0x99; 16];
 
@@ -163,6 +167,33 @@ impl StaffLog for Log {
                 .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))
         })
     }
+
+    /// Every entry of this log was written at second 240.
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        since: StaffAction,
+        _: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async move {
+            let actor: Option<[u8; 16]> = sqlx::query_scalar(
+                "SELECT actor FROM test_staff.log
+                 WHERE resource = $1 AND actor <> $2 AND action = $3
+                   AND seq > (SELECT coalesce(max(seq), 0) FROM test_staff.log
+                              WHERE resource = $1 AND action = $4)
+                 ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(entry.resource.as_bytes())
+            .bind(&reader.as_bytes()[..])
+            .bind(entry.action.as_str())
+            .bind(since.as_str())
+            .fetch_optional(conn)
+            .await?;
+            Ok(actor.map(|actor| (StaffId::from_bytes(actor), 240)))
+        })
+    }
 }
 
 pub struct Posts;
@@ -231,6 +262,16 @@ impl PublishedPosts for Posts {
             .await?;
             Ok(())
         })
+    }
+
+    /// No stand-in holds a post's bytes, see [`Comments`].
+    fn held_post<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -413,9 +454,10 @@ impl PublishedProfiles for NoProfiles {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: &'a ProfileWords,
+        _: &'a [ProfileField],
         _: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async { Ok(false) })
+    ) -> LookupFuture<'a, Vec<ProfileField>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn lift<'a>(
@@ -425,6 +467,54 @@ impl PublishedProfiles for NoProfiles {
         _: [u8; 16],
     ) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// Holds no organisation: `bins/ws-api/tests/organisation_reports.rs` runs
+/// the cases of organisations against the real module.
+pub struct NoOrganisations;
+
+impl PublishedOrganisations for NoOrganisations {
+    fn lock_shown<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_organisation<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn owned<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -508,7 +598,7 @@ impl ws_core::AccountSuspension for NoSuspensions {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: [u8; 16],
-        _: ws_protocol::UnixTime,
+        _: Option<ws_protocol::UnixTime>,
     ) -> LookupFuture<'a, bool> {
         unimplemented!()
     }
@@ -598,6 +688,7 @@ impl Site {
             .execute(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        TestBlockCheck::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(Accounts)
             .with_staff_verifier(Staff)
@@ -606,8 +697,10 @@ impl Site {
             .with_published_comments(Comments)
             .with_published_stories(NoStories)
             .with_published_profiles(NoProfiles)
+            .with_published_organisations(NoOrganisations)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
+            .with_block_check(TestBlockCheck)
             .with_account_suspension(NoSuspensions)
             .with_key_directory(KeyDir);
         let (router, _) = registry.router().split_for_parts();
@@ -713,7 +806,12 @@ impl Site {
 
     /// Every case of the queue, page by page.
     pub async fn queue(&self) -> Vec<Value> {
-        let (mut cases, mut path) = (Vec::new(), "/moderation/cases".to_owned());
+        self.queue_from("/moderation/cases".to_owned()).await
+    }
+
+    /// Every case from the page `path` on.
+    pub async fn queue_from(&self, mut path: String) -> Vec<Value> {
+        let mut cases = Vec::new();
         loop {
             let (status, page) = self.staff_get(&path, "staff moderate").await;
             assert_eq!(status, StatusCode::OK, "{page}");
@@ -866,26 +964,6 @@ pub fn delisting() -> Value {
     let mut body = removal();
     body["delist_media"] = json!(true);
     body
-}
-
-/// Waits until `n` backends of this test's database wait for a lock.
-pub async fn lock_waiters(pool: &PgPool, n: i64) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT l.pid) FROM pg_locks l
-             JOIN pg_stat_activity a ON a.pid = l.pid
-             WHERE a.datname = current_database() AND NOT l.granted",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        if waiting >= n {
-            return;
-        }
-        assert!(Instant::now() < deadline, "only {waiting} of {n} waited");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
 }
 
 /// Every entry `by` reads at `/moderation/{list}`, page by page.

@@ -105,8 +105,8 @@ it.each<[string, Problem, boolean]>([
     await write();
     await fireEvent.press(publishButton(en["storyWriter.publish"]));
     const { id, values } = messageOf(problem);
-    // On the screen, and said by the announcements.
-    expect(await screen.findAllByText(intl.formatMessage({ id }, values))).toHaveLength(2);
+    // Once: the alert on the screen says it, and the announcements stay out.
+    expect(await screen.findAllByText(intl.formatMessage({ id }, values))).toHaveLength(1);
     expect(screen.getByLabelText(en["storyWriter.label"])).toHaveDisplayValue(WORDS);
     await fireEvent.press(publishButton(en[keeps ? "common.tryAgain" : "storyWriter.publish"]));
     expect(await screen.findByText("stories screen")).toBeOnTheScreen();

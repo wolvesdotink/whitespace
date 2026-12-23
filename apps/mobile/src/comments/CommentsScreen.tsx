@@ -1,5 +1,5 @@
 import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect } from "expo-router";
+import { useIsFocused } from "expo-router";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -9,15 +9,24 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
-import { BylineView, Timeline, type TimelineStatus } from "../page/Timeline";
+import { BylineView, Timeline } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
-import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
-import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
+import type { AccountApi, CommentsPage, Outcome, Post, PostComment } from "../session/controller";
+import {
+  authorOf,
+  type Byline,
+  bylinesOf,
+  type FeedEntry,
+  storesFor,
+  useLeaveOut,
+  useSnapshot,
+} from "../state/accountStores";
+import type { BlockStore } from "../state/blocks";
+import { PagedList, type PageReader } from "../state/pagedList";
 import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
@@ -28,6 +37,7 @@ import {
   type OwnCommentsState,
   useOwnComments,
 } from "./OwnComments";
+import { PostAbove } from "./PostAbove";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
@@ -35,14 +45,12 @@ import {
  * comments. The list owns both, so a refresh that replaces the comments
  * replaces the marks too.
  */
-type Entry =
-  | {
-      readonly id: string;
-      readonly kind: "comment";
-      readonly comment: PostComment;
-      readonly byline: Byline;
-    }
-  | { readonly id: string; readonly kind: "failed" };
+type Entry = (CommentRow & { readonly byline: Byline }) | FailedRow;
+type CommentRow = { readonly id: string; readonly kind: "comment"; readonly comment: PostComment };
+type FailedRow = { readonly id: string; readonly kind: "failed" };
+
+const writerOf = (entry: CommentRow | FailedRow) =>
+  entry.kind === "comment" ? entry.comment.writer : null;
 
 export const LABELS = {
   loading: "comments.loading",
@@ -50,24 +58,56 @@ export const LABELS = {
   loadMore: "comments.loadMore",
 } as const;
 
-/** Metadata the list carries from each accepted page. */
-type CommentsMeta = { readonly closed: boolean };
+/**
+ * Metadata the list carries from each accepted page, with the post the
+ * comments stand under, or `null` where the reader blocks its author.
+ */
+type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry | null };
 
 /**
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
  * The page's `closed` flag is stored in the list's metadata, so only
- * accepted pages can set it.
+ * accepted pages can set it. With `post`, the first page reads that post
+ * too, so what the screen shows of both loads, fails and refreshes as one.
+ * With `blocks` it leaves out what blocked accounts wrote, that post included.
  */
 export function commentList(
-  api: AccountApi,
+  api: Pick<AccountApi, "readPost" | "readProfileOf">,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
+  post?: { readonly id: string; readonly signal: AbortSignal },
+  blocks?: BlockStore,
 ) {
-  const list = new PagedList<Entry, CommentsMeta>(async (cursor) => {
+  const readRows: PageReader<CommentRow | FailedRow, CommentsMeta> = async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
+    const rows = comments.map((comment) => ({ id: comment.id, kind: "comment", comment }) as const);
+    return {
+      ok: true,
+      value: {
+        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...rows] : rows,
+        nextCursor,
+        meta: { closed: closed === true },
+      },
+    };
+  };
+  const readPost = async ({ id, signal }: NonNullable<typeof post>) => {
+    const one: PageReader<Post> = async () => {
+      const answer = await api.readPost(id, signal);
+      return answer.ok ? { ok: true, value: { items: [answer.value], nextCursor: null } } : answer;
+    };
+    return (blocks?.leaveOut(authorOf, one) ?? one)(null);
+  };
+  const readShown = blocks?.leaveOut(writerOf, readRows) ?? readRows;
+  const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
+    const [top, answer] = await Promise.all([
+      cursor === null && post !== undefined ? readPost(post) : null,
+      readShown(cursor),
+    ]);
+    if (top?.ok === false) return top;
+    if (!answer.ok) return answer;
     // A next page names a writer the list already shows without a request.
     const known = new Map<string, Byline>();
     if (cursor !== null) {
@@ -75,30 +115,35 @@ export function commentList(
         if (entry.kind === "comment") known.set(entry.comment.writer, entry.byline);
       }
     }
+    const shown = top?.value.items[0];
+    const author = shown === undefined ? null : authorOf(shown);
     const bylines = await bylinesOf(
       api,
-      comments.map((comment) => comment.writer),
+      [author, ...answer.value.items.map(writerOf)].filter((account) => account !== null),
       known,
     );
-    const items = comments.map(
-      (comment): Entry => ({
-        id: comment.id,
-        kind: "comment",
-        comment,
-        byline: bylines.get(comment.writer) ?? { kind: "unknown" },
-      }),
+    const above =
+      top === null
+        ? list.getSnapshot().meta?.above
+        : shown === undefined
+          ? null
+          : { id: shown.id, post: shown, byline: bylines.get(author ?? "") ?? UNKNOWN };
+    const items = answer.value.items.map(
+      (row): Entry =>
+        row.kind === "failed"
+          ? row
+          : { ...row, byline: bylines.get(row.comment.writer) ?? UNKNOWN },
     );
+    const closed = answer.value.meta?.closed === true;
     return {
       ok: true,
-      value: {
-        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
-        nextCursor,
-        meta: { closed: closed === true },
-      },
+      value: { ...answer.value, items, meta: { closed, ...(above !== undefined && { above }) } },
     };
   });
   return list;
 }
+
+const UNKNOWN: Byline = { kind: "unknown" };
 
 /** What a list offers for one comment, given its writer's name. */
 type RowAction = (comment: PostComment, writer: string) => ReactNode;
@@ -172,7 +217,7 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * them, in pages. Each shows only once the client core verified it, so the
  * hub cannot put words in a writer's mouth; a comment that fails is left
  * out, and the screen says that some were. Leaving the screen stops what it
- * reads.
+ * reads. The post itself stands above them, since a shared address leads here.
  *
  * Above the list, the account writes a comment (`CommentWriter`) and sees
  * its own comments that others do not (`OwnComments`). For the post's
@@ -193,21 +238,42 @@ export function CommentsScreen({
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { announcer } = storesFor(api);
+  const { announcer, images, blockStore } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
+    commentList(
+      api,
+      (cursor) => api.readComments(post, cursor, stop.signal),
+      { id: post, signal: stop.signal },
+      blockStore,
+    ),
   );
+  useLeaveOut(blockStore, list, writerOf);
   const snapshot = useSnapshot(list);
   const closed = snapshot.meta?.closed ?? false;
-  useFocusEffect(
-    useCallback(() => {
-      void list.load();
-    }, [list]),
+  const above = snapshot.meta?.above;
+  // A block made on a page opened from here takes the post away too. Its
+  // lift reads it again once this screen is back in view.
+  useEffect(
+    () =>
+      blockStore.onChange((account, on) => {
+        const { meta } = list.getSnapshot();
+        if (!on && meta?.above === null) list.markStale();
+        if (on && meta?.above && authorOf(meta.above.post) === account) {
+          list.setMeta({ ...meta, above: null });
+        }
+      }),
+    [blockStore, list],
   );
+  // Not `useFocusEffect`: after a sign-in this screen takes the visitor's
+  // place in the moment it comes into view, and would miss that event.
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (focused) void list.load();
+  }, [focused, list]);
 
   const mode = useCommentMode(
     api,
@@ -225,7 +291,7 @@ export function CommentsScreen({
   const sendProblem = mode.sending.kind === "open" ? mode.sending.problem : null;
   useEffect(() => {
     if (sendProblem?.kind === "comments_closed") {
-      list.setMeta({ closed: true });
+      list.setMeta({ ...list.getSnapshot().meta, closed: true });
       focus(start.current);
       void list.refresh();
     }
@@ -270,9 +336,13 @@ export function CommentsScreen({
     },
     [api, markAppealed, tryReload, announcer],
   );
-  const authored = author === api.account;
+  // A shared address names no author, so the post does once it is there.
+  const authored = (above ? (authorOf(above.post) ?? author) : author) === api.account;
 
-  const setClosed = useCallback((next: boolean) => list.setMeta({ closed: next }), [list]);
+  const setClosed = useCallback(
+    (next: boolean) => list.setMeta({ ...list.getSnapshot().meta, closed: next }),
+    [list],
+  );
   const hideComment = useCallback(
     async (id: string) => {
       const answer = await api.setCommentHidden(id, true);
@@ -308,11 +378,9 @@ export function CommentsScreen({
     ),
   );
   const first = snapshot.first;
-  // Reading again cannot bring a post back, so its notice offers no retry.
   const gone = first.kind === "error" && first.problem.kind === "post_gone";
-  const status: TimelineStatus = gone
-    ? { kind: "error", message: intl.formatMessage({ id: "problem.postGone" }) }
-    : listStatus(snapshot, list, intl, LABELS);
+  // What stands under the post waits for it, so nothing moves down in use.
+  const settled = snapshot.meta !== undefined || first.kind === "error";
   // The two lists are read apart, so the hub can publish a comment between
   // the two answers: one the published list shows is left out here.
   const ownShown = useMemo((): OwnCommentsState => {
@@ -324,14 +392,15 @@ export function CommentsScreen({
     };
   }, [own.state, snapshot.items]);
   // Replacing ends when its comment can no longer be replaced, and when
-  // comments go off, which takes the field and its "Cancel" away.
+  // comments go off or the post leaves, which takes the field and its
+  // "Cancel" away.
   useEffect(() => {
     if (replacing === null) return;
     const found =
       ownShown.kind !== "ready" ||
       ownShown.comments.some((comment) => comment.id === replacing && canReplace(comment));
-    if (closed || !found) endReplace(replacing);
-  }, [ownShown, replacing, endReplace, closed]);
+    if (closed || above === null || !found) endReplace(replacing);
+  }, [ownShown, replacing, endReplace, closed, above]);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -339,10 +408,11 @@ export function CommentsScreen({
         testID="comments-timeline"
         header={
           <View style={{ gap: theme.space.lg }}>
+            {above !== undefined && !gone && <PostAbove above={above} images={images} />}
             <Text variant="title" role="heading">
               {title}
             </Text>
-            {authored && !gone && (
+            {authored && settled && !gone && (
               <AuthorControls
                 api={api}
                 post={post}
@@ -364,18 +434,20 @@ export function CommentsScreen({
                 </Text>
               </View>
             )}
-            {!gone && !closed && <CommentWriter mode={mode} />}
-            <OwnComments
-              state={ownShown}
-              retry={reload}
-              onDelete={deleteComment}
-              onAppeal={appealComment}
-              onReplace={mode.replace}
-              replacing={replacing}
-              sending={mode.sending.kind === "sending"}
-              closed={closed}
-              gone={gone}
-            />
+            {settled && !gone && !closed && above !== null && <CommentWriter mode={mode} />}
+            {settled && (
+              <OwnComments
+                state={ownShown}
+                retry={reload}
+                onDelete={deleteComment}
+                onAppeal={appealComment}
+                onReplace={mode.replace}
+                replacing={replacing}
+                sending={mode.sending.kind === "sending"}
+                closed={closed}
+                gone={gone || above === null}
+              />
+            )}
           </View>
         }
         startRef={start}
@@ -389,7 +461,7 @@ export function CommentsScreen({
           title: intl.formatMessage({ id: "comments.emptyTitle" }),
           body: intl.formatMessage({ id: "comments.emptyBody" }),
         }}
-        status={status}
+        status={listStatus(snapshot, list, intl, LABELS)}
         more={listMore(snapshot, list, intl, LABELS)}
       />
       <BottomBar>

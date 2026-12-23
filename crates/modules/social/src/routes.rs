@@ -431,7 +431,7 @@ fn entries(page: &Page) -> Vec<AccountEntry> {
 /// an id that no account has does nothing until an account has it.
 /// An account the hub deleted cannot be followed and gets 410
 /// `account_deleted`, which tells nothing that the hub's public deletion
-/// status does not.
+/// status does not. One a moderator's decision closed gets the same.
 ///
 /// An account follows at most 5,000 accounts. Following an account the
 /// caller already follows succeeds at the limit too.
@@ -888,7 +888,7 @@ async fn get_me(
 
 /// The 404 of the likes routes, see `store::likes_page`.
 const POST_NOT_FOUND: &str = "`post_not_found`: the hub never published the post, deleted it, \
-                              or deleted its account.";
+                              or deleted or closed its account.";
 
 /// Like a post.
 ///
@@ -922,6 +922,13 @@ const POST_NOT_FOUND: &str = "`post_not_found`: the hub never published the post
         (
             status = 404,
             description = POST_NOT_FOUND,
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`like_not_allowed`: a block between the caller and the post's \
+                           account prevents the like.",
             body = Problem,
             content_type = "application/problem+json",
         ),

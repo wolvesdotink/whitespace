@@ -1,10 +1,11 @@
-//! The account export, and an account deletion.
+//! The account export, an account deletion, and the end of the time the hub
+//! keeps a reporter's contact data.
 
 use sqlx::{PgConnection, PgPool};
 use ws_protocol::AccountId;
 
 use super::cases::{CaseReport, case_report};
-use super::{Content, content};
+use super::{Content, content, content_columns};
 use crate::error::Failure;
 
 /// Reports a page of the export holds.
@@ -17,14 +18,15 @@ pub(crate) async fn export_page(
     account: &AccountId,
     after: &[u8],
 ) -> Result<Vec<(CaseReport, Content)>, Failure> {
-    let rows = sqlx::query(
-        "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
-                    r.email, false AS without_account, c.kind, c.author, c.content_id, c.post_id, c.handle,
-                    c.display_name, c.bio
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
+                    r.email, false AS without_account
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
              WHERE r.reporter = $1 AND r.report_id > $2
              ORDER BY r.report_id LIMIT $3",
-    )
+    ))
     .bind(&account.as_bytes()[..])
     .bind(after)
     .bind(BATCH)
@@ -110,21 +112,23 @@ pub(crate) async fn export_appeals(
 }
 
 /// The columns of a removed profile as its owner exports it: the case id,
-/// the handle, the display name, the bio and the time of the decision.
-pub(crate) type RemovedProfileRow = (Vec<u8>, String, String, Option<String>, i64);
+/// the handle, the display name, the bio, the names of the fields the
+/// decision withheld and its time.
+pub(crate) type RemovedProfileRow = (Vec<u8>, String, String, Option<String>, Vec<String>, i64);
 
-/// The words of `account`'s profile that a decision removed, after the case
-/// id `after`, by case id, at most [`BATCH`]. A case that removed nothing is
-/// left out, since it would tell the account of a report.
+/// The words of `account`'s profile in each case decided with a removal, also
+/// one that withheld nothing, as in the account's statements, after the case id
+/// `after`, by case id, at most [`BATCH`]. A case without a removal is left out,
+/// since it would tell the account of a report.
 pub(crate) async fn export_removed_profiles(
     conn: &mut PgConnection,
     account: &AccountId,
     after: &[u8],
 ) -> Result<Vec<RemovedProfileRow>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT c.case_id, c.handle, c.display_name, c.bio, d.decided_at
+        "SELECT c.case_id, c.handle, c.display_name, c.bio, d.withheld_fields, d.decided_at
          FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
-         WHERE c.author = $1 AND c.kind = 'profile' AND d.withheld AND c.case_id > $2
+         WHERE c.author = $1 AND c.kind = 'profile' AND d.fields <> '{}' AND c.case_id > $2
          ORDER BY c.case_id LIMIT $3",
     )
     .bind(&account.as_bytes()[..])
@@ -165,4 +169,38 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
         }
     }
     Ok(())
+}
+
+/// Clears the name and email address of every report whose case was decided
+/// more than `keep_secs` ago, unless a complaint against that decision, or
+/// against the removal that such a complaint brought, is open or was decided
+/// since, in batches, each its own transaction. The rest of the report stays. Returns how many reports it changed.
+pub(crate) async fn clear_contacts(pool: &PgPool, keep_secs: i64) -> Result<u64, Failure> {
+    let mut cleared: u64 = 0;
+    loop {
+        let count = sqlx::query(
+            "WITH ends AS (SELECT floor(extract(epoch FROM now()))::bigint - $1 AS at)
+             UPDATE moderation.reports SET name = NULL, email = NULL WHERE report_id IN (
+                 SELECT r.report_id
+                 FROM ends, moderation.reports r JOIN moderation.decisions d USING (case_id)
+                 WHERE r.name IS NOT NULL AND d.decided_at < ends.at
+                   AND NOT EXISTS (
+                       SELECT FROM moderation.complaints k
+                       LEFT JOIN moderation.cases removal USING (complaint_id)
+                       LEFT JOIN moderation.complaints a ON a.case_id = removal.case_id
+                       WHERE k.case_id = r.case_id
+                         AND (k.state = 'open' OR k.decided_at >= ends.at
+                              OR a.state = 'open' OR a.decided_at >= ends.at))
+                 ORDER BY r.report_id LIMIT $2 FOR UPDATE OF r)",
+        )
+        .bind(keep_secs)
+        .bind(BATCH)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        cleared = cleared.saturating_add(count);
+        if count < BATCH.unsigned_abs() {
+            return Ok(cleared);
+        }
+    }
 }

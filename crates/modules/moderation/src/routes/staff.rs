@@ -8,44 +8,48 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, LookupError, Problem, StaffRequest, StoryStanding, require,
+    AppState, CommentStanding, HeldContent, LookupError, OrganisationStanding, PostStanding,
+    Problem, ProfileField, StaffRequest, StoryStanding, require,
 };
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
-    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseProfile, CaseProfileState,
-    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
-    ComplaintSummary, ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision,
-    ReportView,
+    CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
+    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary,
+    ComplaintView, Contact, DecisionView, NewComplaintDecision, NewDecision, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, profiles, restrictions, staff_log, standing, stories,
-    wired, words_view,
+    PROBLEM, answer, comments, content_ref, organisations, posts, profiles, restrictions,
+    staff_log, standing, stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
-use crate::store::{self, Decided};
+use crate::store::{self, AFTER_URGENT, Decided};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
-    let suspended_until = decided.decision.ruling.suspends_until();
+    let (suspended_until, account_closed) = decided.decision.ruling.sanction_columns();
     DecisionView {
         outcome,
         ground,
         law: law.map(str::to_owned),
         rule,
         delist_media: decided.decision.ruling.delists_media(),
-        withheld: decided.withheld,
+        withheld: decided.withheld.any,
+        fields: decided.decision.fields,
+        withheld_fields: decided.withheld.fields,
         explanation: decided.decision.explanation,
         started_by: decided.started_by,
         automated: decided.automated,
         reach: decided.reach,
         ends_at: decided.ends_at,
         suspended_until,
+        account_closed,
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
     }
@@ -53,15 +57,18 @@ fn decision_view(decided: Decided) -> DecisionView {
 
 /// The open cases. Requires `moderate`.
 ///
-/// Cases with a report that says `illegal` come first, because a notice
-/// of illegal content must be handled in a timely way, then the others;
-/// within each group, oldest first. Pass `cursor` from the last page for
-/// the next.
+/// Cases with a report of child sexual abuse, of violence or a threat, or
+/// of self-harm come first, because a person's life or safety may depend on
+/// it. Within these and within the others, those with a report that says
+/// `illegal` come first, because a notice of illegal content must be handled
+/// in a timely way, then the rest, oldest first. Pass `next_cursor` as
+/// `cursor` for the next page, or `after_urgent` for the first page after
+/// the urgent cases.
 #[utoipa::path(
     get,
     path = "/cases",
     tag = "moderation",
-    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` or the `after_urgent` of a page.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "A page of open cases.", body = CaseList),
@@ -77,8 +84,8 @@ pub(super) async fn list_cases(
     let after = one_cursor(staff.query_values(b"cursor"))?
         .map(read_cursor)
         .transpose()?;
-    let page = store::queue(state.pool(), after).await?;
-    let next_cursor = next_cursor(&page, |last| cursor((last.illegal, last.seq)));
+    let (page, open_count, urgent_count) = store::queue(state.pool(), after).await?;
+    let next_cursor = next_cursor(&page, |last| cursor((last.urgent, last.illegal, last.seq)));
     let cases = page
         .iter()
         .map(|case| CaseSummary {
@@ -87,19 +94,28 @@ pub(super) async fn list_cases(
             started_by: case.started_by,
             opened_at: case.opened_at,
             report_count: case.reports,
+            categories: case.categories.clone(),
             illegal: case.illegal,
         })
         .collect();
-    Ok(Json(CaseList { cases, next_cursor }))
+    Ok(Json(CaseList {
+        cases,
+        open_count,
+        urgent_count,
+        after_urgent: (urgent_count > 0).then(|| cursor(AFTER_URGENT)),
+        next_cursor,
+    }))
 }
 
 /// One case with its reports. Requires `moderate`.
 ///
 /// Each report shows its category, ground, explanation and the time the
 /// hub received it, and for an `illegal` report the name and email address
-/// the reporter gave. No report names the reporter's account. The case
-/// names the content; read the post through the routes that serve it to
-/// everyone. Every read writes an entry `case_read` to the staff log.
+/// the reporter gave, until the hub clears them some time after the last
+/// decision. No report names the reporter's account. The case names the
+/// content; the routes below this one read it. Every read writes an entry
+/// `case_read` to the staff log, and the answer says who else read the
+/// case lately.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}",
@@ -154,6 +170,10 @@ pub(super) async fn get_case(
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
+        read_by_other: case.read_by_other.map(|(staff, read_at)| OtherRead {
+            staff: hex(staff.as_bytes()),
+            read_at,
+        }),
     }))
 }
 
@@ -192,6 +212,84 @@ async fn directory(
             .map(|b| base64(b))
             .collect(),
     })
+}
+
+/// What goes beside the signed bytes of `held`: its manifest, the objects of
+/// it the hub delisted, and the directory answers to verify them all.
+async fn beside<S>(
+    state: &AppState,
+    held: &HeldContent<S>,
+) -> Result<(Option<String>, Vec<String>, CaseDirectory), Failure> {
+    let manifest = held.manifest.as_ref();
+    let mut signers = vec![held.signer_key_id];
+    signers.extend(manifest.map(|m| m.signer_key_id));
+    signers.dedup();
+    let delisted = manifest.map_or(&[][..], |m| &m.delisted);
+    Ok((
+        manifest.map(|m| base64(&m.envelope)),
+        delisted.iter().map(ContentId::to_text).collect(),
+        directory(state, &signers, held.media_key_id).await?,
+    ))
+}
+
+/// The post a case is about. Requires `moderate`.
+///
+/// The post as the hub holds it now, also while a removal withholds it, with
+/// its signed bytes and the directory answers to verify them as for `GET
+/// /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
+/// decisions left of it. Every read writes an entry `case_read` to the staff
+/// log before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/post",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The post.", body = CasePost),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_post(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CasePost>, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
+    let (author, held) = store::read_case_post(
+        state.pool(),
+        staff_log(&state)?,
+        (posts(&state)?, manifests),
+        standing(&state)?,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
+    let mut post = CasePost {
+        author: author.map(|author| hex(author.as_bytes())),
+        state: CasePostState::Gone,
+        post: None,
+        record: None,
+        manifest: None,
+        delisted: Vec::new(),
+        directory: CaseDirectory::default(),
+    };
+    if let Some(held) = held {
+        post.state = match held.standing {
+            PostStanding::Published => CasePostState::Published,
+            PostStanding::Withheld => CasePostState::Withheld,
+            PostStanding::WithheldDeleted => CasePostState::WithheldDeleted,
+        };
+        post.post = Some(base64(&held.envelope));
+        post.record = Some(base64(&held.record));
+        (post.manifest, post.delisted, post.directory) = beside(&state, &held).await?;
+    }
+    Ok(Json(post))
 }
 
 /// The comment a case names. Requires `moderate`.
@@ -311,25 +409,20 @@ pub(super) async fn get_case_story(
             directory: CaseDirectory::default(),
         }));
     };
-    let mut signers = vec![held.signer_key_id];
-    signers.extend(held.manifest.as_ref().map(|m| m.signer_key_id));
-    signers.dedup();
+    let state_now = match held.standing {
+        StoryStanding::Live => CaseStoryState::Live,
+        StoryStanding::Withheld => CaseStoryState::Withheld,
+        StoryStanding::Ended => CaseStoryState::Ended,
+    };
+    let (manifest, delisted, directory) = beside(&state, &held).await?;
     Ok(Json(CaseStory {
         author,
-        state: match held.standing {
-            StoryStanding::Live => CaseStoryState::Live,
-            StoryStanding::Withheld => CaseStoryState::Withheld,
-            StoryStanding::Ended => CaseStoryState::Ended,
-        },
+        state: state_now,
         story: Some(base64(&held.envelope)),
         record: Some(base64(&held.record)),
-        manifest: held.manifest.as_ref().map(|m| base64(&m.envelope)),
-        delisted: held
-            .manifest
-            .iter()
-            .flat_map(|m| m.delisted.iter().map(ws_protocol::ContentId::to_text))
-            .collect(),
-        directory: directory(&state, &signers, held.media_key_id).await?,
+        manifest,
+        delisted,
+        directory,
     }))
 }
 
@@ -370,12 +463,66 @@ pub(super) async fn get_case_profile(
     Ok(Json(CaseProfile {
         account: profile.account.map(|account| hex(account.as_bytes())),
         state: match &profile.now {
-            Some(held) if held.withheld => CaseProfileState::Withheld,
+            Some(held) if held.withheld.contains(&ProfileField::Handle) => {
+                CaseProfileState::Withheld
+            }
             Some(_) => CaseProfileState::Shown,
             None => CaseProfileState::Gone,
         },
         reported: profile.reported.map(words_view),
+        withheld_fields: profile
+            .now
+            .as_ref()
+            .map(|held| held.withheld.clone())
+            .unwrap_or_default(),
         now: profile.now.map(|held| words_view(held.words)),
+    }))
+}
+
+/// The organisation a case names. Requires `moderate`.
+///
+/// The words its public page had when the case opened, which the case is
+/// about, beside what it says now, or `gone` once the organisation closed.
+/// `state` says who reads the page now. The answer never says who belongs to
+/// the organisation. Every read writes an entry `case_read` to the staff log
+/// before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/organisation",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The organisation.", body = CaseOrganisation),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `organisation_not_found`: the case names no organisation.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_organisation(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseOrganisation>, Failure> {
+    let (id, reported, now) = store::read_case_organisation(
+        state.pool(),
+        staff_log(&state)?,
+        organisations(&state)?,
+        staff.caller(),
+        case_id_of(case_id)?,
+    )
+    .await?;
+    Ok(Json(CaseOrganisation {
+        organisation_id: hex(&id),
+        state: match now.as_ref().map(|held| held.standing) {
+            Some(OrganisationStanding::Shown) => CaseOrganisationState::Shown,
+            Some(OrganisationStanding::Unverified) => CaseOrganisationState::Unverified,
+            Some(OrganisationStanding::Withheld) => CaseOrganisationState::Withheld,
+            None => CaseOrganisationState::Gone,
+        },
+        reported,
+        now: now.map(|held| held.words),
     }))
 }
 
@@ -396,19 +543,28 @@ pub(super) async fn get_case_profile(
 /// it serves their manifest, and its provider stops serving them shortly
 /// after, also when the author's account is deleted in between. A comment and a
 /// profile have no media, and `delist_media` on their cases is refused. A
-/// removed profile is shown to its owner alone, who shows another by saving
-/// one with another handle. A removal of content its author or the account
-/// deletion removed before, of a story that ended, or of a profile that says
-/// other words than the case is about still decides the case, and answers
-/// `withheld` false: nothing is withheld or delisted.
+/// removal of a profile names in `fields` what is at fault. A removed display
+/// name or bio is shown to its owner alone, with the handle in place of the
+/// name, and with a removed handle the whole profile is, until its owner saves
+/// another value. A removal of content its author or the account deletion
+/// removed before, of a story that ended, or of fields that say other words
+/// than the case is about still decides the case, and answers `withheld`
+/// false: nothing is withheld or delisted.
 ///
 /// A removal of illegal content with `suspend_until` also suspends the
 /// content's author until then: the hub refuses what would publish, follow or
 /// upload, while the account reads, exports, contests and deletes as before.
 /// What the author published stays. The suspension ends by itself, or at once
-/// when their complaint reverses the decision. Each decision writes an entry
+/// when their complaint reverses the decision. A removal with `close_account`
+/// closes the author's account instead: nobody is shown its profile, posts,
+/// comments and stories, and the account only signs in, reads and contests its
+/// decisions, exports its data and is deleted, until a complaint reverses the
+/// decision, which shows everything again. Each decision writes an entry
 /// `case_decide` to the staff log, one that delists the media of content it
-/// withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
+/// withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
+/// `account_close` or, as grave, `account_close_grave`, and one
+/// of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+/// field it withheld. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(
     post,
@@ -424,8 +580,8 @@ pub(super) async fn get_case_profile(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(
@@ -510,7 +666,8 @@ pub(super) async fn list_complaints(
 /// stands (`upheld`) or is reversed (`reversed`), and gives the reasons
 /// the complainant reads. Reversing the author's complaint against a
 /// removal serves the post again from the answer on, where it was served
-/// before; media the removal delisted stays delisted, and a post its
+/// before, and ends a suspension or closure of their account that the
+/// decision made; media the removal delisted stays delisted, and a post its
 /// author deleted while it was withheld is deleted instead. On a
 /// comment's case it serves the comment again in its place, hidden if the
 /// post's author had hidden it, unless its writer deleted it meanwhile. A
@@ -545,7 +702,7 @@ pub(super) async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment or a profile delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]

@@ -45,6 +45,7 @@ function keepsComment(problem: Problem): boolean {
     case "device_not_accepted":
     case "not_replaceable":
     case "comments_closed":
+    case "comment_not_allowed":
     case "comment_deleted":
       return false;
     default:
@@ -70,6 +71,7 @@ export function useCommentMode(
   const [text, setText] = useState("");
   const [sending, setSending] = useState<Sending>(OPEN);
   const [replacing, setReplacing] = useState<string | null>(null);
+  const [faults, setFaults] = useState(0);
   const field = useRef<FocusTarget>(null);
   // A callback, which takes the input as the view focus moves to.
   const fieldRef = useCallback((view: FocusTarget | null) => {
@@ -90,8 +92,9 @@ export function useCommentMode(
     (problem: Problem, kept: Request | null) => {
       if (problem.kind !== "comments_closed") landing.current = button.current;
       setSending({ kind: "open", problem, kept });
-      const { id, values } = messageOf(problem);
-      announcer.say(id, values);
+      setFaults((count) => count + 1);
+      // Any other problem shows at the field as an alert, which says it.
+      if (problem.kind === "comments_closed") announcer.say(messageOf(problem).id);
       // `comment_deleted` to a replacement says that the hub took it once,
       // and the replaced comment went then.
       if (problem.kind === "not_replaceable" || problem.kind === "comment_deleted") {
@@ -171,6 +174,7 @@ export function useCommentMode(
     text,
     changeText,
     sending,
+    faults,
     replacing,
     replace,
     cancelReplace,
@@ -200,7 +204,8 @@ export type CommentMode = ReturnType<typeof useCommentMode>;
 export function CommentWriter({ mode }: { mode: CommentMode }) {
   const intl = useIntl();
   const theme = useTheme();
-  const { text, changeText, sending, replacing, cancelReplace, send, fieldRef, button } = mode;
+  const { text, changeText, sending, faults, replacing, cancelReplace, send, fieldRef, button } =
+    mode;
 
   const room = commentRoomOf(text);
   // The screen's closed form says `comments_closed`. The field is on
@@ -231,7 +236,7 @@ export function CommentWriter({ mode }: { mode: CommentMode }) {
         multiline
         disabled={sending.kind === "sending"}
         {...(hint !== undefined && { hint })}
-        {...(error !== undefined && { error })}
+        {...(error !== undefined && { error, errorKey: faults })}
       />
       {replacing !== null && (
         <View

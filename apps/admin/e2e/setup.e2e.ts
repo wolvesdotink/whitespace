@@ -10,7 +10,7 @@
 // removal, a reported comment removed and its writer's complaint
 // reversed, a reported story's picture opened, the story removed and its
 // author's complaint reversed, a reported profile read while it says other
-// words, removed, and its owner's complaint reversed, the servers and volumes read from the operations service,
+// words, its bio removed, and its owner's complaint reversed, the servers and volumes read from the operations service,
 // one server rebooted and its end read, a cost entered through the Costs section,
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
@@ -435,7 +435,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     "data-testid",
     `case-${caseId}`,
   );
-  await expect(row).toHaveAccessibleName(/^Post\. Opened .+\. 1 report, which says illegal\.$/);
+  await expect(row).toHaveAccessibleName(
+    /^Post\. Opened .+\. 1 report, which says illegal\. Reported as: other\.$/,
+  );
   await checkStep(page, "moderation queue", shoot);
   const rootKeyRead = page.waitForRequest((request) =>
     new URL(request.url()).pathname.endsWith("/root-key"),
@@ -504,7 +506,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     log.data.entries
       .filter(({ action }) => action === "case_read")
       .map(({ actor, resource }) => ({ actor, resource })),
-  ).toEqual([{ actor: staffId, resource: caseId }]);
+  ).toEqual(Array(2).fill({ actor: staffId, resource: caseId }));
   const kept = await stored(page);
   expect([kept.keys, kept.entries, kept.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
@@ -529,7 +531,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
-  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 10)).toEqual([
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 11)).toEqual([
     `button "${en["decide.outcome_no_action"]}"`,
     `button "${of("post", "decide.outcome_removed")}"`,
     `button "${en["decide.ground_illegal"]}"`,
@@ -537,6 +539,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `textbox "${of("post", "decide.law")}"`,
     `checkbox "${of("post", "decide.delist")}"`,
     `checkbox "${of("post", "decide.suspend")}"`,
+    `checkbox "${of("post", "decide.close")}"`,
     `textbox "${en["decide.explanation"]}"`,
     `button "${en["decide.submit"]}"`,
     `button "${en["forget.ask"]}"`,
@@ -574,6 +577,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByRole("heading", { name: en["decide.title"] })).toHaveCount(0);
   await page.getByRole("link", { name: en["case.back"] }).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
+  await expect(page.getByText(en["moderation.part_empty"])).toBeVisible();
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
   await expect(page.getByText(en["moderation.empty"])).toBeVisible();
   const decidedLog = await admin.owner.log();
   if (!decidedLog.ok) throw new Error(decidedLog.error.message);
@@ -611,7 +616,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await complaintLink.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   // The post loads above the complaint's form and moves it: a press before that can miss.
-  await expect(page.getByText(en["case.post_withheld"])).toBeVisible();
+  // It shows although the hub withholds it, without the photo it delisted.
+  const postState = (state: string) => intl.formatMessage({ id: "case.post_state" }, { state });
+  await expect(page.getByText(postState("withheld"))).toBeVisible();
+  await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  await expect(page.getByText(en["case.image_delisted"])).toBeVisible();
   await expect(
     page.getByText("Quoted to criticise it. <i>Read</i> https://example.org [U+202E]esrever"),
   ).toBeVisible();
@@ -672,6 +681,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(of("post", "case.reversed"))).toBeVisible();
   // The screen reads the post again, which the hub serves again, to
   // somebody without a reading pass as its author chose: not at all.
+  await expect(page.getByText(postState("published"))).toBeVisible();
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
   const servedAgain = await fetch(`${admin.stack.hubUrl}/posts/${postId}`);
   expect(servedAgain.status).toBe(401);
@@ -686,13 +696,16 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("navigation").getByRole("link", { name: en["log.title"] }).click();
   await expect(heading(page, en["log.title"])).toBeVisible();
   await expect(page.getByTestId("head")).toHaveText(hubLog.data.head ?? "");
+  // The page reads the case and its post each time it opens, and the post
+  // once more after the reversal.
+  const opened = `Member ${staffId} opened case ${caseId}.`;
   const logged = [
+    opened,
     `Member ${staffId} decided a complaint about case ${caseId}.`,
-    `Member ${staffId} opened case ${caseId}.`,
+    ...[opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
-    `Member ${staffId} opened case ${caseId}.`,
-    `Member ${staffId} opened case ${caseId}.`,
+    ...[opened, opened, opened, opened],
     `Member ${staffId} revoked member ${newId}.`,
     `Member ${staffId} revoked key ${secondKeyId}.`,
     `Member ${staffId} added key ${secondKeyId}.`,
@@ -751,8 +764,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expectAnnounced(page, "announcement", en["complaint.done"]);
   await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
   await expect(page.getByText(en["case.reversed_no_action"])).toBeVisible();
-  // The screen reads the post again, which the hub no longer serves.
-  await expect(page.getByText(en["case.post_removed"])).toBeVisible();
+  // The screen reads the post again, which the hub now withholds.
+  await expect(page.getByText(postState("withheld"))).toBeVisible();
   const noActionCase = await admin.owner.readCase(noAction.caseId);
   if (!noActionCase.ok) throw new Error(noActionCase.error.message);
   const removalCase = noActionCase.data.complaints[0]?.decision?.removal_case_id;
@@ -773,7 +786,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // The queue keeps the pages it read while the section is open.
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   const commentRow = page.getByTestId(`case-${commented.caseId}`);
-  await expect(commentRow).toHaveAccessibleName(/^Comment\. Opened .+\. 1 report\.$/);
+  await expect(commentRow).toHaveAccessibleName(
+    /^Comment\. Opened .+\. 1 report\. Reported as: harassment\.$/,
+  );
   await commentRow.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
   await expect(page.getByText(`Writer's account: ${commented.writer}`)).toBeVisible();
@@ -849,7 +864,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   const storyRow = page.getByTestId(`case-${storied.caseId}`);
-  await expect(storyRow).toHaveAccessibleName(/^Story\. Opened .+\. 1 report\.$/);
+  await expect(storyRow).toHaveAccessibleName(
+    /^Story\. Opened .+\. 1 report\. Reported as: harassment\.$/,
+  );
   const beforeStory = sent.length;
   await storyRow.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
@@ -903,20 +920,41 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(await liveStories()).toHaveLength(1);
 
   // A reported profile whose owner changed the bio since: the page shows the
-  // reported words apart from the new ones, and says that a removal hides
-  // nothing.
+  // reported words apart from the new ones, and the form says at the bio
+  // that choosing it hides nothing.
   const reported = {
     handle: `mock${randomBytes(4).toString("hex")}`,
     display_name: "Not Quill",
     bio: `I am Quill. <b>Bold</b> https://example.org ${"x".repeat(200)}`,
   };
+  const waiting = await admin.report("An older case.", notice);
   const profiled = await admin.reportProfile(reported);
   await profiled.save({ ...reported, bio: "I like maps." });
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   const profileRow = page.getByTestId(`case-${profiled.caseId}`);
-  await expect(profileRow).toHaveAccessibleName(/^Profile\. Opened .+\. 1 report\.$/);
+  await expect(profileRow).toHaveAccessibleName(
+    /^Profile\. Opened .+\. 1 report\. Reported as: violence or a threat\.$/,
+  );
+  // The profile is urgent, so it stands before an older case until the
+  // member skips it. Another member has it open.
+  const rows = page.getByTestId("cases").getByRole("link");
+  await expect(rows.first()).toHaveAttribute("data-testid", `case-${profiled.caseId}`);
+  await checkStep(page, "queue with an urgent case", shoot);
+  const skip = page.getByRole("button", { name: en["moderation.skip_urgent"] });
+  await page.route("**/moderation/cases?cursor=*", (route) => route.abort());
+  await skip.click();
+  await expect(skip.locator("..").getByText(en["refusal.unreachable"])).toBeVisible();
+  await page.unroute("**/moderation/cases?cursor=*");
+  await skip.click();
+  await expectAnnounced(page, "announcement", en["moderation.skipped"]);
+  await expect(rows.first()).toHaveAttribute("data-testid", `case-${waiting.caseId}`);
+  await expect(profileRow).toHaveCount(0);
+  await expect(page.getByTestId("queue-state")).toBeFocused();
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
+  await admin.owner.readCase(profiled.caseId);
   await profileRow.click();
+  await expect(page.getByText(`Another moderator, staff id ${admin.ownerId}, `)).toBeVisible();
   await expect(heading(page, en["case.title"])).toBeVisible();
   await expect(page.getByText(`Account: ${profiled.account}`)).toBeVisible();
   await expect(page.getByText(reported.bio, { exact: true })).toBeVisible();
@@ -924,11 +962,12 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(en["case.profile_changed"])).toBeVisible();
   await expect(page.getByText("I like maps.", { exact: true })).toBeVisible();
   const removeProfile = page.getByRole("button", { name: of("profile", "decide.outcome_removed") });
-  await expect(page.getByText(/so removing hides nothing/)).toBeVisible();
+  await removeProfile.click();
+  await expect(page.getByText(en["decide.field_changed"])).toHaveCount(1);
   await checkStep(page, "profile case, other words now", shoot);
 
-  // The owner takes the reported words back. The member removes the
-  // profile, which every public read then answers as missing.
+  // The owner takes the reported words back. The member removes the bio
+  // alone: the public read shows the profile without it.
   await profiled.save(reported);
   await page.getByRole("link", { name: en["case.back"] }).click();
   await profileRow.click();
@@ -937,6 +976,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(profileState("shown"))).toBeVisible();
   await expect(page.getByText(en["case.profile_changed"])).toHaveCount(0);
   await removeProfile.click();
+  await expect(page.getByText(en["decide.field_changed"])).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { checked: false })).toHaveCount(3);
+  await page.getByRole("checkbox", { name: en["case.profile_bio"] }).click();
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
   await page.getByRole("button", { name: en["category.harassment"] }).click();
   await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It mocks a person.");
@@ -944,24 +986,27 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await checkStep(page, "profile removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
-  await expect(page.getByText(of("profile", "case.withheld"))).toBeVisible();
-  const profileStatus = async () =>
-    (await fetch(`${admin.stack.hubUrl}/profiles/by-account/${profiled.account}`)).status;
-  expect(await profileStatus()).toBe(404);
+  const bioAlone = { kind: "profile", fields: en["case.profile_bio"], handle: "no", closed: "no" };
+  const withheldBio = intl.formatMessage({ id: "case.withheld" }, bioAlone);
+  await expect(page.getByText(withheldBio)).toBeVisible();
+  const publicWords = async () =>
+    (await fetch(`${admin.stack.hubUrl}/profiles/by-account/${profiled.account}`)).json();
+  expect(await publicWords()).toMatchObject({ ...reported, bio: null });
 
-  // The owner complains, and the reversal shows the profile again.
+  // The owner complains, and the reversal shows the bio again.
   const ownerComplaint = await profiled.complain("Quill is my name too.");
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByTestId(`complaint-${ownerComplaint}`).click();
-  await expect(page.getByText(profileState("withheld"))).toBeVisible();
+  const hidden = page.getByText(intl.formatMessage({ id: "case.profile_withheld" }, bioAlone));
+  await expect(hidden).toBeVisible();
   await ofComplaint(en["complaint.reversed"]).click();
   await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill("You were right.");
   await ofComplaint(en["decide.submit"]).click();
   await checkStep(page, "profile complaint question", shoot);
   await ofComplaint(en["complaint.confirm"]).click();
   await expectAnnounced(page, "announcement", en["complaint.done"]);
-  await expect(page.getByText(profileState("shown"))).toBeVisible();
-  expect(await profileStatus()).toBe(200);
+  await expect(hidden).toHaveCount(0);
+  expect(await publicWords()).toMatchObject(reported);
 
   // The member, an owner, reads the servers from the operations service,
   // whose stand-in for the provider lists one server that the declared
@@ -1152,25 +1197,26 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const left = await stored(page);
   expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
-  // The only unsigned requests are the public reads of the reported post,
-  // once for each time the case opened, without the author's key while the
-  // hub withholds it, and once after the reversal, and of the photo shown once;
-  // then of the second post, once when its case opened and once after the
-  // reversal that removed it; then of the post a reported comment stands
-  // under and of the writer's key, with which the page verifies the comment
-  // it reads, signed, at once, so their order varies: when its case opens,
-  // when it opens again with the comment withheld, and after the reversal
-  // that serves the comment again; then of the key of the story's author,
-  // each time the page reads the story, and of the picture opened once. Each
-  // read of the comment and of the story is signed.
-  const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
+  // The only unsigned requests are the public reads of the key of the
+  // reported post's author, with which the page verifies each signed read of
+  // the post: each time the case opened, also while the hub withholds the
+  // post, and after the reversal; of the photo shown once; then of the key of
+  // the second post's author, when its case opened and after the reversal
+  // that removed it; then of the post a reported comment stands under and of
+  // the writer's key, at once, so their order varies: when its case opens and
+  // when it opens again with the comment withheld, and the writer's key again
+  // after the reversal that serves the comment; then of the key of the
+  // story's author, each time the page reads the story, and of the picture
+  // opened once. Each read of a case's post, comment and story is signed.
+  const postRootKey = `GET /directory/accounts/${author}/root-key`;
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
+  const writerRootKey = `GET /directory/accounts/${commented.writer}/root-key`;
   const postUnder = [
     `GET /posts/${commented.postId}`,
     `GET /directory/accounts/${commented.author}/root-key`,
-    `GET /directory/accounts/${commented.writer}/root-key`,
+    writerRootKey,
   ];
-  const commentReads = [...postUnder, ...postUnder, ...postUnder];
+  const commentReads = [...postUnder, ...postUnder, writerRootKey];
   const storyRootKey = `GET /directory/accounts/${storied.author}/root-key`;
   const storyReads = [
     storyRootKey,
@@ -1181,6 +1227,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ];
   const storyRead = `GET /moderation/cases/${storied.caseId}/story`;
   const commentRead = `GET /moderation/cases/${commented.caseId}/comment`;
+  const postRead = `GET /moderation/cases/${caseId}/post`;
+  expect(sent.filter(({ line }) => line === postRead)).toEqual(
+    Array(4).fill({ line: postRead, signed: true }),
+  );
   expect(sent.filter(({ line }) => line === commentRead)).toEqual(
     Array(3).fill({ line: commentRead, signed: true }),
   );
@@ -1190,15 +1240,12 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(unsigned.splice(-storyReads.length)).toEqual(storyReads);
   expect(unsigned.splice(-commentReads.length).sort()).toEqual(commentReads.sort());
   expect(unsigned).toEqual([
-    ...postReads,
+    postRootKey,
     expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
     expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
-    ...postReads,
-    `GET /posts/${postId}`,
-    ...postReads,
-    `GET /posts/${noAction.postId}`,
+    ...[postRootKey, postRootKey, postRootKey],
     `GET /directory/accounts/${noAction.author}/root-key`,
-    `GET /posts/${noAction.postId}`,
+    `GET /directory/accounts/${noAction.author}/root-key`,
   ]);
   // Nothing went to the service after the two reads of each list, the reboot and its read.
   expect(opsSent).toHaveLength(6);
@@ -1240,7 +1287,7 @@ test("an answer that arrives after the device was forgotten signs nobody in and 
   await expect(heading(page, en["key.title"])).toBeVisible();
 });
 
-test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost", async ({
+test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost, and closes the account for a grave one", async ({
   page,
   admin,
   shoot,
@@ -1259,12 +1306,13 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const lawField = page.getByRole("textbox", { name: of("post", "decide.law") });
   const why = page.getByRole("textbox", { name: en["decide.explanation"] });
   const suspend = page.getByRole("checkbox", { name: of("post", "decide.suspend") });
+  const close = page.getByRole("checkbox", { name: of("post", "decide.close") });
   const days = page.getByRole("textbox", { name: en["decide.suspend_number"] });
   const decide = page.getByRole("button", { name: en["decide.submit"] });
   const confirm = page.getByRole("button", { name: en["decide.confirm"] });
   const question = page.getByText(en["decide.question_once"], { exact: false });
-  /** Opens the case and fills in a removal as illegal with a suspension, but for its days. */
-  const fillRemoval = async (caseId: string, text: string) => {
+  /** Opens the case and fills in a removal as illegal with `sanction` turned on, and nothing more of it. */
+  const fillRemoval = async (caseId: string, text: string, sanction = suspend) => {
     await page.goto(`/moderation/${caseId}`);
     await expect(page.getByTestId("post-text")).toHaveText(text);
     await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
@@ -1273,7 +1321,10 @@ test("a moderator suspends the author of a second illegal post, once, also when 
     await lawField.fill("Section 130");
     await why.fill("The post calls for violence.");
     await expect(suspend).not.toBeChecked();
-    await suspend.click();
+    await expect(close).not.toBeChecked();
+    await sanction.click();
+    // The two are never on offer together.
+    await expect(suspend.or(close)).toHaveCount(1);
   };
 
   // The author has no warning yet: the hub refuses, and the form keeps what it holds.
@@ -1299,7 +1350,9 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await expectAnnounced(page, "announcement", en["decide.done"]);
 
   // The second post's removal suspends. The hub records it, and its answer is lost.
+  // The third post's case opens before that, so the suspension does not count for it.
   const second = await first.again("A second illegal post.");
+  const third = await first.again("A third illegal post.");
   await fillRemoval(second.caseId, "A second illegal post.");
   await days.fill("9");
   await decide.click();
@@ -1318,8 +1371,40 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const suspended = intl.formatMessage({ id: "case.suspended" }, { kind: "post", until });
   await expect(page.getByText(suspended)).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
+
+  // Closing the account takes a reason, which nothing chooses, and the hub's word on the first one.
+  const sent = requestsTo(page, admin.stack.hubUrl);
+  const confirmClosing = page.getByRole("button", { name: en["decide.confirm_close"] });
+  const grave = page.getByRole("button", { name: en["decide.closing_grave"] });
+  await fillRemoval(third.caseId, "A third illegal post.", close);
+  await decide.click();
+  await expect(page.getByText(of("post", "decide.error.close_account"))).toBeVisible();
+  await page.getByRole("button", { name: en["decide.closing_after_suspension"] }).click();
+  await decide.click();
+  await confirmClosing.click();
+  await expect(page.getByText(of("post", "decide.no_prior_suspension"))).toBeVisible();
+  await expect(page.getByRole("button", { name: en["decide.without_closing"] })).toBeFocused();
+  await checkStep(page, "closing without a suspension", shoot);
+  await grave.click();
+  await checkStep(page, "closing form", shoot);
+  // Enter opens the question and gets no further.
+  sent.length = 0;
+  await decide.focus();
+  for (let press = 0; press < 3; press++) await page.keyboard.press("Enter");
+  await expect(question).toContainText("This does not end by itself.");
+  await expect(question.locator("..")).toBeFocused();
+  await checkStep(page, "closing question", shoot);
+  expect(sent).toEqual([]);
+  await confirmClosing.click();
+  const closedNote = { kind: "post", basis: "grave" };
+  await expect(
+    page.getByText(intl.formatMessage({ id: "case.account_closed" }, closedNote)),
+  ).toBeVisible();
+  await checkStep(page, "closed author's case", shoot);
   const log = await admin.owner.log();
   if (!log.ok) throw new Error(log.error.message);
   const suspensions = log.data.entries.filter(({ action }) => action === "account_suspend");
   expect(suspensions).toMatchObject([{ actor: enrolled.data.staff, resource: second.caseId }]);
+  const closings = log.data.entries.filter(({ action }) => action === "account_close_grave");
+  expect(closings).toMatchObject([{ actor: enrolled.data.staff, resource: third.caseId }]);
 });

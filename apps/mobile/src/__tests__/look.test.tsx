@@ -57,19 +57,18 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     await renderRouter(routes, { initialUrl: "/" });
     expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
     expect(screen.queryByText(/^home$/i)).toBeNull();
-    const panel = surfaceOf("Accounts are not in this build yet");
+    const panel = surfaceOf("This build is not connected to Whitespace");
     expect(panel.backgroundColor).toBe(colors.panel);
     expect(panel.borderRadius).toBeGreaterThanOrEqual(28);
     expect(panel.borderRadius).toBeLessThanOrEqual(36);
-    expect(colorOf("Accounts are not in this build yet")).toBe(colors.onPanel);
+    expect(colorOf("This build is not connected to Whitespace")).toBe(colors.onPanel);
     expect(screen.getByTestId("home")).toHaveStyle({ backgroundColor: colors.frame });
   });
 
   it.each([
-    ["/explore", "Accounts are not in this build yet"],
-    ["/create", "Accounts are not in this build yet"],
-    ["/messages", "Messages are not built yet"],
-    ["/profile", "Accounts are not in this build yet"],
+    ["/explore", "This build is not connected to Whitespace"],
+    ["/create", "This build is not connected to Whitespace"],
+    ["/profile", "This build is not connected to Whitespace"],
   ])("shows %s as a panel on the frame", async (url, title) => {
     await renderRouter(routes, { initialUrl: url });
     expect(surfaceOf(title)).toMatchObject({
@@ -84,8 +83,8 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     const bar = screen.getByTestId("tab-bar");
     expect(bar).toHaveStyle({ position: "absolute", bottom: 0 });
     // The tests run as iOS, where tabs are buttons named with their position.
-    const create = screen.getByRole("button", { name: "Create, tab, 3 of 5" });
-    const tabs = screen.getAllByRole("button", { name: /, tab, \d of 5$/ });
+    const create = screen.getByRole("button", { name: "Create, tab, 3 of 4" });
+    const tabs = screen.getAllByRole("button", { name: /, tab, \d of 4$/ });
     expect(tabs.indexOf(create)).toBe(2);
     // No tab draws a shape of its own: the capsule is the only surface.
     for (const tab of tabs) {

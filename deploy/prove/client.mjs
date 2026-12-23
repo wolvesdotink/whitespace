@@ -1,6 +1,7 @@
 // A person's side of the proof: signs up, posts a photo, reads it back and
 // deletes an account, with the client core the apps use, against the hub's
 // public address. State between the steps lives in the file STATE names.
+// INVITATION is the link that lets `publish` in.
 //
 //   node client.mjs publish | delete <name> | check <name>... --gone <name>...
 
@@ -11,7 +12,7 @@ import { createApiClient } from "../../packages/api-client/src/index.ts";
 import * as core from "../../packages/crypto/src/index.ts";
 import { png } from "../../packages/crypto/test/png.ts";
 
-const { HUB_IP, STATE, ROOT_PUBLIC } = process.env;
+const { HUB_IP, STATE, ROOT_PUBLIC, INVITATION: invitation } = process.env;
 const baseUrl = "https://hub.example.org";
 const hubRootKey = new Uint8Array(readFileSync(ROOT_PUBLIC));
 const lookup = dns.lookup;
@@ -29,7 +30,7 @@ async function publish(name, seed) {
   });
   assert(text.ok, text.error?.message);
   const terms = { text: text.data, minimumAge: 16 };
-  const made = await core.createAccount(crypto, { baseUrl, hubRootKey, store, terms });
+  const made = await core.createAccount(crypto, { baseUrl, hubRootKey, store, terms, invitation });
   assert(made.ok, `${name}: ${made.step} ${made.error?.message}`);
   assert(await core.finalizeAccount(crypto, store, hubRootKey, made.record));
   const image = png(16, 16, seed);
@@ -64,7 +65,23 @@ async function publish(name, seed) {
   });
   assert.equal(result.kind, "published", JSON.stringify(result));
   const record = core.toBase64Url(await store.get("account"));
-  return { account: made.session.accountText, record, post: result.postId, seed };
+  return { made, account: made.session.accountText, record, post: result.postId, seed };
+}
+
+/** Ben reports anna's post and comments on it, and the comment gets through its review. */
+async function answer({ session, client }, post_id) {
+  const at = { language: "en", createdAt: core.systemClock() };
+  const comment = session.signComment(core.fromHex(post_id), "Fine stripes.", at);
+  assert((await core.sendComment({ client, comment })).ok);
+  const report = { post_id, category: "other", ground: "illegal", explanation: "Stripes." };
+  const by = { good_faith: true, name: "Ben Example", email: "ben@example.org" };
+  assert((await client.post("/moderation/reports", { body: { ...report, ...by } })).ok);
+  const viewer = crypto.createViewerState(hubRootKey, core.systemClock);
+  const read = () => core.readPostComments({ client: unsigned, viewer, postId: post_id });
+  for (let tries = 0; (await read()).comments?.length !== 1; tries++) {
+    assert(tries < 200, "the comment still waits");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
 }
 
 async function remove({ account, record }) {
@@ -72,7 +89,10 @@ async function remove({ account, record }) {
   await store.set("account", core.fromBase64(record));
   const root = await core.loadRootKey(crypto, store);
   const { body } = root.deleteAccount(core.fromHex(account), hubRootKey, core.systemClock());
-  const answer = await unsigned.post("/identity/accounts/{account}/deletion", {
+  const session = await core.loadSession(crypto, store, hubRootKey);
+  assert(session);
+  const client = createApiClient({ baseUrl, signer: session.signer(core.systemClock) });
+  const answer = await client.post("/identity/accounts/{account}/deletion", {
     path: { account },
     body,
   });
@@ -92,7 +112,9 @@ async function serves({ account, post, seed }) {
 
 const [command, ...names] = process.argv.slice(2);
 if (command === "publish") {
-  const [anna, ben] = [await publish("anna", 1), await publish("ben", 2)];
+  const [anna, { made, ...ben }] = [await publish("anna", 1), await publish("ben", 2)];
+  await answer(made, anna.post);
+  delete anna.made;
   writeFileSync(STATE, JSON.stringify({ anna, ben }));
 } else if (command === "delete") {
   await remove(state()[names[0]]);

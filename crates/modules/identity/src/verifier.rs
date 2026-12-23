@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use axum::http::HeaderValue;
 use sqlx::PgPool;
-use ws_core::{AppState, Caller, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture};
+use ws_core::{
+    AppState, Caller, Problem, RequestVerifier, Suspended, UnverifiedRequest, VerifyFuture,
+};
 use ws_crypto::VerifyingKey;
 use ws_protocol::AccountId;
 use ws_protocol::identity::{
@@ -37,8 +39,9 @@ use crate::store;
 ///    nonce. A paused key is refused with 403 `device_paused`, unless the
 ///    route is open to one ([`ws_core::open_to_paused`]).
 /// 5. Refuse a request of a suspended account with 403
-///    `account_suspended` and the end as `until`, unless its route is
-///    open to suspended accounts. The nonce is spent all the same.
+///    `account_suspended` and the end as `until`, and one of a closed
+///    account with 403 `account_closed`, unless its route is open to such
+///    accounts. The nonce is spent all the same.
 ///
 /// Every other refusal is a problem with the error code of the specification and
 /// the status of [`status`](crate::status) for
@@ -114,11 +117,15 @@ impl IdentityVerifier {
         };
 
         let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
-        let suspended_until =
+        let suspended =
             store::accept_request(pool, &verified, request.open_to_paused, &self.env).await?;
-        let caller =
-            Caller::new(verified.account(), verified.key_id()).with_suspension(suspended_until);
-        if !request.open_to_suspended {
+        let caller = Caller::new(verified.account(), verified.key_id()).with_suspension(suspended);
+        let open = match suspended {
+            None => true,
+            Some(Suspended::Until(_)) => request.open_to_suspended,
+            Some(Suspended::Closed) => request.open_to_closed,
+        };
+        if !open {
             caller.refuse_suspended()?;
         }
         Ok(caller)

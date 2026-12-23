@@ -6,16 +6,14 @@ import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespac
 import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
-import type { ReactNode } from "react";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
-import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { createAccount, fillProfile, openAppAt } from "../testing/app";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { nodePhotoEncoder } from "../testing/nodePhotos";
-import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
-import { ROUTES } from "../testing/routes";
+import { confirmSignOut, typePhrase } from "../testing/phrase";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
 let mockLanguageTags: string[] = ["en-US"];
@@ -53,10 +51,7 @@ async function renderApp(
 ) {
   mockLanguageTags = [tag];
   const env = environment ?? environmentFor(device, { fetch: hub.fetch, hubRootKey });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <SessionEnvironmentContext value={() => env}>{children}</SessionEnvironmentContext>
-  );
-  return renderRouter(ROUTES, { initialUrl: url, wrapper });
+  return openAppAt(url, env);
 }
 
 const heading = (name: string) => screen.findByRole("heading", { name });
@@ -67,22 +62,9 @@ const QUESTION = `${en["account.confirm"]} ${en["account.confirmDue"]}`;
 /** The question that also gives up an unfinished post. */
 const UNSENT = `${QUESTION} ${en["account.confirmUnsent"]}`;
 
-/** Walks from the welcome screen to the profile setup. */
-async function createAccount() {
-  await fireEvent.press(await button(en["welcome.create"]));
-  await putPhraseOff(en);
-  await heading(en["profileSetup.title"]);
-}
-
 /** Onboarding ends on the home tab; this opens the profile tab. */
 async function openProfile() {
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
-}
-
-async function fillProfile(handle: string, name: string) {
-  await fireEvent.changeText(await screen.findByLabelText(en["profileForm.handle"]), handle);
-  await fireEvent.changeText(await screen.findByLabelText(en["profileForm.name"]), name);
-  await fireEvent.press(await button(en["profileSetup.save"]));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
 }
 
 it("creates an account, sets up the profile, shows it and signs out", async () => {
@@ -93,11 +75,11 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   // The welcome screen shows no tabs.
   expect(screen.queryByRole("button", { name: /Home, tab/ })).toBeNull();
 
-  await createAccount();
-  await fillProfile("taken", "Quill");
+  await createAccount(en);
+  await fillProfile(en, "taken", "Quill");
   expect(await screen.findByText(en["profileForm.error.handleTaken"])).toBeOnTheScreen();
 
-  await fillProfile("Quill.Fern", "Quill Fern");
+  await fillProfile(en, "Quill.Fern", "Quill Fern");
   await heading(en["feed.emptyTitle"]);
   await openProfile();
   expect(await heading("Quill Fern")).toBeOnTheScreen();
@@ -173,12 +155,38 @@ it("explains a refusal at creation without codes", async () => {
   expect(await heading(en["welcome.title"])).toBeOnTheScreen();
 });
 
+it("takes the code of an invitation link to the hub, and tells a member that it is still good", async () => {
+  const hub = fakeHub(crypto);
+  // The app cannot read here that this hub asks for a code, so the hub says it.
+  hub.queue("POST /identity/reservations", problem(403, "invitation_unknown"));
+  hub.queue("POST /identity/reservations", problem(503, "busy"));
+  const link = "/invitation#10AB-CDEF-GH23";
+  await renderApp(newDevice(), hub, { url: link });
+  await button(en["welcome.create"]);
+  expect(screen.queryByText(en["welcome.pageNeedsAccount"])).toBeNull();
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(await screen.findByText(en["problem.invitation.unknown"])).toBeOnTheScreen();
+  // Another error on the next try takes neither the field nor the code away.
+  await fireEvent.press(await button(en["welcome.create"]));
+  await waitFor(() => expect(screen.queryByText(en["problem.invitation.unknown"])).toBeNull());
+  await button(en["welcome.create"]);
+  expect(screen.getByLabelText(en["welcome.invitation"])).toHaveDisplayValue("10AB-CDEF-GH23");
+  await createAccount(en);
+  expect(hub.invitations).toEqual(Array(3).fill("10AB-CDEF-GH23"));
+  await fillProfile(en, "quill", "Quill");
+  await button("Home, tab, 1 of 4");
+  await act(async () => router.push(link));
+  expect(await heading(en["invitation.title"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("link", { name: en["notFound.home"] }));
+  expect(await button("Home, tab, 1 of 4")).toBeOnTheScreen();
+});
+
 it("keeps the device signed in when the hub does not take the sign-out", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
   await renderApp(device, hub);
-  await createAccount();
-  await fillProfile("quill", "Quill");
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await openProfile();
   await heading("Quill");
   await fireEvent.press(await button(en["ownProfile.account"]));
@@ -200,8 +208,8 @@ it("gives an unfinished post up before signing out, and stays signed in while a 
   await renderApp(device, hub, {
     environment: environmentFor(device, { fetch: hub.fetch, hubRootKey }, { now }),
   });
-  await createAccount();
-  await fillProfile("quill", "Quill");
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await heading(en["feed.emptyTitle"]);
   await act(() => router.navigate("/create"));
   hub.queue("PUT /posts/{post_id}", "lost");
@@ -255,8 +263,8 @@ it("gives up a post with photos that nothing signed yet before signing out", asy
     },
   );
   await renderApp(device, hub, { environment });
-  await createAccount();
-  await fillProfile("quill", "Quill");
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await heading(en["feed.emptyTitle"]);
   await act(() => router.navigate("/create"));
   await fireEvent.press(await button(en["compose.addPhotos"]));
@@ -299,8 +307,8 @@ it("closes the sign-out question when the post at stake ends while it is open", 
     },
   });
   await renderApp(device, hub, { environment });
-  await createAccount();
-  await fillProfile("quill", "Quill");
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await heading(en["feed.emptyTitle"]);
   await act(() => router.navigate("/create"));
   await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "In flight");
@@ -323,11 +331,11 @@ it("signs out from the profile step when the hub no longer accepts the device", 
   const device = newDevice();
   const hub = fakeHub(crypto);
   await renderApp(device, hub);
-  await createAccount();
+  await createAccount(en);
   // The hub does not know this device's key, as after a forged
   // acknowledgement or a deleted account.
   hub.queue("PUT /profiles/me", problem(401, "wrong_signer"));
-  await fillProfile("quill", "Quill");
+  await fillProfile(en, "quill", "Quill");
   expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
   // The notice itself leads to the account screen, which signs out.
   await fireEvent.press(await button(en["account.signOut"]));
@@ -348,8 +356,8 @@ it("edits the profile, with a bio, and shows it on the tab", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
   await renderApp(device, hub);
-  await createAccount();
-  await fillProfile("quill", "Quill");
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await openProfile();
   await heading("Quill");
   await fireEvent.press(await button(en["ownProfile.edit"]));
@@ -365,9 +373,9 @@ it("edits the profile, with a bio, and shows it on the tab", async () => {
 it("checks the form before it sends anything", async () => {
   const hub = fakeHub(crypto);
   await renderApp(newDevice(), hub);
-  await createAccount();
+  await createAccount(en);
   const before = hub.count("PUT /profiles/me");
-  await fillProfile("a", "   ");
+  await fillProfile(en, "a", "   ");
   expect(await screen.findByText(en["profileForm.error.handleTooShort"])).toBeOnTheScreen();
   expect(screen.getByText(en["profileForm.error.nameEmpty"])).toBeOnTheScreen();
   expect(hub.count("PUT /profiles/me")).toBe(before);
@@ -444,7 +452,7 @@ it("keeps a link to a page while the session loads, and names no tab in the mean
   expect(screen.getByRole("heading", { name: en["loading.title"], ...hidden })).toBeTruthy();
   expect(screen.getByRole("button", { name: en["common.back"], ...hidden })).toBeTruthy();
   release();
-  expect(await heading(en["welcome.title"])).toBeOnTheScreen();
+  expect(await heading(en["accountPage.missingTitle"])).toBeOnTheScreen();
 });
 
 it("names no tab while the session loads", async () => {
@@ -497,6 +505,7 @@ describe("the profile step", () => {
       bio: "Walks.",
       created_at: 1,
       updated_at: 1,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });
@@ -599,8 +608,8 @@ describe("the profile step", () => {
     const device = newDevice();
     const hub = fakeHub(crypto);
     const first = await renderApp(device, hub);
-    await createAccount();
-    await fillProfile("fern", "Fern");
+    await createAccount(en);
+    await fillProfile(en, "fern", "Fern");
     await heading(en["feed.emptyTitle"]);
     await first.unmount();
     const account = lastAccount(hub);

@@ -1,10 +1,51 @@
-// iOS and Android: Hermes has no WebAssembly, and the native binding of the
-// client core does not exist yet (packages/crypto README, "The native
-// binding"). This build holds no account there, and says so. The binding
-// will return an available environment from here, with the same interface.
+// The session environment of the iOS and Android builds: the native client
+// core, and storage sealed under keys of the Keychain or the Android Keystore
+// (modules/vault), and the phone's own picker, decoder and file dialog.
 
+import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
+import { requireNativeModule } from "expo";
+import { storedDismissed } from "../devices/devices";
+import { storedSeen } from "../notifications/seen";
+import {
+  clearImages,
+  nativeDecoder,
+  nativePhotoEncoder,
+  nativePickPhotos,
+} from "../photos/nativePhotos";
+import { nativePush } from "../push/nativePush";
+import { storedPushChoice } from "../push/push";
+import { storedOpened } from "../stories/opened";
+import type { ExportFile } from "./accountExport";
+import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionEnvironment } from "./environment-types";
+import { localStorageProgress } from "./progress";
+import { timedFetch } from "./transport";
+
+type SaveFile = { save(name: string, mediaType: string, bytes: Uint8Array): Promise<boolean> };
+
+const saveFile = ({ name, mediaType, bytes }: ExportFile) =>
+  requireNativeModule<SaveFile>("WhitespaceSaveFile").save(name, mediaType, bytes);
 
 export function defaultEnvironment(): SessionEnvironment {
-  return { kind: "unavailable", reason: "native_binding" };
+  const hub = readHubConfig(buildHubSettings());
+  if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
+  const { secrets, values } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
+  clearImages();
+  return {
+    kind: "available",
+    loadCore: () => import("@whitespace/crypto"),
+    store: secrets,
+    progress: localStorageProgress(values),
+    opened: storedOpened(values),
+    seen: storedSeen(values),
+    dismissed: storedDismissed(values),
+    pushChoice: storedPushChoice(values),
+    hub: hub.config,
+    fetch: timedFetch(),
+    saveFile,
+    decodeImage: nativeDecoder,
+    pickPhotos: nativePickPhotos,
+    encodePhoto: nativePhotoEncoder,
+    push: nativePush(),
+  };
 }

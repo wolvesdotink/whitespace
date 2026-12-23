@@ -39,6 +39,15 @@ pub fn stored_root_key(byte: u8) -> Vec<u8> {
     [b"wsks\x01\x01".as_slice(), &[byte; 32]].concat()
 }
 
+/// The recovery phrase of a stored root key: every build of the client core
+/// opens it, while a phone opens only what it stored itself.
+fn phrase(stored: &[u8]) -> String {
+    ws_ffi::RootKey::restore(stored)
+        .unwrap()
+        .phrase()
+        .to_string()
+}
+
 /// An envelope of `structure` around `payload`, signed deterministically.
 pub fn envelope(structure: StructureType, payload: &[u8], signer: &SigningKey) -> Vec<u8> {
     let mut out = Vec::new();
@@ -619,8 +628,8 @@ impl Fixture {
             "account": hex(self.account.as_bytes()),
             "account_root_key": hex(&self.account_root_key),
             "root_key_statement": hex(&self.root_key_statement),
-            "stored_root_key": hex(&stored_root_key(ACCOUNT_ROOT)),
-            "successor_root_key": hex(&self.successor_root_key),
+            "account_phrase": phrase(&stored_root_key(ACCOUNT_ROOT)),
+            "successor_phrase": phrase(&self.successor_root_key),
             "successor_statement": hex(&self.successor_statement),
             "active": published(&self.active),
             "revoked": published(&self.revoked),

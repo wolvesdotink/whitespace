@@ -71,8 +71,6 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
     .getByTestId("confirm")
     .getByRole("button", { name: text("common.cancel") })
     .click();
-  await openTab(page, "tabs.messages");
-  await check(page, "messages");
 
   await openProfile(page);
   await page.getByRole("link", { name: text("ownProfile.followersLink") }).click();
