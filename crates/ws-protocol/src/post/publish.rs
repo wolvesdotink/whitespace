@@ -43,6 +43,10 @@ pub enum PublishCode {
     /// [`VideoBlock::fits_poster`](crate::post::VideoBlock::fits_poster).
     /// This crate never returns it.
     AspectMismatch,
+    /// The terms of a collaboration hold a number outside what the sides may
+    /// agree on, or an extension, see
+    /// [`Terms::check_agreeable`](crate::terms::Terms::check_agreeable).
+    OutOfRange,
 }
 
 impl PublishCode {
@@ -58,6 +62,7 @@ impl PublishCode {
             Self::TooLong => "too_long",
             Self::MissingPartnershipLabel => "missing_partnership_label",
             Self::AspectMismatch => "aspect_mismatch",
+            Self::OutOfRange => "out_of_range",
         }
     }
 }
@@ -214,6 +219,7 @@ mod tests {
             TooLong,
             MissingPartnershipLabel,
             AspectMismatch,
+            OutOfRange,
         ];
         let mut codes: Vec<_> = all.iter().map(|c| c.code()).collect();
         codes.sort_unstable();

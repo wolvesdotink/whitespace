@@ -42,7 +42,8 @@ pub const ENVELOPE_HEADER_LEN: usize = 42;
 
 /// The signature parameter set of every storage structure, of every
 /// identity structure a device key signs, of posts, stories and their
-/// publication records, of comments and their records, and of the answers the hub directory key signs. Structures
+/// publication records, of comments and their records, of the signatures under
+/// the terms of a collaboration, and of the answers the hub directory key signs. Structures
 /// that an account root key or the hub root key signs use ML-DSA-87, see
 /// [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
@@ -97,6 +98,9 @@ pub enum StructureType {
     /// The hub's record of a comment, signed by the hub media key. Code
     /// 65.
     CommentRecord,
+    /// A side's signature under the terms of a collaboration, signed by a
+    /// device key of the person who acts. Code 80.
+    TermsSignature,
     /// A hub key certificate, signed by the hub root key. Code 48.
     HubKeyCertificate,
     /// A key standing answer of the key directory, signed by the hub
@@ -136,6 +140,7 @@ impl StructureType {
             Self::Story => 34,
             Self::Comment => 64,
             Self::CommentRecord => 65,
+            Self::TermsSignature => 80,
             Self::HubKeyCertificate => 48,
             Self::MlsKeyCertificate => 19,
             Self::ReceivingKey => 23,
@@ -171,6 +176,9 @@ impl StructureType {
             Self::Story => SigningContext::new(b"whitespace/posts/v1/story"),
             Self::Comment => SigningContext::new(b"whitespace/comments/v1/comment"),
             Self::CommentRecord => SigningContext::new(b"whitespace/comments/v1/record"),
+            Self::TermsSignature => {
+                SigningContext::new(b"whitespace/collaborations/v1/terms-signature")
+            }
             Self::HubKeyCertificate => {
                 SigningContext::new(b"whitespace/directory/v1/hub-key-certificate")
             }
@@ -211,6 +219,7 @@ impl StructureType {
             | Self::Story
             | Self::Comment
             | Self::CommentRecord
+            | Self::TermsSignature
             | Self::KeyStanding
             | Self::RootKeyStatement
             | Self::ProviderEntry
@@ -242,7 +251,7 @@ pub(crate) trait Codec: Sized {
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
 /// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`RootKeyChange`], [`AccountDeletion`] and
 /// [`ExportHeader`], a
-/// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], or one
+/// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], a [`TermsSignature`], or one
 /// of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`] or a
@@ -275,6 +284,7 @@ pub(crate) trait Codec: Sized {
 /// [`Story`]: crate::story::Story
 /// [`Comment`]: crate::comment::Comment
 /// [`CommentRecord`]: crate::comment::CommentRecord
+/// [`TermsSignature`]: crate::terms::TermsSignature
 /// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate
 /// [`KeyStanding`]: crate::directory::KeyStanding
 /// [`RootKeyStatement`]: crate::directory::RootKeyStatement

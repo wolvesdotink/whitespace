@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md). It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and of step 4 the format and the signature of the terms, in the [collaborations protocol](../protocol/collaborations.md). It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -62,13 +62,13 @@ The plan asks for an encrypted thread, an MLS group. The hub tells the people of
 | Field | Rule |
 |---|---|
 | The two sides | Two account ids |
-| Title | Becomes the name of the project |
+| Title | Up to 60 characters. Becomes the name of the project |
 | Owner of the project | One of the two sides. The app proposes the one that delivers |
 | Parts | 1 to 10. Each has a kind (post or story), who delivers it, what it shows (up to 500 characters), the last day on which it goes live, and a price or none |
 | Payer | One side for all paid parts. It never delivers a paid part |
 | Days to answer a draft | 3 to 14, by default 7 |
 | Rounds of changes | 0 to 5, by default 2 |
-| Stays up | How many days a part stays public at least, 0 to 365 |
+| Stays up | How many days a post stays public at least, from its publication, 0 to 365. It says nothing about a story, which ends after 24 hours |
 | Figures | Whether the side that delivers shares each part's figures, see section 7 |
 | Anything else | Up to 2000 characters, such as whether the payer may use the pictures elsewhere |
 
@@ -110,7 +110,7 @@ The second signature creates the project in the same transaction, with both side
 
 **The delivering side publishes, never the hub by itself.** Rejected: publishing on the day in the terms. Nobody wants an advertisement to go out by itself on a day of bad news.
 
-**Silence counts as approval.** If the other side does not answer in the agreed days, after a reminder on the day before, the draft is approved. The terms say so. Rejected: staff decide, as 0006 has it. Then every payer who forgets makes work for staff and holds back money for work that is done. This is question 2 for the owner, and question 3 of section 12 for the lawyer.
+**Silence counts as approval.** If the other side does not answer in the agreed days, after a reminder on the day before, the draft is approved. The signed terms hold only the number of days. So the app says before the signature that silence counts as approval. Rejected: staff decide, as 0006 has it. Then every payer who forgets makes work for staff and holds back money for work that is done. This is question 2 for the owner, and question 3 of section 12 for the lawyer.
 
 **Nothing came.** On the day after the last day the payer can take the money of the part back, without staff, unless a draft waits for their own answer or was approved in the last 3 days. If the part is not live 62 days after the charge, the hub gives it back by itself.
 

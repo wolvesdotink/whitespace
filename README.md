@@ -57,7 +57,7 @@ crates/       Rust library crates
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, stories.md, directory.md, staff.md, moderation.md
+  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, collaborations.md, stories.md, directory.md, staff.md, moderation.md
 infra/        The servers of the hosted platform, declared with OpenTofu for Hetzner Cloud: see infra/README.md
 deploy/       Packs a release and sets up, updates, backs up and restores the servers: see docs/deploy.md
 assets/       Logo and other static files
