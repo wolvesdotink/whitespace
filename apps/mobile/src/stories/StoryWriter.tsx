@@ -9,7 +9,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { AdvertisingChoice } from "../compose/AdvertisingChoice";
-import { refusalText, WaitingStatus } from "../compose/ComposeScreen";
+import { recordingUpload, refusalText, WaitingStatus } from "../compose/ComposeScreen";
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf } from "../compose/rules";
@@ -21,7 +21,7 @@ import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { ImageStore } from "../state/images";
-import { holdsSigned, makingOf, unfinishedStory } from "../state/storyDraft";
+import { holdsSigned, makingOf, stoppable, unfinishedStory } from "../state/storyDraft";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { StoryFrame } from "./StoryFrame";
 
@@ -40,7 +40,8 @@ import { StoryFrame } from "./StoryFrame";
  * Before the first story this device publishes, the screen says above the
  * field what expiry cannot promise; afterwards one line says it short, with
  * a way to read it again. While a request is out the button
- * says so and is off, also after leaving and coming back; while a photo
+ * says so and is off, also after leaving and coming back, and "Stop" stands
+ * beside it for a photo or a video until the hub may hold the story; while a photo
  * story waits for its next run, the screen says why and until when. After a
  * lost answer the screen says above "Try again" that the story may already
  * be published, and after a change of the story that the next press may
@@ -82,6 +83,16 @@ export function StoryWriter({
     if (failed && !failedBefore.current) refocus(button.current);
     failedBefore.current = failed;
   }, [failed]);
+  // "Stop" leaves the screen after a press on it, and once the hub may hold
+  // the story. Focus stays in the bar and on none of its buttons: a second
+  // Enter would publish the story.
+  const bar = useRef<FocusTarget>(null);
+  const canStop = stoppable(draft);
+  const couldStop = useRef(canStop);
+  useEffect(() => {
+    if (!canStop && couldStop.current) refocus(bar.current);
+    couldStop.current = canStop;
+  }, [canStop]);
   // The photo or the video and what adds it take each other's place: focus
   // that was on the control that left goes on to the one that came.
   const add = useRef<FocusTarget>(null);
@@ -143,6 +154,7 @@ export function StoryWriter({
     if (file !== null) void storyDraft.addVideo(file);
   };
 
+  const progress = status.kind === "sending" ? status.progress : null;
   const problem = status.kind === "open" ? status.problem : null;
   const textProblem = problem?.kind === "story_text" ? problem : null;
   const otherProblem = problem !== null && problem.kind !== "story_text" ? problem : null;
@@ -221,14 +233,29 @@ export function StoryWriter({
       testID="story-writer"
       back={leave}
       actions={
-        <View style={{ flexGrow: 1, gap: theme.space.sm }}>
+        <View
+          ref={bar}
+          testID="story-actions"
+          role="group"
+          aria-label={intl.formatMessage({ id: "storyWriter.title" })}
+          tabIndex={-1}
+          style={{ flexGrow: 1, gap: theme.space.sm, outlineOffset: theme.space.xs }}
+        >
           {status.kind === "waiting" && <WaitingStatus {...status} />}
-          {status.kind === "sending" && status.checking && (
-            // Not live: the store says it once.
-            <Text testID="story-checking" tone="muted">
-              {intl.formatMessage({ id: "compose.wait.scan" })}
+          {draft.kind === "video" && progress?.stage === "uploading" && (
+            // Not live, as in the composer.
+            <Text testID="story-progress" tone="muted">
+              {recordingUpload(intl, progress)}
             </Text>
           )}
+          {status.kind === "sending" &&
+            status.checking &&
+            (progress?.stage ?? "registering") === "registering" && (
+              // Not live: the store says it once.
+              <Text testID="story-checking" tone="muted">
+                {intl.formatMessage({ id: "compose.wait.scan" })}
+              </Text>
+            )}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
           {draft.unanswered && (
             <Notice
@@ -238,7 +265,13 @@ export function StoryWriter({
               })}
             />
           )}
-          <View style={{ flexDirection: "row" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+            {canStop && (
+              <PillButton
+                label={intl.formatMessage({ id: "compose.stop" })}
+                onPress={() => storyDraft.stop()}
+              />
+            )}
             <PillButton
               ref={button}
               variant="primary"

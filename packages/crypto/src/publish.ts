@@ -584,6 +584,22 @@ export interface PublishProgress {
   readonly totalBytes: number;
 }
 
+/** The progress of `all`, whose uploads stand as `uploads` says. */
+export function progressOf(
+  stage: PublishProgress["stage"],
+  all: readonly Original[],
+  uploads: Readonly<Record<string, UploadState>>,
+): PublishProgress {
+  const held = all.filter(({ contentId }) => uploads[contentId]?.step === "held");
+  return {
+    stage,
+    held: held.length,
+    total: all.length,
+    heldBytes: held.reduce((sum, { size }) => sum + size, 0),
+    totalBytes: all.reduce((sum, { size }) => sum + size, 0),
+  };
+}
+
 /**
  * Keeps a new value of a pending post, if the store still holds the value
  * it was made from: the one whose `revision` is one less. It answers true
@@ -1413,15 +1429,8 @@ class Run {
   }
 
   progress(stage: PublishProgress["stage"]): void {
-    const all = originals(this.pending.blocks);
-    const held = all.filter(({ contentId }) => this.pending.uploads[contentId]?.step === "held");
-    this.#o.onProgress?.({
-      stage,
-      held: held.length,
-      total: all.length,
-      heldBytes: held.reduce((sum, { size }) => sum + size, 0),
-      totalBytes: all.reduce((sum, { size }) => sum + size, 0),
-    });
+    const { blocks, uploads } = this.pending;
+    this.#o.onProgress?.(progressOf(stage, originals(blocks), uploads));
   }
 
   now(): UnixSeconds {

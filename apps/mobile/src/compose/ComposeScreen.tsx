@@ -1,3 +1,4 @@
+import type { PublishProgress } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
@@ -52,6 +53,12 @@ const FAULTS: Record<PhotoFault, MessageId> = {
   too_large: "compose.photo.fault.tooLarge",
   shape: "compose.photo.fault.shape",
 };
+
+/** How much is left to send, while a video or a sound uploads. */
+export function recordingUpload(intl: IntlShape, progress: PublishProgress): string {
+  const size = formatBytes(intl, BigInt(progress.totalBytes - progress.heldBytes));
+  return intl.formatMessage({ id: "compose.progress.recording" }, { size });
+}
 
 /** Why a post or a story waits, and when the app tries again, if by itself. */
 export function WaitingStatus({
@@ -559,12 +566,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {publishing.checking && progress?.stage !== "publishing"
             ? intl.formatMessage({ id: "compose.wait.scan" })
             : progress?.stage === "uploading" && recording !== null
-              ? intl.formatMessage(
-                  { id: "compose.progress.recording" },
-                  {
-                    size: formatBytes(intl, BigInt(progress.totalBytes - progress.heldBytes)),
-                  },
-                )
+              ? recordingUpload(intl, progress)
               : progress?.stage === "uploading"
                 ? intl.formatMessage(
                     { id: "compose.progress.uploading" },

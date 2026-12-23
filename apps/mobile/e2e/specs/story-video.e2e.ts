@@ -2,7 +2,7 @@
 // moves on when it ends, waits for a press where the system asks for
 // stillness, and loses its next piece once its author deleted it. That author
 // publishes in the test's process. And the way from a picked file through the
-// writer to the viewer of the author and of somebody else.
+// writer, with "Stop", to the viewer of the author and of somebody else.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,6 +33,7 @@ const FILM = {
   poster: fixture("portrait.jpg"),
   altText: "Coloured bars that move.",
 };
+const NOT_FOUND = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 const NEXT = "And that was the harbour.";
 
 /** Holds what the storage answers after the poster until `release`, and notes what was asked. */
@@ -144,15 +145,14 @@ test("a video story plays without sound, stops for a person, goes on to the next
 
   const { consoleErrors, foreign, scriptErrors } = await guard.settle();
   expect([foreign, scriptErrors]).toEqual([[], []]);
-  expect(new Set(consoleErrors)).toEqual(
-    new Set(["Failed to load resource: the server responded with a status of 404 (Not Found)"]),
-  );
+  expect(new Set(consoleErrors)).toEqual(new Set([NOT_FOUND]));
 });
 
 test("a person publishes a video as a story, and somebody else sees it", async ({
   page,
   newContext,
   shoot,
+  guard,
 }) => {
   const reader = await secondAccount(newContext, newProfile("Rita Reader"));
   const profile = await signedInAccount(page, newProfile("Ada Author"));
@@ -189,15 +189,54 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   await expectAccessible(page, "story writer with a video");
   expect(uploads).toEqual([]);
 
-  await page.getByRole("button", { name: text("storyWriter.publish") }).click();
+  // "Stop" leaves the story as it was: once while its video uploads, once while the hub checks it.
+  const publish = page.getByRole("button", { name: text("storyWriter.publish"), exact: true });
+  for (const { requests, line, name } of [
+    { requests: "**/v1/uploads", line: "story-progress", name: "a video story that uploads" },
+    {
+      requests: "**/media/manifests/*",
+      line: "story-checking",
+      name: "a video story in its check",
+    },
+  ]) {
+    // The hub's first answer to the manifest is that the check runs. What comes after hangs.
+    let through = line === "story-checking" ? 1 : 0;
+    await page.route(requests, async (route) => {
+      if (route.request().method() === "OPTIONS" || through-- > 0) await route.continue();
+    });
+    await publish.click();
+    await expect(page.getByTestId(line)).toBeVisible({ timeout: 20_000 });
+    await expectNoHorizontalOverflow(page, name);
+    await shoot(page, name);
+    await expectAccessible(page, name);
+    await tabTo(page, new RegExp(`^button "${text("compose.stop")}"$`));
+    await page.keyboard.press("Enter");
+    // A second Enter publishes nothing.
+    await expect(page.getByTestId("story-actions")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(publish).toBeEnabled();
+    await expect(page.getByTestId(line)).toHaveCount(0);
+    await expect(page.getByTestId("compose-recording-words")).toHaveValue(FILM.altText);
+    await page.unroute(requests);
+  }
+
+  await publish.click();
   const shown = (on: Page) => on.getByTestId("story").getByRole("img", { name: FILM.altText });
   // The hub checks the video first, and the app asks again by itself.
   await expect(shown(page)).toBeVisible({ timeout: 60_000 });
-  expect(uploads).toHaveLength(2);
+  // The video whose upload stopped went again; after the check nothing did.
+  expect(uploads).toHaveLength(3);
 
   await openAccountPage(reader.page, profile.handle);
   await reader.page.getByRole("link", { name: text("stories.open") }).click();
   await expect(shown(reader.page)).toBeVisible();
   await reader.page.getByRole("button", { name: text("stories.play") }).click();
   await expect(reader.page.getByTestId("story").locator("video")).toBeVisible();
+  // After the stopped upload the app asks the storage whether it arrived.
+  const { consoleErrors, foreign, scriptErrors } = await guard.settle();
+  expect({ consoleErrors, foreign, scriptErrors }).toEqual({
+    consoleErrors: [NOT_FOUND],
+    foreign: [],
+    scriptErrors: [],
+  });
 });

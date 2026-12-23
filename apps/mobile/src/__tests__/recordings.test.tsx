@@ -249,6 +249,25 @@ it("says of a story's video what is wrong with its description, and that the hub
     return flush();
   });
   expect(screen.getByTestId("story-checking")).toHaveTextContent(MESSAGES.en["compose.wait.scan"]);
+  const stop = () => screen.queryByRole("button", { name: MESSAGES.en["compose.stop"] });
+  await fireEvent.press(screen.getByRole("button", { name: MESSAGES.en["compose.stop"] }));
+  expect(screen.queryByTestId("story-checking")).toBeNull();
+
+  // Stop goes once the hub may hold the story.
+  memory.imageStorySteps(new Promise(() => {}));
+  await act(() => {
+    void storyDraft.publish("en", { set: jest.fn() });
+    return flush();
+  });
+  const told = { held: 1, total: 2, heldBytes: 500_000, totalBytes: 3_000_000 };
+  const tell = (stage: "uploading" | "publishing") =>
+    act(() => memory.videoStoryRuns.at(-1)?.onProgress({ stage, ...told }));
+  await tell("uploading");
+  expect(screen.getByTestId("story-progress")).toHaveTextContent(/^Uploading 2\.5\sMB\./);
+  expect(stop()).toBeOnTheScreen();
+  await tell("publishing");
+  expect(screen.queryByTestId("story-progress")).toBeNull();
+  expect(stop()).toBeNull();
   endStores(api);
 });
 

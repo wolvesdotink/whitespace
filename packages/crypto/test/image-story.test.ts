@@ -158,6 +158,9 @@ describe("a video story", () => {
 
   test("goes on after a broken line and the hub's check with what the provider does not hold yet", async () => {
     const world = new StoryWorld(START);
+    const progress: string[] = [];
+    const onProgress: VideoStoryOptions["onProgress"] = (told) =>
+      progress.push(`${told.stage} ${told.heldBytes}`);
     world.once(UPLOAD, (request) => world.answer(request));
     world.once(UPLOAD, () => Promise.reject(new TypeError("broken")));
     const broken = await send(world);
@@ -165,9 +168,15 @@ describe("a video story", () => {
     world.once(REGISTER, () => problem(409, "scan_pending", {}, { "Retry-After": "4" }));
     const checked = await send(world, undefined, { resumable: resumable(broken) });
     expect(outcome(checked)).toBe("retry scan_pending 4");
-    expect((await send(world, undefined, { resumable: resumable(checked) })).kind).toBe(
-      "published",
-    );
+    const rest = { resumable: resumable(checked), onProgress };
+    world.once(PUBLISH, (request) => {
+      progress.push("PUT");
+      return world.answer(request);
+    });
+    expect((await send(world, undefined, rest)).kind).toBe("published");
+    // The app offers no "Stop" from "publishing" on, so it comes before the request.
+    const all = file.length + poster.length;
+    expect(progress).toEqual([`registering ${all}`, `publishing ${all}`, "PUT"]);
     expect(world.sent(UPLOAD)).toHaveLength(3);
     expect(world.objects.size).toBe(2);
     expect(world.sent(PUBLISH)).toHaveLength(1);
@@ -271,6 +280,25 @@ test("a manifest that grew too old before its story was signed is replaced", asy
   const [first, second, third] = world.sent(REGISTER).map((request) => request.url);
   expect([second === first, third === undefined, third === first]).toEqual([true, false, false]);
   expect(world.sent(UPLOAD)).toHaveLength(1);
+});
+
+test("a call that signs anew and then uploads for longer than a manifest is fresh publishes", async () => {
+  const world = new StoryWorld(START);
+  world.once(REGISTER, () => problem(409, "scan_pending"));
+  const checked = await publish(world);
+  // The upload hold ended, and the manifest is too old.
+  world.now += 22_000;
+  world.once(REGISTER, () => problem(422, "expired"));
+  world.once(REGISTER, () =>
+    problem(409, "objects_missing", { objects: [crypto.contentIdText(image)] }),
+  );
+  world.once(UPLOAD, (request) => {
+    world.now += 400;
+    return world.answer(request);
+  });
+  world.once(REGISTER, () => problem(422, "expired"));
+  expect(outcome(await publish(world, { resumable: resumable(checked) }))).toBe("published");
+  expect(world.sent(UPLOAD)).toHaveLength(2);
 });
 
 // 86,400 seconds less twice the skew: the device signed with a clock ahead of

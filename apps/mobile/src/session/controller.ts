@@ -36,6 +36,7 @@ import type {
   ProviderAddresses,
   ProviderGate,
   PublishOptions,
+  PublishProgress,
   PublishResult,
   RootKey,
   SecretStore,
@@ -477,6 +478,7 @@ type MediaStoryRun = {
   /** What the run before of the same story returned, or null for a new story. */
   readonly resumable: MediaStoryResumable | null;
   readonly signal: AbortSignal;
+  readonly onProgress: (progress: PublishProgress) => void;
 };
 
 /** What a run of `publishImageStory` needs. */
@@ -497,7 +499,7 @@ export type VideoStoryRun = MediaStoryRun & {
 
 /**
  * How a run of a story with media ended: as the client core says, with a
- * refusal as the problem it means, or `aborted` as the session ended.
+ * refusal as the problem it means, or `aborted` as `signal` or the session ended it.
  */
 export type MediaStoryOutcome =
   | Extract<MediaStoryResult, { kind: "published" | "retry" }>
@@ -506,7 +508,7 @@ export type MediaStoryOutcome =
       readonly problem: Problem;
       readonly resumable: MediaStoryResumable | null;
     }
-  | { readonly kind: "aborted" };
+  | { readonly kind: "aborted"; readonly resumable: MediaStoryResumable | null };
 
 /** Picking photos and writing the copies a post or a story publishes, on a platform that can. */
 export type PhotoKit = {
@@ -2338,7 +2340,7 @@ export class SessionController {
     };
     /** Runs `send`, or refuses words over the byte limit, for which it is `null`. */
     const publishMediaStory = async (
-      { language, paidPartnership, resumable, signal }: MediaStoryRun,
+      { language, paidPartnership, resumable, signal, onProgress }: MediaStoryRun,
       medium: "photo" | "video",
       send:
         | ((options: Omit<ImageStoryOptions, "image" | "bytes">) => Promise<MediaStoryResult>)
@@ -2346,7 +2348,7 @@ export class SessionController {
     ): Promise<MediaStoryOutcome> => {
       const session = this.#session;
       if (!live() || session === undefined || session.accountText !== account) {
-        return { kind: "aborted" };
+        return { kind: "aborted", resumable };
       }
       if (send === null) {
         return { kind: "refused", problem: { kind: "story_text", code: "too_long" }, resumable };
@@ -2362,6 +2364,7 @@ export class SessionController {
           paidPartnership,
           ...(resumable !== null && { resumable }),
           signal,
+          onProgress,
         });
         if (result.kind !== "refused") return result;
         const held = result.resumable.story !== null;
