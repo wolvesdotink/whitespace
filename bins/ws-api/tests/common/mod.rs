@@ -267,3 +267,23 @@ pub async fn run_outbox(pool: &PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
 }
+
+/// The URL of the database `sqlx::test` created for this test.
+pub fn database_url(pool: &sqlx::PgPool) -> String {
+    let base = std::env::var("DATABASE_URL").unwrap_or_else(|err| panic!("DATABASE_URL: {err}"));
+    let database = pool
+        .connect_options()
+        .get_database()
+        .unwrap_or_else(|| panic!("the test pool has no database name"))
+        .to_owned();
+    // Keeps query options such as `sslmode`. The database name is the last
+    // path segment before the query.
+    let (location, query) = match base.split_once('?') {
+        Some((location, query)) => (location, format!("?{query}")),
+        None => (base.as_str(), String::new()),
+    };
+    let (server, _) = location
+        .rsplit_once('/')
+        .unwrap_or_else(|| panic!("DATABASE_URL has no database name"));
+    format!("{server}/{database}{query}")
+}

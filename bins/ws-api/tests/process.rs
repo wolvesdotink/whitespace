@@ -11,32 +11,13 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::database_url;
 use common::hub::{DIRECTORY_SEED, FRANKING_KEY, MEDIA_SEED, TempDir, certificate, root, seed_hex};
 use sqlx::PgPool;
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
-
-/// The URL of the database `sqlx::test` created for this test.
-fn database_url(pool: &PgPool) -> String {
-    let base = std::env::var("DATABASE_URL").unwrap_or_else(|err| panic!("DATABASE_URL: {err}"));
-    let database = pool
-        .connect_options()
-        .get_database()
-        .unwrap_or_else(|| panic!("the test pool has no database name"))
-        .to_owned();
-    // Keeps query options such as `sslmode`. The database name is the last
-    // path segment before the query.
-    let (location, query) = match base.split_once('?') {
-        Some((location, query)) => (location, format!("?{query}")),
-        None => (base.as_str(), String::new()),
-    };
-    let (server, _) = location
-        .rsplit_once('/')
-        .unwrap_or_else(|| panic!("DATABASE_URL has no database name"));
-    format!("{server}/{database}{query}")
-}
 
 fn system_now() -> u64 {
     // check-allow(test-clock): the ws-api process under test reads the system clock.
@@ -574,7 +555,7 @@ async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
     let refused = enter_costs(&url, &dir, bad);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
     let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains("took in nothing"), "{stderr}");
+    assert!(stderr.contains("took in nothing from "), "{stderr}");
     assert!(
         stderr.contains("line 2: the ledger holds an entry servers with other values"),
         "{stderr}"

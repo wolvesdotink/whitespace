@@ -144,6 +144,7 @@ pub mod legal;
 mod media_key;
 pub mod metering;
 pub mod middleware;
+pub mod operator;
 pub mod rate_limit;
 
 use std::future::Future;
