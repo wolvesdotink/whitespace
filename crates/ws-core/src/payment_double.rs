@@ -246,32 +246,31 @@ impl State {
     }
 
     /// What transfers can still draw from a charge: its amount, less what
-    /// was transferred and not reversed, less a refund that did not fail. The
-    /// fee does
-    /// not count here: it lowers the platform's balance. Refused while the
-    /// fee is not settled.
+    /// was transferred and not reversed, less a refund that did not fail and
+    /// what lost disputes took. The fee does not count here: it lowers the
+    /// platform's balance. Refused while the fee is not settled.
     fn left(&self, charge: &Charge) -> Result<u64, ProviderError> {
         if charge.settled.is_none() {
             return refused("the fee of the charge is not settled");
         }
         let transfers = self.transfers.iter().map(|s| &s.object);
         let refunds = self.refunds.iter().map(|s| &s.object);
+        let disputes = self.disputes.iter().map(|s| &s.object);
         let transferred = transfers
-            .filter(|t| t.source_transaction == charge.id && t.reversal.is_none())
-            .map(|t| t.amount);
+            .filter(|t| t.source_transaction == charge.id)
+            .map(unreversed);
         let refunded = refunds.filter(|r| refunds_charge(r, &charge.id));
-        let gone = transferred.chain(refunded.map(|r| r.amount));
-        Ok(gone.fold(charge.amount.amount(), |left, gone| {
-            left.saturating_sub(gone.amount())
-        }))
+        let lost = disputes.filter(|d| d.charge_id == charge.id && d.status == DisputeStatus::Lost);
+        let gone = transferred
+            .chain(refunded.map(|r| r.amount.amount()))
+            .chain(lost.map(|d| d.amount.amount()));
+        Ok(gone.fold(charge.amount.amount(), u64::saturating_sub))
     }
 
-    fn refuse_disputed(&self, charge: &ChargeId) -> Result<(), ProviderError> {
+    /// Whether a dispute of the charge is in a state that `stops` tells.
+    fn is_disputed(&self, charge: &ChargeId, stops: fn(&DisputeStatus) -> bool) -> bool {
         let mut disputes = self.disputes.iter().map(|s| &s.object);
-        if disputes.any(|d| d.charge_id == *charge && holds_money(&d.status)) {
-            return refused("the charge has an open or lost dispute");
-        }
-        Ok(())
+        disputes.any(|d| d.charge_id == *charge && stops(&d.status))
     }
 
     fn refuse_disabled(&self, account: &ConnectedAccountId) -> Result<(), ProviderError> {
@@ -282,13 +281,26 @@ impl State {
     }
 }
 
-/// Whether a dispute in this status keeps the charge from being refunded or
-/// transferred.
-fn holds_money(status: &DisputeStatus) -> bool {
+/// What the connected account keeps of a transfer.
+fn unreversed(transfer: &Transfer) -> u64 {
+    let back = transfer.reversals.iter().map(|r| r.amount.amount());
+    back.fold(transfer.amount.amount(), u64::saturating_sub)
+}
+
+/// Whether a dispute in this status keeps the charge from being transferred.
+fn is_undecided(status: &DisputeStatus) -> bool {
     match status {
-        DisputeStatus::Open | DisputeStatus::Lost | DisputeStatus::Unknown(_) => true,
-        DisputeStatus::Inquiry | DisputeStatus::InquiryClosed | DisputeStatus::Won => false,
+        DisputeStatus::Open | DisputeStatus::Unknown(_) => true,
+        DisputeStatus::Inquiry
+        | DisputeStatus::InquiryClosed
+        | DisputeStatus::Won
+        | DisputeStatus::Lost => false,
     }
+}
+
+/// Whether a dispute in this status keeps the charge from being refunded.
+fn holds_money(status: &DisputeStatus) -> bool {
+    is_undecided(status) || *status == DisputeStatus::Lost
 }
 
 fn refuse_zero(amount: Money) -> Result<(), ProviderError> {
@@ -708,7 +720,9 @@ impl PaymentProvider for InMemoryProvider {
                 refuse_zero(params.amount)?;
                 let charge = find(&s.charges, params.source_transaction.as_str())?;
                 refuse_other_currency(params.amount, charge.amount)?;
-                s.refuse_disputed(&charge.id)?;
+                if s.is_disputed(&charge.id, is_undecided) {
+                    return refused("the charge has an open dispute");
+                }
                 s.refuse_disabled(&params.destination)?;
                 if params.amount.amount() > s.left(charge)? {
                     return refused("the charge has less left");
@@ -727,7 +741,7 @@ impl PaymentProvider for InMemoryProvider {
                         source_transaction: params.source_transaction.clone(),
                         transfer_group,
                         metadata: params.metadata.clone(),
-                        reversal: None,
+                        reversals: Vec::new(),
                     },
                 );
                 let kind = BalanceTransactionKind::Transfer;
@@ -753,30 +767,36 @@ impl PaymentProvider for InMemoryProvider {
     fn reverse_transfer<'a>(
         &'a self,
         transfer_id: &'a TransferId,
+        amount: Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, TransferReversal> {
         Box::pin(async move {
-            let key = (idempotency_key, format!("reversal {transfer_id:?}"));
+            let key = (
+                idempotency_key,
+                format!("reversal {transfer_id:?} {amount:?}"),
+            );
             self.state().change(Some(key), |s| {
                 let transfer = find(&s.transfers, transfer_id.as_str())?.clone();
-                if transfer.reversal.is_some() {
-                    return refused("the transfer is reversed");
+                refuse_zero(amount)?;
+                refuse_other_currency(amount, transfer.amount)?;
+                if amount.amount() > unreversed(&transfer) {
+                    return refused("the transfer has less left");
                 }
                 let from = Connected(transfer.destination);
-                let back = s.covered(&from, transfer.amount)?;
+                let back = s.covered(&from, amount)?;
                 let reversal = TransferReversal {
                     id: TransferReversalId::new(s.next_id("trr")),
                     transfer_id: transfer_id.clone(),
-                    amount: transfer.amount,
+                    amount,
                 };
                 let kind = BalanceTransactionKind::TransferReversal;
-                let currency = transfer.amount.currency();
+                let currency = amount.currency();
                 let source = Some(reversal.id.as_str());
                 let taken = (back.saturating_neg(), 0);
                 s.book(&from, kind.clone(), taken, currency, source);
                 s.book(&Platform, kind, (back, 0), currency, source);
                 let reversed = find_mut(&mut s.transfers, transfer_id.as_str())?;
-                reversed.reversal = Some(reversal.clone());
+                reversed.reversals.push(reversal.clone());
                 Ok(reversal)
             })
         })
@@ -791,7 +811,9 @@ impl PaymentProvider for InMemoryProvider {
             let key = (idempotency_key, format!("refund {charge_id:?}"));
             self.state().change(Some(key), |s| {
                 let amount = find(&s.charges, charge_id.as_str())?.amount;
-                s.refuse_disputed(charge_id)?;
+                if s.is_disputed(charge_id, holds_money) {
+                    return refused("the charge has an open or lost dispute");
+                }
                 if s.refunds
                     .iter()
                     .any(|r| refunds_charge(&r.object, charge_id))

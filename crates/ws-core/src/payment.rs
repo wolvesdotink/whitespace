@@ -161,8 +161,8 @@ pub struct Transfer {
     pub transfer_group: String,
     /// The metadata the creator passed.
     pub metadata: Vec<(String, String)>,
-    /// The reversal that took the transfer back, if there is one.
-    pub reversal: Option<TransferReversal>,
+    /// The reversals, which together take back at most the transfer.
+    pub reversals: Vec<TransferReversal>,
 }
 
 /// A reversal of a transfer.
@@ -440,11 +440,13 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
     /// Lists the transfers with the given `transfer_group`, reversed ones
     /// included.
     fn list_transfers<'a>(&'a self, transfer_group: &'a str) -> ProviderFuture<'a, Vec<Transfer>>;
-    /// Reverses the full amount of a transfer. The provider can refuse it
-    /// while the connected account holds less.
+    /// Takes `amount` of a transfer back, at most what earlier reversals
+    /// left of it. The provider can refuse it while the connected account
+    /// holds less.
     fn reverse_transfer<'a>(
         &'a self,
         transfer_id: &'a TransferId,
+        amount: Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, TransferReversal>;
     /// Refunds the full charge. The provider keeps the charge's fee.

@@ -4,15 +4,24 @@
 
 use std::sync::Arc;
 
-use sqlx::PgPool;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+use tower::ServiceExt;
 use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    AccountStatus, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, ConnectedAccountId,
-    CreateCheckout, Currency, FixedRate, ModuleRegistry, Money, PaymentProvider, Transfer,
+    AccountStatus, AppState, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
+    ConnectedAccountId, CreateCheckout, Currency, FixedRate, LookupFuture, Module, ModuleRegistry,
+    Money, PaymentProvider, Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Transfer,
+    UnverifiedRequest, hex,
 };
-use ws_payments::{PaymentService, Payments, Recipient, open_payment};
-use ws_protocol::{AccountId, UnixTime};
+use ws_payments::{
+    PaymentService, Payments, Recipient, Seen, apply, open_payment, refund_step, transfer_step,
+};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 pub const START: u64 = 1_800_000_000;
 pub const PAYEE: AccountId = AccountId::from_bytes([1; 16]);
@@ -128,4 +137,118 @@ impl Site {
         let kinds = sqlx::query_scalar(query).bind(payment);
         kinds.fetch_all(&self.pool).await.unwrap()
     }
+
+    /// A payment whose charge the hub has entered, to a payee who can receive.
+    pub async fn charged(&self) -> Paid {
+        let payment = self.pay().await;
+        let connect = "UPDATE payments.payees SET connected_account = $1";
+        let connect = sqlx::query(connect).bind(self.connected.as_str());
+        connect.execute(&self.pool).await.unwrap();
+        let settled = self.provider.settle_charge(&payment.charge, eur(600));
+        settled.unwrap();
+        let charge = self.provider.read_charge(&payment.charge).await.unwrap();
+        self.see(Seen::Charge(charge), 0).await;
+        payment
+    }
+
+    pub async fn see(&self, seen: Seen, after: u64) {
+        let rates = &*self.service.rates;
+        let applied = apply(&self.pool, rates, None, &seen, self.at(after));
+        applied.await.unwrap();
+    }
+
+    /// What a worker does at `after`, until nothing is due.
+    pub async fn work(&self, after: u64) {
+        let now = self.at(after);
+        while transfer_step(&self.pool, &self.service, now).await.unwrap() {}
+        while refund_step(&self.pool, &self.service, now).await.unwrap() {}
+    }
+}
+
+/// The first byte of a staff id stands for the member: 1 and 2 hold
+/// `enter_costs`, 8 lost it after the request was verified, any other never
+/// had it.
+struct Staff;
+
+impl StaffRequestVerifier for Staff {
+    fn verify<'a>(
+        &'a self,
+        _: &'a PgPool,
+        request: UnverifiedRequest<'a>,
+        permission: Option<Permission>,
+    ) -> StaffVerifyFuture<'a> {
+        let member = request.headers["staff"].as_bytes()[0] - b'0';
+        Box::pin(async move {
+            if permission != Some(Permission::EnterCosts) || ![1, 2, 8].contains(&member) {
+                return Err(Problem::new(StatusCode::FORBIDDEN));
+            }
+            let (staff, key) = ([member; 16], [member; 32]);
+            Ok((StaffId::from_bytes(staff), KeyId::from_bytes(key)))
+        })
+    }
+}
+
+/// Keeps the entries in the table `log`, in the caller's transaction.
+struct Log;
+
+impl StaffLog for Log {
+    fn append<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        caller: StaffCaller,
+        entry: StaffLogEntry,
+    ) -> StaffLogFuture<'a> {
+        Box::pin(async move {
+            let member = caller.staff().as_bytes()[0];
+            if member == 8 {
+                return Err(Problem::new(StatusCode::UNAUTHORIZED));
+            }
+            let add = "INSERT INTO log (entry) VALUES (concat_ws(' ', $1, $2, $3))";
+            let add = sqlx::query(add).bind(i32::from(member));
+            let add = add.bind(entry.action.as_str());
+            let add = add.bind(hex(entry.resource.as_bytes())).execute(conn);
+            add.await.unwrap();
+            Ok(())
+        })
+    }
+
+    fn last_by_other<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: StaffId,
+        _: StaffLogEntry,
+        _: StaffAction,
+        _: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// Sends a request of a staff member to `/cases` and what is below it.
+pub async fn ask(pool: &PgPool, member: u8, path: &str, body: Option<Value>) -> (u16, Value) {
+    let table = "CREATE TABLE IF NOT EXISTS log (at bigserial, entry text)";
+    // Of two requests at once one can fail here. The other made the table.
+    let _ = sqlx::query(table).execute(pool).await;
+    let state = AppState::new(pool.clone());
+    let state = state.with_staff_verifier(Staff).with_staff_log(Log);
+    let method = if body.is_some() { "POST" } else { "GET" };
+    let request = Request::builder()
+        .method(method)
+        .uri(format!("/cases{path}"));
+    let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    let request = request.header("staff", member.to_string()).body(body);
+    let router = Payments::new().routes().split_for_parts().0;
+    let router = router.with_state(state);
+    let response = router.oneshot(request.unwrap()).await.unwrap();
+    let status = response.status().as_u16();
+    let body = axum::body::to_bytes(response.into_body(), 100_000).await;
+    (status, serde_json::from_slice(&body.unwrap()).unwrap())
+}
+
+/// Does `action` as the staff member 1, under a new id.
+pub async fn act(pool: &PgPool, payment: Uuid, action: &str) -> (u16, Value) {
+    let id = hex(Uuid::now_v7().as_bytes());
+    let input = json!({"id": id, "action": action, "reason": "They asked for it."});
+    let path = format!("/{}/actions", hex(payment.as_bytes()));
+    ask(pool, 1, &path, Some(input)).await
 }

@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "these tests use part of the shared helpers")]
 
+mod common;
 #[path = "../../../ws-core/tests/support/site.rs"]
 mod site;
 
@@ -18,7 +19,7 @@ use ws_core::{
     AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState,
     Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund, RefundStatus, WebhookEvent,
 };
-use ws_payments::{PaymentService, Payments, closing_step};
+use ws_payments::{PaymentService, Payments, closing_step, refund_step};
 use ws_protocol::{AccountId, UnixTime};
 
 /// The giver, the recipient, and somebody else who can receive.
@@ -133,13 +134,21 @@ impl Hub {
         assert_eq!(self.tell(event).await, 204);
     }
 
-    /// What the worker does `after` seconds after the start.
-    async fn work(&self, after: i64) {
+    /// The part of [`Self::work`] that ends sessions and finds late charges.
+    async fn close(&self, after: i64) -> UnixTime {
         let now = self.now + after;
         self.provider.set_time(now);
         let now = UnixTime::from_secs(now.unsigned_abs());
         let pool = &self.site.pool;
         while !matches!(closing_step(pool, &self.service, now).await, Ok(false)) {}
+        now
+    }
+
+    /// What the worker does `after` seconds after the start.
+    async fn work(&self, after: i64) {
+        let now = self.close(after).await;
+        let pool = &self.site.pool;
+        while !matches!(refund_step(pool, &self.service, now).await, Ok(false)) {}
     }
 
     async fn is_open(&self, session: &CheckoutId) -> bool {
@@ -227,21 +236,22 @@ async fn a_refusal_stores_nothing_and_does_not_say_what_is_with_the_recipient(po
 
     let to = |seed: u8| with(gift(1), "recipient", json!(hex(&[seed; 16])));
     // 4: no account. 5: deleted. 6: never set up. 7: under review. 8 and 9:
-    // a block, from either side.
-    for seed in 5..=9 {
+    // a block, from either side. 10: staff hold back the transfers.
+    for seed in 5..=10 {
         hub.site.person(seed).await;
     }
     let states = "INSERT INTO payments.payees (account, state) \
          SELECT account, CASE get_byte(account, 0) WHEN 7 THEN 'in_review' ELSE 'enabled' END \
-         FROM test_identity.accounts WHERE get_byte(account, 0) IN (5, 7, 8, 9)";
-    hub.site.run(&[states]).await;
+         FROM test_identity.accounts WHERE get_byte(account, 0) IN (5, 7, 8, 9, 10)";
+    let suspend = "UPDATE payments.payees SET suspended = get_byte(account, 0) = 10";
+    hub.site.run(&[states, suspend]).await;
     TestStanding::delete(&hub.site.pool, account(5)).await;
     TestBlockCheck::block(&hub.site.pool, account(8), ADA).await;
     TestBlockCheck::block(&hub.site.pool, ADA, account(9)).await;
     // Cleo can receive, but not from herself.
     let own = hub.give(CLEO, &to(3)).await;
     is(&own, 409, "cannot_receive");
-    for seed in 4..=9 {
+    for seed in 4..=10 {
         assert_eq!(hub.give(ADA, &to(seed)).await, own, "account {seed}");
     }
     assert_eq!(hub.stored().await, 0);
@@ -455,12 +465,14 @@ async fn a_deletion_ends_the_open_sessions_and_a_late_charge_goes_back_once(pool
     assert_eq!(hub.site.count(held).await, 1, "no transfer meanwhile");
     hub.site.erase(5).await;
     charges.push(hub.pay(&found));
-    hub.work(60 * 60).await;
-    // The provider refuses the other refund for a day, and staff hear of it.
+    hub.close(25 * 60 * 60).await;
+    // The provider refuses the other refund, so staff ask for it again.
     hub.provider.fail_next(Fault::Refused);
     hub.work(26 * 60 * 60).await;
     let staff = "SELECT count(*) FROM payments.payments WHERE staff IS NOT NULL";
     assert_eq!(hub.site.count(staff).await, 1);
+    let again = uuid::Uuid::from_bytes([5; 16]);
+    common::act(&hub.site.pool, again, "refund").await;
     hub.work(51 * 60 * 60).await;
     let refunds = hub.refunds().await;
     let refunded: Vec<_> = refunds.into_iter().map(|refund| refund.charge_id).collect();

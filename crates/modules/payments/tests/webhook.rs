@@ -116,7 +116,7 @@ async fn an_event_about_transfers_brings_each_of_them(pool: PgPool) {
         is(&tell(&site, event).await, DONE, "transfers");
         assert_eq!(site.intents(payment.id).await, ["confirmed"]);
         let mut conn = site.pool.acquire().await.unwrap();
-        let cases = needs_staff(&mut conn, site.at(0)).await.unwrap();
+        let cases = needs_staff(&mut conn, None, site.at(0)).await.unwrap();
         assert!(matches!(&cases[..], [(id, _)] if *id == payment.id));
     }
 }

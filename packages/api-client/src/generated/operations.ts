@@ -782,6 +782,30 @@ export const operationTable = {
       }
     }
   },
+  "/payments/cases": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/cases/{id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/cases/{id}/actions": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/onboarding": {
     "get": {
       "signed": true,

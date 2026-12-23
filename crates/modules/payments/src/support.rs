@@ -239,7 +239,7 @@ async fn store(
         "INSERT INTO payments.payees AS p (account) \
          SELECT account FROM unnest($1::bytea[]) AS account ORDER BY account \
          ON CONFLICT (account) DO UPDATE SET account = EXCLUDED.account \
-         RETURNING account, payee, state = 'enabled'",
+         RETURNING account, payee, state = 'enabled' AND NOT suspended",
     )
     .bind([giver, recipient].map(|a| a.as_bytes().to_vec()))
     .fetch_all(&mut *tx)

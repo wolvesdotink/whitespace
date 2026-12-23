@@ -15,14 +15,15 @@ use sqlx::PgPool;
 use tracing::{info, warn};
 use uuid::Uuid;
 use ws_core::{
-    AccountStatus, AppState, CancellationToken, ConnectedAccountId, ProviderError, ProviderFuture,
-    Task, TaskExit, Transfer, day_of, format_day,
+    AccountStatus, AppState, CancellationToken, ConnectedAccountId, Money, ProviderError,
+    ProviderFuture, Task, TaskExit, Transfer, TransferReversal, day_of, format_day,
 };
 use ws_protocol::UnixTime;
 
 use crate::book::{Book, INTENT_METADATA, Order};
 use crate::closing::closing_step;
-use crate::store::{Error, Seen, apply, change, claim, clock, postpone};
+use crate::refunds::refund_step;
+use crate::store::{Error, Seen, apply, book, change, claim, clock, postpone};
 use crate::words::State;
 use crate::{PaymentService, log_word};
 
@@ -97,17 +98,19 @@ struct Step<'a> {
 impl Step<'_> {
     /// Sends a scheduled intent whose payee can receive.
     async fn send(&self) -> Result<(), Error> {
-        let later = || postpone(self.pool, self.intent, self.now, ASK_AGAIN);
-        let Some(to) = &self.account else {
-            return later().await;
-        };
-        match ask(self.service.provider.read_connected_account(to)).await {
-            Ok(account) if account.status == AccountStatus::Enabled => {}
-            Ok(_) | Err(ProviderError::NotFound) => return later().await,
-            Err(error) => return self.wait(&error),
+        let mut to = self.account.as_ref();
+        if let Some(account) = to {
+            match ask(self.service.provider.read_connected_account(account)).await {
+                Ok(account) if account.status == AccountStatus::Enabled => {}
+                Ok(_) | Err(ProviderError::NotFound) => to = None,
+                Err(error) => return self.wait(&error),
+            }
         }
         let send = |book: &mut Book, now| book.send(self.intent, to, now);
         let order = change(self.pool, self.payment, self.now, send).await?;
+        if order.is_none() {
+            return postpone(self.pool, self.intent, self.now, ASK_AGAIN).await;
+        }
         self.call(order).await
     }
 
@@ -156,11 +159,21 @@ impl Step<'_> {
         let Some(mut transfer) = listed.into_iter().find(|t| t.id.as_str() == id) else {
             return self.wait(&ProviderError::NotFound);
         };
-        if transfer.reversal.is_none() {
-            let key = format!("reversal-{id}-{}", format_day(day_of(self.now)));
-            let reversal = self.service.provider.reverse_transfer(&transfer.id, &key);
-            match ask(reversal).await {
-                Ok(reversal) => transfer.reversal = Some(reversal),
+        // What the ledger wants back, less what went back unseen.
+        let part = |r: &TransferReversal| i64::try_from(r.amount.amount()).unwrap_or(i64::MAX);
+        let parts = transfer.reversals.iter().map(part);
+        let back = parts.fold(0, i64::saturating_add);
+        let due = {
+            let book = book(&mut *self.pool.acquire().await?, self.payment).await?;
+            book.to_go_back(id).saturating_sub(back)
+        };
+        if let Ok(due @ 1..) = u64::try_from(due) {
+            let amount = Money::new(due, transfer.amount.currency());
+            // The part is in the key: another part is another call.
+            let key = format!("reversal-{id}-{back}-{}", format_day(day_of(self.now)));
+            let provider = &self.service.provider;
+            match ask(provider.reverse_transfer(&transfer.id, amount, &key)).await {
+                Ok(reversal) => transfer.reversals.push(reversal),
                 Err(ProviderError::Refused(_) | ProviderError::NotFound) => {
                     info!(payment = %self.payment, "payments: the provider refused a reversal");
                     self.apply(Seen::ReversalRefused(transfer)).await?;
@@ -190,8 +203,8 @@ impl Step<'_> {
     }
 }
 
-/// The transfer worker, as a task of the worker. The same task closes what the
-/// deletion or the closing of an account left open.
+/// The transfer worker, as a task of the worker. The same task makes the
+/// refunds and closes what the deletion or the closing of an account left open.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }
@@ -204,7 +217,9 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
     loop {
         let step = async {
             let sent = transfer_step(pool, service, clock(pool).await?).await?;
-            Ok::<_, Error>(closing_step(pool, service, clock(pool).await?).await? || sent)
+            let refunded = refund_step(pool, service, clock(pool).await?).await?;
+            let closed = closing_step(pool, service, clock(pool).await?).await?;
+            Ok::<_, Error>(sent || refunded || closed)
         };
         let step = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,

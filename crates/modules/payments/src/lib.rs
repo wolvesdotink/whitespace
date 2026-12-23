@@ -6,8 +6,8 @@
 //! functions enter what moves the platform's balance beside the payments.
 //! `POST /payments/support` is how a person gives money to another,
 //! `POST /payments/webhook` hears from the provider what changed, and a task
-//! of the worker sends the transfers and closes what the deletion or the
-//! closing of an account left open.
+//! of the worker sends the transfers, makes the refunds and closes what the
+//! deletion or the closing of an account left open.
 //! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -33,10 +33,12 @@
 )]
 
 mod book;
+mod cases;
 mod closing;
 mod error;
 mod onboarding;
 mod payees;
+mod refunds;
 mod store;
 mod support;
 mod totals;
@@ -54,6 +56,7 @@ use ws_core::{
 
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
+pub use refunds::refund_step;
 pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
     needs_staff, open_payment,
@@ -110,6 +113,7 @@ impl Module for Payments {
             Migration::new(3, "onboarding", onboarding),
             Migration::new(4, "totals", include_str!("../migrations/0004_totals.sql")),
             Migration::new(5, "support", include_str!("../migrations/0005_support.sql")),
+            Migration::new(6, "refunds", include_str!("../migrations/0006_refunds.sql")),
         ]
     }
 

@@ -85,7 +85,8 @@ pub enum Role {
     Moderator,
     /// Runs the infrastructure.
     Operator,
-    /// Enters costs.
+    /// Enters costs, and acts on payments: refunds them, holds back transfers
+    /// to a recipient, and notes a failed refund as paid.
     Finance,
     /// Reads the staff log.
     Auditor,
