@@ -3,8 +3,9 @@
 //! section 7.1 of `docs/protocol/storage-http.md`.
 //!
 //! Every route under `/media` is signed and acts for the account that
-//! signed. The hub authorizes reading a manifest only for the creating account. The
-//! request signature does not provide transport confidentiality.
+//! signed, or with the query `organisation` for an organisation's. The hub
+//! authorizes reading a manifest only for the creating account. The request
+//! signature does not provide transport confidentiality.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -17,12 +18,13 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, DerivationView, KeyDirectory, LimitClass, LocationView, Problem,
-    SignedRequest, limited,
+    AccountStanding, ActingRole, AppState, DerivationView, KeyDirectory, LimitClass, LocationView,
+    Problem, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
-use ws_protocol::{ContentId, MediaType, ProviderId, SignedManifest};
+use ws_protocol::{AccountId, ContentId, MediaType, ProviderId, SignedManifest};
 
+use crate::acting::Acting;
 use crate::derivation::hub;
 use crate::env::Env;
 use crate::error::{Code, Failure};
@@ -237,14 +239,6 @@ fn path_manifest_id(path: PathParam) -> Result<ContentId, Failure> {
     text::parse_content_id(&text).ok_or_else(refused)
 }
 
-fn no_query(pairs: &[(Vec<u8>, Vec<u8>)]) -> Result<(), Failure> {
-    if pairs.is_empty() {
-        Ok(())
-    } else {
-        Err(malformed("This route takes no query."))
-    }
-}
-
 fn no_body(body: &[u8]) -> Result<(), Failure> {
     if body.is_empty() {
         Ok(())
@@ -332,13 +326,16 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
     path = "/grants",
     tag = "media",
     request_body(content = GrantBody, description = "What the grant is for."),
+    params(
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The grant.", body = GrantView),
         (
             status = 400,
             description = "`malformed`: the body does not parse, or names media type 0, role 0 \
-                           or size 0, or the request has a query. `unknown_media_type`: a media \
+                           or size 0, or the request has another query. `unknown_media_type`: a media \
                            type section 7.1 does not list. `over_limit`: a size above what the \
                            role allows. Or the signature header does not parse.",
             body = Problem,
@@ -357,6 +354,7 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
         (
             status = 409,
             description = "`storage_full`: the object would take the account above the bytes it \
@@ -406,21 +404,18 @@ async fn post_grant(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<GrantView>, Failure> {
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Editor).await?;
     let body: GrantBody = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is not a JSON object with content_id, size, media_type and role.")
     })?;
     let object = text::parse_content_id(&body.content_id)
         .ok_or_else(|| malformed("content_id is 66 lowercase hex digits."))?;
     let hosted = hosted(&state)?;
-    let node = crate::nodes::target(&state, &signed.caller().account()).await?;
+    let node = crate::nodes::target(&state, &acting.account).await?;
     let issued = store::grant(
-        state.pool(),
-        directory(&state)?,
-        standing(&state)?,
+        &acting,
         hosted,
         node.as_ref(),
-        &signed.caller(),
         GrantRequest {
             object,
             size: body.size,
@@ -506,7 +501,10 @@ async fn post_grant(
     put,
     path = "/manifests/{manifest_id}",
     tag = "media",
-    params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits: the content id of the envelope in the body.")),
+    params(
+        ("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits: the content id of the envelope in the body."),
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     request_body(content = NewManifest, description = "The signed manifest envelope."),
     security(("whitespace_signature" = [])),
     responses(
@@ -545,6 +543,7 @@ async fn post_grant(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
         (
             status = 409,
             description = "`objects_missing`: the provider does not hold the objects in \
@@ -619,7 +618,7 @@ async fn put_manifest(
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
     let manifest_id = path_manifest_id(manifest_id)?;
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Editor).await?;
     let body: NewManifest = serde_json::from_slice(signed.body())
         .map_err(|_| malformed("The body is not a JSON object with only a manifest member."))?;
     let envelope = text::parse_base64(&body.manifest)
@@ -631,12 +630,12 @@ async fn put_manifest(
         ));
     }
     let manifest = SignedManifest::from_bytes(&envelope).map_err(Failure::protocol)?;
-    let outcome = store::register(&state, &signed.caller(), &manifest, &shared.env).await?;
+    let outcome = store::register(&acting, &manifest, &shared.env).await?;
     let (Outcome::Registered(receipt) | Outcome::Existing(receipt)) = &outcome;
     hub(&state)?
         .attach_videos(
             state.derivation_signer(),
-            signed.caller().account(),
+            acting.account,
             &manifest_id,
             receipt,
         )
@@ -683,14 +682,17 @@ async fn put_manifest(
     get,
     path = "/manifests/{manifest_id}",
     tag = "media",
-    params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits.")),
+    params(
+        ("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The manifest, its receipt and its objects. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.", body = ManifestView),
         (
             status = 400,
             description = "`malformed`: the manifest id is not 66 lowercase hex digits with a \
-                           known hash algorithm, or the request has a query or a body. Or the \
+                           known hash algorithm, or the request has another query or a body. Or the \
                            signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -703,7 +705,7 @@ async fn put_manifest(
         ),
         (
             status = 404,
-            description = "`manifest_not_found`: the hub serves no manifest of the caller with \
+            description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. `manifest_not_found`: the hub serves no manifest of the caller with \
                            this id.",
             body = Problem,
             content_type = "application/problem+json",
@@ -728,7 +730,7 @@ async fn get_manifest(
     signed: SignedRequest,
 ) -> Result<Json<ManifestView>, Failure> {
     let manifest_id = path_manifest_id(manifest_id)?;
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Editor).await?;
     no_body(signed.body())?;
     let hosted = hosted(&state)?;
     let not_found = || {
@@ -742,7 +744,7 @@ async fn get_manifest(
         state.pool(),
         directory(&state)?,
         &manifest_id,
-        &signed.caller().account(),
+        &acting.account,
     )
     .await?
     .ok_or_else(not_found)?;
@@ -813,14 +815,17 @@ async fn get_manifest(
     delete,
     path = "/manifests/{manifest_id}",
     tag = "media",
-    params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits.")),
+    params(
+        ("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The manifest is deleted."),
         (
             status = 400,
             description = "`malformed`: the manifest id is not 66 lowercase hex digits with a \
-                           known hash algorithm, or the request has a query or a body. Or the \
+                           known hash algorithm, or the request has another query or a body. Or the \
                            signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -833,7 +838,7 @@ async fn get_manifest(
         ),
         (
             status = 404,
-            description = "`manifest_not_found`: no manifest of the caller has this id.",
+            description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. `manifest_not_found`: no manifest of the caller has this id.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -872,41 +877,31 @@ async fn delete_manifest(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let manifest_id = path_manifest_id(manifest_id)?;
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Editor).await?;
     no_body(signed.body())?;
     hosted(&state)?;
-    store::delete(
-        state.pool(),
-        directory(&state)?,
-        standing(&state)?,
-        state
-            .manifest_users()
-            .ok_or(Failure::Internal("the app has no manifest users"))?,
-        &signed.caller().account(),
-        &manifest_id,
-        &shared.env,
-    )
-    .await?;
+    let by = Some(&acting);
+    store::delete(&state, by, &acting.account, &manifest_id, &shared.env).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// The path parameters of a scan, as [`PathParam`].
 type ScanPath = Result<Path<(String, String)>, PathRejection>;
 
-/// The object a scan request is about, with its media type if the caller's
-/// account holds it.
+/// The account a scan request acts for and the object it is about, with its
+/// media type if that account holds it.
 async fn scan_target(
     state: &AppState,
     path: ScanPath,
     signed: &SignedRequest,
-) -> Result<(ContentId, Option<MediaType>), Failure> {
+) -> Result<(AccountId, ContentId, Option<MediaType>), Failure> {
     let parsed = path.ok().and_then(|Path((media_type, id))| {
         Some((media_type.parse().ok()?, text::parse_content_id(&id)?))
     });
     let (code, id): (u16, ContentId) = parsed.ok_or_else(|| {
         malformed("The path takes a media type code and a content id of 66 lowercase hex digits.")
     })?;
-    no_query(signed.query_pairs())?;
+    let Acting { account, .. } = Acting::of(state, signed, ActingRole::Editor).await?;
     no_body(signed.body())?;
     let hosted = hosted(state)?;
     let known = VIDEO_TYPES.into_iter().find(|known| known.code() == code);
@@ -914,15 +909,14 @@ async fn scan_target(
         Code::MediaTypeNotSupported,
         "The hub scans the media types 16 and 20 on request.",
     ))?;
-    let held = hosted.storage.held_size(signed.caller().account(), id);
+    let held = hosted.storage.held_size(account, id);
     let held = held.await.map_err(store::storage)?;
-    Ok((id, held.map(|_| media_type)))
+    Ok((account, id, held.map(|_| media_type)))
 }
 
 async fn scan_view(
     state: &AppState,
-    signed: &SignedRequest,
-    (id, held): (ContentId, Option<MediaType>),
+    (account, id, held): (AccountId, ContentId, Option<MediaType>),
 ) -> Result<Json<ScanView>, Failure> {
     let not_found = Failure::refuse(
         Code::ScanNotFound,
@@ -931,7 +925,6 @@ async fn scan_view(
     let Some(media_type) = held else {
         return Err(not_found);
     };
-    let account = signed.caller().account();
     let kept = hub(state)?.kept_scan(&account, id, media_type).await?;
     Ok(Json(view_of(id, media_type, kept.ok_or(not_found)?)))
 }
@@ -963,12 +956,14 @@ fn view_of(id: ContentId, media_type: MediaType, (state, code, _): KeptScan) -> 
     params(
         ("media_type" = u16, Path, description = "The media type code the manifest will give: 16 for a video, 20 for a file of sound."),
         ("content_id" = String, Path, description = "The content id of the original, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
     ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "Where the scan stands.", body = ScanView),
-        (status = 400, description = "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: the path does not parse, or the request has another query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`objects_missing`: the account holds no such object at the hosted provider. Upload it first.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account while the request ran.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
@@ -981,12 +976,11 @@ async fn put_scan(
     path: ScanPath,
     signed: SignedRequest,
 ) -> Result<Json<ScanView>, Failure> {
-    let (id, held) = scan_target(&state, path, &signed).await?;
+    let (account, id, held) = scan_target(&state, path, &signed).await?;
     let media_type = held.ok_or_else(|| {
         let detail = "Your account holds no such object at the hosted provider. Upload it first.";
         Failure::about(Code::ObjectsMissing, detail, vec![id])
     })?;
-    let account = signed.caller().account();
     let kept = hub(&state)?
         .queue_scan(account, id, media_type, false)
         .await?;
@@ -1006,13 +1000,14 @@ async fn put_scan(
     params(
         ("media_type" = u16, Path, description = "The media type code of the report."),
         ("content_id" = String, Path, description = "The content id of the original, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
     ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "Where the scan stands.", body = ScanView),
-        (status = 400, description = "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`: the path does not parse, or the request has another query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. `scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`media_type_not_supported`: another media type than 16 and 20.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.", body = Problem, content_type = "application/problem+json"),
@@ -1024,7 +1019,7 @@ async fn get_scan(
     signed: SignedRequest,
 ) -> Result<Json<ScanView>, Failure> {
     let target = scan_target(&state, path, &signed).await?;
-    scan_view(&state, &signed, target).await
+    scan_view(&state, target).await
 }
 
 /// The media type of a delist page.

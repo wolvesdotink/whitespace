@@ -89,15 +89,14 @@ async fn lease(
 
 /// Registers `manifest`, which [`check::verify`] accepted, at `node`.
 pub(crate) async fn register_at_node(
-    state: &AppState,
+    acting: &Acting<'_>,
     node: Node,
-    caller: &Caller,
     signed: &SignedManifest,
     manifest: Manifest,
     env: &Env,
 ) -> Result<Outcome, Failure> {
-    let hub = crate::derivation::hub(state)?;
-    let (account, manifest_id) = (caller.account(), signed.content_id());
+    let (state, account) = (acting.state, acting.account);
+    let (hub, manifest_id) = (crate::derivation::hub(state)?, signed.content_id());
     node.address()?;
     check::locations(&manifest, &node.provider, false)?;
     let mut videos = manifest.objects().iter().map(ObjectEntry::media_type);
@@ -110,9 +109,9 @@ pub(crate) async fn register_at_node(
 
     let mut tx = begin(hub.pool).await?;
     lock_manifest(&mut tx, &manifest_id).await?;
-    lock_standing(&mut tx, hub.accounts, &account).await?;
+    acting.lock(&mut tx).await?;
     if let Some(earlier) = row(&mut tx, &manifest_id).await? {
-        return retry(tx, hub.directory, caller, signed, earlier).await;
+        return retry(tx, hub.directory, &account, signed, earlier).await;
     }
     let key = signed.signer_key_id();
     let standing = hub.directory.lock_device_key(&mut tx, &key).await?;

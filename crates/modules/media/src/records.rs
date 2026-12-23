@@ -31,7 +31,7 @@ fn lookup(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),
-        Failure::Refused { .. } | Failure::Storage(_) => {
+        Failure::Refused { .. } | Failure::Problem(_) | Failure::Storage(_) => {
             LookupError::Internal("a manifest lookup was refused")
         }
     }

@@ -659,7 +659,7 @@ Why 403 for `delisted` and not 451: a delisting can follow a scan as well as a l
 A provider MAY limit:
 
 - requests per client address, on every endpoint;
-- concurrent uploads per account and per device key, which the grant names, and per client address;
+- concurrent uploads per account, which the grant names, and per client address, and per device key, where the grant names one: for an organisation, and when the hub uploads itself, it names the hub grant key;
 - bytes stored or uploaded per account in a period;
 - concurrent downloads and bandwidth per client address;
 - lease batches per client address.
@@ -687,7 +687,7 @@ A viewer MAY try the next location at once instead.
 The plan accepts that the operator of a self-hosted provider sees the addresses of people who load media from it (plan, "Storage providers"). In full, an operator sees:
 
 - From each download: the client's IP address, the time, the content id, the range, and the headers the client sends, such as `User-Agent`.
-- From each upload: the uploader's IP address and the time, and from the grant the account id, the key id of the device key that asked for it, the content id, the size and the media type.
+- From each upload: the uploader's IP address and the time, and from the grant the account id, the key id of the device key that asked for it, or of the hub grant key when the account is an organisation's or the hub uploads itself, the content id, the size and the media type.
 - From each lease: the account id, the manifest id it serves (its reference), the content ids it keeps and how long.
 - From the delist list: which of its objects the hub delisted.
 

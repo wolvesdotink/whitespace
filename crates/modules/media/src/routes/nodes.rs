@@ -1,4 +1,5 @@
-//! The routes of a person's own storage node, `/media/nodes`.
+//! The routes of the storage node of a person or an organisation,
+//! `/media/nodes`.
 
 use super::*;
 use crate::nodes;
@@ -75,6 +76,9 @@ fn view(node: ConnectedNode) -> NodeView {
     path = "/nodes",
     tag = "media",
     request_body(content = ConnectBody, description = "The connect code."),
+    params(
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The node is connected.", body = NodeView),
@@ -83,7 +87,7 @@ fn view(node: ConnectedNode) -> NodeView {
             description = "`malformed`, `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`: the body or the code does not parse, as after \
-                           an incomplete paste. Or the request has a query, or the signature \
+                           an incomplete paste. Or the request has another query, or the signature \
                            header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -98,10 +102,12 @@ fn view(node: ConnectedNode) -> NodeView {
             status = 403,
             description = "`wrong_account`: the code is for another account. `wrong_audience`: \
                            it is for another hub. `wrong_signer`, `bad_signature`: the node's \
-                           signature does not verify.",
+                           signature does not verify. `device_too_new`: an owner of an \
+                           organisation signed in on this device less than 14 days ago.",
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
         (
             status = 409,
             description = "`node_conflict`: another node is connected, or the account's node \
@@ -159,11 +165,10 @@ async fn post_node(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<NodeView>, Failure> {
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Owner).await?;
     let body: ConnectBody = serde_json::from_slice(signed.body())
         .map_err(|_| malformed("The body is not a JSON object with only a code member."))?;
-    let account = signed.caller().account();
-    let node = nodes::connect(&state, hosted(&state)?, account, &body.code).await?;
+    let node = nodes::connect(&acting, hosted(&state)?, &body.code).await?;
     Ok(Json(view(node)))
 }
 
@@ -175,12 +180,15 @@ async fn post_node(
     get,
     path = "/nodes",
     tag = "media",
+    params(
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The node, or null.", body = OwnNodeView),
         (
             status = 400,
-            description = "`malformed`: the request has a query or a body. Or the signature \
+            description = "`malformed`: the request has another query or a body. Or the signature \
                            header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -191,6 +199,7 @@ async fn post_node(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
         (
             status = 413,
             description = "The body is larger than any body this module reads.",
@@ -203,10 +212,10 @@ async fn get_node(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<OwnNodeView>, Failure> {
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Admin).await?;
     no_body(signed.body())?;
     let mut conn = state.pool().acquire().await?;
-    let node = records::connected(&mut conn, &signed.caller().account()).await?;
+    let node = records::connected(&mut conn, &acting.account).await?;
     Ok(Json(OwnNodeView {
         node: node.map(view),
     }))
@@ -224,12 +233,15 @@ async fn get_node(
     delete,
     path = "/nodes",
     tag = "media",
+    params(
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "No node is connected any more."),
         (
             status = 400,
-            description = "`malformed`: the request has a query or a body. Or the signature \
+            description = "`malformed`: the request has another query or a body. Or the signature \
                            header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -240,6 +252,9 @@ async fn get_node(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 403, description = "`device_too_new`: an owner of an organisation signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account while the request ran.", body = Problem, content_type = "application/problem+json"),
         (
             status = 413,
             description = "The body is larger than any body this module reads.",
@@ -252,9 +267,9 @@ async fn delete_node(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    no_query(signed.query_pairs())?;
+    let acting = Acting::of(&state, &signed, ActingRole::Owner).await?;
     no_body(signed.body())?;
-    records::disconnect(state.pool(), &signed.caller().account()).await?;
+    records::disconnect(&acting).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

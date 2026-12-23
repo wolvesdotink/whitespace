@@ -24,7 +24,7 @@ fn handler_error(failure: Failure) -> HandlerError {
         // The provider's own errors name no account: a database error of
         // the provider arrives as `Failure::Database` above.
         Failure::Storage(what) => what.into(),
-        Failure::Refused { .. } => "a refusal".into(),
+        Failure::Refused { .. } | Failure::Problem(_) => "a refusal".into(),
     }
 }
 
@@ -103,27 +103,7 @@ pub(crate) fn delete_on_release() -> Subscription {
                 .event
                 .ids()
                 .ok_or("the release event names no manifest")?;
-            let directory = state
-                .key_directory()
-                .ok_or("the handler state has no key directory")?;
-            let accounts = state
-                .account_standing()
-                .ok_or("the handler state has no account standing")?;
-            let users = state
-                .manifest_users()
-                .ok_or("the handler state has no manifest users")?;
-            let env = Env::default();
-            match store::delete(
-                state.pool(),
-                directory,
-                accounts,
-                users,
-                &account,
-                &manifest,
-                &env,
-            )
-            .await
-            {
+            match store::delete(&state, None, &account, &manifest, &Env::default()).await {
                 Ok(_)
                 | Err(Failure::Refused {
                     code: Code::ManifestInUse | Code::ManifestNotFound | Code::AccountDeleted,

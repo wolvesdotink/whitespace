@@ -91,15 +91,9 @@ pub async fn grant(setup: &Setup, device: &Device, bytes: &[u8]) -> (String, Str
 pub async fn grant_of(
     setup: &Setup,
     device: &Device,
-    (bytes, media_type): (&[u8], MediaType),
+    file: (&[u8], MediaType),
 ) -> (String, String) {
-    let body = json!({
-        "content_id": ContentId::of(bytes).to_text(),
-        "size": bytes.len(),
-        "media_type": media_type.code(),
-        "role": ObjectRole::Original.code(),
-    })
-    .to_string();
+    let body = grant_body(file);
     let reply = setup
         .send(setup.signed(device, "POST", "/media/grants", &body))
         .await;
@@ -109,6 +103,17 @@ pub async fn grant_of(
         json["grant"].as_str().unwrap_or_default().to_owned(),
         json["grant_id"].as_str().unwrap_or_default().to_owned(),
     )
+}
+
+/// What a device sends to ask for a grant for a file.
+pub fn grant_body((bytes, media_type): (&[u8], MediaType)) -> String {
+    json!({
+        "content_id": ContentId::of(bytes).to_text(),
+        "size": bytes.len(),
+        "media_type": media_type.code(),
+        "role": ObjectRole::Original.code(),
+    })
+    .to_string()
 }
 
 /// Uploads `bytes` under `grant`, and registers a manifest of `device`'s
@@ -164,6 +169,21 @@ pub async fn register_files(
     created_at: UnixTime,
     expiry: Option<UnixTime>,
 ) -> ContentId {
+    let (id, body) = manifest(device, originals, created_at, expiry);
+    let path = format!("/media/manifests/{}", id.to_text());
+    let reply = setup.send(setup.signed(device, "PUT", &path, &body)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    id
+}
+
+/// A manifest of `device`'s account as [`register_files`] registers it: its id
+/// and the body of the request.
+pub fn manifest(
+    device: &Device,
+    originals: &[(&[u8], MediaType)],
+    created_at: UnixTime,
+    expiry: Option<UnixTime>,
+) -> (ContentId, String) {
     let entries = originals.iter().map(|(bytes, media_type)| {
         ObjectEntry::new(
             ContentId::of(bytes),
@@ -183,10 +203,7 @@ pub async fn register_files(
         .unwrap_or_else(|err| panic!("{err}"));
     let id = ContentId::of(manifest.as_bytes());
     let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
-    let path = format!("/media/manifests/{}", id.to_text());
-    let reply = setup.send(setup.signed(device, "PUT", &path, &body)).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-    id
+    (id, body)
 }
 
 /// Stores `photo` at the hub's provider for `device`, registers a

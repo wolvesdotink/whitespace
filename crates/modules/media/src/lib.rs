@@ -147,6 +147,7 @@
 //! the key directory and the hosted provider. The tests in `bins/ws-api`
 //! run the routes with the real identity module and a real provider.
 
+mod acting;
 mod check;
 mod derivation;
 mod env;

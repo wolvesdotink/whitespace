@@ -102,12 +102,13 @@ pub(crate) async fn record(
         tx.commit().await?;
         return Ok(Recorded::Again);
     }
-    // Only active accounts are charged: a deleted one keeps no row, and an
-    // id the hub never gave out has nobody to show it to.
+    // Only the accounts of people and organisations are charged: a deleted one
+    // keeps no row, and an id the hub never gave out has nobody to show it to.
+    let charged = [Standing::Active, Standing::Organisation];
     let active: BTreeSet<AccountId> = accounts
         .iter()
         .zip(&standings)
-        .filter(|(_, standing)| **standing == Standing::Active)
+        .filter(|(_, standing)| charged.contains(standing))
         .map(|(account, _)| *account)
         .collect();
     let mut ids = Vec::new();

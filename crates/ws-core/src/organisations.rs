@@ -61,7 +61,8 @@ pub trait ActsFor: Any + Send + Sync + 'static {
 ///
 /// Neither the caller's nor the organisation's account is deleted, and the role
 /// does not end, before the transaction on `conn` does. Call it at `READ
-/// COMMITTED`, before any lock of the caller's own.
+/// COMMITTED`, before any lock of the caller's own but an advisory one that
+/// nobody waits for while they hold an account.
 ///
 /// # Errors
 ///

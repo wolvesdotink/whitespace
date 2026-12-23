@@ -10,16 +10,18 @@ Every answer carries `Cache-Control: no-store`, so a deleted manifest stops bein
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `POST /media/grants` | yes | Signs an upload grant for the caller | 200, 400, 401, 403, 409, 410, 413, 422, 429, 503 |
-| `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 410, 413, 422, 503 |
+| `POST /media/grants` | yes | Signs an upload grant for the caller | 200, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503 |
+| `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
 | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 409, 410, 413, 503 |
-| `POST /media/nodes` | yes | Connects the caller's storage node | 200, 400, 401, 403, 409, 410, 413, 422, 429, 503 |
-| `GET /media/nodes` | yes | The caller's storage node, or null | 200, 400, 401, 413 |
-| `DELETE /media/nodes` | yes | Disconnects the caller's storage node | 204, 400, 401, 413 |
-| `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 409, 410, 413, 422, 503 |
+| `POST /media/nodes` | yes | Connects the caller's storage node | 200, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503 |
+| `GET /media/nodes` | yes | The caller's storage node, or null | 200, 400, 401, 404, 413 |
+| `DELETE /media/nodes` | yes | Disconnects the caller's storage node | 204, 400, 401, 403, 404, 410, 413 |
+| `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 404, 409, 410, 413, 422, 503 |
 | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands | 200, 400, 401, 404, 413, 422, 503 |
 | `GET /storage/v1/providers/{provider_id}/delistings` | no | A page of a storage provider's delist list, signed by the hub grant key (see "The list of each provider") | 200, 400, 404, 503 |
+
+With the query `organisation` a request acts for the account of that organisation and not for the caller: its owners, admins and editors for grants, manifests and scans, its owners and admins to read the node, its owners to connect or disconnect one. Everybody else gets 404 `organisation_not_found`. A write asks for the role again under a lock that keeps it until the commit, apart from the report of a scan, which only queues a check of bytes the organisation holds. A suspended person changes nothing for an organisation, what `DELETE` takes back included. "Media" in [decision 0007](../../../docs/decisions/0007-organisation-voice.md) says who pays and what a member who leaves can still do.
 
 The hub authorizes `GET` and `DELETE` only for the creating account. Any other account gets the same 404 as for a manifest id the hub never accepted, from the same lookup, and an unsigned request gets 401. DELETE checks ownership before acquiring the manifest's advisory lock. A foreign or unknown manifest ID returns `manifest_not_found` without acquiring that lock.
 
@@ -42,8 +44,8 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 | Status | Codes |
 |---|---|
 | 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
-| 403 | `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound |
-| 404 | `manifest_not_found`, `scan_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have |
+| 403 | `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`, `device_too_new` for the node of an organisation, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound |
+| 404 | `organisation_not_found`, `manifest_not_found`, `scan_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have |
 | 409 | `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `scan_pending` with `Retry-After` (5, for a node 10), `node_conflict`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
 | 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning"), `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy` (see "Videos and sound"). For a node: `address_not_allowed`, `node_unreachable`, `node_mismatch`, `node_refused`, `node_check_failed`, `node_photos_only` (see "Storage nodes") |

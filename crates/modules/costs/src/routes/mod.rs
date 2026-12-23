@@ -1,8 +1,7 @@
 //! The HTTP routes of the costs module, mounted under `/costs`.
 //!
-//! A signed route, the caller's own usage per finished UTC day, which takes
-//! no account from the path or the query, so no caller can name another
-//! account; an unsigned one, the platform's costs per finished month, the
+//! A signed route, the caller's own usage per finished UTC day, or that of an
+//! organisation they lead; an unsigned one, the platform's costs per finished month, the
 //! same for everyone; and two staff routes that enter cost entries and list
 //! those of a month.
 
@@ -21,7 +20,10 @@ use time::Date;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_core::{
+    AccountStanding, ActingRole, AppState, LimitClass, Problem, SignedRequest, limited,
+    reading_account,
+};
 
 use crate::clock::Clock;
 use crate::error::{Code, Failure};
@@ -121,10 +123,10 @@ struct Query<'a> {
     limit: Option<&'a [u8]>,
 }
 
-/// The values of `before` and `limit`. Any other parameter, or one of
-/// them twice, is refused.
+/// The values of `before` and `limit`. Any other parameter but the
+/// `organisation` of [`reading_account`], or one of them twice, is refused.
 fn query(pairs: &[(Vec<u8>, Vec<u8>)]) -> Result<Query<'_>, Failure> {
-    if pairs.len() > 2 {
+    if pairs.len() > 3 {
         return Err(malformed());
     }
     let (mut before, mut limit) = (None, None);
@@ -132,6 +134,7 @@ fn query(pairs: &[(Vec<u8>, Vec<u8>)]) -> Result<Query<'_>, Failure> {
         let slot = match name.as_slice() {
             b"before" => &mut before,
             b"limit" => &mut limit,
+            b"organisation" => continue,
             _ => return Err(malformed()),
         };
         if slot.replace(value.as_slice()).is_some() {
@@ -194,8 +197,8 @@ fn page_limit(
 /// What the caller's account used of the hub, per finished UTC day,
 /// newest day first: bytes kept on the hub's storage in byte-seconds,
 /// bytes served of the objects it uploaded, and milliseconds of
-/// transcoding. Only the account itself can read its usage; the route
-/// takes no account id.
+/// transcoding. Only the account itself can read its usage, and the owners
+/// and admins of an organisation that has a voice key read the organisation's.
 ///
 /// An object that several accounts keep counts in full for each of them
 /// as stored bytes, as the storage quota counts it. Bytes served count
@@ -212,6 +215,7 @@ fn page_limit(
     params(
         ("before" = Option<String>, Query, description = "Only days before this UTC day, `YYYY-MM-DD`. The current UTC day and later ones are never served."),
         ("limit" = Option<u32>, Query, description = "How many days a page holds, 1 to 366. 31 by default."),
+        ("organisation" = Option<String>, Query, description = "The usage of this organisation, 32 lowercase hex digits, instead of the caller's."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -231,6 +235,7 @@ fn page_limit(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
         (
             status = 410,
             description = "`account_deleted`: the hub deleted the caller's account.",
@@ -256,7 +261,7 @@ async fn get_usage(
     // Only finished days: the current UTC day and any later one stay out.
     let today = ws_core::day_of(clock.now());
     let before = Some(before.map_or(today, |before| before.min(today)));
-    let account = signed.caller().account();
+    let account = reading_account(&state, &signed, ActingRole::Admin).await?;
     let page = store::days(state.pool(), standing(&state)?, &account, before, limit).await?;
     Ok(Json(UsagePage {
         days: page
