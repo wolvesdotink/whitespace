@@ -397,6 +397,14 @@ export const ACCOUNT_SUSPENDED = "account_suspended";
 export const ACCOUNT_CLOSED = "account_closed";
 
 /**
+ * The `code` of a signed request that the hub refuses, with 403, because
+ * another device of the account blocked the one that signed it. It ends when
+ * the block signs that device out, or when the device replaces the recovery
+ * words. Reading the account's keys and replacing the words stay open to it.
+ */
+export const DEVICE_PAUSED = "device_paused";
+
+/**
  * Every `code` the hub's media module sends, in the order of
  * `crates/modules/media/src/error.rs`. A test checks the list against that
  * file, so a code that changes there changes here in the same commit.

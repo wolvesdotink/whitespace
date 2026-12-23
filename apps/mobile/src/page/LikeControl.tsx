@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { decisionBehind } from "../components/wayOut";
+import { pageBehind } from "../components/wayOut";
 import { type LikeStore, likeMessageOf } from "../state/likes";
 
 /**
@@ -52,7 +52,7 @@ export function LikeControl({ store, postId }: { store: LikeStore; postId: strin
     case "ready": {
       const unsure = state.held === null && state.sending === null;
       const problem = state.problem === null ? null : likeMessageOf(state.problem);
-      const way = state.problem === null ? null : decisionBehind(state.problem, intl);
+      const way = state.problem === null ? null : pageBehind(state.problem, intl);
       return (
         <>
           {unsure ? (

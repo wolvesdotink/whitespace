@@ -81,6 +81,14 @@ it("says that the account is closed", async () => {
   expect(sentence(found)).toBe(MESSAGES.en["problem.accountClosed"]);
 });
 
+it.each(["signed", "post", "comment", "story"] as const)(
+  "names the block of this device in the refusal of a request (%s)",
+  async (context) => {
+    const found = await refusal(403, "device_paused", context);
+    expect(sentence(found)).toBe(MESSAGES.en["problem.devicePaused"]);
+  },
+);
+
 it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
   const found = await refusal(403, "account_suspended", "signed", undefined, 1_767_225_600);
   expect(messageOf(found)).toEqual({
@@ -186,7 +194,9 @@ describe("publishing a photo story", () => {
     ["device_not_accepted", { kind: "device_not_accepted" }],
     ["account_deleted", { kind: "account_deleted" }],
     ["delisted", { kind: "refused" }],
-    ["bytes_altered", { kind: "unexpected" }],
+    ["device_paused", { kind: "device_paused" }],
+    ["bytes_altered", { kind: "bytes_altered" }],
+    ["unknown_source", { kind: "unexpected" }],
   ])("reads the refusal %s to a sentence about a story", (code, expected) => {
     const found = problemOfImageStory(code, false);
     expect(found).toEqual(expected);

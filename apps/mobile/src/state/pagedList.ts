@@ -149,6 +149,12 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
     return this.#first({ keep: false });
   }
 
+  /** Reads the first page again if the hub refused it because another device blocked this one. */
+  afterBlock(): void {
+    const { first } = this.#snapshot;
+    if (first.kind === "error" && first.problem.kind === "device_paused") void this.refresh();
+  }
+
   async #first({ keep }: { keep: boolean }): Promise<void> {
     const walk = ++this.#walk;
     const metaSet = this.#metaSet;

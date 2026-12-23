@@ -279,7 +279,7 @@ describe("the like control", () => {
     expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
   });
 
-  it("empties the hearts of an account's posts when it is blocked", async () => {
+  it("offers no like of a blocked account's posts, and empty hearts after the block", async () => {
     const memory = memoryApi({ ...world(), likes: new Map([["b1", [OWN]]]) });
     await renderFeed(memory);
     await screen.findByText("Low tide again.");
@@ -287,8 +287,13 @@ describe("the like control", () => {
     const page = await screen.findByTestId("account-timeline");
     const heart = () => within(page).getByTestId("like-control");
     expect(selected(heart())).toBe(true);
+    const { blockStore } = storesFor(memory.api);
     await act(async () => {
-      await storesFor(memory.api).blockStore.change(B, true);
+      await blockStore.change(B, true);
+    });
+    expect(within(page).queryByTestId("like-control")).toBeNull();
+    await act(async () => {
+      await blockStore.change(B, false);
     });
     expect(selected(heart())).toBe(false);
   });

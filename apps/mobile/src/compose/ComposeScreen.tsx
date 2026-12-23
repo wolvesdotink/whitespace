@@ -27,6 +27,7 @@ import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
 import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
+import { useStanding } from "./standing";
 
 const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
   {
@@ -150,6 +151,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const maxHeight = usePhotoMaxHeight();
   const { draft } = storesFor(api);
   const state = useSnapshot(draft);
+  const standing = useStanding(api);
   // Whether a pick is open or its copies are being made. A press of "Add
   // photos" meanwhile does nothing: the button stays enabled, because a
   // disabled button loses focus on the web.
@@ -251,13 +253,16 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const withoutAlt = photos.filter((photo) => photo.altText.trim() === "").length;
   // Why Post is off, said beside it in words, so a disabled button does not
   // read as a broken one, to a screen reader or to anyone.
-  const blocked: MessageId | null = nothing
-    ? "compose.blocked.empty"
-    : making
-      ? "compose.blocked.making"
-      : room.kind === "over" || altOver
-        ? "compose.blocked.over"
-        : null;
+  const blocked: MessageId | null =
+    standing !== null
+      ? "compose.blocked.account"
+      : nothing
+        ? "compose.blocked.empty"
+        : making
+          ? "compose.blocked.making"
+          : room.kind === "over" || altOver
+            ? "compose.blocked.over"
+            : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -315,7 +320,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const problem: ComposeProblem | null =
     publishing.kind === "open" || publishing.kind === "kept" ? publishing.problem : null;
   const textProblem = problem?.at === "text" ? problem.problem : null;
-  const screenProblem = problem?.at === "screen" ? problem.problem : null;
+  // The top of the form says already what `standing` says.
+  const screenProblem =
+    problem?.at === "screen" && problem.problem.kind !== standing?.kind ? problem.problem : null;
   // Said above "Post" and not at the photo, which can be out of sight there.
   const fault =
     problem?.at === "photo"
@@ -538,6 +545,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "compose.title" })}
         </Text>
+        {standing !== null && <ProblemNotice testID="compose-standing" problem={standing} />}
         <TextField
           ref={focusRef("text")}
           testID="compose-text"

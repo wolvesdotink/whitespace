@@ -277,7 +277,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         postItem(post, intl, {
           menu: (
             <>
-              <LikeControl store={likes} postId={post.id} />
+              {!blocked && <LikeControl store={likes} postId={post.id} />}
               <CommentsLink
                 postId={post.id}
                 {...(post.kind !== "unverified" && { author: post.author })}
@@ -288,7 +288,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
           ),
         }),
       ),
-    [snapshot.items, intl, likes, own, author],
+    [snapshot.items, intl, likes, own, author, blocked],
   );
   const name = profile.display_name;
   return (

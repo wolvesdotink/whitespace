@@ -287,6 +287,7 @@ describe("the hub's grant answers", () => {
     [409, "storage_full"],
     [403, "account_suspended"],
     [403, "account_closed"],
+    [403, "device_paused"],
   ])("%i %s needs the person", async (status, code) => {
     const { world, run } = harness();
     world.once("POST /media/grants", () => problem(status, code));

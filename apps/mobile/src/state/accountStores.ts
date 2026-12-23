@@ -165,7 +165,7 @@ export function storesFor(api: AccountApi): AccountStores {
     return answer.ok ? { ok: true, value: answer.value.notifications[0]?.id ?? null } : answer;
   });
   const devices = devicesList(api);
-  const made = {
+  const made: AccountStores = {
     feed,
     ownPosts,
     followStore,
@@ -196,6 +196,15 @@ export function storesFor(api: AccountApi): AccountStores {
     replacement: new ReplacementStore(api, () => void devices.refresh()),
     push: new PushStore(api),
   };
+  devices.subscribe(() => {
+    const { first, meta, refreshing } = devices.getSnapshot();
+    const own = meta?.devices.find((device) => device.own);
+    if (first.kind !== "ready" || refreshing || own?.pausedUntil !== null) return;
+    // The hub takes this device's requests, so no refusal of a block still holds.
+    const { statements, reports, notifications, organisations, projects } = made;
+    const lists = [feed, ownPosts, statements, reports, notifications, organisations, projects];
+    for (const held of [...lists, draft]) held.afterBlock();
+  });
   stores.set(api, made);
   return made;
 }

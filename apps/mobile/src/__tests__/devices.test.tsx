@@ -222,6 +222,26 @@ it("says that the words were replaced to a device they signed out", async () => 
   expect(onStopped).not.toHaveBeenCalledWith(null);
 });
 
+it("takes back what a block of this device refused, once the hub says that the block is over", async () => {
+  const paused = { ...own, pausedUntil: AT + DAY };
+  const memory = memoryApi({ devices: [paused] });
+  const { devices, draft, feed } = storesFor(memory.api);
+  memory.queue("readFeed", refused({ kind: "device_paused" }));
+  await feed.load();
+  memory.publishSteps({ kind: "refused", code: "device_paused" });
+  draft.setText("Kept");
+  await draft.publish(null);
+  const problem = { kind: "device_paused" };
+  await devices.refresh();
+  expect(feed.getSnapshot().first).toEqual({ kind: "error", problem });
+  expect(draft.getSnapshot().publishing).toMatchObject({ problem: { at: "screen", problem } });
+
+  memory.world.devices = [own];
+  await devices.refresh();
+  await waitFor(() => expect(feed.getSnapshot().first).toEqual({ kind: "ready" }));
+  expect(draft.getSnapshot()).toMatchObject({ text: "Kept", publishing: { problem: null } });
+});
+
 it("tells of a sign-in that the page does not show yet, and shows it with the rest", async () => {
   // The page shows the devices that act first.
   const acting = Array.from({ length: 50 }, (_, n) => device(`old-${n}`, AT - 1 - n));
