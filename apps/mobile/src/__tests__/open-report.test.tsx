@@ -1,5 +1,6 @@
 // A report without an account: what an address names, the code after a lost
-// answer, and what the code shows, with the hub's answers in place of the hub.
+// answer, what the code shows and the complaint with it, with the hub's answers
+// in place of the hub.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
@@ -143,7 +144,7 @@ it.each([
 ])(
   "shows what became of the report of a code of %s, however it is typed, and says when there is none",
   async (kind, removed) => {
-    const complaint = { state: "by_contact" };
+    const complaint = { state: "possible" };
     const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
     const lists = { reports: [], comment_reports: [], story_reports: [], profile_reports: [] };
     const named = kind === "profile" ? { account: null } : { organisation_id: "0f".repeat(16) };
@@ -154,8 +155,6 @@ it.each([
     await fireEvent.changeText(field, " 0123 4567-89AB CDEF 0123456789abcdef");
     await press(en["openReport.codeSend"]);
     expect(await screen.findByText(removed)).toBeOnTheScreen();
-    expect(screen.getByText(en["statements.complaintByContact"])).toBeOnTheScreen();
-    expect(screen.getByRole("link", { name: en["legal.contact"] })).toBeOnTheScreen();
     expect(screen.queryByText(/^Reported profile/)).toBeNull();
     expect(sent[0]?.body).toEqual({ code: CODE });
     await fireEvent.changeText(field, "f".repeat(32));
@@ -164,3 +163,29 @@ it.each([
     expect(screen.queryByText(removed)).toBeNull();
   },
 );
+
+it("sends a complaint with the code, repeats a lost one as the same, and shows that it arrived", async () => {
+  const decision = { decided_at: 1, outcome: "no_action", complaint: { state: "possible" } };
+  const lists = { comment_reports: [], story_reports: [], profile_reports: [] };
+  const sent = hub(
+    { status: 200, body: { ...lists, reports: [{ ...RECEIVED, post_id: POST, decision }] } },
+    "lost",
+    { status: 201, body: { complaint_id: "c".repeat(32), received_at: 1_800_000_000 } },
+  );
+  await open();
+  await fireEvent.changeText(screen.getByLabelText(en["openReport.code"]), CODE);
+  await press(en["openReport.codeSend"]);
+  await fireEvent.press(await screen.findByRole("button", { name: /^Complain about/ }));
+  await fireEvent.changeText(screen.getByLabelText(en["complaint.label"]), "It is a call.");
+  await press(en["complaint.send"]);
+  expect(await screen.findByText(en["complaint.lost"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(/received your complaint .* January 15, 2027/)).toBeOnTheScreen();
+  const [, first, second] = sent;
+  expect(first).toEqual({
+    url: "https://hub.example/moderation/open-reports/complaint",
+    body: { code: CODE, explanation: "It is a call." },
+    signed: false,
+  });
+  expect(second).toEqual(first);
+});

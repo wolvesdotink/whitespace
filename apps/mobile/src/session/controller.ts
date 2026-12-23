@@ -152,6 +152,20 @@ export type ReportReceipt = components["schemas"]["ReportReceived"] & { readonly
 /** The hub's confirmation of a complaint: its id and when the hub received it. */
 export type ComplaintReceived = components["schemas"]["ComplaintReceived"];
 
+/** What the hub's answer to a complaint, signed or with a code, means. */
+export function complaintOutcome(
+  answer: { ok: true; data: ComplaintReceived } | { ok: false; error: ApiError },
+): Outcome<ComplaintReceived> {
+  if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "complaint") };
+  // The client does not check the answer against the schema; a day the page
+  // cannot show is an answer it cannot read.
+  const { complaint_id, received_at }: { complaint_id: unknown; received_at: unknown } =
+    answer.data;
+  return typeof complaint_id === "string" && Number.isSafeInteger(received_at)
+    ? { ok: true, value: answer.data }
+    : { ok: false, problem: { kind: "server" } };
+}
+
 export type StatementsPage = {
   /** The statements about posts, newest first. */
   readonly statements: readonly Statement[];
@@ -2196,14 +2210,7 @@ export class SessionController {
         const answer = await hub.post("/moderation/complaints", {
           body: { ...about, explanation },
         });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "complaint") };
-        // The client does not check the answer against the schema; a day
-        // the page cannot show is an answer it cannot read.
-        const { complaint_id, received_at }: { complaint_id: unknown; received_at: unknown } =
-          answer.data;
-        return typeof complaint_id === "string" && Number.isSafeInteger(received_at)
-          ? { ok: true, value: answer.data }
-          : { ok: false, problem: { kind: "server" } };
+        return complaintOutcome(answer);
       },
       reportPost: async (report) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
