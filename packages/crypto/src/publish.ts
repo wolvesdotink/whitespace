@@ -124,10 +124,12 @@ export const POST_SETTLED_SECS = LAST_COMMIT_SECS + HUB_REQUEST_TIMEOUT_SECS;
  */
 export const LATE_REQUEST_SECS = LAST_COMMIT_SECS + MAX_SKEW;
 
-/** The hosted provider a grant names. */
+/** The provider a grant names. */
 export interface GrantProvider {
   readonly id: string;
   readonly baseUrl: string;
+  /** Set if it is the person's own storage node. */
+  readonly own?: true;
 }
 
 /** One image of a pending post: the original described, and how the post shows it. */
@@ -447,11 +449,18 @@ export type RetryReason =
   | "rate_limited"
   /** The hub or the provider is not ready (`unavailable`, `busy`, `hub_key_unusable`, 5xx). */
   | "unavailable"
+  /** No answer from the person's own storage node: it, or this device, is offline. */
+  | "node_off"
+  /** Their node takes no more now (`rate_limited`): it is full, or has many uploads at once. */
+  | "node_full"
+  /** Their node answers and is not ready (`unavailable`, 5xx), or the upload to it broke off. */
+  | "node_slow"
   /** An earlier upload under the same grant may still be running (binding section 5.5). */
   | "upload_running"
   /**
-   * The hub still checks a video or a file of sound, or still fetches photos
-   * from the account's own node (`scan_pending`). This is no failure.
+   * The hub still checks a video or a file of sound, or the photos on the
+   * account's own node, which it fetches first (`scan_pending`). This is no
+   * failure, and names nobody: the node or the hub may be the slow one.
    */
   | "scan_pending"
   /** An answer that should not come, such as an object missing again right after its upload. */
@@ -1033,6 +1042,18 @@ function retry(reason: RetryReason, after: number | null = null): Halt<never> {
   return { kind: "retry", reason, after };
 }
 
+const NODE_REASONS: Partial<Record<RetryReason, RetryReason>> = {
+  network: "node_off",
+  rate_limited: "node_full",
+  unavailable: "node_slow",
+};
+
+/** `halt`, for which `provider` is the cause, with the reason that names the person's own node. */
+function byProvider<C extends string>(halt: Halt<C>, provider: GrantProvider | null): Halt<C> {
+  if (halt.kind !== "retry" || provider?.own !== true) return halt;
+  return retry(NODE_REASONS[halt.reason] ?? halt.reason, halt.after);
+}
+
 export function refused<C extends string>(
   code: C,
   objects: readonly string[] = [],
@@ -1140,7 +1161,8 @@ export class OriginalUpload {
       if (state.step === "needs_grant") {
         halt = await this.#grant(state.altered);
       } else if (state.expiresAt > this.#o.clock()) {
-        halt = await this.#send(state);
+        const sent = await this.#send(state);
+        halt = sent && byProvider(sent, this.#o.provider());
       } else if (this.#grants > 0) {
         // The grant's expiry is by the hub clock. A grant this run just got
         // that looks expired means the device clock runs ahead of the hub's
@@ -1170,7 +1192,13 @@ export class OriginalUpload {
     this.#grants += 1;
     const grant = answer.data;
     if (!isSafeAddress(grant.base_url)) return refused("unsafe_address");
-    await this.#o.setProvider(Object.freeze({ id: grant.provider_id, baseUrl: grant.base_url }));
+    await this.#o.setProvider(
+      Object.freeze({
+        id: grant.provider_id,
+        baseUrl: grant.base_url,
+        ...(grant.own_node && { own: true }),
+      }),
+    );
     await this.#o.setState({
       step: "granted",
       grant: grant.grant,
@@ -1181,6 +1209,11 @@ export class OriginalUpload {
       altered,
     });
     return null;
+  }
+
+  /** Whether the provider is the person's own storage node. */
+  get #own(): boolean {
+    return this.#o.provider()?.own === true;
   }
 
   /** A provider request. A rejected `fetch` is `retry`, `network`, or `aborted` by the signal. */
@@ -1213,8 +1246,11 @@ export class OriginalUpload {
     }
     if (response.status === 404) return "missing";
     if (response.status === 429) return retry("rate_limited", retryAfter(response.headers));
-    if (response.status === 503) return retry("unavailable", retryAfter(response.headers));
-    return retry("network");
+    // The answer has no code. A provider names a wait with each 503, and a
+    // proxy before a node that is off does not. A 500 is the node's own.
+    const off = this.#own && !response.headers.has("Retry-After");
+    if (response.status === 503 && !off) return retry("unavailable", retryAfter(response.headers));
+    return retry(this.#own && response.status === 500 ? "unavailable" : "network");
   }
 
   /** One upload attempt under `state`, by binding sections 5.4 and 5.5: null to go on from the new state. */
@@ -1259,7 +1295,9 @@ export class OriginalUpload {
       const asked = await this.#ask();
       if (asked === "held") return null;
       if (asked !== "missing") return asked;
-      return late ? refused("upload_too_slow", [id]) : retry("network");
+      if (late) return refused("upload_too_slow", [id]);
+      // Their own node just answered, so it is not off.
+      return retry(this.#own ? "unavailable" : "network");
     }
     if (response.status === 204) {
       await this.#o.setState({ step: "held" });
@@ -1300,6 +1338,10 @@ export class OriginalUpload {
       case "unknown_media_type":
         return refused(code, [id]);
       default:
+        // A proxy answers for a node that is off, with no code of the binding.
+        if (response.status >= 500 && code === null && this.#own) {
+          return retry("network");
+        }
         // Expired, refused or unknown grants: binding section 5.5, step 4,
         // asks the hub for a new grant, which `#grant` bounds.
         if (response.status >= 500) return retry("unavailable", retryAfter(response.headers));

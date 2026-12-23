@@ -37,6 +37,7 @@ The hub tests and the browser suite need Rust and `DATABASE_URL` as well. The br
 
 ```sh
 pnpm --filter @whitespace/crypto test:hub
+pnpm --filter @whitespace/crypto test:node   # the hub with a real storage node; Docker in place of DATABASE_URL
 pnpm --filter @whitespace/mobile test:hub
 pnpm --filter @whitespace/mobile test:e2e
 ```

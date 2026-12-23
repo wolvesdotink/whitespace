@@ -641,6 +641,31 @@ describe("the provider's upload answers", () => {
     expect(world.sent("POST provider:/v1/uploads")).toHaveLength(1);
   });
 
+  // Each answer to the upload, and to the HEAD that asks for the object.
+  const broken = () => Promise.reject(new TypeError("the connection broke"));
+  const absent = () => problem(404, "not_found");
+  const bare = (status: number) => () => new Response(null, { status });
+  const waits = () => new Response(null, { status: 503, headers: { "Retry-After": "5" } });
+  test.each([
+    ["no answer", broken, broken, "node_off"],
+    ["an upload that breaks off", broken, absent, "node_slow"],
+    ["its proxy's 502", bare(502), bare(502), "node_off"],
+    ["its proxy's 503", bare(503), bare(503), "node_off"],
+    ["rate_limited", () => problem(429, "rate_limited"), absent, "node_full"],
+    ["unavailable", () => problem(503, "unavailable"), waits, "node_slow"],
+    ["provider_failure", () => problem(500, "provider_failure"), bare(500), "node_slow"],
+  ])("the person's own node gets one name for %s", async (_, upload, head, reason) => {
+    const { world, run, again } = harness([first]);
+    world.ownNode = true;
+    for (let request = 0; request < 3; request += 1) {
+      world.once("POST provider:/v1/uploads", upload);
+      world.once("HEAD provider:/v1/objects/", head);
+    }
+    expect(await run(prepared(draftWith([first])))).toMatchObject({ kind: "retry", reason });
+    // The next run asks for the object first, and says the same.
+    expect(await again()).toMatchObject({ kind: "retry", reason });
+  });
+
   test("a delisted object needs the person", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () => problem(403, "delisted"));

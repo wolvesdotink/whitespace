@@ -39,6 +39,11 @@
 //! the review does: `pass` passes every comment, `rephrase` sends every
 //! comment back with the reason `mockery`. Without it comments wait, as on
 //! a hub without a reviewer; another value refuses to start.
+//! `WS_TEST_HUB_NODES=yes` sends new uploads of an account that connected a
+//! storage node to that node, which `ws-api` does not do yet (decision 0005,
+//! step 11), and renews every lease at a node once a second, as if each were
+//! due. This process itself fetches from the nodes, by the rules of `ws-fetch`.
+//! Without it nobody can connect a node.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it, or with `none`, the hub publishes none.
 //! The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings turn
@@ -466,6 +471,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         None => state,
     };
     let state = ws_app::config::PushSenders::from_vars(&vars)?.install(state);
+    let state = with_nodes(state, hub_root.verifying_key())?;
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
@@ -567,6 +573,42 @@ fn comment_reviewer() -> Result<Option<StandIn>, Error> {
         Ok("pass") => Ok(Some(StandIn(Verdict::Pass))),
         Ok("rephrase") => Ok(Some(StandIn(Verdict::Rephrase(ReviewReason::Mockery)))),
         _ => Err("WS_TEST_HUB_REVIEWER is pass, rephrase, or unset".into()),
+    }
+}
+
+/// `state` with uploads to storage nodes and the renewal of their leases, if
+/// `WS_TEST_HUB_NODES` is `yes`.
+fn with_nodes(
+    state: ws_core::AppState,
+    hub_root: &VerifyingKey,
+) -> Result<ws_core::AppState, Error> {
+    if std::env::var("WS_TEST_HUB_NODES").as_deref() != Ok("yes") {
+        return Ok(state);
+    }
+    let egress = ws_fetch::Egress::Own;
+    // Longer than `ws-api` waits, so a slow machine changes no answer.
+    let nodes = ws_media::Nodes::new(hub_root, &egress)?
+        .with_uploads()
+        .with_patience(std::time::Duration::from_secs(20));
+    let state = state.with_extension(egress).with_extension(nodes);
+    tokio::spawn(renew_node_leases(state.clone()));
+    Ok(state)
+}
+
+/// Renews the leases at storage nodes until the process ends.
+async fn renew_node_leases(state: ws_core::AppState) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        interval.tick().await;
+        let due = sqlx::query("UPDATE media.leases SET next_attempt_at = 0 WHERE renew")
+            .execute(state.pool())
+            .await;
+        if let Err(error) = due {
+            eprintln!("could not make the leases due: {error}");
+        }
+        if let Err(error) = ws_media::renew_node_leases(&state).await {
+            eprintln!("could not renew the leases at nodes: {error}");
+        }
     }
 }
 

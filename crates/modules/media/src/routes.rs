@@ -119,6 +119,8 @@ pub struct GrantView {
     /// That provider's base URL (section 3 of
     /// docs/protocol/storage-http.md). The app uploads to it.
     pub base_url: String,
+    /// Whether that provider is the account's own storage node.
+    pub own_node: bool,
     /// When the grant stops being valid, by the hub clock, in seconds since
     /// the Unix epoch.
     pub expires_at: u64,
@@ -431,6 +433,7 @@ async fn post_grant(
         grant: text::base64(&issued.envelope),
         grant_id: text::hex(issued.id.as_bytes()),
         provider_id: text::hex(issued.provider.as_bytes()),
+        own_node: node.is_some(),
         base_url: node.map_or_else(|| hosted.base_url().to_owned(), |node| node.base_url),
         expires_at: issued.expires_at.as_secs(),
     }))

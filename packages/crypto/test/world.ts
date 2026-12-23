@@ -62,6 +62,8 @@ export class World {
   readonly posts = new Map<string, string>();
   /** Manifests deleted, in order. A deleted id is never accepted again. */
   readonly deleted: string[] = [];
+  /** Whether the provider is the account's own storage node. */
+  ownNode = false;
   /**
    * Manifests a published post names. The fake reads no envelope, so a
    * post counts as naming every manifest the hub held when it took it: a
@@ -135,6 +137,7 @@ export class World {
         grant_id: this.#grants.toString(16).padStart(32, "0"),
         provider_id: providerId,
         base_url: providerUrl,
+        own_node: this.ownNode,
         expires_at: this.now + 900,
       });
     }
