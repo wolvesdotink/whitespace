@@ -300,6 +300,15 @@ impl PublishedComments for Comments {
         })
     }
 
+    fn recent_writers<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _author: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<CommentOf>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// No stand-in holds a comment's bytes, so every comment reads as
     /// gone; `bins/ws-api/tests/staff.rs` reads them from the real module.
     fn held_comment<'a>(
@@ -370,7 +379,7 @@ impl PublishedComments for Comments {
 
     fn publish_on_appeal<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
+        _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _comment_id: &'a ContentId,
         _post_id: &'a ContentId,
         _directory: &'a dyn ws_core::KeyDirectory,

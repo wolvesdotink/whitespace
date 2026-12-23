@@ -26,11 +26,10 @@ use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
 use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
-use common::{Reply, database_url, get};
+use common::{Reply, database_url, get, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::STORAGE_PATH;
-use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::identity::AccountDeletion;
 use ws_protocol::post::{Block, Post, TextBlock};
@@ -434,20 +433,6 @@ fn deletion_path(device: &Device) -> String {
         "/identity/accounts/{}/deletion",
         hex(device.account.as_bytes())
     )
-}
-
-async fn run_outbox(pool: &PgPool) {
-    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
-    let dispatcher = Dispatcher::new(
-        ws_app::handler_state(pool.clone()),
-        &registry,
-        DispatcherConfig::default(),
-    )
-    .unwrap_or_else(|err| panic!("{err}"));
-    dispatcher
-        .run_until_idle()
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 /// The operator on the hub's server.
@@ -1130,6 +1115,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let about = [
         json!({"kind": "post_removed", "case_id": "0c".repeat(16)}),
         json!({"kind": "report_decided", "report_id": "0d".repeat(16)}),
+        json!({"kind": "followed", "account": hex(filled.other.account.as_bytes())}),
+        json!({"kind": "post_commented", "post_id": filled.post_ids[0]}),
     ];
     assert_eq!(notifications, about.iter().map(Value::to_string).collect());
     // The direct chat, with whom, and both devices that have a leaf in it.
@@ -1166,13 +1153,15 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     };
     sorted.sort_by_key(|section| rank(section));
     assert_eq!(order, sorted);
-    // Another account appears only as the other end of a follow or of a
-    // like of the account's post, and beside the account in a group.
+    // Another account appears only as the other end of a follow, also in a
+    // notification, or of a like of the account's post, and beside the
+    // account in a group.
     let other = hex(filled.other.account.as_bytes());
     for record in records {
         if record["data"].to_string().contains(&other) {
             let section = record["section"].as_str().unwrap_or_default();
-            assert!(["social", "messaging"].contains(&section), "{record}");
+            let allowed = ["social", "notifications", "messaging"];
+            assert!(allowed.contains(&section), "{record}");
         }
     }
 
@@ -1193,6 +1182,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_status(&setup.send(deletion).await, StatusCode::ACCEPTED);
     let (_, bundle) = setup.export(&filled.other).await;
     let bundle = String::from_utf8(bundle.unwrap_or_default()).unwrap_or_default();
+    assert!(!bundle.contains(&account_hex), "{bundle}");
     let group = bundle
         .lines()
         .find(|line| line.contains("\"section\":\"messaging\""));

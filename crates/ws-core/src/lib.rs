@@ -141,6 +141,7 @@
     )
 )]
 
+mod activity;
 mod auth;
 mod commission;
 mod dispatch;
@@ -177,6 +178,7 @@ pub mod text;
 mod transaction;
 mod usage;
 
+pub use activity::{AccountInvited, CommentPublished, Followed, OpenInvitations};
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
     SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,
