@@ -34,12 +34,12 @@ export type StatementText = {
 /**
  * What `statement` removed, for the one decision this version has words
  * for: a post, a comment, a story, a profile or the page of an organisation
- * that was removed; null for any other. Every sentence about the removal and
+ * or a project that was removed; null for any other. Every sentence about the removal and
  * the content itself, and the read of the content, depend on it. The sentences take it as the value `content`.
  */
 export function removedContent(
   statement: Statement,
-): "post" | "comment" | "story" | "profile" | "organisation" | null {
+): "post" | "comment" | "story" | "profile" | "organisation" | "project" | null {
   // Read as strings: a newer hub may send what the generated types do not name.
   const outcome: string = statement.outcome;
   const kind: string = statement.content.kind;
@@ -50,6 +50,7 @@ export function removedContent(
     case "story":
     case "profile":
     case "organisation":
+    case "project":
       return kind;
     default:
       return null;
@@ -202,6 +203,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "withheld_nothing",
   "withheld_fields",
   "organisation",
+  "project",
   "complaint",
   "reversed_at",
 ]);
@@ -224,8 +226,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * that it changed nothing, and has no reach and no duration. A
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
- * The page of an organisation has none either, and no change of its owners
- * brings it back.
+ * The page of an organisation or a project has none either, and no change of
+ * its owners brings it back.
  * A suspension of the author has a sentence of its own, with its end, which a
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
@@ -350,7 +352,7 @@ export function statementText(statement: Statement): StatementText {
       id: statement.automated ? "statements.automated" : "statements.byPerson",
       values: { content },
     });
-    if (content === "comment" || content === "profile" || content === "organisation") {
+    if (content !== "post" && content !== "story") {
       known.push(!statement.media_delisted);
       if (content === "profile" && removedSome && reversedAt === null && closed === null) {
         const handle = parts.includes("handle") ? "yes" : "no";
@@ -358,6 +360,9 @@ export function statementText(statement: Statement): StatementText {
       }
       if (content === "organisation" && reversedAt === null) {
         facts.push({ id: "statements.organisationWayBack" });
+      }
+      if (content === "project" && reversedAt === null) {
+        facts.push({ id: "statements.projectWayBack" });
       }
     } else {
       if (statement.media_delisted) {

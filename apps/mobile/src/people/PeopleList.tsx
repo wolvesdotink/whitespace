@@ -9,18 +9,33 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { organisationPageHref } from "../organisations/routes";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline, type TimelineStatus } from "../page/Timeline";
-import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/controller";
-import type { Problem } from "../session/problems";
-import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
+import { projectPageHref } from "../projects/routes";
+import type {
+  AccountApi,
+  AccountsPage,
+  PeopleList as ListKind,
+  Outcome,
+} from "../session/controller";
+import type { PageKind, Problem } from "../session/problems";
+import { type Byline, bylinesOf, inBatches, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
 import { FollowControl, StateNotice } from "./FollowControl";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
 
 /** An account in a list, with what names it. */
-export type Person = { readonly id: string; readonly byline: Byline };
+export type Person = {
+  readonly id: string;
+  readonly byline: Byline;
+  /** Of an organisation or project: its name, or null when the hub did not give it. */
+  readonly page?: { readonly kind: PageKind; readonly name: string | null };
+};
+
+/** How many public pages one page of the list reads at once. */
+const PAGES_AT_ONCE = 4;
 
 /** What a list of accounts says while it reads. */
 export const PEOPLE_LABELS = {
@@ -122,7 +137,11 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         kind: "row" as const,
         row: (
           <PersonRow
-            byline={bylineOf(person.byline, intl, (handle) => linkTo(pageHref(handle, person.id)))}
+            byline={
+              person.page
+                ? pageByline(person.page, intl, linkTo(PAGE_HREFS[person.page.kind](person.id)))
+                : bylineOf(person.byline, intl, (handle) => linkTo(pageHref(handle, person.id)))
+            }
             {...(kind === "followers" && {
               remove: async (name: string) => {
                 const answer = await api.removeFollower(person.id);
@@ -136,11 +155,18 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
               },
             })}
           >
-            {/* A closed account has no page, where the others are unfollowed. */}
-            {kind === "following" && person.byline.kind === "none" && (
+            {kind === "following" && holdsUnfollow(person) && (
               <>
                 <StateNotice store={followStore} account={person.id} />
-                <FollowControl api={api} account={person.id} name={nameless} />
+                <FollowControl
+                  api={api}
+                  account={person.id}
+                  name={
+                    person.page
+                      ? intl.formatMessage({ id: `people.${person.page.kind}` })
+                      : nameless
+                  }
+                />
               </>
             )}
           </PersonRow>
@@ -223,15 +249,58 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   );
 }
 
-/** Reads the profile of each account of a page for its row. */
+const PAGE_HREFS = { organisation: organisationPageHref, project: projectPageHref } as const;
+
+/** Whether the row offers to unfollow: a closed account, or a page the hub does not give, has no page that does. */
+function holdsUnfollow({ page, byline }: Person): boolean {
+  return page ? page.name === null : byline.kind === "none";
+}
+
+/** The line that names a followed organisation or project, which leads to its page. */
+function pageByline(
+  { kind, name }: NonNullable<Person["page"]>,
+  intl: IntlShape,
+  open: LinkTarget,
+): TimelineByline {
+  const what = intl.formatMessage({ id: `people.${kind}` });
+  return name === null
+    ? { name: what, open: { label: what, ...open } }
+    : {
+        // The space keeps the name apart from the word where both are read as one text.
+        name: `${name} `,
+        handle: what,
+        open: {
+          label: intl.formatMessage({ id: "people.openPage" }, { name: isolate(name), what }),
+          ...open,
+        },
+      };
+}
+
+/** Reads the profile of each account of a page for its row, or the public page of an organisation or project. */
 export async function withBylines(
   api: AccountApi,
-  page: { readonly accounts: readonly string[]; readonly nextCursor: string | null },
+  page: AccountsPage,
 ): Promise<Outcome<Page<Person>>> {
-  const bylines = await bylinesOf(api, page.accounts);
-  const people = page.accounts.map(
-    (account): Person => ({ id: account, byline: bylines.get(account) ?? { kind: "unknown" } }),
-  );
+  const { pages = new Map<string, PageKind>() } = page;
+  const names = new Map<string, string>();
+  const [bylines] = await Promise.all([
+    bylinesOf(
+      api,
+      page.accounts.filter((account) => !pages.has(account)),
+    ),
+    inBatches([...pages], PAGES_AT_ONCE, async ([id, kind]) => {
+      const read = await api[`${kind}s`].readPublicPage(id);
+      if (read.ok) names.set(id, read.value.name);
+    }),
+  ]);
+  const people = page.accounts.map((account): Person => {
+    const kind = pages.get(account);
+    return {
+      id: account,
+      byline: bylines.get(account) ?? { kind: "unknown" },
+      ...(kind !== undefined && { page: { kind, name: names.get(account) ?? null } }),
+    };
+  });
   return { ok: true, value: { items: people, nextCursor: page.nextCursor } };
 }
 

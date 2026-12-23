@@ -19,7 +19,7 @@ export type ContentOfStatement =
   | { readonly kind: "failed"; readonly problem: Problem }
   /**
    * Nothing to read: the statement names a story, which the hub serves to
-   * its author no more, a profile or an organisation, whose words it holds
+   * its author no more, a profile, an organisation or a project, whose words it holds
    * itself, content of a kind this version cannot read, or a removal that was
    * reversed, whose content the hub no longer serves as withheld (moderation protocol section 8.4).
    */
@@ -66,10 +66,10 @@ async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<Co
 }
 
 /**
- * Reads one page of statements about posts, comments, stories, the profile
- * and organisations, as one list in the hub's order, newest first and by case
+ * Reads one page of statements about posts, comments, stories, the profile,
+ * organisations and projects, as one list in the hub's order, newest first and by case
  * id within a second; then the content of each that is still withheld, a few
- * at once. The statement about a profile or an organisation holds its words,
+ * at once. The statement about a profile or a page holds its words,
  * so there is nothing to read.
  */
 export async function readStatementsPage(
@@ -84,10 +84,18 @@ export async function readStatementsPage(
     storyStatements,
     profileStatements,
     organisationStatements,
+    projectStatements,
     nextCursor,
   } = answer.value;
   const merged = newestFirst(
-    [statements, commentStatements, storyStatements, profileStatements, organisationStatements],
+    [
+      statements,
+      commentStatements,
+      storyStatements,
+      profileStatements,
+      organisationStatements,
+      projectStatements,
+    ],
     (statement) => statement.decided_at,
     (statement) => statement.case_id,
   );

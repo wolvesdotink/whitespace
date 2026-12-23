@@ -210,7 +210,7 @@ if has hub; then
   install -d "$links"
   # The same pages as in apps/mobile/app.config.js.
   [ -z "$apple" ] || jq -nc --arg app "${WS_APPLE_PUSH_TEAM_ID:-}.${WS_APPLE_PUSH_TOPIC:-}" \
-    '{applinks: {details: [{appIDs: [$app], components: [{"/":"/u/*"}, {"/":"/post-comments/*"}, {"/":"/organisation-page/*"}]}]}}' >"$links/apple-app-site-association"
+    '{applinks: {details: [{appIDs: [$app], components: [{"/":"/u/*"}, {"/":"/post-comments/*"}, {"/":"/organisation-page/*"}, {"/":"/project-page/*"}]}]}}' >"$links/apple-app-site-association"
   [ -z "$android" ] || jq -nc --arg package "${ANDROID_PACKAGE:-}" --arg certs "${ANDROID_CERTS:-}" \
     '[{relation: ["delegate_permission/common.handle_all_urls"], target: {namespace: "android_app", package_name: $package, sha256_cert_fingerprints: ($certs / ",")}}]' >"$links/assetlinks.json"
   chmod -R a+rX "$links"

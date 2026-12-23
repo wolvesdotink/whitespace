@@ -134,11 +134,12 @@ export function storesFor(api: AccountApi): AccountStores {
     if (on) followStore.ended(account);
   });
   followStore.onChange((account, on) => {
-    // An unfollowed account's posts and stories leave the feed at once. A
-    // followed account's come with the next walk, which the hub starts on
-    // a first page (posts README, "New posts in the feed").
-    if (on) feed.markStale();
-    else {
+    // An unfollowed account's posts and stories leave the feed at once. The
+    // posts others put on a page that was unfollowed, and those of a followed
+    // account, change with the next walk, which the hub starts on a first
+    // page (posts README, "New posts in the feed").
+    feed.markStale();
+    if (!on) {
       feed.filter((entry) => authorOf(entry.post) !== account);
       storyRow.drop(account);
     }

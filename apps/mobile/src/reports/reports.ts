@@ -6,6 +6,7 @@ import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
 import { organisationPageHref } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
+import { projectPageHref } from "../projects/routes";
 import type { Subject } from "../report/report";
 import type { AccountApi, Outcome, OwnReport } from "../session/controller";
 import type { Byline } from "../state/accountStores";
@@ -41,6 +42,7 @@ export function subjectOf(report: OwnReport): Subject {
   if ("organisation_id" in report) {
     return { kind: "organisation", organisation: report.organisation_id };
   }
+  if ("project_id" in report) return { kind: "project", project: report.project_id };
   // Without its account once the hub deleted it, which "" stands for.
   if (!("post_id" in report)) return { kind: "profile", account: report.account ?? "" };
   const comment = report.comment_id ?? null;
@@ -75,6 +77,8 @@ export function linkOf(report: OwnReport): { label: MessageId; href: Href } | nu
         label: "reports.openOrganisation",
         href: organisationPageHref(subject.organisation),
       };
+    case "project":
+      return { label: "reports.openProject", href: projectPageHref(subject.project) };
     case "story":
     case "profile":
       return null;
@@ -83,8 +87,8 @@ export function linkOf(report: OwnReport): { label: MessageId; href: Href } | nu
 
 /**
  * Reads one page of the account's reports of posts, comments, stories,
- * profiles and organisations, as one list in the hub's order, newest first
- * and by report id within a second, each profile with its name.
+ * profiles, organisations and projects, as one list in the hub's order,
+ * newest first and by report id within a second, each profile with its name.
  */
 export async function readReportsPage(
   api: AccountApi,
@@ -93,11 +97,18 @@ export async function readReportsPage(
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor);
   if (!answer.ok) return answer;
-  const { reports, commentReports, storyReports, profileReports, organisationReports, nextCursor } =
-    answer.value;
+  const {
+    reports,
+    commentReports,
+    storyReports,
+    profileReports,
+    organisationReports,
+    projectReports,
+    nextCursor,
+  } = answer.value;
   const bylines = await bylinesOf(profileReports.flatMap((report) => profileIn(report) ?? []));
   const items = newestFirst(
-    [reports, commentReports, storyReports, profileReports, organisationReports],
+    [reports, commentReports, storyReports, profileReports, organisationReports, projectReports],
     (report) => report.received_at,
     (report) => report.report_id,
   ).map((report): ReportEntry => {

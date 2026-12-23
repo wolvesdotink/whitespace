@@ -11,10 +11,12 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
+import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { ROLE_WORDS } from "./roles";
+import { reportProjectHref } from "./routes";
 
 const WORDS = { loading: "project.loading", missing: "projectPage.missing" } as const;
 
@@ -30,12 +32,15 @@ export function ProjectPageScreen({ api, id }: { api: AccountApi; id: string }) 
       words={WORDS}
       followable
     >
-      {({ archived }) => (
+      {({ name, archived }) => (
         <>
           {archived && (
             <Text tone="muted">{intl.formatMessage({ id: "projectPage.archived" })}</Text>
           )}
           <Members api={api} id={id} />
+          <View style={{ flexDirection: "row" }}>
+            <ReportPageLink href={reportProjectHref(id)} labels="reportProject" name={name} />
+          </View>
         </>
       )}
     </PublicPage>

@@ -44,6 +44,7 @@ import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
   type AccountStories,
+  type AccountsPage,
   type CommentsPage,
   type ComplaintAbout,
   type ComplaintReceived,
@@ -75,7 +76,7 @@ import {
   type WithheldPost,
 } from "../session/controller";
 import type { AccountValue } from "../session/deviceValue";
-import type { Problem } from "../session/problems";
+import type { PageKind, Problem } from "../session/problems";
 import type { Kept } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
@@ -604,6 +605,7 @@ export function memoryApi(
           storyStatements: of("story"),
           profileStatements: of("profile"),
           organisationStatements: of("organisation"),
+          projectStatements: of("project"),
           nextCursor,
         },
       };
@@ -623,6 +625,7 @@ export function memoryApi(
           storyReports: of("story"),
           profileReports: of("profile"),
           organisationReports: of("organisation"),
+          projectReports: of("project"),
           nextCursor,
         },
       };
@@ -807,13 +810,18 @@ export function memoryApi(
     },
     readPeople: async (list, cursor) => {
       requests.push(`GET /social/${list}`);
-      const answer = queued<{ accounts: string[]; nextCursor: string | null }>("readPeople");
+      const answer = queued<AccountsPage>("readPeople");
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(
         list === "followers" ? state.followers : state.following,
         cursor,
       );
-      return { ok: true, value: { accounts: items, nextCursor } };
+      const pages = new Map<string, PageKind>();
+      for (const id of items) {
+        if (state.organisations.has(id)) pages.set(id, "organisation");
+        else if (state.projects.has(id)) pages.set(id, "project");
+      }
+      return { ok: true, value: { accounts: items, pages, nextCursor } };
     },
     removeFollower: async (account) => {
       requests.push(`DELETE /social/followers/${account}`);

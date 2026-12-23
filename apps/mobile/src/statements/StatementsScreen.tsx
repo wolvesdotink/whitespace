@@ -73,8 +73,9 @@ function StatementPanel({
         />
       )}
       {entry.statement.organisation != null && (
-        <RemovedOrganisation words={entry.statement.organisation} />
+        <RemovedPage words={entry.statement.organisation} notice />
       )}
+      {entry.statement.project != null && <RemovedPage words={entry.statement.project} />}
       {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
@@ -142,8 +143,14 @@ function RemovedProfile({
   );
 }
 
-/** The reported words of an organisation's page, whatever it says by now, and that its legal notice is left out. */
-function RemovedOrganisation({ words }: { words: NonNullable<Statement["organisation"]> }) {
+/** The reported words of a page, whatever it says by now, and for an organisation that its legal `notice` is left out. */
+function RemovedPage({
+  words,
+  notice = false,
+}: {
+  words: NonNullable<Statement["organisation"]>;
+  notice?: boolean;
+}) {
   const intl = useIntl();
   return (
     <>
@@ -153,7 +160,9 @@ function RemovedOrganisation({ words }: { words: NonNullable<Statement["organisa
       <Text {...UNKNOWN_LANGUAGE}>{words.name}</Text>
       {words.description !== "" && <Text {...UNKNOWN_LANGUAGE}>{words.description}</Text>}
       {words.website != null && <Text>{words.website}</Text>}
-      <Text tone="muted">{intl.formatMessage({ id: "statements.organisationNotice" })}</Text>
+      {notice && (
+        <Text tone="muted">{intl.formatMessage({ id: "statements.organisationNotice" })}</Text>
+      )}
     </>
   );
 }

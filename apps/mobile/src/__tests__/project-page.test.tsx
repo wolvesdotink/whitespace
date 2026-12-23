@@ -5,6 +5,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { projectsApi } from "../projects/api";
 import { ProjectPageScreen } from "../projects/ProjectPageScreen";
+import { storesFor } from "../state/accountStores";
 import { answering } from "../testing/answering";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, refused, textPost } from "../testing/memoryApi";
@@ -51,7 +52,10 @@ function hub() {
 }
 
 const open = async ({ api }: ReturnType<typeof memoryApi>) =>
-  renderScreens(api, { index: () => <ProjectPageScreen api={api} id={ID} /> });
+  renderScreens(api, {
+    index: () => <ProjectPageScreen api={api} id={ID} />,
+    "report/project/[project]": () => null,
+  });
 const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
 
 it("shows a stranger the words, the owner, the posts with their authors, and the members when asked", async () => {
@@ -105,7 +109,8 @@ it("offers a contributor no such thing", async () => {
   await screen.findByText("Dusk");
   for (const menu of screen.getAllByRole("button", { name: en["postMenu.label"] }))
     await fireEvent.press(menu);
-  expect(screen.getAllByRole("link", { name: /^Report/ })).toHaveLength(2);
+  // Of the two posts, and of the page itself.
+  expect(screen.getAllByRole("link", { name: /^Report/ })).toHaveLength(3);
   expect(screen.queryByRole("button", { name: en["pagePost.takeOff"] })).toBeNull();
 });
 
@@ -127,6 +132,23 @@ it("follows the project, and says why when it is not public any more", async () 
   await press(en["follow.follow"]);
   expect(await screen.findByRole("button", { name: en["follow.unfollow"] })).toBeOnTheScreen();
   expect(memory.world.following).toEqual([ID]);
+});
+
+it("has the feed read again after it was unfollowed, and leads to the form that reports it", async () => {
+  const memory = hub();
+  memory.world.following.push(ID);
+  const { feed } = storesFor(memory.api);
+  await feed.load();
+  await open(memory);
+  // The feed may hold posts of members, whom the reader does not follow.
+  await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
+  await screen.findByRole("button", { name: en["follow.follow"] });
+  await feed.load();
+  expect(memory.count("GET /posts/feed")).toBe(2);
+  await fireEvent.press(
+    screen.getByRole("link", { name: `Report the page of ${inSentence("Night Shift")}` }),
+  );
+  expect(screen).toHavePathname(`/report/project/${ID}`);
 });
 
 it("reads the page again after a read that failed", async () => {
