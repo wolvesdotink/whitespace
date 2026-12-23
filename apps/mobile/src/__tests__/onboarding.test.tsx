@@ -190,11 +190,11 @@ it("takes the code of an invitation link to the hub, and tells a member that it 
   await createAccount();
   expect(hub.invitations).toEqual(Array(3).fill("10AB-CDEF-GH23"));
   await fillProfile("quill", "Quill");
-  await button("Home, tab, 1 of 5");
+  await button("Home, tab, 1 of 4");
   await act(async () => router.push(link));
   expect(await heading(en["invitation.title"])).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: en["notFound.home"] }));
-  expect(await button("Home, tab, 1 of 5")).toBeOnTheScreen();
+  expect(await button("Home, tab, 1 of 4")).toBeOnTheScreen();
 });
 
 it("keeps the device signed in when the hub does not take the sign-out", async () => {
