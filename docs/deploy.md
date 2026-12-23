@@ -136,12 +136,12 @@ After each change here, copy `~/whitespace-keys` to the second disk again, or a 
 
 ### Smaller versions of videos
 
-A video plays as it was uploaded, and on a slow line it stops again and again. A server of its own makes smaller versions ([decision 0008](decisions/0008-transcoding-service.md)). `infra/` declares it and rents none. **Do not set `WS_TRANSCODER_URLS` yet**: nothing has shown a packed release with such a server from end to end (step 10 of the decision), and the hub would make the versions for every video it has.
+A video plays as it was uploaded, and on a slow line it stops again and again. A server of its own makes smaller versions ([decision 0008](decisions/0008-transcoding-service.md)). `infra/` declares it and rents none: rent one when that is worth its price to you.
 
-Once the [README](../README.md) no longer says so, set the server up after the two others:
+Set the server up after the two others:
 
 1. Write `transcoder = { size = 1 }` into `~/whitespace.tfvars` and apply. `tofu -chdir=infra output pool_servers` names its addresses.
-2. Write `WS_TRANSCODER_URLS=http://<its private address>:8090` into the site file, copy `~/whitespace-tools` anew as in step 1 and run `pack`. It makes a third folder, `transcoder`, with the site file and no secret.
+2. Write `WS_TRANSCODER_URLS=http://<its private address>:8090` into the site file, delete `~/whitespace-tools`, copy it anew as in step 1 and run `pack`. It makes a third folder, `transcoder`, with the site file and no secret.
 3. Carry the folder and the release to the server as in step 6, and run `setup.sh transcoder` there. The server takes connections to port 8090 from `APP_IPS` alone, SSH as the others do, and opens none to the private network.
 4. Carry `database` and `hub` over in the same way and run `setup.sh hub worker` again. The database server needs no more than the new site file: it tells you of a video that waits. The hub then converts the videos it has, the newest first.
 
@@ -406,7 +406,7 @@ So what a person deletes is gone from the backups after at most 22 days: 14 unti
 
 ## What only a real server shows
 
-`deploy/prove/run.sh` shows sign-ups, posts with photos, a restart, an update and its way back, and the loss of both servers, on containers. It cannot show:
+`deploy/prove/run.sh` shows sign-ups, posts with photos, a restart, an update and its way back, the loss of both servers, and videos with and without the server that converts them, on containers. It cannot show:
 
 - certificates from Let's Encrypt over port 443, and their renewal;
 - the provider's firewall, network and volumes, and mounting them after a reboot;

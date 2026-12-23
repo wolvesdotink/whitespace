@@ -1,14 +1,18 @@
-// A person's side of the proof: signs up, posts a photo, reads it back and
-// deletes an account, with the client core the apps use, against the hub's
-// public address. State between the steps lives in the file STATE names.
-// INVITATION is the link that lets `publish` in.
+// A person's side of the proof: signs up, posts a photo and videos, reads
+// them back and deletes an account, with the client core the apps use, against
+// the hub's public address. State between the steps lives in the file STATE
+// names. INVITATION is the link that lets `publish` in. `film` posts a video of
+// the media module's fixtures as anna, and `versions` waits until a viewer can
+// load it in these sizes and no other.
 //
 //   node client.mjs publish | delete <name> | check <name>... --gone <name>...
+//   node client.mjs film <fixture> | versions <fixture> <width>x<height>...
 
 import assert from "node:assert/strict";
 import dns from "node:dns";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createApiClient } from "../../packages/api-client/src/index.ts";
+import { cleanVideo } from "../../packages/crypto/src/generated/ws_ffi.js";
 import * as core from "../../packages/crypto/src/index.ts";
 import { png } from "../../packages/crypto/test/png.ts";
 
@@ -22,6 +26,25 @@ dns.lookup = (name, options, done) =>
 const crypto = await core.loadCrypto();
 const state = () => JSON.parse(readFileSync(STATE, "utf8"));
 const unsigned = createApiClient({ baseUrl });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Posts `blocks`, whose files are `files` by content id, and answers the id of the post. */
+async function send({ session, client }, blocks, files) {
+  const draft = core.preparePost(crypto, { language: "en", blocks });
+  assert(draft.ok, JSON.stringify(draft));
+  const store = new core.MemoryPendingStore();
+  const { save } = store;
+  const bytes = async (id) => files[id];
+  const given = { crypto, session, client, clock: core.systemClock, bytes, save };
+  let result = await core.publishPost({ ...given, pending: store.put(draft.pending) });
+  // The hub has not looked at a file yet.
+  for (let tries = 0; result.reason === "scan_pending" && tries < 20; tries++) {
+    await pause((result.after ?? 1) * 1000);
+    result = await core.publishPost({ ...given, pending: result.pending });
+  }
+  assert.equal(result.kind, "published", JSON.stringify(result));
+  return result.postId;
+}
 
 async function publish(name, seed) {
   const store = new core.MemorySecretStore();
@@ -34,9 +57,9 @@ async function publish(name, seed) {
   assert(made.ok, `${name}: ${made.step} ${made.error?.message}`);
   assert(await core.finalizeAccount(crypto, store, hubRootKey, made.record));
   const image = png(16, 16, seed);
-  const draft = core.preparePost(crypto, {
-    language: "en",
-    blocks: [
+  const post = await send(
+    made,
+    [
       { kind: "text", text: `A photo of ${name}.` },
       {
         kind: "image",
@@ -51,21 +74,10 @@ async function publish(name, seed) {
         },
       },
     ],
-  });
-  assert(draft.ok);
-  const pending = new core.MemoryPendingStore();
-  const result = await core.publishPost({
-    crypto,
-    session: made.session,
-    client: made.client,
-    clock: core.systemClock,
-    pending: pending.put(draft.pending),
-    bytes: async () => image,
-    save: (next) => pending.save(next),
-  });
-  assert.equal(result.kind, "published", JSON.stringify(result));
+    { [crypto.contentIdText(image)]: image },
+  );
   const record = core.toBase64Url(await store.get("account"));
-  return { made, account: made.session.accountText, record, post: result.postId, seed };
+  return { made, account: made.session.accountText, record, post, seed };
 }
 
 /** Ben reports anna's post and comments on it, and the comment gets through its review. */
@@ -80,18 +92,23 @@ async function answer({ session, client }, post_id) {
   const read = () => core.readPostComments({ client: unsigned, viewer, postId: post_id });
   for (let tries = 0; (await read()).comments?.length !== 1; tries++) {
     assert(tries < 200, "the comment still waits");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await pause(300);
   }
 }
 
-async function remove({ account, record }) {
+async function signedIn({ record }) {
   const store = new core.MemorySecretStore();
   await store.set("account", core.fromBase64(record));
-  const root = await core.loadRootKey(crypto, store);
-  const { body } = root.deleteAccount(core.fromHex(account), hubRootKey, core.systemClock());
   const session = await core.loadSession(crypto, store, hubRootKey);
   assert(session);
   const client = createApiClient({ baseUrl, signer: session.signer(core.systemClock) });
+  return { store, session, client };
+}
+
+async function remove({ account, record }) {
+  const { store, client } = await signedIn({ record });
+  const root = await core.loadRootKey(crypto, store);
+  const { body } = root.deleteAccount(core.fromHex(account), hubRootKey, core.systemClock());
   const answer = await client.post("/identity/accounts/{account}/deletion", {
     path: { account },
     body,
@@ -110,6 +127,62 @@ async function serves({ account, post, seed }) {
   return { post: read.kind, photo: photo.ok && bytes.equals(image) };
 }
 
+/** Posts a fixture as the app does: its clean copy, and a poster of its size. */
+async function film(person, fixture) {
+  const { encodeJpeg } = await import("../../apps/mobile/src/testing/nodePhotos.ts");
+  const media = new URL("../../crates/modules/media/tests/fixtures/", import.meta.url);
+  const source = new Uint8Array(readFileSync(new URL(`${fixture}.mp4`, media)));
+  const copy = [];
+  const { file, width, height } = cleanVideo(
+    {
+      sourceLength: source.length,
+      readSource: (offset, length) => source.slice(offset, offset + length),
+      writeCopy: (piece) => copy.push(piece.slice()),
+    },
+    600,
+  );
+  const poster = encodeJpeg({ width, height, rgb: new Uint8Array(width * height * 3).fill(90) });
+  const video = {
+    contentId: core.fromHex(file.contentIdText),
+    size: file.size,
+    width,
+    height,
+    durationMillis: file.durationMillis,
+    poster: crypto.contentId(poster),
+    posterSize: poster.length,
+  };
+  const files = {
+    [file.contentIdText]: new Blob(copy),
+    [crypto.contentIdText(poster)]: poster,
+  };
+  return send(await signedIn(person), [{ kind: "video", video }], files);
+}
+
+/** The sizes in which a viewer gets the video of `postId`, with every object verified and loaded. */
+async function sizes(postId) {
+  const viewer = crypto.createViewerState(hubRootKey, core.systemClock);
+  assert.equal((await core.readPost({ client: unsigned, viewer, postId })).kind, "verified");
+  const { data } = await unsigned.get("/posts/{post_id}", { path: { post_id: postId } });
+  const [{ source, derivation, locations }] = data.derivations;
+  const given = {
+    record: core.fromBase64(data.publication),
+    post: core.fromBase64(data.post),
+    manifest: core.fromBase64(data.manifest),
+    standings: data.directory.key_standings.map(core.fromBase64),
+    requestedPost: core.fromHex(postId),
+  };
+  const addresses = core.directoryAddresses(unsigned, viewer);
+  const named = locations.map((location) => location.provider_id);
+  let playlists = "";
+  for (const part of viewer.verifyDerivation(given, source, core.fromBase64(derivation))) {
+    const image = { original: part.contentId, size: part.size, mediaType: null, locations: named };
+    const loaded = await core.downloadImage({ crypto, image, addresses });
+    assert(loaded.ok, JSON.stringify(loaded));
+    if (part.playlist) playlists += new TextDecoder().decode(loaded.bytes);
+  }
+  return Array.from(playlists.matchAll(/RESOLUTION=(\d+x\d+)/g), ([, size]) => size);
+}
+
 const [command, ...names] = process.argv.slice(2);
 if (command === "publish") {
   const [anna, { made, ...ben }] = [await publish("anna", 1), await publish("ben", 2)];
@@ -118,6 +191,18 @@ if (command === "publish") {
   writeFileSync(STATE, JSON.stringify({ anna, ben }));
 } else if (command === "delete") {
   await remove(state()[names[0]]);
+} else if (command === "film") {
+  const { films, ...people } = state();
+  const post = await film(people.anna, names[0]);
+  writeFileSync(STATE, JSON.stringify({ ...people, films: { ...films, [names[0]]: post } }));
+} else if (command === "versions") {
+  const [fixture, ...expected] = names;
+  let found = await sizes(state().films[fixture]);
+  for (let tries = 0; found.length < expected.length && tries < 120; tries++) {
+    await pause(1000);
+    found = await sizes(state().films[fixture]);
+  }
+  assert.deepEqual(found.sort(), expected.sort());
 } else {
   const gone = names.indexOf("--gone");
   for (const [at, name] of names.entries()) {

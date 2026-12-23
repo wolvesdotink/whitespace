@@ -103,7 +103,7 @@ pack)
     echo "off: the comment reviewer. Comments wait until the site file has WS_REVIEWER_URL"
   fi
   newest=$(find "$dir/certificates" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
-  [ -n "${WS_TRANSCODER_URLS:-}" ] || echo "off: smaller versions of videos. Leave WS_TRANSCODER_URLS unset until the README says otherwise"
+  [ -n "${WS_TRANSCODER_URLS:-}" ] || echo "off: smaller versions of videos. The site file has no WS_TRANSCODER_URLS"
   rm -rf "$dir/hub" "$dir/database" "$dir/transcoder"
   mkdir "$dir/hub" "$dir/database" "$dir/transcoder"
   cp "$site" "$dir/transcoder/site.env"

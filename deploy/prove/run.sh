@@ -1,10 +1,12 @@
 #!/bin/bash
 # Installs a packed release on fresh servers and shows that it works, that
 # it survives a restart, and that a lost hub and a lost database come back
-# from the backups without the account deleted since. The servers are three
-# containers with systemd: the database, the hub with its worker, and the
-# box that takes the backups and the alerts and answers for the comments'
-# reviewer. Needs Docker, Node 24 and the installed workspace.
+# from the backups without the account deleted since. Then it adds the server
+# that converts videos. The servers are containers with systemd: the database,
+# the hub with its worker, the transcoder, and the box that takes the backups
+# and the alerts and answers for the comments' reviewer. Needs Docker, Node 24
+# and the installed workspace. A line with NOT CHECKED names what this machine
+# could not show.
 #
 #   deploy/prove/run.sh <whitespace-version.tar.gz> <folder of keys.sh>
 #
@@ -17,7 +19,7 @@ work=$(mktemp -d)
 export HUB_IP=$net.3 STATE=$work/state.json ROOT_PUBLIC=$keys/root/root.public NODE_EXTRA_CA_CERTS=$work/ca.crt
 say() { printf '%4ss  %s\n' "$SECONDS" "$*"; }
 # The loop device belongs to the machine's kernel: it goes before its container does.
-clean() { docker exec whitespace-prove-box sh -c 'umount /srv/whitespace; losetup -nO NAME -j /volume | xargs -r losetup -d' >/dev/null 2>&1 || true; docker rm -fv whitespace-prove-{database,hub,box} >/dev/null 2>&1 || true; docker network rm whitespace-prove >/dev/null 2>&1 || true; }
+clean() { docker exec whitespace-prove-box sh -c 'umount /srv/whitespace; losetup -nO NAME -j /volume | xargs -r losetup -d' >/dev/null 2>&1 || true; docker rm -fv whitespace-prove-{database,hub,box,transcoder} >/dev/null 2>&1 || true; docker network rm whitespace-prove >/dev/null 2>&1 || true; }
 on() { local server=$1; shift; docker exec -i "whitespace-prove-$server" "$@"; }
 trap '[ -n "${KEEP:-}" ] || clean; rm -rf "$work"' EXIT
 fails() { ! "$@" >/dev/null 2>&1 || { echo "should have failed: $*" >&2; exit 1; }; }
@@ -298,6 +300,58 @@ on hub systemctl start ws@api
 until on hub curl -sf http://127.0.0.1:8080/readyz >/dev/null; do sleep 1; done
 seen database 'over: https://hub.example.org does not answer' 1
 say "a hub that does not answer reaches the operator once from the other server, and once when it is over"
+
+# Until here nobody rented a server that converts, as everybody starts.
+node client.mjs film posted
+node client.mjs versions posted 1920x1080
+echo "WS_TRANSCODER_URLS=http://$net.5:8090" >>"$work/site.env"
+../keys.sh pack "$keys" "$work/site.env"
+# The files of a job need a file system of the kind a server has.
+server transcoder 5 -v /var/tmp
+setup transcoder "" transcoder
+docker cp -q "$keys/database/." whitespace-prove-database:/etc/whitespace
+setup hub "" hub worker
+say "a video is posted and plays without a server that converts, and one is added"
+for inside in "$net.2/5432" "$HUB_IP/443"; do
+  [[ $(on transcoder timeout 5 bash -c "</dev/tcp/$inside" 2>&1) = *'No route to host'* ]]
+done
+on hub timeout 2 bash -c "</dev/tcp/$net.5/8090"
+fails on box timeout 2 bash -c "</dev/tcp/$net.5/8090"
+renditions() { on database runuser -u postgres -- psql -qAtv ON_ERROR_STOP=1 whitespace -c "$1"; }
+# Waits until no server took a video that the hub wants to convert.
+put_off() { for _ in $(seq 60); do [ "$(renditions "SELECT min(postponed) > 0 FROM media.renditions WHERE state = 'working'")" != t ] || return 0; sleep 1; done; return 1; }
+# ws-transcode takes no job unless it is process 1 of a namespace. Whether this
+# machine lets a container have one is asked without its unit, whose own faults
+# must fail the run.
+apart=$(on transcoder systemd-run -q --wait --pipe -p PrivatePIDs=yes readlink /proc/self || true)
+if [ "$apart" = 1 ]; then
+  node client.mjs versions posted 1920x1080 1280x720 854x480 640x360
+  on transcoder timeout 20 sh -c 'while systemctl list-units --plain --no-legend "ws-transcode@*" | grep -q .; do sleep 0.2; done'
+  fails on transcoder sh -c 'cat /proc/[0-9]*/comm | grep -E "ffmpeg|ws-transcode"'
+  left=$(on transcoder find /tmp /var/tmp /dev/shm -type f)
+  [ -z "$left" ]
+  say "it gets three smaller versions; the server that made them opens no connection to the private network, takes jobs from the hub alone and keeps nothing"
+else
+  # GitHub shows such a line beside the job.
+  echo "::warning::NOT CHECKED: PrivatePIDs, the wall between two conversions, and every conversion behind it. The probe failed, so this machine may give a container no namespace of processes"
+  put_off
+  say "a server without that wall takes no job"
+fi
+on transcoder systemctl stop ws-transcode.socket
+node client.mjs film large
+node client.mjs versions large 1280x720
+put_off
+# As after an hour.
+renditions "UPDATE media.renditions SET postponed = 10 WHERE state = 'working'"
+seen database 'a video waits for its smaller versions for more than an hour' 1
+seen database 'a video waits for its smaller versions for more than an hour' 0
+on transcoder systemctl start ws-transcode.socket
+if [ "$apart" = 1 ]; then
+  renditions "UPDATE media.renditions SET free_at = now() WHERE state = 'working'"
+  node client.mjs versions large 1280x720 854x480 640x360
+  seen database 'over: a video waits for its smaller versions for more than an hour' 1
+fi
+say "while that server is away a video plays as posted, and the operator hears of it once"
 fails on hub sh -c "journalctl -u caddy | grep -F $net.1"
 for server in hub database; do
   on "$server" journalctl --no-pager -o cat >"$work/journal"

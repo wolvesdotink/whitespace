@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 9 are built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 10 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -195,7 +195,7 @@ Each is one change of at most about 500 lines with its tests. The sizes are esti
 | 7 | **Done:** [`ws-media`](../../crates/modules/media/README.md), "Smaller versions of videos", and `WS_TRANSCODER_URLS`. Run a job, check, store, sign for every live manifest and at a later registration; leave out a rendition that repeats a segment; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
 | 8 | **Done:** [`packages/crypto`](../../packages/crypto/README.md), `readPlayback` and `attach`. The app's player starts with the smallest rendition and changes by itself; `readPlayback` gives a moderator's player the original's alone | 7; 0004, step 15 | The browser suite, with a derivation from fixtures | 300 |
 | 9 | **Done:** [`infra/`](../../infra/README.md) and [`deploy/`](../deploy.md), "Smaller versions of videos", section 4. The hub's unit gets `TMPDIR=/var/tmp`: it holds up to half a gigabyte of returned files for each job, and `/tmp` can be memory | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
-| 10 | **End to end** in `deploy/prove/run.sh`: a fourth container. A phone's video is posted and plays at once; it gets three more renditions; Chromium plays the smallest; the service is stopped, a second video is posted and plays, and is converted after the start; a job finds no network, sees no process of a job beside it, and leaves no file | 7, 8, 9 | It is the test | 350 |
+| 10 | **Done:** end to end in `deploy/prove/run.sh`: a fourth container. A video is posted and plays at once; it gets three more renditions; the service is stopped, a second video is posted and plays, and is converted after the start; the server opens no connection to the private network, and a job leaves no file. **Open:** Chromium plays the smallest; two jobs side by side do not see each other | 7, 8, 9 | It is the test | 350 |
 | 11 | The peaks on the hub, and the waveform in the player | 0004, step 14 | Recordings with known loud and quiet parts | 400 |
 
 Steps 2, 3, 6 and 11 can start now. Step 1 comes before 5 and 7: if AVPlayer or ExoPlayer cannot change between the renditions, the hub offers it one list with the original and one with the renditions, and the app chooses once at the start. That changes step 7 and those apps alone, since the web player stays with its first rendition by itself where it cannot change. The servers' real speed shows only after step 9, on a rented one.
