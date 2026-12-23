@@ -10,6 +10,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Incoming};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Builder;
 use hyper::{Method, Request, Response};
@@ -255,10 +256,17 @@ impl FetchRequest<'_> {
     }
 }
 
-/// The start of a `POST` to `uri` at a service that the hub's own code
-/// names.
-pub(crate) fn service_post(uri: String, headers: &[(&str, &str)]) -> Result<Builder, FetchError> {
-    let mut request = Request::post(uri).header(header::ACCEPT_ENCODING, "identity");
+/// The start of a request for `uri` to a service that the hub's own code or
+/// the operator of this process names.
+pub(crate) fn service_request(
+    method: Method,
+    uri: String,
+    headers: &[(&str, &str)],
+) -> Result<Builder, FetchError> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::ACCEPT_ENCODING, "identity");
     for (name, value) in headers {
         let mut value = HeaderValue::from_str(value).map_err(|_| FetchError::InvalidRequest)?;
         // Left out of what the HTTP stack may log. Over HTTP/2 it goes as a
@@ -513,26 +521,58 @@ pub(crate) async fn send_over(
     max_body: usize,
     deadline: Instant,
 ) -> Result<Answer, FetchError> {
-    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-        .max_buf_size(MAX_RESPONSE_HEAD)
-        .max_headers(MAX_RESPONSE_HEADERS)
-        .handshake(TokioIo::new(stream))
-        .await
-        .map_err(|_| FetchError::Unavailable)?;
-    let _driver = AbortOnDrop(tokio::spawn(connection));
+    let (mut sender, _driver) = open_http1(stream).await?;
     let size = request.body().size_hint().lower();
     let sent = sender.send_request(request);
     read_answer(sent, size, max_body, deadline).await
 }
 
-/// Waits for the response to a request with a body of `size` bytes, which
-/// `sent` sends, and reads it under the times and limits of every answer.
+/// HTTP/1.1 over a connected stream. The connection ends with the second
+/// value.
+pub(crate) async fn open_http1(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+) -> Result<(SendRequest<Full<Bytes>>, AbortOnDrop), FetchError> {
+    let (sender, connection) = hyper::client::conn::http1::Builder::new()
+        .max_buf_size(MAX_RESPONSE_HEAD)
+        .max_headers(MAX_RESPONSE_HEADERS)
+        .handshake(TokioIo::new(stream))
+        .await
+        .map_err(|_| FetchError::Unavailable)?;
+    let driver = tokio::spawn(async move {
+        // The request on the connection reports how it ended.
+        let _ = connection.await;
+    });
+    Ok((sender, AbortOnDrop(driver)))
+}
+
+/// The answer to a request, as [`read_response`] reads it.
 pub(crate) async fn read_answer(
     sent: impl Future<Output = hyper::Result<Response<Incoming>>>,
     size: u64,
     max_body: usize,
     deadline: Instant,
 ) -> Result<Answer, FetchError> {
+    let response = read_response(sent, size, max_body, deadline).await?;
+    let headers = response.headers();
+    let retry_after = headers.get(header::RETRY_AFTER);
+    Ok(Answer {
+        status: response.status().as_u16(),
+        retry_after: retry_after
+            .and_then(|value| value.to_str().ok()?.parse().ok())
+            .map(Duration::from_secs),
+        content_type: headers.get(header::CONTENT_TYPE).cloned(),
+        body: response.into_body(),
+    })
+}
+
+/// Waits for the response to a request with a body of `size` bytes, which
+/// `sent` sends, and reads it under the times and limits of every answer.
+pub(crate) async fn read_response(
+    sent: impl Future<Output = hyper::Result<Response<Incoming>>>,
+    size: u64,
+    max_body: usize,
+    deadline: Instant,
+) -> Result<Response<Bytes>, FetchError> {
     // The answer starts after the node read the request, so the head's time
     // starts after the time the body takes at the minimum rate.
     let end = transfer_time(size)
@@ -588,15 +628,7 @@ pub(crate) async fn read_answer(
             collected.extend_from_slice(data);
         }
     }
-    let retry_after = head.headers.get(header::RETRY_AFTER);
-    Ok(Answer {
-        status: head.status.as_u16(),
-        retry_after: retry_after
-            .and_then(|value| value.to_str().ok()?.parse().ok())
-            .map(Duration::from_secs),
-        content_type: head.headers.get(header::CONTENT_TYPE).cloned(),
-        body: Bytes::from(collected),
-    })
+    Ok(Response::from_parts(head, Bytes::from(collected)))
 }
 
 /// TLS 1.3 with aws-lc-rs, against the system's roots.
@@ -629,9 +661,10 @@ pub(crate) fn tls_config(
         .with_no_client_auth())
 }
 
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+/// A task that ends when this is dropped.
+pub(crate) struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-impl<T> Drop for AbortOnDrop<T> {
+impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }

@@ -8,13 +8,13 @@ use std::net::{IpAddr, SocketAddr};
 
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::{Request, Uri, header};
+use hyper::{Method, Request, Uri, header};
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 
 use crate::request::{
     Answer, CONNECT_TIMEOUT, Connection, FetchError, System, after, build_tls_connector,
-    connect_first, handshake, send_over, service_post, within,
+    connect_first, handshake, send_over, service_request, within,
 };
 
 /// A client for the hub that the operator of this process named, or for a
@@ -26,8 +26,10 @@ pub struct HubClient {
     tls: Option<TlsConnector>,
     host: String,
     port: u16,
-    authority: String,
-    path: String,
+    /// The host and port as the base states them.
+    pub(crate) authority: String,
+    /// The path of the base, without a slash at the end.
+    pub(crate) path: String,
 }
 
 impl HubClient {
@@ -108,7 +110,7 @@ impl HubClient {
         max_body: usize,
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
-        let request = service_post(format!("{}{path}", self.path), headers)?
+        let request = service_request(Method::POST, format!("{}{path}", self.path), headers)?
             .header(header::HOST, &self.authority)
             .header(header::CONNECTION, "close")
             .body(Full::new(body))

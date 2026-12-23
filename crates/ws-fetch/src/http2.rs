@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use http_body_util::Full;
+use hyper::Method;
 use hyper::client::conn::http2::{Builder, SendRequest};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::RootCertStore;
@@ -15,7 +16,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::HubClient;
 use crate::request::{
-    Answer, FetchError, MAX_RESPONSE_HEAD, read_answer, service_post, system_roots, tls_config,
+    Answer, FetchError, MAX_RESPONSE_HEAD, read_answer, service_request, system_roots, tls_config,
     within,
 };
 
@@ -63,7 +64,7 @@ impl Http2Client {
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
         let size = u64::try_from(body.len()).map_err(|_| FetchError::InvalidRequest)?;
-        let request = service_post(format!("{}{path}", self.base), headers)?
+        let request = service_request(Method::POST, format!("{}{path}", self.base), headers)?
             .body(Full::new(body))
             .map_err(|_| FetchError::InvalidRequest)?;
         let (mut sender, failed) = self.opened(deadline).await?;
