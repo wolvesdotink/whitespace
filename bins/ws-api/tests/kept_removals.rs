@@ -75,6 +75,23 @@ async fn case_of_post(site: &Site, post: &str) -> String {
     site.case_of(json!({ "post_id": post }), content).await
 }
 
+/// Enters an order against terrorist content that names `named` alone.
+async fn enter(site: &Site, reference: &str, named: Value) -> Value {
+    let order = json!({"kind": "terrorist", "authority": "Office of the Interior",
+        "country": "DE", "cross_border": false, "reference": reference,
+        "legal_basis": "Article 3", "received_at": now().as_secs(),
+        "territory": "The Union", "redress": "The administrative court"});
+    let body = json!({"order": order, "content": [named]});
+    site.staff("POST", "/moderation/orders", Some(body)).await
+}
+
+/// [`terrorist`] without the mark, so that nothing is kept.
+fn unmarked() -> Value {
+    let mut removal = terrorist();
+    removal["terrorist"] = json!(false);
+    removal
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_photo_outlives_its_account_for_184_days_and_is_served_to_nobody(pool: PgPool) {
     let (site, _hosted, dir) = Site::start_hosted(&pool).await;
@@ -206,12 +223,17 @@ async fn a_photo_outlives_its_account_for_184_days_and_is_served_to_nobody(pool:
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_reversal_ends_the_keeping_and_a_post_deleted_meanwhile_does_not_return(pool: PgPool) {
+async fn an_order_starts_the_keeping_of_a_removal_and_its_reversal_ends_it(pool: PgPool) {
     let (site, _hosted, dir) = Site::start_hosted(&pool).await;
     let photo = common::images::png(83 + 64 * 193 + 5, 1);
     let post = photo_post(&site.setup, &site.owner, &photo).await;
     let case = case_of_post(&site, &post).await;
-    site.decide(&case, terrorist()).await;
+    site.decide(&case, unmarked()).await;
+    assert!(!site.keeps(&case).await);
+    for reference in ["AO-1", "AO-2"] {
+        let entered = enter(&site, reference, json!({"post_id": post})).await;
+        assert_eq!(entered["content"][0]["case_id"], json!(case));
+    }
     let path = format!("/posts/{post}");
     let deletion = site.setup.call(&site.owner, "DELETE", &path).await;
     assert_eq!(deletion.status, StatusCode::NO_CONTENT);
@@ -230,6 +252,109 @@ async fn a_reversal_ends_the_keeping_and_a_post_deleted_meanwhile_does_not_retur
     assert_eq!(gone, Err(NOTHING.to_owned()));
     let read = site.setup.send(common::get(&path)).await;
     assert_eq!(read.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_orders_at_once_keep_one_copy_and_a_reversal_at_once_leaves_none(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let post = publish(&site.setup, &site.owner, "A post.").await;
+    let mut removed = Vec::new();
+    for words in ["One.", "Two."] {
+        let envelope = comment(&site.owner, &post, words);
+        send(&site.setup, &site.owner, &envelope).await;
+        assert_eq!(review(&site.setup).await.decided, 1);
+        let named = json!({"post_id": post, "comment_id": comment_id(&envelope)});
+        let reply = site.report_of(&site.reporter, named.clone()).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        let queue = site.staff("GET", "/moderation/cases", None).await;
+        let case = text(&queue["cases"][0]["case_id"]);
+        site.decide(&case, unmarked()).await;
+        removed.push((named, case));
+    }
+    // Whoever starts the keeping waits here, with the row of its case.
+    let block = async || {
+        let mut first = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE moderation.preserved IN SHARE MODE")
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        first
+    };
+    let commit = async |first: sqlx::Transaction<'static, sqlx::Postgres>| {
+        common::lock_waiters(&pool, 2).await;
+        first.commit().await.unwrap();
+    };
+
+    let (named, case) = &removed[0];
+    let first = block().await;
+    tokio::join!(
+        enter(&site, "AO-1", named.clone()),
+        enter(&site, "AO-2", named.clone()),
+        commit(first)
+    );
+    assert!(site.keeps(case).await);
+
+    let (named, case) = &removed[1];
+    let path = site.contest(&site.owner, json!({"case_id": case})).await;
+    let first = block().await;
+    let reversal = async {
+        common::lock_waiters(&pool, 1).await;
+        let reversed = common::reports::reversed(None);
+        site.staff("POST", &path, Some(reversed)).await
+    };
+    tokio::join!(enter(&site, "AO-3", named.clone()), reversal, commit(first));
+    assert!(!site.keeps(case).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_forged_order_keeps_nothing_once_somebody_else_says_so(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let profile = json!({"handle": "moss", "display_name": "Moss", "bio": "Join us."});
+    let made = site
+        .send(&site.owner, "PUT", "/profiles/me", &profile)
+        .await;
+    assert!(made.status.is_success(), "{:?}", made.body);
+    let named = json!({"account": id(&site.owner)});
+    let reply = site.report_of(&site.reporter, named.clone()).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    let queue = site.staff("GET", "/moderation/cases", None).await;
+    let case = text(&queue["cases"][0]["case_id"]);
+    let mut handle = unmarked();
+    handle["fields"] = json!(["handle"]);
+    site.decide(&case, handle).await;
+
+    let mut paths = Vec::new();
+    for reference in ["AO-1", "AO-2"] {
+        let entered = enter(&site, reference, named.clone()).await;
+        let piece = &entered["content"][0];
+        assert_eq!(
+            (&piece["case_id"], &piece["withheld_fields"]),
+            (&json!(case), &json!(["handle"]))
+        );
+        let id = text(&entered["order_id"]);
+        paths.push(format!("/moderation/orders/{id}/answer"));
+    }
+    let forged = json!({"not_an_order": true});
+    let (status, own) = site
+        .try_staff("POST", &paths[0], Some(forged.clone()))
+        .await;
+    assert_eq!(
+        (status, &own["pointer"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("/not_an_order"))
+    );
+    sqlx::query("UPDATE moderation.orders SET staff = substr(sha256('another'), 1, 16)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The other order may be real, and the first can turn out to be forged
+    // after its answer.
+    site.staff("POST", &paths[0], Some(json!({"not_an_order": false})))
+        .await;
+    for (path, kept) in paths.iter().zip([true, false]) {
+        let said = site.staff("POST", path, Some(forged.clone())).await;
+        assert_eq!(said["not_an_order"], true);
+        assert_eq!(site.keeps(&case).await, kept);
+    }
 }
 
 #[sqlx::test(migrations = false)]

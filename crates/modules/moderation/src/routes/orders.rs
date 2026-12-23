@@ -2,19 +2,20 @@
 //! `moderate` copies from the authority's mail.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{AppState, Problem, StaffRequest, require};
+use ws_core::{AppState, Problem, ProfileField, StaffRequest, require};
 
 use super::parse::{
-    bounded, invalid_cursor, next_cursor, one_cursor, one_line, parse_hex, parse_named,
+    bounded, invalid_cursor, malformed, next_cursor, one_cursor, one_line, parse_hex, parse_named,
 };
-use super::{PROBLEM, answer, reporting, staff_log};
+use super::{PROBLEM, answer, reporting, restrictions, staff_log};
 use crate::error::Failure;
 use crate::store::{self, Which};
-use crate::{Category, NotFollowed, OrderKind, hex};
+use crate::{Category, NotFollowed, OrderEffect, OrderKind, hex};
 
 /// What an order names: a post by `post_id`, a comment by `post_id` and
 /// `comment_id`, and with one member alone a story, a profile by the id of its
@@ -97,18 +98,39 @@ pub struct NewOrder {
     pub silent_until: Option<i64>,
 }
 
+/// What closes an order whose cases are decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrderAnswer {
+    /// False: the authority has the answer. True: no authority ordered this,
+    /// the mail was forged or the entry a mistake, so there is nobody to answer.
+    pub not_an_order: bool,
+}
+
 /// Content an order names, and what the hub did with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct OrderedContent {
     /// The content, as it was entered.
     pub named: NamedContent,
-    /// The case the order opened or joined, 32 lowercase hex digits, or null
-    /// if nobody was shown the content when it was entered.
+    /// The case the order opened or joined, or of the removal that withheld the
+    /// content before, 32 lowercase hex digits. Null if the content was not
+    /// public for another reason: members of a private project can still read it.
     pub case_id: Option<String>,
+    /// What became of it.
+    pub effect: OrderEffect,
+    /// When its case was decided, or removed on a complaint against that
+    /// decision, in seconds since the Unix epoch. Absent for content without a
+    /// case and of an open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<i64>,
     /// Why a moderator did not follow the order here. Absent for content without
     /// a case, of an open one and of a decision that removed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_followed: Option<NotFollowed>,
+    /// Of a profile, the parts that the removal withheld: the rest is still
+    /// shown. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld_fields: Vec<ProfileField>,
 }
 
 /// An order the hub holds.
@@ -122,6 +144,17 @@ pub struct OrderView {
     pub staff: String,
     /// When, in seconds since the Unix epoch.
     pub entered_at: i64,
+    /// When somebody said that they sent the authority the answer, or that
+    /// no authority ordered this, in seconds since the Unix epoch. Absent until
+    /// then, and again once the same order found more content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<i64>,
+    /// Who did: a staff id, 32 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+    /// Whether they said that no authority ordered this. Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_an_order: bool,
     /// The order.
     pub order: Order,
     /// The content it names.
@@ -213,9 +246,12 @@ const TEXT: &str = "This is 1 to 2000 characters of plain text.";
 /// The hub cannot tell whether the order is real: the entry and who made it
 /// are in `GET /moderation/orders` and, as `order_enter`, in the staff log.
 /// Content that is shown to people opens a case, or the order joins the open
-/// one, by the check of a report; nothing else about it is answered. An order
-/// changes nothing by itself: a moderator decides each case. The same order
-/// again gets the first.
+/// one, by the check of a report. Content that a removal withholds has the case
+/// of that removal, and an order against terrorist content starts the keeping
+/// there. An order removes nothing by itself: a moderator decides each case. The
+/// same order again gets the first, and a case for each piece that had none or
+/// whose removal a complaint reversed, if it is public now. A piece whose case
+/// was decided otherwise keeps it: a new order opens another.
 #[utoipa::path(
     post,
     path = "/orders",
@@ -224,7 +260,7 @@ const TEXT: &str = "This is 1 to 2000 characters of plain text.";
     security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The hub recorded the order now.", body = OrderView),
-        (status = 200, description = "The same order was entered before: the first, unchanged.", body = OrderView),
+        (status = 200, description = "The same order was entered before: the first, with a case for content that is shown again since.", body = OrderView),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown kind or category, or content by no id, by more than one or by one that does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
@@ -251,10 +287,65 @@ pub(super) async fn enter_order(
     let named = body.content.into_iter();
     let named = named.map(|named| Ok((named.clone(), parse_named(&named)?)));
     let named = named.collect::<Result<Vec<_>, Failure>>()?;
-    let (with, log) = (reporting(&state)?, staff_log(&state)?);
-    let caller = staff.caller();
-    let written = store::enter_order(state.pool(), with, log, caller, &body.order, &named).await?;
+    let written = store::enter_order(
+        state.pool(),
+        reporting(&state)?,
+        &restrictions(&state)?,
+        staff_log(&state)?,
+        staff.caller(),
+        &body.order,
+        &named,
+    )
+    .await?;
     Ok(answer(written, |order| order))
+}
+
+/// Say that the authority has the answer to an order, or that no authority
+/// ordered this. Requires `moderate`.
+///
+/// The hub sends nothing: a moderator sends the answer by mail and then says
+/// so. The staff log gets `order_answer`. Once it was said, by whomever, it
+/// changes nothing. Somebody else than who entered the order can say
+/// `not_an_order` instead, also after an answer. It ends the keeping of what a
+/// decision without `terrorist` removed, unless another order asks for it or an
+/// owner made it longer.
+#[utoipa::path(
+    post,
+    path = "/orders/{order_id}/answer",
+    tag = "moderation",
+    params(("order_id" = String, Path, description = "The order id, 32 lowercase hex digits.")),
+    request_body = OrderAnswer,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The order, with who said it first and when.", body = OrderView),
+        (status = 400, description = "`malformed`: the order id does not parse, or the body is not JSON of this shape.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`order_not_found`: no order has this id.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`order_undecided`: a case of the order is open.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_order` at `/not_an_order`: the signer entered the order.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn answer_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<OrderView>, Failure> {
+    let order_id = order_id
+        .ok()
+        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
+        .ok_or_else(|| malformed("An order id is 32 lowercase hex digits."))?;
+    let OrderAnswer { not_an_order } = staff.json()?;
+    let order = store::answer_order(
+        state.pool(),
+        restrictions(&state)?.delisting,
+        staff_log(&state)?,
+        staff.caller(),
+        order_id,
+        not_an_order,
+    )
+    .await?;
+    Ok(Json(order))
 }
 
 /// The orders of authorities, the one entered last first. Requires

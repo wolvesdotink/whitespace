@@ -1325,7 +1325,9 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await expect(page.getByTestId("post-text")).toHaveText("A post to order away.");
   await expect(page.getByText(/^To be met by .+ The time ran out /)).toBeVisible();
   await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
-  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await expect(page.getByText(en["decide.ordered_removal"])).toBeVisible();
+  await expect(page.getByRole("button", { name: en["decide.ground_guideline"] })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: en["decide.terrorist"] })).toBeDisabled();
   await expect(page.getByRole("textbox", { name: of("post", "decide.law") })).toHaveValue(law);
   await page
     .getByRole("textbox", { name: of("post", "decide.explanation") })
@@ -1349,6 +1351,20 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
   await expect(page.getByText(`${en["not_followed.unclear"]}.`)).toBeVisible();
+
+  // With both decided, the page writes the answer, and the moderator says that it is sent.
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await page.getByRole("link", { name: en["orders.title"] }).click();
+  await page.getByRole("button", { name: en["orders.answer_show"] }).click();
+  const answer = page.getByTestId("order-answer");
+  await expect(answer).toBeFocused();
+  await expect(answer).toContainText(`- post ${postId}: removed on `);
+  await expect(answer).toContainText("ANHANG III");
+  await checkStep(page, "answer to an authority", shoot);
+  await page.getByRole("button", { name: en["orders.answer_sent"] }).click();
+  await page.getByRole("button", { name: en["orders.answer_confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["orders.answer_done"]);
+  await expect(page.getByText(`says staff id ${staffId}.`)).toBeVisible();
 
   expect(unsigned()).toEqual([
     `GET /profiles/${words.handle}`,

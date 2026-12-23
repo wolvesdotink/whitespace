@@ -1,5 +1,6 @@
 // The page "Orders": a form that enters an order of an authority from its
-// mail, above every order entered so far. What is typed lives in the form's
+// mail, above every order entered so far, each with the answer the authority
+// is owed. What is typed lives in the form's
 // state alone and goes with the screen.
 
 import { createApiClient } from "@whitespace/api-client";
@@ -16,11 +17,13 @@ import {
 } from "@whitespace/ui";
 import { router } from "expo-router";
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
-import { noStore } from "../../moderation/content";
+import { answerIn, answerSentOf, answerStateOf, claimsAbsence } from "../../moderation/answer";
+import { noStore, Quoted } from "../../moderation/content";
 import { RULES } from "../../moderation/decision";
 import { Choice, SendControls, useSending } from "../../moderation/form";
 import {
@@ -39,7 +42,8 @@ import {
   wrongIn,
 } from "../../moderation/order";
 import { OrderPanel } from "../../moderation/orders";
-import { type OrderView, word } from "../../moderation/words";
+import { type OrderView, plain, when, word } from "../../moderation/words";
+import { CopyButton } from "../../screens/CopyButton";
 import { Heading } from "../../screens/Heading";
 import { type Refusal, readsMeAgain, refusalOf } from "../../staff/refusal";
 
@@ -61,7 +65,7 @@ export default function Orders() {
         />
       </View>
       <OrderForm client={step.client} hub={step.hub} onEntered={() => setEntered({})} />
-      <EnteredOrders client={step.client} entered={entered} />
+      <EnteredOrders client={step.client} me={step.me.staff} entered={entered} />
     </>
   );
 }
@@ -242,24 +246,41 @@ interface List {
 }
 
 /** Every order entered, the last first, with who entered it and a way to each case. */
-function EnteredOrders({ client, entered }: { client: StaffClient; entered: object }) {
+function EnteredOrders({
+  client,
+  me,
+  entered,
+}: {
+  client: StaffClient;
+  me: string;
+  entered: object;
+}) {
   const t = useText();
   const theme = useTheme();
   const { readMe } = useDevice();
   const [list, setList] = useState<List>({ orders: [], next: null, read: "loading" });
   const abort = useRef(new AbortController());
   const readAfter = useCallback(
-    async (orders: readonly OrderView[], cursor: string | null) => {
+    async (cursor: string | null) => {
       const { signal } = abort.current;
-      setList({ orders, next: cursor, read: "loading" });
+      // The list as it stands then: an answer can be noted while a page is read.
+      setList(({ orders }) => ({
+        orders: cursor === null ? [] : orders,
+        next: cursor,
+        read: "loading",
+      }));
       const answer = await client.orders(cursor ?? undefined, signal);
       if (signal.aborted) return;
       if (answer.ok) {
-        const all = [...orders, ...answer.data.orders];
-        return setList({ orders: all, next: answer.data.next_cursor ?? null, read: "done" });
+        const { orders, next_cursor } = answer.data;
+        return setList((list) => ({
+          orders: [...list.orders, ...orders],
+          next: next_cursor ?? null,
+          read: "done",
+        }));
       }
       const read = refusalOf(answer.error);
-      setList({ orders, next: cursor, read });
+      setList((list) => ({ ...list, read }));
       if (readsMeAgain(read)) void readMe();
     },
     [client, readMe],
@@ -267,7 +288,7 @@ function EnteredOrders({ client, entered }: { client: StaffClient; entered: obje
   // biome-ignore lint/correctness/useExhaustiveDependencies: `entered` starts a new read.
   useEffect(() => {
     abort.current = new AbortController();
-    void readAfter([], null);
+    void readAfter(null);
     return () => abort.current.abort();
   }, [readAfter, entered]);
   const { orders, next, read } = list;
@@ -281,6 +302,17 @@ function EnteredOrders({ client, entered }: { client: StaffClient; entered: obje
         <View key={view.order_id} style={{ gap: theme.space.sm }}>
           <OrderPanel view={view} now={null} />
           <OrderedContent content={view.content} />
+          <OrderAnswer
+            client={client}
+            me={me}
+            view={view}
+            onAnswered={(answered) =>
+              setList((list) => ({
+                ...list,
+                orders: list.orders.map((o) => (o.order_id === view.order_id ? answered : o)),
+              }))
+            }
+          />
         </View>
       ))}
       {read === "loading" && <Text>{t("loading")}</Text>}
@@ -288,15 +320,164 @@ function EnteredOrders({ client, entered }: { client: StaffClient; entered: obje
       {read !== "loading" && read !== "done" && (
         <Notice
           text={t(read)}
-          action={{ label: t("moderation.retry"), onPress: () => void readAfter(orders, next) }}
+          action={{ label: t("moderation.retry"), onPress: () => void readAfter(next) }}
         />
       )}
       {read === "done" && next !== null && (
         <View style={{ alignItems: "flex-start" }}>
-          <PillButton label={t("log.more")} onPress={() => void readAfter(orders, next)} />
+          <PillButton label={t("log.more")} onPress={() => void readAfter(next)} />
         </View>
       )}
     </>
+  );
+}
+
+/**
+ * Whether the authority has the answer to an order, and the words of the answer
+ * for the moderator's mail. Whoever did not enter the order can say instead
+ * that no authority ordered this, also after an answer.
+ */
+function OrderAnswer({
+  client,
+  me,
+  view,
+  onAnswered,
+}: {
+  client: StaffClient;
+  me: string;
+  view: OrderView;
+  onAnswered: (view: OrderView) => void;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const theme = useTheme();
+  const [shown, setShown] = useState<"answer" | "forged" | null>(null);
+  const spot = useRef<ComponentRef<typeof View>>(null);
+  const pressed = useRef(false);
+  const show = (next: typeof shown) => {
+    pressed.current = true;
+    setShown(next);
+  };
+  const state = answerStateOf(view);
+  // Each step takes the button that was pressed away, so focus goes to what stands there now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` and `state` are the steps.
+  useEffect(() => {
+    if (pressed.current) webElement(spot.current)?.focus();
+  }, [shown, state]);
+  const said = { at: when(intl, view.answered_at ?? 0), staff: view.answered_by ?? "" };
+  const say = (forged: boolean) => (
+    <SayAnswered
+      client={client}
+      view={view}
+      forged={forged}
+      onAnswered={(answered) => {
+        show(null);
+        onAnswered(answered);
+      }}
+    />
+  );
+  return (
+    <View ref={spot} tabIndex={-1} testID="order-answer" style={{ gap: theme.space.sm }}>
+      <Text>
+        {state === "answered" ? t("orders.answered", said) : t(`orders.answer_${state}`)}
+        {view.not_an_order && ` ${t("orders.answer_forged_by", said)}`}
+      </Text>
+      {(state === "due" || state === "answered") && (
+        <>
+          {shown === "answer" ? (
+            <Panel>
+              <AnswerText view={view} />
+              {state === "due" && say(false)}
+            </Panel>
+          ) : (
+            <View style={{ alignItems: "flex-start" }}>
+              <PillButton
+                label={t(state === "due" ? "orders.answer_show" : "orders.answer_again")}
+                onPress={() => show("answer")}
+              />
+            </View>
+          )}
+          {shown === "forged" ? (
+            <Panel>
+              <Text>{t("orders.forged_hint")}</Text>
+              {say(true)}
+            </Panel>
+          ) : (
+            view.staff !== me && (
+              <View style={{ alignItems: "flex-start" }}>
+                <PillButton label={t("orders.forged")} onPress={() => show("forged")} />
+              </View>
+            )
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+/** The answer to an order in both languages, to copy, and what to check before it goes out. */
+function AnswerText({ view }: { view: OrderView }) {
+  const t = useText();
+  const [german, english] = [answerIn("de", view), answerIn("en", view)];
+  return (
+    <>
+      {claimsAbsence(view) && <Notice text={t("orders.answer_not_public")} />}
+      <Text>{t("orders.answer_hint")}</Text>
+      <Quoted label={t("orders.answer_de")} text={german} />
+      <Quoted label={t("orders.answer_en")} text={english} />
+      <CopyButton
+        text={`${german}\n\n\n${english}`}
+        action="orders.answer_copy"
+        copied="orders.answer_copied"
+        failed="orders.answer_not_copied"
+      />
+    </>
+  );
+}
+
+/** The button that says that the answer is sent, or with `forged` that no authority ordered this. */
+function SayAnswered({
+  client,
+  view,
+  forged,
+  onAnswered,
+}: {
+  client: StaffClient;
+  view: OrderView;
+  forged: boolean;
+  onAnswered: (view: OrderView) => void;
+}) {
+  const t = useText();
+  const { announce } = useDevice();
+  const sending = useSending(
+    (notAnOrder: boolean, signal) => client.answerOrder(view.order_id, notAnOrder, signal),
+    answerSentOf,
+    {
+      done: (answered: OrderView) => {
+        announce(answered.not_an_order ? "orders.forged_done" : "orders.answer_done");
+        onAnswered(answered);
+      },
+      first: () => undefined,
+      field: () => undefined,
+    },
+  );
+  return (
+    <SendControls
+      sending={sending}
+      question={() =>
+        forged
+          ? t("orders.forged_question")
+          : t("orders.answer_question", { authority: plain(view.order.authority) })
+      }
+      words={{
+        submit: forged ? "orders.forged" : "orders.answer_sent",
+        confirm: forged ? "orders.forged_confirm" : "orders.answer_confirm",
+        sending: "orders.answer_sending",
+        lost: "orders.answer_lost",
+      }}
+      values={{}}
+      onSubmit={() => sending.ask(forged)}
+    />
   );
 }
 

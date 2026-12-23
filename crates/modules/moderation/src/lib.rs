@@ -125,11 +125,12 @@ pub use routes::{
     CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
     ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS,
     NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
-    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderList, OrderView, OrderedContent,
-    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
-    ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
-    SuspensionEnd, TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
+    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView,
+    OrderedContent, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
+    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode,
+    ReportReceived, ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation,
+    StatementProject, SuspensionEnd, TransparencyDraft, TransparencyYear, TransparencyYears,
+    Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -264,6 +265,29 @@ closed_set! {
         AppealUpheld = "appeal_upheld",
         /// An appeal case: the reviewer's verdict stands.
         AppealRejected = "appeal_rejected",
+    }
+}
+
+closed_set! {
+    /// What became of a piece of content that an order of an authority names.
+    OrderEffect {
+        /// It has no case: it was not public when the order was entered, and no
+        /// removal of ours withheld it. Members of a private project can still
+        /// read it.
+        NoCase = "no_case",
+        /// Its case is open.
+        Undecided = "undecided",
+        /// We removed it once the order was here, also on a reporter's complaint
+        /// against a decision not to.
+        Removed = "removed",
+        /// Our own removal withheld it before the order was entered.
+        RemovedBefore = "removed_before",
+        /// It was gone before we decided to remove it.
+        Gone = "gone",
+        /// We removed it, and show it again since a complaint was right.
+        ShownAgain = "shown_again",
+        /// We did not follow the order.
+        NotFollowed = "not_followed",
     }
 }
 
@@ -705,6 +729,11 @@ impl Module for Moderation {
                 "orders of authorities",
                 include_str!("../migrations/0032_orders.sql"),
             ),
+            Migration::new(
+                33,
+                "the answer to an order",
+                include_str!("../migrations/0033_order_answers.sql"),
+            ),
         ]
     }
 
@@ -729,7 +758,7 @@ impl Module for Moderation {
 mod tests {
     use super::{
         CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, NotCounted,
-        NotFollowed, OrderKind, Outcome, Party, Reach, StartedBy,
+        NotFollowed, OrderEffect, OrderKind, Outcome, Party, Reach, StartedBy,
     };
 
     /// What serde sends for each value of a closed set, beside its text.
@@ -758,6 +787,7 @@ mod tests {
             Closing,
             NotCounted,
             NotFollowed,
+            OrderEffect,
             OrderKind
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));

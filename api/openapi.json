@@ -8171,7 +8171,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9675,7 +9675,7 @@
           "moderation"
         ],
         "summary": "Enter an order of an authority against content. Requires `moderate`.",
-        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report; nothing else about it is answered. An order\nchanges nothing by itself: a moderator decides each case. The same order\nagain gets the first.",
+        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report. Content that a removal withholds has the case\nof that removal, and an order against terrorist content starts the keeping\nthere. An order removes nothing by itself: a moderator decides each case. The\nsame order again gets the first, and a case for each piece that had none or\nwhose removal a complaint reversed, if it is public now. A piece whose case\nwas decided otherwise keeps it: a new order opens another.",
         "operationId": "enter_order",
         "requestBody": {
           "content": {
@@ -9689,7 +9689,7 @@
         },
         "responses": {
           "200": {
-            "description": "The same order was entered before: the first, unchanged.",
+            "description": "The same order was entered before: the first, with a case for content that is shown again since.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9750,6 +9750,125 @@
           },
           "422": {
             "description": "`invalid_order`: a member breaks a rule; `pointer` names it. At `/silent_until`: this version cannot keep silent towards the person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/orders/{order_id}/answer": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Say that the authority has the answer to an order, or that no authority\nordered this. Requires `moderate`.",
+        "description": "The hub sends nothing: a moderator sends the answer by mail and then says\nso. The staff log gets `order_answer`. Once it was said, by whomever, it\nchanges nothing. Somebody else than who entered the order can say\n`not_an_order` instead, also after an answer. It ends the keeping of what a\ndecision without `terrorist` removed, unless another order asks for it or an\nowner made it longer.",
+        "operationId": "answer_order",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "The order id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The order, with who said it first and when.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the order id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`order_not_found`: no order has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_undecided`: a case of the order is open.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order` at `/not_an_order`: the signer entered the order.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28488,6 +28607,33 @@
         },
         "additionalProperties": false
       },
+      "OrderAnswer": {
+        "type": "object",
+        "description": "What closes an order whose cases are decided.",
+        "required": [
+          "not_an_order"
+        ],
+        "properties": {
+          "not_an_order": {
+            "type": "boolean",
+            "description": "False: the authority has the answer. True: no authority ordered this,\nthe mail was forged or the entry a mistake, so there is nobody to answer."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderEffect": {
+        "type": "string",
+        "description": "What became of a piece of content that an order of an authority names.",
+        "enum": [
+          "no_case",
+          "undecided",
+          "removed",
+          "removed_before",
+          "gone",
+          "shown_again",
+          "not_followed"
+        ]
+      },
       "OrderKind": {
         "type": "string",
         "description": "What an order of an authority against content rests on.",
@@ -28531,6 +28677,21 @@
           "content"
         ],
         "properties": {
+          "answered_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When somebody said that they sent the authority the answer, or that\nno authority ordered this, in seconds since the Unix epoch. Absent until\nthen, and again once the same order found more content."
+          },
+          "answered_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did: a staff id, 32 lowercase hex digits."
+          },
           "content": {
             "type": "array",
             "items": {
@@ -28542,6 +28703,10 @@
             "type": "integer",
             "format": "int64",
             "description": "When, in seconds since the Unix epoch."
+          },
+          "not_an_order": {
+            "type": "boolean",
+            "description": "Whether they said that no authority ordered this. Absent when not."
           },
           "order": {
             "$ref": "#/components/schemas/Order",
@@ -28566,7 +28731,8 @@
         "type": "object",
         "description": "Content an order names, and what the hub did with it.",
         "required": [
-          "named"
+          "named",
+          "effect"
         ],
         "properties": {
           "case_id": {
@@ -28574,7 +28740,19 @@
               "string",
               "null"
             ],
-            "description": "The case the order opened or joined, 32 lowercase hex digits, or null\nif nobody was shown the content when it was entered."
+            "description": "The case the order opened or joined, or of the removal that withheld the\ncontent before, 32 lowercase hex digits. Null if the content was not\npublic for another reason: members of a private project can still read it."
+          },
+          "decided_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When its case was decided, or removed on a complaint against that\ndecision, in seconds since the Unix epoch. Absent for content without a\ncase and of an open one."
+          },
+          "effect": {
+            "$ref": "#/components/schemas/OrderEffect",
+            "description": "What became of it."
           },
           "named": {
             "$ref": "#/components/schemas/NamedContent",
@@ -28590,6 +28768,13 @@
                 "type": "null"
               }
             ]
+          },
+          "withheld_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "Of a profile, the parts that the removal withheld: the rest is still\nshown. Absent when there are none."
           }
         }
       },
@@ -31743,6 +31928,7 @@
           "transfers_resume",
           "payment_close",
           "order_enter",
+          "order_answer",
           "transparency_publish"
         ]
       },
@@ -31840,7 +32026,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the hub keeps a copy of what it removed as terrorist\ncontent, or longer if an authority or a court asks for it, in seconds\nsince the Unix epoch. Never says whether one asked. Absent after that\ntime and when it keeps none, also once a complaint reversed the decision."
+            "description": "Until when the hub keeps a copy of what it removed as terrorist content,\nor what an authority ordered removed as such, or longer if an authority\nor a court asks for that, in seconds since the Unix epoch. Never says\nwhether one asked for longer. Absent after that time and when it keeps\nnone, also once a complaint reversed the decision."
           },
           "law": {
             "type": [

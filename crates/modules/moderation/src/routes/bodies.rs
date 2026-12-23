@@ -1025,10 +1025,11 @@ pub struct Statement {
     /// content. Absent when it was not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terrorist: bool,
-    /// Until when the hub keeps a copy of what it removed as terrorist
-    /// content, or longer if an authority or a court asks for it, in seconds
-    /// since the Unix epoch. Never says whether one asked. Absent after that
-    /// time and when it keeps none, also once a complaint reversed the decision.
+    /// Until when the hub keeps a copy of what it removed as terrorist content,
+    /// or what an authority ordered removed as such, or longer if an authority
+    /// or a court asks for that, in seconds since the Unix epoch. Never says
+    /// whether one asked for longer. Absent after that time and when it keeps
+    /// none, also once a complaint reversed the decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_until: Option<i64>,
     /// Whether the platform takes a complaint about the decision.

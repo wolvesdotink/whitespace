@@ -174,6 +174,12 @@ test.each([
     `Mitglied ${A} hat die Anordnung ${R} einer Behörde eingetragen.`,
   ],
   [
+    "order_answer",
+    A,
+    `Member ${A} closed order ${R}: the authority has the answer, or no authority ordered it. The page "Orders of authorities" says which.`,
+    `Mitglied ${A} hat die Anordnung ${R} abgeschlossen: Die Behörde hat die Antwort, oder keine Behörde hat das angeordnet. Was davon gilt, steht auf der Seite „Anordnungen von Behörden“.`,
+  ],
+  [
     "payment_refund",
     A,
     `Member ${A} asked for a refund of payment ${R}.`,

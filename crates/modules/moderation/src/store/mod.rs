@@ -29,7 +29,8 @@
 //! | Transaction | Locks |
 //! |---|---|
 //! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile or an organisation; 5 the open case, by opening or finding it |
-//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them; 9 |
+//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the closed cases about content that nobody is shown, shared; the row of an order entered before, if it changes; 9 |
+//! | [`answer_order`] | the order's row; 9 |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
@@ -121,7 +122,7 @@ pub(crate) use complaints::{
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
-pub(crate) use orders::{Which, enter_order, orders};
+pub(crate) use orders::{Which, answer_order, enter_order, orders};
 pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };

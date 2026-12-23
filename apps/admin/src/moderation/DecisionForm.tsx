@@ -153,7 +153,7 @@ export function DecisionForm({
             error={errorOf("outcome")}
             disabled={locked}
           />
-          {outcome === "no_action" && draft.ordered && (
+          {outcome === "no_action" && draft.ordered !== null && (
             <>
               <Choice
                 label={t("decide.not_followed")}
@@ -610,7 +610,9 @@ export function RemovalFields({
       )}
       <Choice
         label={t("decide.ground")}
-        options={GROUNDS.map((value) => ({ value, label: t(`decide.ground_${value}`) }))}
+        options={GROUNDS.filter((value) => value === "illegal" || draft.ordered === null).map(
+          (value) => ({ value, label: t(`decide.ground_${value}`) }),
+        )}
         chosen={ground}
         onChoose={(value) => change({ ground: value }, "ground")}
         error={errorOf("ground") ?? errorOf("delist_media")}
@@ -627,16 +629,17 @@ export function RemovalFields({
             onChangeText={(law) => change({ law }, "law")}
             disabled={locked}
           />
+          {draft.ordered !== null && <Text>{t("decide.ordered_removal")}</Text>}
           <View style={{ gap: theme.space.xs }}>
             <Checkbox
               label={t("decide.terrorist")}
               checked={draft.terrorist}
               onChange={(terrorist) => change({ terrorist }, "ground")}
-              disabled={locked}
+              disabled={locked || draft.ordered === "terrorist"}
             />
             <Text variant="caption">{t("decide.terrorist_facts")}</Text>
           </View>
-          {offersDelisting(content) && (
+          {offersDelisting(content, draft.ordered) && (
             <View style={{ gap: theme.space.xs }}>
               <Checkbox
                 label={t("decide.delist", { kind })}

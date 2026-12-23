@@ -100,8 +100,8 @@ const SUSPENSION_MARGIN = 900;
 /** What the moderator has chosen and typed so far. */
 export interface Draft {
   readonly outcome: Outcome | null;
-  /** Whether an order of an authority names the content, and why it is not followed. */
-  readonly ordered: boolean;
+  /** What orders of authorities name the content for, `terrorist` if one of several does, and why they are not followed. */
+  readonly ordered: OrderView["order"]["kind"] | null;
   readonly notFollowed: NotFollowed | null;
   /** The parts of a profile chosen as at fault, in any order. */
   readonly fields: readonly ProfileField[];
@@ -123,7 +123,7 @@ export interface Draft {
 
 export const EMPTY_DRAFT: Draft = {
   outcome: null,
-  ordered: false,
+  ordered: null,
   notFollowed: null,
   fields: [],
   ground: null,
@@ -140,17 +140,21 @@ export const EMPTY_DRAFT: Draft = {
 };
 
 /**
- * The draft a case with `orders` starts with. The outcome and the ground stay
- * for the moderator to choose. The law is the legal basis of the order that
- * was entered last, and a removal as illegal keeps the copy that an order
- * against terrorist content asks for.
+ * The draft a case with `orders` starts with. The outcome stays for the
+ * moderator to choose. A removal is one of illegal content by the legal basis
+ * of the order that was entered last, and keeps the copy that an order against
+ * terrorist content asks for.
  */
 export function draftFor(orders: readonly OrderView[]): Draft {
+  const [last] = orders;
+  if (last === undefined) return EMPTY_DRAFT;
+  const terrorist = orders.some(({ order }) => order.kind === "terrorist");
   return {
     ...EMPTY_DRAFT,
-    ordered: orders.length > 0,
-    law: orders[0]?.order.legal_basis ?? "",
-    terrorist: orders.some(({ order }) => order.kind === "terrorist"),
+    ordered: terrorist ? "terrorist" : "content",
+    ground: "illegal",
+    law: last.order.legal_basis,
+    terrorist,
   };
 }
 
@@ -333,13 +337,15 @@ export function staysInternal(draft: Draft, content: Shown): boolean {
 }
 
 /**
- * Whether the form offers to delist the media of `content`. Not for a
- * comment, a profile or a page, which have none, nor for a post or a
- * story the page knows to hold none, or to have ended or gone: the hub then
- * delists nothing. A part of a post this version cannot show may be media.
+ * Whether the form offers to delist the media of `content`, `ordered` by an
+ * authority or not. Not for a comment, a profile or a page, which have none,
+ * nor for a post or a story the page knows to hold none, or to have ended or
+ * gone: the hub then delists nothing. Not by an order against terrorist
+ * content, which can turn out wrong. A part of a post this version cannot
+ * show may be media.
  */
-export function offersDelisting(content: Shown): boolean {
-  if (takesNothing(content)) return false;
+export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null): boolean {
+  if (takesNothing(content) || ordered === "terrorist") return false;
   switch (content.kind) {
     case "post": {
       if (content.read?.kind !== "verified") return true;
@@ -403,7 +409,7 @@ export function bodyOf(
   const offered = offeredFields(content);
   const atFault = offered.filter((field) => draft.fields.includes(field));
   if (outcome === null) fields.push("outcome");
-  const refuses = outcome === "no_action" && draft.ordered;
+  const refuses = outcome === "no_action" && draft.ordered !== null;
   if (refuses && draft.notFollowed === null) fields.push("not_followed");
   if (outcome === "removed" && offered.length > 0 && atFault.length === 0) fields.push("fields");
   if (outcome === "removed" && ground === null) fields.push("ground");
@@ -431,7 +437,7 @@ export function bodyOf(
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
   if (ground === "illegal") {
-    const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
+    const delist = offersDelisting(content, draft.ordered) ? { delist_media: draft.delist } : {};
     const marked = draft.terrorist ? { terrorist: true } : {};
     return {
       ok: true,
@@ -567,6 +573,9 @@ export function fieldAt(pointer: string | null, prefix = ""): Field | null {
   return POINTERS.get(pointer.slice(prefix.length)) ?? null;
 }
 
+/** Where the hub refuses a decision that leaves an order of an authority unanswered. */
+const ORDERED = new Set<string | null>(["/not_followed", "/ground", "/terrorist", "/delist_media"]);
+
 /** What the hub's answer to a case's decision means. `case_closed` is a decision made first. */
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
@@ -583,8 +592,8 @@ export function sentOf(error: ApiError): Sent<Field> {
       return { kind: "refused", refusal: "decide.no_prior_suspension", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const { pointer } = problem.read();
-    // The form says why each order it shows is not followed, so another joined the case.
-    if (pointer === "/not_followed")
+    // The form keeps these rules of every order it shows, so another joined the case.
+    if (ORDERED.has(pointer))
       return { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true };
     const field = fieldAt(pointer);
     return field === null ? null : { kind: "field", field };

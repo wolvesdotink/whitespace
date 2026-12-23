@@ -533,27 +533,20 @@ test.each<[string, ApiError, Sent<Field>]>([
     problem(409, "no_prior_suspension"),
     { kind: "refused", refusal: "decide.no_prior_suspension", certain: true },
   ],
-  ...(
-    [
-      "explanation",
-      "fields",
-      "ground",
-      "law",
-      "rule",
-      "delist_media",
-      "suspend_until",
-      "close_account",
-    ] as const
-  ).map((field): [string, ApiError, Sent<Field>] => [
-    `invalid_decision at /${field}`,
-    problem(422, "invalid_decision", `/${field}`),
-    { kind: "field", field },
-  ]),
-  [
-    "invalid_decision at /not_followed, for an order that joined the case",
-    problem(422, "invalid_decision", "/not_followed"),
-    { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true },
-  ],
+  ...(["explanation", "fields", "law", "rule", "suspend_until", "close_account"] as const).map(
+    (field): [string, ApiError, Sent<Field>] => [
+      `invalid_decision at /${field}`,
+      problem(422, "invalid_decision", `/${field}`),
+      { kind: "field", field },
+    ],
+  ),
+  ...["not_followed", "ground", "terrorist", "delist_media"].map(
+    (member): [string, ApiError, Sent<Field>] => [
+      `invalid_decision at /${member}, for an order that joined the case`,
+      problem(422, "invalid_decision", `/${member}`),
+      { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true },
+    ],
+  ),
   [
     "invalid_decision at a pointer the form has no field for",
     problem(422, "invalid_decision", "/other"),
@@ -936,7 +929,7 @@ test("only who entered none of a case's orders can say that no authority ordered
 });
 
 test("no action on an ordered case asks why, and the question and the case say it", () => {
-  const chosen = draft({ outcome: "no_action", ordered: true, reason: "A forged mail." });
+  const chosen = draft({ outcome: "no_action", ordered: "content", reason: "A forged mail." });
   const content: Shown = { kind: "post", read: null, seen: 0, played: 0 };
   expect(bodyOf(chosen, content, NOW)).toEqual({ ok: false, fields: ["not_followed"] });
   const checked = bodyOf({ ...chosen, notFollowed: "not_an_order" }, content, NOW);
@@ -954,15 +947,20 @@ test("no action on an ordered case asks why, and the question and the case say i
   ).toEqual(["The order was not followed: no authority ordered this."]);
 });
 
-test("a case with orders starts with the last one's law and keeps terrorist content", () => {
+test("a removal that orders ask for is by the last one's law, keeps terrorist content and delists none", () => {
   const order = (kind: string, legal_basis: string) =>
     ({ order: { kind, legal_basis } }) as unknown as OrderView;
   const orders = [order("content", "Section 130"), order("terrorist", "Article 3")];
-  expect(draftFor(orders)).toEqual({
-    ...EMPTY_DRAFT,
-    ordered: true,
-    law: "Section 130",
-    terrorist: true,
+  const content: Shown = { kind: "post", read: null, seen: 0, played: 0 };
+  const removed = { outcome: "removed", explanation: "Ordered.", delist: true } as const;
+  const body = { outcome: "removed", ground: "illegal", explanation: "Ordered." };
+  expect(bodyOf({ ...draftFor(orders), ...removed }, content, NOW)).toEqual({
+    ok: true,
+    body: { ...body, law: "Section 130", terrorist: true },
+  });
+  expect(bodyOf({ ...draftFor(orders.slice(0, 1)), ...removed }, content, NOW)).toEqual({
+    ok: true,
+    body: { ...body, law: "Section 130", delist_media: true },
   });
   expect(draftFor([])).toEqual(EMPTY_DRAFT);
 });
@@ -1656,6 +1654,13 @@ test.each<Answer>([
     "remove",
     { kind: "refused", refusal: "complaint.changed" },
     "repeat",
+  ],
+  [
+    "invalid_decision at /removal on a removal, read again with nothing decided: an order joined",
+    problem(422, "invalid_decision", "/removal"),
+    "remove",
+    { kind: "refused", refusal: "complaint.ordered" },
+    "remove",
   ],
   [
     "complaint_not_found",

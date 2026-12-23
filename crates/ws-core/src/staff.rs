@@ -287,6 +287,9 @@ pub enum StaffAction {
     PaymentClose,
     /// A moderator entered an order of an authority against content.
     OrderEnter,
+    /// A moderator said that the authority has the answer to an order, or that
+    /// no authority ordered it.
+    OrderAnswer,
     /// An owner published the transparency numbers of a finished year.
     TransparencyPublish,
 }
@@ -327,6 +330,7 @@ impl StaffAction {
         StaffAction::TransfersResume,
         StaffAction::PaymentClose,
         StaffAction::OrderEnter,
+        StaffAction::OrderAnswer,
         StaffAction::TransparencyPublish,
     ];
 
@@ -366,6 +370,7 @@ impl StaffAction {
             StaffAction::TransfersResume => "transfers_resume",
             StaffAction::PaymentClose => "payment_close",
             StaffAction::OrderEnter => "order_enter",
+            StaffAction::OrderAnswer => "order_answer",
             StaffAction::TransparencyPublish => "transparency_publish",
         }
     }
@@ -431,6 +436,7 @@ impl StaffAction {
             | StaffAction::KeptExport
             | StaffAction::KeptExtend => Permission::ManageStaff,
             StaffAction::OrderEnter
+            | StaffAction::OrderAnswer
             | StaffAction::CaseRead
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist

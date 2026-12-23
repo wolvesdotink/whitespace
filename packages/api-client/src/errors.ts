@@ -715,6 +715,8 @@ export const moderationProblemCodes = [
   "reports_set_aside",
   "invalid_order",
   "order_entered",
+  "order_not_found",
+  "order_undecided",
 ] as const;
 
 /**
