@@ -39,6 +39,7 @@ A viewer shows a comment only with a verified record, and only under the post th
 
 - Writer: an account with a device key (identity section 6). It signs comments and nothing else here.
 - Hub: receives comments, records their receipt time, signs records with the hub media key (storage section 3, posts section 12.5), runs the review and serves published comments. It holds no device key, so it cannot write a comment in a writer's name.
+- Post's author: the account of the post. It may hide comments under the post, show them again and accept no more of them. For a post of an organisation, whoever may publish in its voice does this, with a request that their own device key signs. An organisation writes no comment: its voice key signs none, and a comment by a member is that person's own.
 - Reviewer: a service the hub hands the text and language of a waiting comment. It sees nothing that names the writer, and answers with a verdict from a closed set (section 11). It is trusted by the hub, not by viewers: nothing a viewer checks depends on it.
 - Viewer: anyone who reads the comments of a post. It trusts the directory's answers for device keys and the hub media key (directory protocol), and nothing else the hub says about what a comment says.
 

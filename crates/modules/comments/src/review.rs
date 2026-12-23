@@ -274,7 +274,8 @@ impl From<Failure> for RoundError {
             Failure::HubKeyUnusable(_)
             | Failure::Busy
             | Failure::SignInRequired
-            | Failure::Refused { .. } => "a review met a refusal it cannot meet".to_owned(),
+            | Failure::Refused { .. }
+            | Failure::Problem(_) => "a review met a refusal it cannot meet".to_owned(),
         })
     }
 }

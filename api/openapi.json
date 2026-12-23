@@ -158,6 +158,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -165,7 +174,7 @@
             "description": "Comments are off for the post."
           },
           "400": {
-            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -185,7 +194,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -248,6 +257,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -255,7 +273,7 @@
             "description": "Comments are on for the post."
           },
           "400": {
-            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -275,7 +293,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -361,6 +379,15 @@
               "maximum": 50,
               "minimum": 1
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -395,7 +422,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1105,6 +1132,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1112,7 +1148,7 @@
             "description": "The comment is hidden."
           },
           "400": {
-            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1132,7 +1168,7 @@
             }
           },
           "404": {
-            "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller.",
+            "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1195,6 +1231,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1202,7 +1247,7 @@
             "description": "The comment is published."
           },
           "400": {
-            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1222,7 +1267,7 @@
             }
           },
           "404": {
-            "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller.",
+            "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15495,7 +15540,7 @@
           "social"
         ],
         "summary": "Your blocks.",
-        "description": "Only the caller's own list: nobody can read whom another account\nblocks. The order: newest block first. Nothing else decides the order.\n\nPages are read with `cursor`. A cursor of another list, or a\nmalformed one, gets `invalid_cursor`.",
+        "description": "Only the caller's own list, or that of an organisation the caller is an\nadmin or owner of: nobody can read whom another account blocks. The order: newest block first. Nothing else decides the order.\n\nPages are read with `cursor`. A cursor of another list, or a\nmalformed one, gets `invalid_cursor`.",
         "operationId": "list_blocks",
         "parameters": [
           {
@@ -15517,6 +15562,15 @@
               "format": "int32",
               "maximum": 100,
               "minimum": 1
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15543,6 +15597,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15607,6 +15671,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15621,7 +15694,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has another query. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15632,6 +15705,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15694,6 +15777,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15726,7 +15818,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has another query. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15737,6 +15829,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15819,6 +15921,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15826,7 +15937,7 @@
             "description": "The caller does not block the account."
           },
           "400": {
-            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has another query. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15837,6 +15948,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16933,7 +17054,7 @@
           "social"
         ],
         "summary": "Who likes your post.",
-        "description": "The total and one page of the accounts that like a post the caller\nwrote. Nobody else can read them: for any other post the answer is the\nsame 404 as for a post that does not exist. The order: newest like\nfirst. A like that is taken back and given again counts as new.\nNothing else decides the order.\n\nPages are read with `cursor` as in the caller's lists of follows: a\nwalk shows each account at most once, and shows every like that existed\nwhen the walk began and still exists when the walk reaches its place.\nA cursor of another list, or a malformed one, gets `invalid_cursor`.",
+        "description": "The total and one page of the accounts that like a post the caller\nwrote. Nobody else can read them: for any other post the answer is the\nsame 404 as for a post that does not exist. The order: newest like\nfirst. A like that is taken back and given again counts as new.\nNothing else decides the order. For a post of an organisation, its\nmembers read the total, and nobody reads who likes it.\n\nPages are read with `cursor` as in the caller's lists of follows: a\nwalk shows each account at most once, and shows every like that existed\nwhen the walk began and still exists when the walk reaches its place.\nA cursor of another list, or a malformed one, gets `invalid_cursor`.",
         "operationId": "list_likers",
         "parameters": [
           {
@@ -16964,6 +17085,15 @@
               "format": "int32",
               "maximum": 100,
               "minimum": 1
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits, and no other parameter. Every member reads the total, and `accounts` is empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16999,7 +17129,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller.",
+            "description": "`post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller. `organisation_not_found`: the caller belongs to no organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21674,7 +21804,7 @@
       },
       "LikersPage": {
         "type": "object",
-        "description": "The likes of one of the caller's posts: the total and one page of the\naccounts that like it. Nobody but the post's author can read it.",
+        "description": "The likes of one of the caller's posts: the total and one page of the\naccounts that like it. Nobody but the post's author can read it. The\nmembers of an organisation read the total of its posts, and nobody reads\nwho likes them.",
         "required": [
           "post_id",
           "total",
@@ -26721,7 +26851,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "Whitespace-Signature",
-        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a revocation of the device key waits, it can sign only a root key change and the read of its account's keys, and any other request gets 403 `device_paused`. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people gets 403 `account_suspended` with its end in `until`."
+        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a revocation of the device key waits, it can sign only a root key change and the read of its account's keys, and any other request gets 403 `device_paused`. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people, and every change for an organisation with the query `organisation` apart from a complaint, gets 403 `account_suspended` with its end in `until`."
       }
     }
   },

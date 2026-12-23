@@ -13,7 +13,9 @@ fn lookup_error(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),
-        Failure::Refused { .. } => LookupError::Internal("a lookup was refused"),
+        Failure::Refused { .. } | Failure::Problem(_) => {
+            LookupError::Internal("a lookup was refused")
+        }
     }
 }
 

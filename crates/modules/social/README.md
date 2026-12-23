@@ -6,7 +6,7 @@ The crate docs (`cargo doc -p ws-social --open`) hold the full rules. This file 
 
 ## Routes
 
-Every route is signed. The account that acts or reads is always the signer, and every answer carries `Cache-Control: no-store`.
+Every route is signed. The account that acts or reads is the signer. With the query `organisation=<32 hex digits>`, the four routes of blocks act for that organisation if the signer is an admin or owner of it, and `GET /social/post-likes/{post_id}/likers` answers every member of it. Everybody else gets 404 `organisation_not_found` ([decision 0007](../../../docs/decisions/0007-organisation-voice.md#comments-likes-and-blocks)). Every answer carries `Cache-Control: no-store`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -18,10 +18,10 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `DELETE /social/followers/{account}` | The caller removes one of its followers | 204, 400, 401, 410, 413 |
 | `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
 | `GET /social/pages/{page}` | For the members of an organisation or project: how many follow it | 200, 400, 401, 404, 410, 413 |
-| `PUT /social/blocks/{account}` | The caller blocks the account | 201 began, 200 already blocked, 400, 401, 409, 410, 413, 422 |
-| `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 410, 413 |
-| `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 410, 413 |
-| `GET /social/blocks` | The accounts the caller blocks, in pages | 200, 400, 401, 410, 413 |
+| `PUT /social/blocks/{account}` | The caller blocks the account | 201 began, 200 already blocked, 400, 401, 404, 409, 410, 413, 422 |
+| `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 404, 410, 413 |
+| `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 404, 410, 413 |
+| `GET /social/blocks` | The accounts the caller blocks, in pages | 200, 400, 401, 404, 410, 413 |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post | 200, 400, 401, 404, 409, 410, 413 |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like | 204, 400, 401, 410, 413 |
 | `GET /social/post-likes` | Whether the caller likes each post of `post_ids` | 200, 400, 401, 410, 413 |
@@ -38,7 +38,7 @@ Bodies:
 - `GET /social/me`: `{"following_count": n, "follower_count": n, "following_limit": 5000}`.
 - `PUT /social/post-likes/{post_id}`: `{"post_id": "<66 hex digits>", "liked": true}`, the same for a new like and a retry.
 - `GET /social/post-likes?post_ids=<id>,<id>,...`: 1 to 50 post ids, separated by commas. Answers `{"likes": [{"post_id": "…", "liked": true|false}, ...]}`, one entry per id of the request, in its order.
-- `GET /social/post-likes/{post_id}/likers`: `{"post_id": "…", "total": n, "accounts": [{"account": "…"}, ...], "next_cursor": "<opaque>"|null}`, with `cursor` and `limit` as the lists of follows take them.
+- `GET /social/post-likes/{post_id}/likers`: `{"post_id": "…", "total": n, "accounts": [{"account": "…"}, ...], "next_cursor": "<opaque>"|null}`, with `cursor` and `limit` as the lists of follows take them. For an organisation it takes neither, and `accounts` is empty.
 - No route takes a body. A body of one byte or more gets 413.
 
 Refusals are problem details with a `code`:
@@ -56,6 +56,7 @@ Refusals are problem details with a `code`:
 | `block_limit_reached` | 409 | The caller already has 5,000 blocks |
 | `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted, or a follow one it closed |
 | `page_not_found` | 404 | `PUT /social/following/{account}` names no person, public organisation or public project. `GET /social/pages/{page}` names no organisation or project of the caller |
+| `organisation_not_found` | 404 | The query names an organisation in which the signer holds no role that may do this, or one without a voice key |
 | `post_not_found` | 404 | `PUT /social/post-likes/{post_id}` names a post the hub never published, deleted, or whose account it deleted or closed. `GET /social/post-likes/{post_id}/likers` the same, or a post of another account than the caller |
 
 `post_not_found` is the posts module's code for a post it does not serve, with the same meaning, so a client handles both the same way. `malformed` also answers a post id that is not 66 lowercase hex digits, and a `post_ids` that is missing, empty, longer than 50 ids or holds a malformed one.
@@ -64,19 +65,19 @@ No refusal has a `pointer` member: no route takes a body, so no body member can 
 
 ## Who sees what
 
-Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly three facts: whether the caller follows X (`GET /social/following/{X}`), whether the caller blocks X (`GET /social/blocks/{X}`), and whether X follows the caller (its own followers list). Only a follow also tells whether a person or a public page has the id X. The one count of others is that of an organisation's or a project's followers, for its members: a stranger and a former member get the 404 of an id that nothing has. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(limited(..., routes!(...)))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
+Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly three facts: whether the caller follows X (`GET /social/following/{X}`), whether the caller blocks X (`GET /social/blocks/{X}`), and whether X follows the caller (its own followers list). An admin of an organisation also learns whether that blocks X. Only a follow also tells whether a person or a public page has the id X. The counts of others are that of an organisation's or a project's followers and that of the likes of an organisation's post, for its members and without names. An admin who blocks somebody for the organisation can see from the number of followers whether they followed. A stranger and a former member get the 404 of an id that nothing has. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(limited(..., routes!(...)))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
 
 The module stores nothing about who looks at what. A read is a query and nothing else, and `tests/privacy.rs` checks that reads change no row.
 
 ### Blocks
 
-Only the blocker reads its blocks. No route tells anyone else that a block exists, how many an account made or how many name it. The blocked account sees that its follow and its likes ended, and a new one is refused with a code that names no reason (`follow_not_allowed`, `like_not_allowed`). No route shows the blocker's own number of blocks.
+Only the blocker reads its blocks. No route tells anyone else that a block exists, how many an account made or how many name it. The blocked account sees that its follow and, if a person blocks it, its likes ended, and a new one is refused with a code that names no reason (`follow_not_allowed`, `like_not_allowed`). No route shows the blocker's own number of blocks.
 
 Other modules ask through `ws_core::BlockCheck`, which this module implements: which of up to a page of accounts block the caller or are blocked by it, in one query. The organisations module uses it for invitations. The comments module and the decision of an appeal ask with `lock_blocked_between`, which says who blocks whom and holds the answer until their transaction ends; no answer of a route passes on which of the two it is.
 
 ### Likes
 
-A like is a statement the liker makes to the post's author. The liker sees its own like (`GET /social/post-likes`), and the author sees the total and who liked (`GET /social/post-likes/{post_id}/likers`). Nobody else learns either, and nothing else learns that a pair of liker and post exists: the two tables of the module hold it, and no event, log line or metric carries it. Request logs name the route template, never the post id in the path (`bins/ws-api/src/middleware.rs`).
+A like is a statement the liker makes to the post's author. The liker sees its own like (`GET /social/post-likes`), and the author sees the total and who liked (`GET /social/post-likes/{post_id}/likers`). The members of an organisation see the total of its posts, and nobody sees who liked them: whoever likes a post tells its author, and not every member of an organisation, whom they do not know. Nobody else learns either, and nothing else learns that a pair of liker and post exists: the two tables of the module hold it, and no event, log line or metric carries it. Request logs name the route template, never the post id in the path (`bins/ws-api/src/middleware.rs`).
 
 - For any post but the caller's own, the list route answers exactly as for a post that does not exist: 404 `post_not_found`, the same body, no header that differs. So a total cannot be read from a status, a code, a page size or a cursor.
 - `GET /social/post-likes` answers `false` for a post the caller does not like, a post that does not exist and a deleted one alike.
@@ -142,14 +143,14 @@ These are the rules and defaults of the first version. The project owner may cha
 | Total | Stored on the post's row and changed with the like, under the same lock | Counting rows on every read: the cost grows with the likes of a post |
 | How many likes an account may give | No limit but the rate limit, `like`: 120, then one every 5 seconds | A limit like the follow limit: a like is not shown to anyone but its author, so many likes cost only rows, and the rate limit bounds those |
 | What a blocked follow answers | 409 `follow_not_allowed` with "This account cannot follow that account.", the same for both directions: it does not say who blocked whom, or that a block is the reason | The limit's code (`following_limit_reached`): hides nothing and makes a client say something false. A code that names the block: tells a hostile person more than the refusal has to |
-| What a block does to the likes between the two | It removes them in its transaction, in both directions, and refuses new ones. A lift does not bring them back, as it does not bring back the follows | Leaving them, and the app hiding them in the author's list: the total would not match the list, and the person would keep meeting the account they blocked |
+| What a block does to the likes between the two | It removes them in its transaction, in both directions, and refuses new ones. A lift does not bring them back, as it does not bring back the follows. A block for an organisation keeps the old ones, or an admin could read from the total whether a named person likes a post | Leaving them, and the app hiding them in the author's list: the total would not match the list, and the person would keep meeting the account they blocked |
 | Whether the blocker can follow the blocked | Neither side can follow while the block stands. A block means "I do not want this account near me", and a follow from the blocker would contradict that | Allowing the blocker to follow: it surprises because the blocker asked for distance |
 | Block limit | 5,000 blocks per account, the same as the follow limit, `block_limit_reached` (409) above it | No limit: one account could store as many rows as it likes |
 | Rate limit class of blocks | `block`, a class of its own: the class says what a suspended account may do, and it may protect itself but not follow | `follow`, which would close blocking to a suspended account |
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), and a follow of an organisation or project one on its page, then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A block then locks the posts whose likes it removes, as described under likes below. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
+Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), and a follow of an organisation or project one on its page, a block or a lift for an organisation also one on the caller's standing and the organisation's row, then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A block then locks the posts whose likes it removes, as described under likes below. A follow or a block inserts a missing row just before it locks it. The edge, the block and the counts change only while both locks are held, and every writer holds both rows, so the statements on the edge or the block never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds.
 
 The limit is read from the follower's locked row, so two follows of one account at once never pass it together. The counts change in the same transaction as the edge, so they never drift from the rows.
 

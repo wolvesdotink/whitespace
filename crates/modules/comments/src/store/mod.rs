@@ -47,11 +47,11 @@
 //! |---|---|
 //! | [`send`] | 1; 2 writer and post's account; 2b; 3 shared; 4; 5; 6 the comment it replaces, then its own row by inserting it; 7; 9 |
 //! | [`apply`] of a verdict | 1; 2 writer and post's account; 2b; 3 shared; 6; 8 for a pass; 9 for a pass |
-//! | [`set_closed`] | 1; 2 the author; 3 exclusive |
+//! | [`set_closed`] | 1; 2 the author, and for an organisation also the caller and then its row, shared; 3 exclusive |
 //! | [`claim`], [`fail`], [`defer`] in the review | 6, with `SKIP LOCKED` for a claim |
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
-//! | [`set_hidden`] | 2 the post's author; 6 |
+//! | [`set_hidden`] | 2 the post's author, and for an organisation also the caller and then its row, shared; 6 |
 //! | [`hide_blocked`] in the handler of a block, one batch | 2 both accounts; 2b; 6, in the order of their ids |
 //! | [`appealable`], in a writer's appeal | 6, after the appeal took 2 |
 //! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1, 2 and 2b |

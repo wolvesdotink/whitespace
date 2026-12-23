@@ -2,8 +2,8 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AccountStanding, BlockCheck, ContentCases, DeviceKeyRecord, HubDirectory, HubRecordSigner,
-    KeyDirectory, PublishedPosts, Standing,
+    AccountStanding, ActingRole, AppState, BlockCheck, ContentCases, DeviceKeyRecord, HubDirectory,
+    HubRecordSigner, KeyDirectory, PublishedPosts, SignedRequest, Standing, acting_account,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -433,20 +433,21 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-/// Hides the published comment `id` under a post of `author`, or with
-/// `hidden` false shows a hidden one again in its place. Converges: hiding
+/// Hides the published comment `id` under a post of the account that `signed`
+/// acts for ([`acting_account`]), its author, or with `hidden` false shows a hidden one again in its place. Converges: hiding
 /// a hidden comment or showing a published one changes nothing. Refuses
 /// with `comment_not_found` unless the comment is published or hidden
 /// under a post of `author`, the same answer as for an id the hub never
 /// received, and with `account_deleted` for a deleted author.
 pub(crate) async fn set_hidden(
-    pool: &PgPool,
+    state: &AppState,
     standing: &dyn AccountStanding,
-    author: &AccountId,
+    signed: &SignedRequest,
     id: &ContentId,
     hidden: bool,
 ) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
+    let author = &acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
     let standings = standing
         .lock_standing(&mut tx, std::slice::from_ref(author))
         .await?;
@@ -524,45 +525,49 @@ pub(crate) async fn hide_blocked(
     }
 }
 
-/// Locks `post_id` and the standing of `author`, in that order, for a
-/// close or open. Refuses a deleted caller with `account_deleted` on any
+/// Locks `post_id` and the standing of its author, the account that `signed`
+/// acts for ([`acting_account`]), in that order, for a close or open. Returns
+/// the author. Refuses a deleted caller with `account_deleted` on any
 /// post, also one the hub does not hold, so the answer tells a deleted
 /// caller nothing about a post; then any post that is not the caller's,
 /// or that the hub does not serve, with `post_not_found`.
 async fn lock_own_post(
     conn: &mut PgConnection,
+    state: &AppState,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
-    author: &AccountId,
+    signed: &SignedRequest,
     post_id: &ContentId,
-) -> Result<(), Failure> {
+) -> Result<AccountId, Failure> {
     let post_author = posts.lock_post(&mut *conn, post_id).await?;
+    let author = acting_account(state, &mut *conn, signed, ActingRole::Editor).await?;
     let standings = standing
-        .lock_standing(&mut *conn, std::slice::from_ref(author))
+        .lock_standing(&mut *conn, std::slice::from_ref(&author))
         .await?;
     if standings.first() == Some(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    if post_author != Some(*author) {
+    if post_author != Some(author) {
         return Err(post_not_found());
     }
-    Ok(())
+    Ok(author)
 }
 
-/// Turns comments off or on for `post_id` of `author`. Converges on what
+/// Turns comments off or on for `post_id` of its author, the account that
+/// `signed` acts for. Converges on what
 /// it finds already so. Refuses with `post_not_found` for a post of
 /// another account or one the hub does not serve, and with
 /// `account_deleted` for a deleted caller on any post.
 pub(crate) async fn set_closed(
-    pool: &PgPool,
+    state: &AppState,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
-    author: &AccountId,
+    signed: &SignedRequest,
     post_id: &ContentId,
     closed: bool,
 ) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    lock_own_post(&mut tx, posts, standing, author, post_id).await?;
+    let mut tx = begin(state.pool()).await?;
+    let author = lock_own_post(&mut tx, state, posts, standing, signed, post_id).await?;
     lock_switch(&mut tx, post_id).await?;
     let sql = match closed {
         true => {

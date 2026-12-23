@@ -61,7 +61,7 @@
 //!
 //! | Transaction | Locks, in order |
 //! |---|---|
-//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared, and for a follow of an organisation or a project its page, shared; 1. the two rows of `accounts`, smaller id first; then, for a block, the rows of `liked_posts` of the posts whose likes it removes, in the order of their ids |
+//! | [`follow`], [`unfollow`], [`remove_follower`], [`block`], [`unblock`] | 0. standing of both accounts, shared, and for a follow of an organisation or a project its page, shared; 1. the two rows of `accounts`, smaller id first; then, for a block, the rows of `liked_posts` of the posts whose likes it removes, in the order of their ids. A block or a lift for an organisation takes at 0 also the standing of the caller and then the organisation's row, shared |
 //! | An account deletion (identity module) | the deleted account's standing, exclusive; then only tables of the identity module and the outbox |
 //! | The end of a page (organisations and projects modules) | an organisation's standing, exclusive; the page, exclusive; then nothing of this module |
 //! | [`erase_blocks`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts at the other end of a block, in one statement, in the order of their ids |
@@ -1253,30 +1253,50 @@ pub(crate) async fn likes_page(
     limit: u32,
 ) -> Result<LikesPage, Failure> {
     let mut tx = begin_read(pool).await?;
-    refuse_deleted_caller(&mut tx, standing, author).await?;
+    let total = own_total(&mut tx, standing, posts, author, post_id).await?;
+    let page = visible_page(&mut tx, standing, &[], Rows::Likes(post_id), before, limit).await?;
+    tx.commit().await?;
+    Ok(LikesPage { total, page })
+}
+
+/// The total of [`likes_page`] alone, with its refusals: for the members of
+/// the organisation `author`, who do not learn who liked.
+pub(crate) async fn likes_total(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    posts: &dyn PublishedPosts,
+    author: &AccountId,
+    post_id: &ContentId,
+) -> Result<u64, Failure> {
+    let mut tx = begin_read(pool).await?;
+    own_total(&mut tx, standing, posts, author, post_id).await
+}
+
+async fn own_total(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    posts: &dyn PublishedPosts,
+    author: &AccountId,
+    post_id: &ContentId,
+) -> Result<u64, Failure> {
+    refuse_deleted_caller(&mut *conn, standing, author).await?;
     let published = posts
-        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .post_accounts(&mut *conn, std::slice::from_ref(post_id))
         .await
         .map_err(lookup_failure)?;
     if !published
         .iter()
         .any(|(post, owner)| post == post_id && owner == author)
     {
-        tx.rollback().await?;
         return Err(post_not_found());
     }
     let total: Option<i64> =
         sqlx::query_scalar("SELECT like_total FROM social.liked_posts WHERE post_id = $1")
             .bind(&post_id.to_bytes()[..])
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?;
-    let page = visible_page(&mut tx, standing, &[], Rows::Likes(post_id), before, limit).await?;
-    tx.commit().await?;
-    Ok(LikesPage {
-        total: u64::try_from(total.unwrap_or(0))
-            .map_err(|_| Failure::Internal("a negative total in the database"))?,
-        page,
-    })
+    u64::try_from(total.unwrap_or(0))
+        .map_err(|_| Failure::Internal("a negative total in the database"))
 }
 
 /// How many likes one batch of [`remove_post_likes`] deletes at most.

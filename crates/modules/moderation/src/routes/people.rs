@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use ws_core::{
-    ActingRole, AppState, Problem, SignedRequest, acting_account, begin_write, reading_account,
+    ActingRole, AppState, Problem, SignedRequest, begin_write, contesting_account, reading_account,
 };
 use ws_protocol::ContentId;
 
@@ -434,7 +434,7 @@ pub(super) async fn post_complaint(
     }
     let (contested, explanation) = parse_complaint(signed.json()?)?;
     let mut tx = begin_write(state.pool()).await?;
-    let complainant = acting_account(&state, &mut tx, &signed, ActingRole::Admin).await?;
+    let complainant = contesting_account(&state, &mut tx, &signed, ActingRole::Admin).await?;
     let written = store::complain(
         tx,
         standing(&state)?,

@@ -11,7 +11,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::store::{
-    ROLE_ADMIN, ROLE_EDITOR, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
+    ROLE_ADMIN, ROLE_EDITOR, ROLE_MEMBER, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
 };
 
 /// Answers who acts for an organisation from the roles of its members.
@@ -27,6 +27,7 @@ impl ActsFor for Roles {
         role: ActingRole,
     ) -> LookupFuture<'a, bool> {
         let least = match role {
+            ActingRole::Member => ROLE_MEMBER,
             ActingRole::Editor => ROLE_EDITOR,
             ActingRole::Admin => ROLE_ADMIN,
             ActingRole::Owner => ROLE_OWNER,

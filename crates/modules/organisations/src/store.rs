@@ -38,6 +38,9 @@ const OWNER_LIMIT: i64 = 10;
 /// The first key of every advisory lock of this module, "orgs" in ASCII.
 const LOCK_CLASS: i32 = 0x6f72_6773;
 
+/// The role integer for a member with no other role.
+pub(crate) const ROLE_MEMBER: i16 = 0;
+
 /// The role integer for an editor.
 pub(crate) const ROLE_EDITOR: i16 = 1;
 
@@ -70,7 +73,7 @@ pub(crate) fn role_name(role: i16) -> &'static str {
 /// The role integer for a name, or `None`.
 pub(crate) fn parse_role(name: &str) -> Option<i16> {
     match name {
-        "member" => Some(0),
+        "member" => Some(ROLE_MEMBER),
         "editor" => Some(ROLE_EDITOR),
         "admin" => Some(ROLE_ADMIN),
         "owner" => Some(ROLE_OWNER),

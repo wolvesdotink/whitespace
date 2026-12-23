@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::comments::publish;
+use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed};
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
@@ -385,18 +385,24 @@ async fn with_account(site: &Site) -> Device {
     org
 }
 
-/// The case of a post that `by` published for `org`, or for themself.
+/// A post that `by` published for `author`, an organisation or themself.
 /// Step 8 of decision 0007 builds the publishing: until then the test makes
 /// the post the organisation's.
-async fn post_case(site: &Site, by: &Device, org: Option<&Device>) -> String {
-    let post = publish(&site.setup, by, &site.setup.now().as_secs().to_string()).await;
-    let author = org.unwrap_or(by);
+async fn post_of(setup: &Setup, by: &Device, author: &Device) -> String {
+    let post = publish(setup, by, &setup.now().as_secs().to_string()).await;
     sqlx::query("UPDATE posts.posts SET account = $1 WHERE account = $2")
         .bind(&author.account.as_bytes()[..])
         .bind(&by.account.as_bytes()[..])
-        .execute(site.setup.state.pool())
+        .execute(setup.state.pool())
         .await
         .unwrap();
+    post
+}
+
+/// The case of a post that `by` published for `org`, or for themself.
+async fn post_case(site: &Site, by: &Device, org: Option<&Device>) -> String {
+    let author = org.unwrap_or(by);
+    let post = post_of(&site.setup, by, author).await;
     let content = json!({"kind": "post", "author": id(author), "post_id": post});
     site.case_of(json!({"post_id": post}), content).await
 }
@@ -834,9 +840,7 @@ async fn an_organisation_keeps_what_its_editors_upload(pool: PgPool) {
         }
     }
 
-    let suspended = "INSERT INTO identity.suspensions VALUES ($1, $1, 9000000000)";
-    let suspended = sqlx::query(suspended).bind(&editor.account.as_bytes()[..]);
-    suspended.execute(&pool).await.unwrap();
+    suspend(setup, &editor).await;
     let refused = setup.call(&editor, "DELETE", &of_org(&own)).await;
     let refused = refused.assert_problem(StatusCode::FORBIDDEN);
     assert_eq!(refused["code"], "account_suspended");
@@ -952,4 +956,179 @@ async fn the_usage_of_an_organisation_is_for_its_owners_and_admins(pool: PgPool)
         assert_eq!(site.own(by, "/costs/usage").await["days"], json!([]));
     }
     not_acting(&setup.call(&editor, "GET", &of_org).await);
+}
+
+/// Suspends `who` for a time.
+async fn suspend(setup: &Setup, who: &Device) {
+    let suspended = "INSERT INTO identity.suspensions VALUES ($1, $1, 9000000000)";
+    let suspended = sqlx::query(suspended).bind(&who.account.as_bytes()[..]);
+    suspended.execute(setup.state.pool()).await.unwrap();
+}
+
+/// `by` comments under `post`, and the review publishes it. Returns the id.
+async fn commented(setup: &Setup, by: &Device, post: &str) -> String {
+    let envelope = comment(by, post, "Lovely moss.");
+    let sent = send(setup, by, &envelope).await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED, "{:?}", sent.body);
+    review(setup).await;
+    comment_id(&envelope)
+}
+
+/// The ids of the comments in the list at `path`, as `by` reads it.
+async fn comments(site: &Site, by: &Device, path: &str) -> Vec<String> {
+    let list = site.own(by, path).await["comments"].clone();
+    let list = list.as_array().unwrap().iter();
+    let text = |entry: &Value| entry["comment_id"].as_str().unwrap().to_owned();
+    list.map(text).collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn editors_keep_the_comments_under_a_post_of_the_organisation(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, member) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    let membership = join(setup, owner, &editor, &path(&org), "editor").await;
+    join(setup, owner, &member, &path(&org), "member").await;
+    let post = post_of(setup, &editor, &org).await;
+    let written = commented(setup, stranger, &post).await;
+
+    let hidden = format!("/comments/{written}/hidden");
+    let list = format!("/comments/by-post/{post}/hidden");
+    let closed = format!("/comments/by-post/{post}/closed");
+    let of_org = |path: &str| format!("{path}?organisation={}", id(&org));
+    let all = [("PUT", &hidden), ("DELETE", &hidden), ("GET", &list)];
+    let all = [&all[..], &[("PUT", &closed), ("DELETE", &closed)]].concat();
+    for (method, path) in &all {
+        for by in [&member, stranger] {
+            not_acting(&setup.call(by, method, &of_org(path)).await);
+        }
+        // Who publishes for the organisation is not the author themself.
+        let own = setup.call(&editor, method, path).await;
+        let code = own.assert_problem(StatusCode::NOT_FOUND)["code"].clone();
+        assert_ne!(code, "organisation_not_found");
+    }
+
+    let public = format!("/comments/by-post/{post}");
+    let hide = setup.call(&editor, "PUT", &of_org(&hidden)).await;
+    assert_eq!(hide.status, StatusCode::NO_CONTENT, "{:?}", hide.body);
+    assert_eq!(comments(&site, owner, &of_org(&list)).await, [&written[..]]);
+    let read = setup.send(common::get(&public)).await.json();
+    assert_eq!(read["comments"], json!([]));
+    let show = setup.call(owner, "DELETE", &of_org(&hidden)).await;
+    assert_eq!(show.status, StatusCode::NO_CONTENT, "{:?}", show.body);
+    let read = setup.send(common::get(&public)).await.json();
+    assert_eq!(read["comments"][0]["comment_id"], json!(written));
+
+    let refused = comment(stranger, &post, "And another.");
+    let close = setup.call(&editor, "PUT", &of_org(&closed)).await;
+    assert_eq!(close.status, StatusCode::NO_CONTENT, "{:?}", close.body);
+    let sent = send(setup, stranger, &refused).await;
+    let problem = sent.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "comments_closed");
+    let open = setup.call(owner, "DELETE", &of_org(&closed)).await;
+    assert_eq!(open.status, StatusCode::NO_CONTENT, "{:?}", open.body);
+    let sent = send(setup, stranger, &refused).await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED, "{:?}", sent.body);
+
+    let left = setup.call(owner, "DELETE", &membership).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    for (method, path) in &all {
+        not_acting(&setup.call(&editor, method, &of_org(path)).await);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn members_read_how_many_like_a_post_of_the_organisation_and_nobody_who(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, member) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let membership = join(setup, owner, &member, &path(&org), "member").await;
+    let post = post_of(setup, &editor, &org).await;
+    let likes = |post: &str| format!("/social/post-likes/{post}");
+    let liked = setup.call(stranger, "PUT", &likes(&post)).await;
+    assert_eq!(liked.status, StatusCode::OK, "{:?}", liked.body);
+
+    let own = format!("{}/likers", likes(&post));
+    let of_org = format!("{own}?organisation={}", id(&org));
+    for by in [&member, owner] {
+        let total = json!({"post_id": post, "total": 1, "accounts": [], "next_cursor": null});
+        assert_eq!(site.own(by, &of_org).await, total);
+    }
+    not_acting(&setup.call(stranger, "GET", &of_org).await);
+    for by in [&editor, owner, stranger] {
+        let refused = setup.call(by, "GET", &own).await;
+        let problem = refused.assert_problem(StatusCode::NOT_FOUND);
+        assert_eq!(problem["code"], "post_not_found");
+    }
+    // Membership opens the organisation's posts and no other.
+    let other = post_of(setup, stranger, stranger).await;
+    let other = format!("{}/likers?organisation={}", likes(&other), id(&org));
+    let refused = setup.call(&member, "GET", &other).await;
+    let problem = refused.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "post_not_found");
+
+    let left = setup.call(owner, "DELETE", &membership).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    not_acting(&setup.call(&member, "GET", &of_org).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn admins_block_for_the_organisation(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let post = post_of(setup, &editor, &org).await;
+    let written = commented(setup, stranger, &post).await;
+    let like = format!("/social/post-likes/{post}");
+    let liked = setup.call(stranger, "PUT", &like).await;
+    assert_eq!(liked.status, StatusCode::OK, "{:?}", liked.body);
+
+    let of_org = |path: &str| format!("{path}?organisation={}", id(&org));
+    let block = format!("/social/blocks/{}", id(stranger));
+    let all = [("GET", "/social/blocks"), ("GET", &block), ("PUT", &block)];
+    for (method, path) in [&all[..], &[("DELETE", &block)]].concat() {
+        not_acting(&setup.call(&editor, method, &of_org(path)).await);
+    }
+    let blocked = setup.call(&admin, "PUT", &of_org(&block)).await;
+    assert_eq!(blocked.status, StatusCode::CREATED, "{:?}", blocked.body);
+    site.run_outbox().await;
+
+    let list = json!([{"account": id(stranger)}]);
+    assert_eq!(
+        site.own(owner, &of_org("/social/blocks")).await["accounts"],
+        list
+    );
+    assert_eq!(site.own(owner, &of_org(&block)).await["blocked"], true);
+    // It is no block of who asked for it.
+    assert_eq!(
+        site.own(&admin, "/social/blocks").await["accounts"],
+        json!([])
+    );
+    assert_eq!(site.own(&admin, &block).await["blocked"], false);
+    let hidden = of_org(&format!("/comments/by-post/{post}/hidden"));
+    assert_eq!(comments(&site, &editor, &hidden).await, [written]);
+    let likers = of_org(&format!("{like}/likers"));
+    // The number does not say whether the blocked account likes the post.
+    assert_eq!(site.own(&editor, &likers).await["total"], 1);
+    let refused = setup.call(stranger, "PUT", &like).await;
+    refused.assert_problem(StatusCode::CONFLICT);
+    let itself = of_org(&format!("/social/blocks/{}", id(&org)));
+    let refused = setup.call(&admin, "PUT", &itself).await;
+    let problem = refused.assert_problem(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["code"], "cannot_block_self");
+
+    suspend(setup, &admin).await;
+    let refused = setup.call(&admin, "DELETE", &of_org(&block)).await;
+    let problem = refused.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "account_suspended");
+    let lifted = setup.call(owner, "DELETE", &of_org(&block)).await;
+    assert_eq!(lifted.status, StatusCode::NO_CONTENT, "{:?}", lifted.body);
+    let liked = setup.call(stranger, "PUT", &like).await;
+    assert_eq!(liked.status, StatusCode::OK, "{:?}", liked.body);
 }

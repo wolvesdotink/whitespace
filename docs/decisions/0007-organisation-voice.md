@@ -192,7 +192,7 @@ Rejected: routes under `/organisations/{id}/...` for each of these. The organisa
 |---|---|
 | Media | The organisation's account owns and pays for the storage: its own limit, usage and upload target. Today a manifest must name the caller's account **[code]** |
 | Comments | Editors and above hide comments and close them on posts in the voice. Version 1 has no comments in the voice |
-| Counts | Likes and counts of posts in the voice, and the organisation's follower count, are for its members. Today only the post's own account gets them **[code]** |
+| Counts | Likes and counts of posts in the voice, and the organisation's follower count, are for its members |
 | Notifications | One row, under the organisation's account, that editors and above read. It does not record who read it |
 | Blocks | A person can block an organisation like any account. Admins and owners block for the organisation |
 | Costs | `AccountCount` counts people only, so an organisation does not count as a user |
@@ -210,6 +210,25 @@ Built in step 5. The routes under `/media` take the query `organisation`. Whoeve
 
 Steps 8 and 9 find a manifest of the organisation as one of a person, by the account of the post or story. Step 18 passes the parameter in the app, and shows owners and admins the usage and the node.
 
+### Comments, likes and blocks
+
+Built in step 7. The query `organisation` lets a member act as the author of a post in the voice, with the role checked at every request:
+
+| Role | May |
+|---|---|
+| Every member | Read how many like a post |
+| Editor and above | Hide a comment and show it again, read the hidden ones, close and open the comments of a post |
+| Admin and above | Block an account for the organisation, lift the block, read the blocks |
+
+- The answer about likes holds the number alone, for owners too. Rejected: names for owners, because who likes a post did not choose to tell the people of an organisation (question 6).
+- Without the parameter, a member who published a post is a stranger to it, as everybody else is.
+- A block of the organisation ends the follow, hides the comments of the blocked account under the organisation's posts, and refuses new comments, likes and follows. The likes stay, unlike with a person's block, because an admin could otherwise read from the number whether a named person likes a post. An admin who blocks somebody can still see from the number of followers whether they followed. A member the organisation blocks keeps their role and acts for it, but cannot like, comment or follow as themselves until an admin or owner lifts it. A block says nothing about the members, whom the blocked account still meets as people. Rejected: a block for every member too, who did not ask for it and could not see where it came from.
+- What an editor hid or closed stays so when they leave, and the hub does not record who did it.
+- A suspended person changes nothing for an organisation, also where a person may take back or protect what is their own. They still read and contest its decisions. Rejected: letting them block for it, because a block takes comments and follows from others in a name they may not use now.
+- Comments have no count for anybody. A comment by a member under such a post is their own.
+
+Step 18 passes the parameter in the app.
+
 ### Moderation
 
 The decision and the statement of reasons go to the organisation, read by its owners and admins, and to the member who published. Owners and admins may complain, once for each decision. The moderator sees the organisation and not the member. A lawyer must confirm who counts as the recipient of the service here **[open]**.
@@ -223,7 +242,7 @@ Built in step 6:
 
 What steps 7 and 8 rely on:
 
-- A route that writes calls `acting_account` first on its transaction, and one that reads `reading_account`. Both answer 404 `organisation_not_found` to everybody without the role.
+- A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
 - Step 8 gives the member who published the reasons, from `published_by` in the posts module, while they hold a role. Moderation keeps no member. `GET /posts/withheld/{post_id}` then needs the parameter too, or the statement's readers cannot open the removed post.
 - Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports them. A person's export says that a removal names them as an owner before step 18 opens the voice.
@@ -318,7 +337,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it | 1, 3 | 500 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation. **Built**: see "Media" in section 2 | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
-| 7 | Comments and likes: who acts as the post's author, who sees counts | 3 | 350 |
+| 7 | Comments and likes: who acts as the post's author, who sees counts, and blocks for the organisation. **Built** | 3 | 350 |
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export | 5, 6, 7 | 600 |
 | 9 | Stories in the voice | 8 | 450 |
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
@@ -347,16 +366,16 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Count of people, for costs and the operator | Left out | |
 | Usage of storage | Counted for the organisation since step 5 | |
 | Follow | Until the switch opens, refused as an id that nothing has. A follow of its id from before the kind was recorded then counts as one of the organisation | 18 |
-| Block | Allowed. A person may block an organisation | |
+| Block | Allowed. A person may block an organisation, and its admins and owners block for it | |
 | Notifications | Stored since step 6, apart from new followers | |
 | Suspension and closing by a moderator | Refused. A case can take the organisation's page and posts off, and not its account | |
 | The author a moderation case names | The organisation, since step 6 | |
-| Likes and comments under a post of an organisation | Accepted, as under a person's. There is no such post yet | 7 |
+| Likes and comments under a post of an organisation | Accepted, as under a person's. Its members act as the author, by role. There is no such post yet | 8 |
 | Invitations to a chat, an organisation or a project, and support with money | Refused | 13b for projects |
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Every later step that opens something for the voice asks for the same switch, and step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation asks for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
 
 ### Publishing a project
 

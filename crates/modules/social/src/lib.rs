@@ -32,23 +32,25 @@
 //! | `PUT /social/post-likes/{post_id}` | The caller likes the post |
 //! | `DELETE /social/post-likes/{post_id}` | The caller takes back its like |
 //! | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
-//! | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and who likes it, in pages |
+//! | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and who likes it, in pages. For the members of an organisation: the total of its post |
 //!
 //! # Who sees what
 //!
 //! Follower and following counts are visible to the account they belong
 //! to and to nobody else, and so are the two lists: an account that could
 //! page through another's list could count it. So every route answers
-//! about the caller's own graph only. The one exception is the number of
-//! followers of an organisation or a project, for its members. About another account X the caller
+//! about the caller's own graph only. The two exceptions are for members: the
+//! number of followers of their organisation or project, and the number of
+//! likes of a post of their organisation, without names. About another account X the caller
 //! learns exactly three facts: whether the caller follows X, whether the
 //! caller blocks X, and, through its own followers list, whether X follows
-//! the caller. Only a follow also tells whether a person or a public page has
+//! the caller. An admin of an organisation also learns whether that blocks X.
+//! Only a follow also tells whether a person or a public page has
 //! the id X.
 //!
 //! A like is a statement the liker makes to the post's author. The liker
 //! sees its own like, and the author sees the total and who liked. For any
-//! post but the caller's own, the list of likes answers exactly as for a
+//! post but the caller's own or their organisation's, the list of likes answers exactly as for a
 //! post that does not exist, so nobody else learns a total or a liker. A
 //! like publishes no event, so the pair of liker and post is in the
 //! module's tables and nowhere else.
