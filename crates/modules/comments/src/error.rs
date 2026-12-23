@@ -234,6 +234,8 @@ pub(crate) enum Failure {
     /// The account shows its content only to people who are signed in, and
     /// the request carries no reading pass.
     SignInRequired,
+    /// The refusal of [`ws_core::acting_account`], as it is.
+    Problem(ws_core::Problem),
     /// The database failed.
     Database(sqlx::Error),
     /// The hub media key cannot sign at the receipt time, or this
@@ -274,6 +276,12 @@ impl Failure {
     }
 }
 
+impl From<ws_core::Problem> for Failure {
+    fn from(problem: ws_core::Problem) -> Self {
+        Self::Problem(problem)
+    }
+}
+
 impl From<sqlx::Error> for Failure {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
@@ -309,6 +317,7 @@ impl IntoResponse for Failure {
                 .with_detail(detail)
                 .into_response(),
             Self::SignInRequired => ws_core::sign_in_required(),
+            Self::Problem(problem) => problem.into_response(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "comments: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

@@ -303,8 +303,9 @@ impl Modify for SecuritySchemes {
                  the device key waits, it can sign only a root key change and the read of its \
                  account's keys, and any other request gets 403 `device_paused`. While a moderator's \
                  suspension of the account runs, a request that publishes, follows, \
-                 uploads or otherwise reaches other people gets 403 `account_suspended` with \
-                 its end in `until`.",
+                 uploads or otherwise reaches other people, and every change for an \
+                 organisation with the query `organisation` apart from a complaint, gets 403 \
+                 `account_suspended` with its end in `until`.",
             ))),
         );
         components.add_security_scheme(

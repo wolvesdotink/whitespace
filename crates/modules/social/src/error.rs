@@ -107,6 +107,8 @@ impl Code {
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code and the detail.
     Refused { code: Code, detail: &'static str },
+    /// The refusal of [`ws_core::acting_account`], as it is.
+    Problem(ws_core::Problem),
     /// The database failed.
     Database(sqlx::Error),
     /// The module's own records are inconsistent.
@@ -117,6 +119,12 @@ impl Failure {
     /// A refusal with `code`, explained by `detail`.
     pub(crate) const fn refuse(code: Code, detail: &'static str) -> Self {
         Self::Refused { code, detail }
+    }
+}
+
+impl From<ws_core::Problem> for Failure {
+    fn from(problem: ws_core::Problem) -> Self {
+        Self::Problem(problem)
     }
 }
 
@@ -133,6 +141,7 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::Problem(problem) => problem.into_response(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "social: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

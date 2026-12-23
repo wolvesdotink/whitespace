@@ -1,7 +1,8 @@
 //! The HTTP routes of the social module, mounted under `/social`.
 //!
-//! Every route is signed, and the account that acts or reads is always
-//! the one that signed. A route answers only about the caller's own graph:
+//! Every route is signed, and the account that acts or reads is the one that
+//! signed, or for its blocks and the likes of its posts an organisation the
+//! signer acts for ([`ws_core::acting_account`]). A route answers only about the caller's own graph:
 //! whom it follows, who follows it, and how many. An account id in a path
 //! names the other end of one of the caller's own follows, or a page whose
 //! members ask how many follow it. The routes of
@@ -19,8 +20,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, PageKind, Problem, PublishedPosts, SignedRequest,
-    limited,
+    AccountStanding, ActingRole, AppState, LimitClass, PageKind, Problem, PublishedPosts,
+    SignedRequest, limited, reading_account,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -189,7 +190,9 @@ pub struct LikesView {
 }
 
 /// The likes of one of the caller's posts: the total and one page of the
-/// accounts that like it. Nobody but the post's author can read it.
+/// accounts that like it. Nobody but the post's author can read it. The
+/// members of an organisation read the total of its posts, and nobody reads
+/// who likes them.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LikersPage {
     /// The post id, 66 lowercase hex digits.
@@ -403,18 +406,17 @@ fn follow_view(account: &AccountId, following: bool) -> FollowView {
 
 async fn list(
     state: &AppState,
-    signed: &SignedRequest,
+    [cursor, limit]: [Option<&[u8]>; 2],
+    account: &AccountId,
     list: List,
 ) -> Result<AccountPage, Failure> {
-    let [cursor, limit] = query(signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
     let before = decode_cursor(Cursor::OfAccount(list), cursor)?;
-    let account = signed.caller().account();
     let page = store::page(
         state.pool(),
         standing(state)?,
         &state.pages(),
-        &account,
+        account,
         list,
         before,
         limit,
@@ -745,7 +747,9 @@ async fn list_following(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<AccountPage>, Failure> {
-    Ok(Json(list(&state, &signed, List::Following).await?))
+    let page = query(&signed, [b"cursor", b"limit"])?;
+    let account = signed.caller().account();
+    Ok(Json(list(&state, page, &account, List::Following).await?))
 }
 
 /// The accounts that follow you.
@@ -810,7 +814,9 @@ async fn list_followers(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<AccountPage>, Failure> {
-    Ok(Json(list(&state, &signed, List::Followers).await?))
+    let page = query(&signed, [b"cursor", b"limit"])?;
+    let account = signed.caller().account();
+    Ok(Json(list(&state, page, &account, List::Followers).await?))
 }
 
 /// Remove one of your followers.
@@ -1222,7 +1228,8 @@ async fn get_likes(
 /// wrote. Nobody else can read them: for any other post the answer is the
 /// same 404 as for a post that does not exist. The order: newest like
 /// first. A like that is taken back and given again counts as new.
-/// Nothing else decides the order.
+/// Nothing else decides the order. For a post of an organisation, its
+/// members read the total, and nobody reads who likes it.
 ///
 /// Pages are read with `cursor` as in the caller's lists of follows: a
 /// walk shows each account at most once, and shows every like that existed
@@ -1236,6 +1243,7 @@ async fn get_likes(
         ("post_id" = String, Path, description = "A post of the caller, 66 lowercase hex digits."),
         ("cursor" = Option<String>, Query, description = "A position in the post's list of likes, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many accounts a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits, and no other parameter. Every member reads the total, and `accounts` is empty."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -1260,7 +1268,9 @@ async fn get_likes(
         (
             status = 404,
             description = "`post_not_found`: the hub never published the post, deleted it, or \
-                           published it for another account than the caller.",
+                           published it for another account than the caller. \
+                           `organisation_not_found`: the caller belongs to no organisation with \
+                           this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1284,6 +1294,17 @@ async fn list_likers(
     signed: SignedRequest,
 ) -> Result<Json<LikersPage>, Failure> {
     let post_id = path_post(post)?;
+    if signed.query_values(b"organisation").next().is_some() {
+        query(&signed, [b"organisation"])?;
+        let author = reading_account(&state, &signed, ActingRole::Member).await?;
+        let (standing, posts) = (standing(&state)?, published_posts(&state)?);
+        return Ok(Json(LikersPage {
+            post_id: post_id.to_text(),
+            total: store::likes_total(state.pool(), standing, posts, &author, &post_id).await?,
+            accounts: Vec::new(),
+            next_cursor: None,
+        }));
+    }
     let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
     let before = decode_cursor(Cursor::Likes, cursor)?;

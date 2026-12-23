@@ -19,6 +19,7 @@ fn export_error(failure: Failure) -> ExportError {
         Failure::Internal(what) => ExportError::Internal(what),
         Failure::SignInRequired
         | Failure::Refused { .. }
+        | Failure::Problem(_)
         | Failure::HubKeyUnusable(_)
         | Failure::Busy => ExportError::Internal("a read of the export was refused"),
     }
@@ -112,6 +113,7 @@ pub(crate) fn handler_error(failure: Failure) -> HandlerError {
         Failure::Internal(what) => what.into(),
         Failure::SignInRequired
         | Failure::Refused { .. }
+        | Failure::Problem(_)
         | Failure::HubKeyUnusable(_)
         | Failure::Busy => "a refusal".into(),
     }

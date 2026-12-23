@@ -24,6 +24,8 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 | `PUT /comments/by-post/{post_id}/closed` | yes | The post's author turns comments off for the post | 204, 400, 401, 404, 410, 413 |
 | `DELETE /comments/by-post/{post_id}/closed` | yes | The post's author turns comments on again | 204, 400, 401, 404, 410, 413 |
 
+With the query `organisation=<32 hex digits>`, the editors, admins and owners of that organisation act as the author of its posts at the five routes of hidden comments and of closing. Everybody else gets 404 `organisation_not_found` ([decision 0007](../../../docs/decisions/0007-organisation-voice.md#comments-likes-and-blocks)).
+
 The list of a post takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it answers 401 `sign_in_required` when the post's author closed theirs, and leaves out the comments of other writers who did.
 
 Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `comment_write`, limited per client and per account, because each comment sent costs a review. A refused `PUT` spends the budget as a repeated one does. The four signed reads are `account_read`, the post's list is `post_read`, as the post reads are. Hiding and showing again, and closing and opening comments, are `comment_hide`, limited per client and per account, so an author clearing a pile of comments or toggling the switch spends nothing of the budget for writing them. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
@@ -65,6 +67,7 @@ Refusals are problem details with a `code`:
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 50 |
 | `wrong_signer`, `bad_signature`, `wrong_account` | 403 | The signing key is not an active key of the comment's account at the receipt time, the signature does not verify, or the comment names another account than the request's signer |
 | `post_not_found` | 404 | The hub serves no such post: never published, deleted, or its account deleted or closed. For the list of hidden comments and for closing and opening comments also a post of another account |
+| `organisation_not_found` | 404 | The query names an organisation in which the signer is no editor, admin or owner, or one without a voice key |
 | `comment_not_found` | 404 | The caller has no comment of this id, or `replaces` names none of the caller's. For hiding and showing again: no published or hidden comment of this id answers a post of the caller. For the read of a withheld comment: no withheld comment of the caller has this id |
 | `comment_deleted` | 409 | The writer deleted or replaced this comment, or a moderator removed it, and the hub never accepts it again |
 | `not_replaceable` | 409 | `replaces` names a comment that is neither sent back nor unreviewable, or that answers another post |

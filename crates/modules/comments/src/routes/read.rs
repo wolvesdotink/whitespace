@@ -2,7 +2,9 @@
 
 use axum::Json;
 use axum::extract::{RawQuery, State};
-use ws_core::{AnsweredStanding, AppState, Problem, Reader, SignedRequest};
+use ws_core::{
+    ActingRole, AnsweredStanding, AppState, Problem, Reader, SignedRequest, reading_account,
+};
 use ws_protocol::{ContentId, KeyId};
 
 use super::bodies::{
@@ -466,6 +468,7 @@ async fn post_page(
         ("post_id" = String, Path, description = "The post, 66 lowercase hex digits."),
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many comments a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -489,7 +492,9 @@ async fn post_page(
         (
             status = 404,
             description = "`post_not_found`: the hub serves no post with this id, or the post \
-                           is not the caller's.",
+                           is not the caller's. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -531,9 +536,11 @@ pub(super) async fn list_hidden(
     signed: SignedRequest,
 ) -> Result<Json<CommentPage>, Failure> {
     let post_id = path_id(post_id, POST_ID)?;
-    let [cursor, limit] = pick(signed.query_pairs(), [b"cursor", b"limit"])?;
+    let names: [&[u8]; 3] = [b"cursor", b"limit", b"organisation"];
+    let [cursor, limit, _] = pick(signed.query_pairs(), names)?;
     no_body(signed.body())?;
-    let listed = Listed::HiddenFor(signed.caller().account());
+    let author = reading_account(&state, &signed, ActingRole::Editor).await?;
+    let listed = Listed::HiddenFor(author);
     post_page(
         &state,
         &Reader::signed_in(),

@@ -1,7 +1,7 @@
 //! The account a request acts for: the caller's, or an organisation's.
 
 use sqlx::PgConnection;
-use ws_core::{ActingRole, AppState, Problem, SignedRequest, acting_account, reading_account};
+use ws_core::{ActingRole, AppState, SignedRequest, acting_account, reading_account};
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure};
@@ -57,15 +57,10 @@ impl<'a> Acting<'a> {
     }
 
     /// As [`lock_standing`] for the account, and for an organisation also
-    /// keeps the role until the transaction on `conn` ends. A suspended person
-    /// changes nothing for one, also where they may take back what is their
-    /// own. What only an owner decides for one is refused to a new device.
+    /// keeps the role until the transaction on `conn` ends. What only an owner decides for one is refused to a new device.
     pub(crate) async fn lock(&self, conn: &mut PgConnection) -> Result<(), Failure> {
         let account = acting_account(self.state, conn, self.signed, self.role).await?;
         let caller = self.signed.caller();
-        if account != caller.account() {
-            caller.refuse_suspended().map_err(Problem::from)?;
-        }
         if self.role == ActingRole::Owner && account != caller.account() {
             let accounts = self.state.organisation_accounts();
             let accounts = accounts.ok_or(Failure::Internal("the app has no organisations"))?;

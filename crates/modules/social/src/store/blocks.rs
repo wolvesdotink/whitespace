@@ -3,7 +3,10 @@
 //! locks of a follow and then of a like, see the module above.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountBlocked, AccountStanding, Standing};
+use ws_core::{
+    AccountBlocked, AccountStanding, ActingRole, AppState, SignedRequest, Standing,
+    acting_account_on,
+};
 use ws_protocol::AccountId;
 
 use super::{
@@ -26,6 +29,17 @@ pub(crate) enum Block {
     Started,
     /// The block existed already. Nothing changed.
     Already,
+}
+
+/// The account that `signed` acts for in a change of its block of `blocked`.
+async fn lock_blocker(
+    conn: &mut PgConnection,
+    state: &AppState,
+    signed: &SignedRequest,
+    blocked: &AccountId,
+) -> Result<AccountId, Failure> {
+    let others = std::slice::from_ref(blocked);
+    Ok(acting_account_on(state, conn, signed, ActingRole::Admin, others).await?)
 }
 
 /// Whether `blocker` blocks `blocked`.
@@ -122,21 +136,31 @@ async fn delete_likes_between(
     Ok(())
 }
 
-/// `blocker` blocks `blocked`. The two differ: the route refuses a block
-/// of oneself before it calls this. In the same transaction, removes both
+/// The account that `signed` acts for ([`acting_account_on`]), the blocker,
+/// blocks `blocked`. In the same transaction, removes both
 /// follows (blocker of blocked and blocked of blocker) if they exist, with
-/// their counts and events, and the likes of each other's posts. Publishes
+/// their counts and events. A person's block also removes the likes of each
+/// other's posts. An organisation's keeps them, or its members would read
+/// from the total whether the blocked account likes a post. Publishes
 /// `social.blocked`.
 ///
-/// Refuses with `account_deleted` if either account is deleted.
+/// Refuses with `cannot_block_self` if the two are one, and with
+/// `account_deleted` if either account is deleted.
 pub(crate) async fn block(
-    pool: &PgPool,
+    state: &AppState,
     standing: &dyn AccountStanding,
-    blocker: &AccountId,
+    signed: &SignedRequest,
     blocked: &AccountId,
     env: &Env,
 ) -> Result<Block, Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
+    let blocker = &lock_blocker(&mut tx, state, signed, blocked).await?;
+    if blocker == blocked {
+        return Err(Failure::refuse(
+            Code::CannotBlockSelf,
+            "An account cannot block itself.",
+        ));
+    }
     if lock_standing(&mut tx, standing, blocker, blocked, env).await? == Standing::Deleted {
         return Err(deleted());
     }
@@ -179,7 +203,9 @@ pub(crate) async fn block(
         )
         .await?;
     }
-    delete_likes_between(&mut tx, blocker, blocked).await?;
+    if *blocker == signed.caller().account() {
+        delete_likes_between(&mut tx, blocker, blocked).await?;
+    }
     // Insert the block and update the count.
     let position: i64 = sqlx::query_scalar(
         "UPDATE social.accounts
@@ -209,19 +235,21 @@ pub(crate) async fn block(
     Ok(Block::Started)
 }
 
-/// `blocker` lifts its block of `blocked`. Publishes `social.unblocked`
+/// The account that `signed` acts for ([`acting_account_on`]), the blocker,
+/// lifts its block of `blocked`. Publishes `social.unblocked`
 /// if the block existed. Lifting restores no follow.
 ///
 /// Refuses with `account_deleted` if `blocker` is deleted. If `blocked`
 /// is deleted, changes nothing: the deletion handler removes the block.
 pub(crate) async fn unblock(
-    pool: &PgPool,
+    state: &AppState,
     standing: &dyn AccountStanding,
-    blocker: &AccountId,
+    signed: &SignedRequest,
     blocked: &AccountId,
     env: &Env,
 ) -> Result<bool, Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
+    let blocker = &lock_blocker(&mut tx, state, signed, blocked).await?;
     if lock_standing(&mut tx, standing, blocker, blocked, env).await? == Standing::Deleted {
         tx.rollback().await?;
         return Ok(false);

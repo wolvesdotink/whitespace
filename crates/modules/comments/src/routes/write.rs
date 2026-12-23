@@ -292,14 +292,17 @@ pub(super) async fn delete_comment(
     put,
     path = "/{comment_id}/hidden",
     tag = "comments",
-    params(("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits.")),
+    params(
+        ("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The comment is hidden."),
         (
             status = 400,
             description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
-                           known hash algorithm, or the request has a query or a body. Or the \
+                           known hash algorithm, or the request has another query or a body. Or the \
                            signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -313,7 +316,9 @@ pub(super) async fn delete_comment(
         (
             status = 404,
             description = "`comment_not_found`: no published or hidden comment with this id \
-                           answers a post of the caller.",
+                           answers a post of the caller. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -348,14 +353,17 @@ pub(super) async fn hide_comment(
     delete,
     path = "/{comment_id}/hidden",
     tag = "comments",
-    params(("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits.")),
+    params(
+        ("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The comment is published."),
         (
             status = 400,
             description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
-                           known hash algorithm, or the request has a query or a body. Or the \
+                           known hash algorithm, or the request has another query or a body. Or the \
                            signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -369,7 +377,9 @@ pub(super) async fn hide_comment(
         (
             status = 404,
             description = "`comment_not_found`: no published or hidden comment with this id \
-                           answers a post of the caller.",
+                           answers a post of the caller. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -402,16 +412,9 @@ async fn set_hidden(
     hidden: bool,
 ) -> Result<StatusCode, Failure> {
     let comment_id = path_id(comment_id, COMMENT_ID)?;
-    pick(signed.query_pairs(), [])?;
+    pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
-    store::set_hidden(
-        state.pool(),
-        standing(state)?,
-        &signed.caller().account(),
-        &comment_id,
-        hidden,
-    )
-    .await?;
+    store::set_hidden(state, standing(state)?, signed, &comment_id, hidden).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -426,14 +429,17 @@ async fn set_hidden(
     put,
     path = "/by-post/{post_id}/closed",
     tag = "comments",
-    params(("post_id" = String, Path, description = "The post, 66 lowercase hex digits.")),
+    params(
+        ("post_id" = String, Path, description = "The post, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "Comments are off for the post."),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
-                           hash algorithm, or the request has a query or a body. Or the \
+                           hash algorithm, or the request has another query or a body. Or the \
                            signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -447,7 +453,9 @@ async fn set_hidden(
         (
             status = 404,
             description = "`post_not_found`: the hub serves no post with this id, or the post \
-                           is not the caller's.",
+                           is not the caller's. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -483,14 +491,17 @@ pub(super) async fn close_comments(
     delete,
     path = "/by-post/{post_id}/closed",
     tag = "comments",
-    params(("post_id" = String, Path, description = "The post, 66 lowercase hex digits.")),
+    params(
+        ("post_id" = String, Path, description = "The post, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "Comments are on for the post."),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
-                           hash algorithm, or the request has a query or a body. Or the \
+                           hash algorithm, or the request has another query or a body. Or the \
                            signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
@@ -504,7 +515,9 @@ pub(super) async fn close_comments(
         (
             status = 404,
             description = "`post_not_found`: the hub serves no post with this id, or the post \
-                           is not the caller's.",
+                           is not the caller's. \
+                           `organisation_not_found`: the caller is no editor, admin or owner of an \
+                           organisation with this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -537,13 +550,13 @@ async fn set_closed(
     closed: bool,
 ) -> Result<StatusCode, Failure> {
     let post_id = path_id(post_id, POST_ID)?;
-    pick(signed.query_pairs(), [])?;
+    pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
     store::set_closed(
-        state.pool(),
+        state,
         posts(state)?,
         standing(state)?,
-        &signed.caller().account(),
+        signed,
         &post_id,
         closed,
     )

@@ -3354,8 +3354,8 @@ export interface paths {
         };
         /**
          * Your blocks.
-         * @description Only the caller's own list: nobody can read whom another account
-         *     blocks. The order: newest block first. Nothing else decides the order.
+         * @description Only the caller's own list, or that of an organisation the caller is an
+         *     admin or owner of: nobody can read whom another account blocks. The order: newest block first. Nothing else decides the order.
          *
          *     Pages are read with `cursor`. A cursor of another list, or a
          *     malformed one, gets `invalid_cursor`.
@@ -3652,7 +3652,8 @@ export interface paths {
          *     wrote. Nobody else can read them: for any other post the answer is the
          *     same 404 as for a post that does not exist. The order: newest like
          *     first. A like that is taken back and given again counts as new.
-         *     Nothing else decides the order.
+         *     Nothing else decides the order. For a post of an organisation, its
+         *     members read the total, and nobody reads who likes it.
          *
          *     Pages are read with `cursor` as in the caller's lists of follows: a
          *     walk shows each account at most once, and shows every like that existed
@@ -5700,7 +5701,9 @@ export interface components {
         };
         /**
          * @description The likes of one of the caller's posts: the total and one page of the
-         *     accounts that like it. Nobody but the post's author can read it.
+         *     accounts that like it. Nobody but the post's author can read it. The
+         *     members of an organisation read the total of its posts, and nobody reads
+         *     who likes them.
          */
         LikersPage: {
             /** @description The accounts of this page, newest like first. */
@@ -8577,7 +8580,10 @@ export interface operations {
     };
     close_comments: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The post, 66 lowercase hex digits. */
@@ -8591,7 +8597,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -8603,7 +8609,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -8631,7 +8637,10 @@ export interface operations {
     };
     open_comments: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The post, 66 lowercase hex digits. */
@@ -8645,7 +8654,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -8657,7 +8666,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -8690,6 +8699,8 @@ export interface operations {
                 cursor?: string;
                 /** @description How many comments a page holds at most: 1 to 50, by default 20. */
                 limit?: number;
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
             };
             header?: never;
             path: {
@@ -8718,7 +8729,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -9111,7 +9122,10 @@ export interface operations {
     };
     hide_comment: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The comment id, 66 lowercase hex digits. */
@@ -9125,7 +9139,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -9137,7 +9151,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. */
+            /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -9165,7 +9179,10 @@ export interface operations {
     };
     show_comment: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The comment id, 66 lowercase hex digits. */
@@ -9179,7 +9196,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -9191,7 +9208,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. */
+            /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17259,6 +17276,8 @@ export interface operations {
                 cursor?: string;
                 /** @description How many accounts a page holds at most: 1 to 100, by default 50. */
                 limit?: number;
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it. */
+                organisation?: string;
             };
             header?: never;
             path?: never;
@@ -17280,6 +17299,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17306,7 +17331,10 @@ export interface operations {
     };
     get_block: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The account, 32 lowercase hex digits. */
@@ -17322,7 +17350,7 @@ export interface operations {
                     "application/json": components["schemas"]["BlockView"];
                 };
             };
-            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has another query. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17330,6 +17358,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17356,7 +17390,10 @@ export interface operations {
     };
     put_block: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The account to block, 32 lowercase hex digits. */
@@ -17383,7 +17420,7 @@ export interface operations {
                     "application/json": components["schemas"]["BlockView"];
                 };
             };
-            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has another query. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17391,6 +17428,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17429,7 +17472,10 @@ export interface operations {
     };
     delete_block: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. Its admins and owners block for it. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The account to unblock, 32 lowercase hex digits. */
@@ -17443,7 +17489,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has another query. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17451,6 +17497,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18074,6 +18126,8 @@ export interface operations {
                 cursor?: string;
                 /** @description How many accounts a page holds at most: 1 to 100, by default 50. */
                 limit?: number;
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits, and no other parameter. Every member reads the total, and `accounts` is empty. */
+                organisation?: string;
             };
             header?: never;
             path: {
@@ -18102,7 +18156,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller. */
+            /** @description `post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller. `organisation_not_found`: the caller belongs to no organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

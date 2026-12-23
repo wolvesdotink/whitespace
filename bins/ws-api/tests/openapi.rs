@@ -227,23 +227,23 @@ fn documents_the_social_routes() {
             "/social/blocks/{account}",
             "put",
             &[
-                "200", "201", "400", "401", "409", "410", "413", "422", "429",
+                "200", "201", "400", "401", "404", "409", "410", "413", "422", "429",
             ][..],
         ),
         (
             "/social/blocks/{account}",
             "delete",
-            &["204", "400", "401", "410", "413", "429"][..],
+            &["204", "400", "401", "404", "410", "413", "429"][..],
         ),
         (
             "/social/blocks/{account}",
             "get",
-            &["200", "400", "401", "410", "413", "429"][..],
+            &["200", "400", "401", "404", "410", "413", "429"][..],
         ),
         (
             "/social/blocks",
             "get",
-            &["200", "400", "401", "410", "413", "429"][..],
+            &["200", "400", "401", "404", "410", "413", "429"][..],
         ),
         (
             "/social/post-likes/{post_id}",
@@ -312,7 +312,7 @@ fn documents_the_social_routes() {
         .flatten()
         .filter_map(|parameter| parameter["name"].as_str())
         .collect();
-    assert_eq!(names, ["post_id", "cursor", "limit"]);
+    assert_eq!(names, ["post_id", "cursor", "limit", "organisation"]);
     // Both lists state their order.
     for path in ["/social/following", "/social/followers"] {
         let description = paths[path]["get"]["description"]

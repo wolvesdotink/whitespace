@@ -18,6 +18,8 @@ use crate::{
 /// the ones before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ActingRole {
+    /// Belongs to the organisation: reads what only its members see.
+    Member,
     /// Publishes in the organisation's voice.
     Editor,
     /// Also passes on the voice key.
@@ -69,12 +71,61 @@ pub trait ActsFor: Any + Send + Sync + 'static {
 /// 400 `malformed` for a parameter that is sent twice or is no id. 404
 /// `organisation_not_found` alike for an id nothing has, an organisation
 /// without an account and a caller without the role, so that the answer tells
-/// a stranger nothing.
+/// a stranger nothing. 403 for a suspended person who names an organisation,
+/// also on a route that lets them take back what is their own.
 pub async fn acting_account(
     state: &AppState,
     conn: &mut PgConnection,
     signed: &SignedRequest,
     role: ActingRole,
+) -> Result<AccountId, Problem> {
+    acting_account_on(state, conn, signed, role, &[]).await
+}
+
+/// As [`acting_account`], for an act on the accounts `others`, whose standing
+/// it locks in the same statement: with the accounts locked one after the
+/// other, a deletion of two of them could wait for this and this for it.
+///
+/// Locks nothing without the parameter.
+///
+/// # Errors
+///
+/// Those of [`acting_account`].
+pub async fn acting_account_on(
+    state: &AppState,
+    conn: &mut PgConnection,
+    signed: &SignedRequest,
+    role: ActingRole,
+    others: &[AccountId],
+) -> Result<AccountId, Problem> {
+    let account = acting(state, conn, signed, role, others).await?;
+    if account != signed.caller().account() {
+        signed.caller().refuse_suspended()?;
+    }
+    Ok(account)
+}
+
+/// As [`acting_account`], also for a suspended person: an organisation
+/// whose only owner is suspended can still contest a decision about it.
+///
+/// # Errors
+///
+/// Those of [`acting_account`] but the 403.
+pub async fn contesting_account(
+    state: &AppState,
+    conn: &mut PgConnection,
+    signed: &SignedRequest,
+    role: ActingRole,
+) -> Result<AccountId, Problem> {
+    acting(state, conn, signed, role, &[]).await
+}
+
+async fn acting(
+    state: &AppState,
+    conn: &mut PgConnection,
+    signed: &SignedRequest,
+    role: ActingRole,
+    others: &[AccountId],
 ) -> Result<AccountId, Problem> {
     let caller = signed.caller().account();
     let mut named = signed.query_values(b"organisation");
@@ -88,7 +139,7 @@ pub async fn acting_account(
             .with_code("malformed")
             .with_detail("The query names one organisation, by 32 lowercase hex digits.")
     })?;
-    match acts(state, conn, &caller, &organisation, role).await {
+    match acts(state, conn, &caller, &organisation, role, others).await {
         Ok(true) => Ok(organisation),
         Ok(false) => Err(Problem::new(StatusCode::NOT_FOUND)
             .with_code("organisation_not_found")
@@ -99,11 +150,11 @@ pub async fn acting_account(
 
 /// As [`acting_account`], for a route that reads alone: with the parameter on
 /// a transaction of its own, so the role holds as of that check, and without
-/// it on none.
+/// it on none. A suspended person reads too.
 ///
 /// # Errors
 ///
-/// Those of [`acting_account`].
+/// Those of [`acting_account`] but the 403.
 pub async fn reading_account(
     state: &AppState,
     signed: &SignedRequest,
@@ -114,7 +165,7 @@ pub async fn reading_account(
     }
     let begun = begin_write(state.pool()).await;
     let mut tx = begun.map_err(|err| failed(&err.into()))?;
-    acting_account(state, &mut tx, signed, role).await
+    acting(state, &mut tx, signed, role, &[]).await
 }
 
 fn failed(error: &LookupError) -> Problem {
@@ -133,6 +184,7 @@ async fn acts(
     caller: &AccountId,
     organisation: &AccountId,
     role: ActingRole,
+    others: &[AccountId],
 ) -> Result<bool, LookupError> {
     let missing = LookupError::Internal("the app does not know who acts for an organisation");
     let (Some(standing), Some(acts_for)) = (state.account_standing(), state.acts_for()) else {
@@ -142,11 +194,12 @@ async fn acts(
     if !holds.await? {
         return Ok(false);
     }
-    let standings = standing
-        .lock_standing(conn, &[*caller, *organisation])
-        .await?;
-    Ok(standings == [Standing::Active, Standing::Organisation]
-        && acts_for.acts_for(conn, caller, organisation, role).await?)
+    let accounts = [&[*caller, *organisation], others].concat();
+    let standings = standing.lock_standing(conn, &accounts).await?;
+    Ok(
+        standings.starts_with(&[Standing::Active, Standing::Organisation])
+            && acts_for.acts_for(conn, caller, organisation, role).await?,
+    )
 }
 
 /// In the [`AppState`](crate::AppState) of a hub whose organisations have a

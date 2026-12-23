@@ -18,7 +18,9 @@ fn export_error(failure: Failure) -> ExportError {
     match failure {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
-        Failure::Refused { .. } => ExportError::Internal("a read was refused"),
+        Failure::Refused { .. } | Failure::Problem(_) => {
+            ExportError::Internal("a read was refused")
+        }
     }
 }
 
@@ -114,7 +116,7 @@ fn handler_error(failure: Failure) -> HandlerError {
     match failure {
         Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),
-        Failure::Refused { .. } => "a refusal".into(),
+        Failure::Refused { .. } | Failure::Problem(_) => "a refusal".into(),
     }
 }
 

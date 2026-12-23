@@ -294,6 +294,7 @@ fn lookup_error(failure: error::Failure) -> LookupError {
         error::Failure::Internal(what) => LookupError::Internal(what),
         error::Failure::SignInRequired
         | error::Failure::Refused { .. }
+        | error::Failure::Problem(_)
         | error::Failure::HubKeyUnusable(_)
         | error::Failure::Busy => {
             LookupError::Internal("a call into the comments failed otherwise")
