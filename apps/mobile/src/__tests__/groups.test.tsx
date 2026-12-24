@@ -186,6 +186,19 @@ it("says who wrote each message, who came and went, and what a block hides", asy
   });
 });
 
+it("offers to report messages of others while the person is in the group", async () => {
+  const said = { kind: "message", id: "1", at: NOW, text: "Yes.", replyTo: null } as const;
+  const lines: MessageLine[] = [{ ...said, account: ADA, state: "received" }];
+  const report = { name: en["report.messagesTitle"] };
+  // The device lost the thread, and the hub still has the person in the group.
+  await open(`/group/${GROUP}`, [{ ...group(ADA, 1), state: "behind" }], lines);
+  expect(await screen.findByRole("link", report)).toBeOnTheScreen();
+  await screen.unmount();
+  await open(`/group/${GROUP}`, [{ ...group(ADA, 1), state: "left" }], lines);
+  expect(await screen.findByTestId("over")).toBeOnTheScreen();
+  expect(screen.queryByRole("link", report)).toBeNull();
+});
+
 it("names the people of a small group without a name once, in its title", async () => {
   await open(`/group/${GROUP}`, [group(ADA, 0)]);
   const names = ["Ada Example", "Ben Example"].map(inSentence).join(", ");

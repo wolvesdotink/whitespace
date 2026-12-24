@@ -290,7 +290,7 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              manifest_id = NULL, withheld_by = NULL, author_deleted = false,
              published_by = NULL, project = NULL, for_members = false, taken_off = false,
-             mention = NULL
+             mention = NULL, marked_as_ad = false
          WHERE story_id = ANY($1)",
     )
     .bind(stories)
@@ -721,6 +721,7 @@ pub(crate) type ExportRow = (
     bool,
     bool,
     Option<Vec<u8>>,
+    bool,
 );
 
 /// The rows of `account` its author learns of after `after`, a publication
@@ -735,7 +736,7 @@ pub(crate) async fn export_page(
                 CASE WHEN NOT author_deleted THEN record END,
                 CASE WHEN NOT author_deleted THEN published_by END,
                 project, for_members, taken_off,
-                CASE WHEN NOT author_deleted THEN mention END
+                CASE WHEN NOT author_deleted THEN mention END, marked_as_ad
          FROM stories.stories
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),

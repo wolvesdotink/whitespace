@@ -3,6 +3,10 @@ import type { Href } from "expo-router";
 /** The requests of the account. The hub's own paths begin with `/collaborations`. */
 export const REQUESTS_PATH = "/working-together";
 
+/** The people who are open to work together, and what the account says of itself among them. */
+export const DIRECTORY_PATH = "/open-to-work";
+export const DIRECTORY_ENTRY_PATH = "/open-to-work-entry";
+
 /** The requests of `organisation`, for which the account acts, or with `null` its own. */
 export const requestsPath = (organisation: string | null) =>
   organisation === null
@@ -21,6 +25,14 @@ export function organisationIn(params: {
 export function termsHref(request: string, organisation: string | null = null): Href {
   return {
     pathname: "/request-terms/[request]",
+    params: { request, ...(organisation !== null && { organisation }) },
+  };
+}
+
+/** Who belongs to the messages about one accepted request, and the way to them. */
+export function threadHref(request: string, organisation: string | null = null): Href {
+  return {
+    pathname: "/request-messages/[request]",
     params: { request, ...(organisation !== null && { organisation }) },
   };
 }

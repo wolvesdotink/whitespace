@@ -420,9 +420,10 @@ export class PostDraft {
      */
     addImage(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string): void;
     /**
-     * Adds an audio block.
+     * Adds an audio block, whose cover is given by its content id or not
+     * at all.
      */
-    addSound(content_id: Uint8Array | number[], size: number, duration_millis: number, title: string): void;
+    addSound(content_id: Uint8Array | number[], size: number, duration_millis: number, title: string, cover: Uint8Array | number[] | null | undefined, cover_size: number, cover_alt_text: string): void;
     /**
      * Adds a text block.
      */
@@ -1134,6 +1135,10 @@ export class ViewerState {
      */
     verifyDerivation(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], original: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number): DerivedObject[];
     /**
+     * Verifies the draft of a part of a collaboration.
+     */
+    verifyDraft(post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, manifest_received_at: number | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedPost;
+    /**
      * Verifies the derivations of the images of a post.
      */
     verifyImageVersions(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], derivations: Uint8Array[], system_time: number): ImageVersion[];
@@ -1362,7 +1367,7 @@ export interface InitOutput {
     readonly postblock_typeCode: (a: number) => number;
     readonly postblock_width: (a: number) => number;
     readonly postdraft_addImage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
-    readonly postdraft_addSound: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly postdraft_addSound: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_addVideo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_new: (a: number, b: number, c: number) => number;
@@ -1506,6 +1511,7 @@ export interface InitOutput {
     readonly viewerstate_statedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
+    readonly viewerstate_verifyDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
     readonly viewerstate_verifyImageVersions: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];

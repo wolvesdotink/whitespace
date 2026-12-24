@@ -159,8 +159,18 @@ class PostDraft extends Owned implements wasm.PostDraft {
     this.draft.blocks.push(native.DraftBlock.Video.new({ video }));
   }
 
-  addSound(contentId: Uint8Array, size: number, durationMillis: number, title: string): void {
-    const sound = { contentId, size: BigInt(size), durationMillis, title };
+  addSound(
+    contentId: Uint8Array,
+    size: number,
+    durationMillis: number,
+    title: string,
+    coverId: Uint8Array | undefined,
+    coverSize: number,
+    altText: string,
+  ): void {
+    const cover = coverId && { contentId: coverId, size: BigInt(coverSize), altText };
+    const file = { contentId, size: BigInt(size), durationMillis, title };
+    const sound = { ...file, ...(cover && { cover }) };
     this.draft.blocks.push(native.DraftBlock.Sound.new({ sound }));
   }
 }
@@ -502,6 +512,16 @@ class ViewerState extends Owned implements wasm.ViewerState {
     const [media, asked, author] = [manifest ?? undefined, id ?? undefined, account ?? undefined];
     const verify = () =>
       this.#state.verifyPost(record, envelope, media, standings, asked, author, BigInt(at));
+    return post(run(verify));
+  }
+
+  verifyDraft(...given: Given<Parameters<wasm.ViewerState["verifyDraft"]>>): wasm.VerifiedPost {
+    const [envelope, manifest, manifestAt, standings, id, account, received, at] = given;
+    const media = manifest ?? undefined;
+    const mediaAt = manifestAt == null ? undefined : BigInt(manifestAt);
+    const [receivedAt, now] = [BigInt(received), BigInt(at)];
+    const verify = () =>
+      this.#state.verifyDraft(envelope, media, mediaAt, standings, id, account, receivedAt, now);
     return post(run(verify));
   }
 

@@ -16,6 +16,9 @@ pub const MAX_PAGE_LIMIT: usize = 100;
 /// The time and the id of a row, by which a list is ordered.
 pub type Position = (OffsetDateTime, [u8; 16]);
 
+/// The values of the filters of a list, the position and the page size.
+pub type FilteredPage<'a, const N: usize> = ([Option<&'a [u8]>; N], Option<Position>, usize);
+
 /// One page of a list, and the cursor of the next page.
 #[derive(Debug, Clone)]
 pub struct Page<T> {
@@ -60,6 +63,21 @@ pub fn page_query<C: RefusalCode>(
 ) -> Result<(Option<Position>, usize), Failure<C>> {
     let [cursor, limit] = query(signed.query_pairs(), [b"cursor", b"limit"])?;
     position_and_limit(list, cursor, limit)
+}
+
+/// As [`page_query`], for a list with filters: also the value of each of
+/// `filters` that the request names, at most once.
+pub fn filtered_page_query<'a, C: RefusalCode, const N: usize>(
+    signed: &'a SignedRequest,
+    list: char,
+    filters: [&'static [u8]; N],
+) -> Result<FilteredPage<'a, N>, Failure<C>> {
+    let of_page = |pair: &&(Vec<u8>, Vec<u8>)| matches!(&pair.0[..], b"cursor" | b"limit");
+    let pairs = signed.query_pairs().iter();
+    let [cursor, limit] = query(pairs.clone().filter(of_page), [b"cursor", b"limit"])?;
+    let values = query(pairs.filter(|pair| !of_page(pair)), filters)?;
+    let (after, limit) = position_and_limit(list, cursor, limit)?;
+    Ok((values, after, limit))
 }
 
 /// As [`page_query`], for a route that reads through

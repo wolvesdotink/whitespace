@@ -3,7 +3,8 @@
 // gives the day and the reference, staff read the report in the case, a
 // second report of the post answers the first, and nothing the person
 // entered stays in the browser. A person reports the story on screen and
-// reads its removal.
+// reads its removal. A post reported as advertising without a label shows the
+// platform's mark once a moderator agreed.
 
 import { loadCrypto, publishStory, type StaffKey, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
@@ -21,7 +22,7 @@ import {
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { ownerOf, recordHubRequests } from "../support/hub";
+import { hubAccountOf, ownerOf, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
@@ -243,4 +244,67 @@ test("a person reports the story on screen, comes back to it, and reads its remo
   ]) {
     await expect(form.getByText(sentence, { exact: true })).toBeVisible();
   }
+});
+
+test("a post reported as advertising without a label says so once a moderator agreed, and its author reads why", async ({
+  page,
+  newContext,
+  stack,
+  ownerKey,
+  shoot,
+}) => {
+  // Three screens, each at two widths, walked by Tab and checked by axe.
+  test.slow();
+  const author = await secondAccount(newContext, newProfile("Ada Author"));
+  await writePost(author.page, "These boots carried me up every hill this year.");
+  await signedInAccount(page);
+  await openAccountPage(page, author.profile.handle);
+  const check = async (on: typeof page, screen: string) => {
+    const size = on.viewportSize();
+    for (const width of [195, 360]) {
+      await on.setViewportSize({ width, height: 780 });
+      await expectNoHorizontalOverflow(on, `${screen} at ${width}`);
+      await shoot(on, `${screen} at ${width}`);
+    }
+    await walkScreen(on, screen);
+    await expectAccessible(on, screen);
+    if (size !== null) await on.setViewportSize(size);
+  };
+
+  await page.getByRole("button", { name: text("postMenu.label") }).click();
+  const name = text("report.openName", { name: isolated(author.profile.name) });
+  await page.getByRole("link", { name }).click();
+  const form = page.getByTestId("report");
+  await form.getByRole("button", { name: text("report.category.unlabelled_ad") }).click();
+  await form.getByRole("button", { name: text("report.ground.guideline") }).click();
+  await form.getByLabel(text("report.explanation")).fill("The shop paid for this post.");
+  await check(page, "report of a missing label");
+  await form.getByRole("button", { name: text("report.send") }).click();
+  await expect(form.getByTestId("report-result")).toBeVisible();
+
+  const { owner } = ownerOf(stack, ownerKey);
+  const queue = await owner.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const account = await hubAccountOf(stack.hubUrl, author.profile.handle);
+  const open = queue.data.cases.find(({ content }) => content.author === account);
+  const explanation = "A shop paid for this post, and it has no label.";
+  const decided = await owner.decide(open?.case_id ?? "", {
+    ...{ outcome: "marked_as_ad", ground: "guideline", rule: "unlabelled_ad" },
+    explanation,
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+
+  await openAccountPage(page, author.profile.handle);
+  await expect(page.getByTestId("advertising")).toHaveText(text("advertising.marked"));
+  await check(page, "marked post");
+
+  await openApp(author.page, "/decisions");
+  const statement = author.page.getByTestId("statement");
+  await expect(statement.getByText(explanation, { exact: true })).toBeVisible();
+  await expect(
+    statement.getByText(text("statements.markStays", { content: "post" }), { exact: true }),
+  ).toBeVisible();
+  await check(author.page, "statement of a mark");
+  await statement.getByRole("link", { name: text("reports.openPost") }).click();
+  await expect(author.page.getByTestId("advertising")).toHaveText(text("advertising.marked"));
 });

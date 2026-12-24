@@ -90,7 +90,11 @@ async fn ended(
             Subject::CollaborationRequested(id)
             | Subject::CollaborationAccepted(id)
             | Subject::TermsWritten(id)
-            | Subject::TermsSigned(id) => requests.push(id),
+            | Subject::TermsSigned(id)
+            | Subject::DraftSubmitted(id)
+            | Subject::DraftApproved(id)
+            | Subject::DraftChangesAsked(id)
+            | Subject::DraftAnswerDue(id) => requests.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
             Subject::KeyShared(id) => {
@@ -205,6 +209,10 @@ async fn ended(
                     (Subject::CollaborationAccepted(id), None),
                     (Subject::TermsWritten(id), None),
                     (Subject::TermsSigned(id), None),
+                    (Subject::DraftSubmitted(id), None),
+                    (Subject::DraftApproved(id), None),
+                    (Subject::DraftChangesAsked(id), None),
+                    (Subject::DraftAnswerDue(id), None),
                 ]),
             }
         }

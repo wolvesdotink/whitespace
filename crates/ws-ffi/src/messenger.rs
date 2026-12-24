@@ -264,16 +264,22 @@ impl Messenger {
         )
     }
 
-    /// Starts a direct chat with the one of `accounts`, or a group with
-    /// several. Outcome: its id.
-    pub fn create(&self, accounts: Vec<String>, packages: Vec<String>, now: u64) -> Result<String> {
+    /// Starts a direct chat with the one of `accounts`, or a `group` with
+    /// them. Outcome: its id.
+    pub fn create(
+        &self,
+        accounts: Vec<String>,
+        group: bool,
+        packages: Vec<String>,
+        now: u64,
+    ) -> Result<String> {
         let with = all_accounts(&accounts)?;
         let packages = decode_all(&packages)?;
         self.operate(
             None,
             now,
             |engine, basis| {
-                let unsaved = engine.create(&with, &packages, basis)?;
+                let unsaved = engine.create(&with, group, &packages, basis)?;
                 let id = hex(unsaved.id());
                 Ok((unsaved, Some(id.into())))
             },

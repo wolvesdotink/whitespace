@@ -229,6 +229,7 @@ test("every upload goes to the provider with no credentials, referrer or redirec
 describe("a video and a sound", () => {
   const tone = picture(3);
   const film = new Blob([picture(4, 900).slice()]);
+  const cover = picture(5);
   const recordings = async (): Promise<PostDraft> => ({
     blocks: [
       {
@@ -251,6 +252,7 @@ describe("a video and a sound", () => {
           size: tone.length,
           durationMillis: 900,
           title: "Bells",
+          cover: { contentId: crypto.contentId(cover), size: cover.length, altText: "A tower." },
         },
       },
     ],
@@ -258,7 +260,7 @@ describe("a video and a sound", () => {
   const uploads = (world: World) => world.sent("POST provider:/v1/uploads");
 
   test("the file goes as it lies on the disk, and nothing goes twice while the hub checks it", async () => {
-    const { world, run, again } = harness([first, tone], now, film);
+    const { world, run, again } = harness([first, tone, cover], now, film);
     world.once("PUT /media/manifests/", () =>
       problem(409, "scan_pending", {}, { "Retry-After": "4" }),
     );
@@ -269,25 +271,26 @@ describe("a video and a sound", () => {
       pending: { manifest: { registered: false, sentAt: null } },
     });
     expectPublished(await again());
-    expect(uploads(world)).toHaveLength(3);
+    expect(uploads(world)).toHaveLength(4);
     expect(uploads(world)[0]?.init.body).toBe(film);
+    expect(world.objects.get(crypto.contentIdText(cover))).toEqual(cover);
   });
 
   test("after a broken line the file starts again under a grant with all its time", async () => {
-    const { world, run, again } = harness([first, tone], now, film);
+    const { world, run, again } = harness([first, tone, cover], now, film);
     world.once("POST provider:/v1/uploads", () => Promise.reject(new TypeError("broken")));
     expect(await run(prepared(await recordings()))).toMatchObject({ reason: "network" });
     expectPublished(await again());
     const [broken, whole] = uploads(world).map(({ init }) => new Headers(init.headers));
     expect(whole?.get("whitespace-grant")).not.toBe(broken?.get("whitespace-grant"));
-    expect(world.objects.size).toBe(3);
+    expect(world.objects.size).toBe(4);
   });
 
   test.each([
     ["the line breaks", () => Promise.reject(new TypeError("broken"))],
     ["the provider refuses it", () => problem(403, "expired")],
   ])("a file that outlasts its grant is not sent again by itself: %s", async (_, answer) => {
-    const { world, run, advance } = harness([first, tone], now, film);
+    const { world, run, advance } = harness([first, tone, cover], now, film);
     world.once("POST provider:/v1/uploads", () => {
       advance(900);
       return answer();
@@ -906,6 +909,7 @@ describe("the hub's post answers", () => {
     too_many_highlights: 409,
     page_not_found: 404,
     manifest_mismatch: 409,
+    draft_not_approved: 409,
     media_not_scanned: 409,
     post_deleted: 409,
     post_not_found: 404,
@@ -971,6 +975,7 @@ describe("the hub's post answers", () => {
     ["too_many_highlights", "not_published"],
     ["page_not_found", "unknown"],
     ["manifest_mismatch", "unknown"],
+    ["draft_not_approved", "unknown"],
     ["expired", "unknown"],
     ["post_not_found", "unknown"],
     ["topic_removed", "unknown"],

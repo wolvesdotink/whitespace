@@ -1,4 +1,4 @@
-import { List, PillButton, Text } from "@whitespace/ui";
+import { List, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -9,14 +9,15 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { ThreadLines, useHeard, useThread } from "./ConversationScreen";
 import { groupTitle, listed, namesIn, titleNamesAll } from "./group";
-import { MessageField } from "./MessageField";
-import { groupMembersHref, MESSAGES_PATH } from "./routes";
-import { accountsIn, isLive, overOf } from "./store";
+import { MessageWriter } from "./MessagePhoto";
+import { groupMembersHref, MESSAGES_PATH, reportMessagesHref } from "./routes";
+import { isLive, overOf } from "./store";
 import { OpeningState, useOver } from "./useConversations";
 
 /** What the people of a group wrote, oldest first, with the field below. */
 export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
+  const theme = useTheme();
   const leave = useLeave(MESSAGES_PATH);
   const linkTo = useLinkTo();
   const { page, thread, scroll, earlier } = useThread(api, id, api.account);
@@ -26,9 +27,7 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
   const members = one === undefined ? [] : store.members(id);
   const founder = group?.founder ?? null;
   const lines = thread?.lines ?? [];
-  // Also those who left: their messages stay.
-  const there = [api.account, founder ?? [], members, lines.flatMap(accountsIn)].flat();
-  const nameOf = namesIn(people, intl, there);
+  const nameOf = namesIn(people, intl, store.namedIn(id, lines));
   const among = { own: api.account, nameOf, other: null, founder };
   useHeard(api, thread, front, among);
   const top = useRef<FocusTarget>(null);
@@ -54,6 +53,11 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
   const wrote = thread.lines.some(
     (line) => line.kind === "message" && line.account === api.account,
   );
+  const others = thread.lines.some(
+    (line) => line.kind === "message" && line.account !== api.account,
+  );
+  // The hub takes a report from who is in the group alone.
+  const out = one.state === "left" || one.state === "ended" || one.state === "gone";
   return (
     <ActionScreen
       testID="group"
@@ -61,12 +65,7 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
       scroll={scroll}
       actions={
         thread.open !== null && (
-          <MessageField
-            label={intl.formatMessage({ id: "messages.label" })}
-            draft={id}
-            store={store}
-            send={(text) => store.send(id, text)}
-          />
+          <MessageWriter api={api} store={store} place={id} name={null} open={id} />
         )
       }
     >
@@ -77,6 +76,9 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
       </View>
       {one.state === "new" ? (
         <Text aria-live="polite">{intl.formatMessage({ id: "messages.group.waiting" })}</Text>
+      ) : one.state === "open" && members.length === 0 ? (
+        // Only the messages about a request go on without anybody else.
+        <Text aria-live="polite">{intl.formatMessage({ id: "messages.group.alone" })}</Text>
       ) : (
         members.length > 0 &&
         !titleNamesAll(group, members) && (
@@ -88,12 +90,20 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
           </Text>
         )
       )}
-      {isLive(one) && (
-        <PillButton
-          label={intl.formatMessage({ id: "messages.group.manage" })}
-          {...linkTo(groupMembersHref(id))}
-        />
-      )}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+        {isLive(one) && (
+          <PillButton
+            label={intl.formatMessage({ id: "messages.group.manage" })}
+            {...linkTo(groupMembersHref(id))}
+          />
+        )}
+        {others && !out && (
+          <PillButton
+            label={intl.formatMessage({ id: "report.messagesTitle" })}
+            {...linkTo(reportMessagesHref(id))}
+          />
+        )}
+      </View>
       {!wrote && !thread.earlier && thread.open !== null && (
         <View testID="messages-about">
           <List

@@ -42,6 +42,8 @@ export interface BuildOptions {
   readonly messages?: boolean;
   /** Whether projects can be made public and organisations followed and post (`src/members/offered.ts`). */
   readonly pages?: boolean;
+  /** Whether the app offers requests to work together (`EXPO_PUBLIC_COLLABORATIONS`). */
+  readonly collaborations?: boolean;
 }
 
 /**
@@ -56,6 +58,7 @@ export async function buildExport({
   recordings = false,
   messages = false,
   pages = false,
+  collaborations = false,
   dir: chosen,
 }: BuildOptions): Promise<WebBuild> {
   const offers = {
@@ -65,6 +68,7 @@ export async function buildExport({
     EXPO_PUBLIC_MESSAGES: messages ? "on" : "",
     EXPO_PUBLIC_PROJECTS: pages ? "on" : "",
     EXPO_PUBLIC_VOICES: pages ? "on" : "",
+    EXPO_PUBLIC_COLLABORATIONS: collaborations ? "on" : "",
   };
   const id = createHash("sha256")
     .update(`${rootKey} ${hubUrl} ${Object.values(offers)}`)

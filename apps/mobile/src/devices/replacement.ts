@@ -3,6 +3,8 @@
 // this device sent, for as long as the person has not read it.
 
 import type { PreparationResult, ReplacePhraseResult } from "@whitespace/crypto";
+import { MESSAGES_OFFERED } from "../messages/offered";
+import { HeldWords } from "../onboarding/heldWords";
 import type { AccountApi } from "../session/controller";
 import { type Problem, problemOf, problemOfSignIn } from "../session/problems";
 import { type Device, type Replacements, replacedId } from "./devices";
@@ -11,8 +13,12 @@ export const REPLACE_PATH = "/new-recovery-words";
 
 /** Which words count, after this device stored a change. */
 export type Settled =
-  /** The new ones. `at` is when this device's change was signed, or `null` if nobody here read it. */
-  | { readonly kind: "replaced"; readonly at: number | null }
+  /**
+   * The new ones. `at` is when this device's change was signed, or `null` if
+   * nobody here read it. `behind`: as far as the app knows, some backup of the
+   * messages opens only with the old ones.
+   */
+  | { readonly kind: "replaced"; readonly at: number | null; readonly behind?: true }
   /** The old ones: the hub can no longer record the change. */
   | { readonly kind: "expired" }
   /** Neither: another device replaced the words, or another window that is done. */
@@ -52,18 +58,35 @@ export type ReplacementApi = {
   }): Promise<Settled | NotSent>;
   /** Sends a stored change again. `null` if none is stored, and then it asks nobody. */
   resume(): Promise<Settled | NotSent | null>;
+  /** Changes the backups that the old words open to the new ones. */
+  reseal(words: BothWords): Promise<Resealed>;
 };
+
+export type BothWords = { readonly old: string; readonly fresh: string };
+
+/** Whether backups are left that the new words do not open, or what is wrong, and with which words. */
+export type Resealed =
+  | { readonly behind: boolean }
+  | { readonly which: "old" | "new" | null; readonly problem: Problem };
 
 /** Typing the phrases again changes nothing about these answers of the hub. */
 const PASSING = ["unreachable", "server", "clock", "rate_limited", "device_not_accepted"];
 
+/**
+ * The new words count. `left` is how many backups of the messages the old ones
+ * alone open. Nobody is told to destroy the old ones unless the hub said none.
+ */
+function replaced(at: number | null, left?: number): Settled {
+  return { kind: "replaced", at, ...(MESSAGES_OFFERED && left !== 0 && { behind: true }) };
+}
+
 export function answerOf(
   result: Exclude<PreparationResult, { ok: true }> | ReplacePhraseResult,
 ): Settled | NotSent {
-  if (result.ok) return { kind: "replaced", at: result.at };
+  if (result.ok) return replaced(result.at, result.backups?.behind);
   switch (result.step) {
     case "replaced_here":
-      return { kind: "replaced", at: result.at };
+      return replaced(result.at);
     case "replaced_elsewhere":
       return { kind: "elsewhere" };
     case "expired":
@@ -111,6 +134,8 @@ export class ReplacementStore {
   readonly #listeners = new Set<() => void>();
   readonly #api: AccountApi;
   readonly #changed: () => void;
+  /** The words of a change that left backups behind. */
+  readonly #words = new HeldWords<BothWords>();
 
   constructor(api: AccountApi, changed: () => void) {
     this.#api = api;
@@ -154,7 +179,12 @@ export class ReplacementStore {
       const overtaken =
         answer.kind === "other_window" ||
         (answer.kind === "words" && (answer.which === "old" || !waited));
-      return this.#take(overtaken ? await this.#overtaken(change.fresh, waited) : answer);
+      const { old, fresh } = change;
+      const became = overtaken ? await this.#overtaken(fresh, waited) : answer;
+      if (became.kind === "replaced" && became.behind && old !== null) {
+        this.#words.hold({ old, fresh });
+      }
+      return this.#take(became);
     });
 
   /** What counts after another device or window changed the words under a change to `fresh`. */
@@ -164,14 +194,39 @@ export class ReplacementStore {
     // Only a change to the same new words takes the place of one that waits.
     if (stored !== null) return waited || !isSettled(stored) ? stored : { kind: "other_window" };
     const wrong = await check(fresh);
-    if (wrong === null) return { kind: "replaced", at: null };
+    if (wrong === null) return replaced(null);
     if (wrong.kind !== "sign_in") return { kind: "problem", problem: wrong };
     if (wrong.why === "other_root_key") return { kind: "elsewhere" };
     return { kind: "words", which: "new", problem: wrong };
   }
 
   /** The person read it. A notice of what another device did shows from then on. */
-  dismiss = (): void => this.#set({ said: null });
+  dismiss = (): void => {
+    this.#words.drop();
+    this.#set({ said: null });
+  };
+
+  /** Lets go of the words, once the session is over. */
+  close(): void {
+    this.#words.drop();
+  }
+
+  /**
+   * Tries again to change the backups to the new words. `no_words`: the person
+   * has to type both first. `behind`: it did what it could, and some are left.
+   */
+  reseal = (): Promise<Problem | "no_words" | "behind" | null> =>
+    this.#next(async () => {
+      const words = this.#words.get();
+      if (words === null) return "no_words";
+      const answer = await this.#api.replacement.reseal(words);
+      if ("problem" in answer) return answer.problem;
+      this.#words.drop();
+      if (answer.behind) return "behind";
+      const { said } = this.#snapshot;
+      if (said?.kind === "replaced") this.#set({ said: replaced(said.at, 0) });
+      return null;
+    });
 
   /**
    * This device signed its change at `at`, so that one gives no notice here,

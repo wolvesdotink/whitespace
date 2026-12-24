@@ -169,7 +169,7 @@ async fn listed(
            AND NOT d.untold
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                 OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist
-                OR d.outcome = 'warned'
+                OR d.outcome IN ('warned', 'marked_as_ad')
                 OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
            AND ($6::bytea[] IS NULL OR c.content_id = ANY($6))
@@ -350,6 +350,8 @@ pub(crate) enum Verdict {
     Removed(Ground),
     /// The post stays and lost its topic, on this ground.
     TopicRemoved(Ground),
+    /// The post or story stays, marked as an advertisement, on this ground.
+    MarkedAsAd(Ground),
     /// The moderator warned the author of the messages, on this ground.
     Warned(Ground),
 }
@@ -365,6 +367,7 @@ impl Verdict {
             (Some(Outcome::NoAction), None) => Ok(Self::NoAction),
             (Some(Outcome::Removed), Some(ground)) => Ok(Self::Removed(ground)),
             (Some(Outcome::TopicRemoved), Some(ground)) => Ok(Self::TopicRemoved(ground)),
+            (Some(Outcome::MarkedAsAd), Some(ground)) => Ok(Self::MarkedAsAd(ground)),
             (Some(Outcome::Warned), Some(ground)) => Ok(Self::Warned(ground)),
             _ => Err(inconsistent()),
         }
