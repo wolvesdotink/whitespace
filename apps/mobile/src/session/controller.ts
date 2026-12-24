@@ -714,8 +714,15 @@ export interface AccountApi {
    * `null` if the hub has no such post of this account: another account's,
    * deleted, or never published. An id that is not a post id, as in an
    * address typed by hand, gets `null` too, without a request.
+   *
+   * With `organisation`, the total of a post in its voice, for its members.
+   * The hub then names no account, and there is no next page.
    */
-  readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
+  readLikers(
+    postId: string,
+    cursor: string | null,
+    organisation?: string,
+  ): Promise<Outcome<LikersPage | null>>;
   /**
    * Tells the hub that this device showed 1 to 50 posts or stories. The hub
    * adds to their numbers what counts and answers alike whatever did.
@@ -3272,17 +3279,18 @@ export class SessionController {
           ? { ok: true, value: views }
           : { ok: false, problem: { kind: "unexpected" } };
       },
-      readLikers: async (postId, cursor) => {
+      readLikers: async (postId, cursor, organisation) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         const answer = await hub.get("/social/post-likes/{post_id}/likers", {
           path: { post_id: postId },
-          query: cursor === null ? {} : { cursor },
+          query: { ...(cursor !== null && { cursor }), ...(organisation && { organisation }) },
         });
         if (!answer.ok) {
           const error = answer.error;
           // The same answer for a post that is gone, one that never was,
           // and another account's post: the caller cannot tell them apart.
-          if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
+          const gone = error.kind === "problem" && error.status === 404;
+          if (gone && (error.is("post_not_found") || error.is("organisation_not_found"))) {
             return { ok: true, value: null };
           }
           return { ok: false, problem: problemOf(error, "signed") };

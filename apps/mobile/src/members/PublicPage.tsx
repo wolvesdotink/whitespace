@@ -8,7 +8,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { type TakeOff, useEntryItems } from "../feed/useEntryItems";
+import { useEntryItems } from "../feed/useEntryItems";
 import { isolate } from "../i18n/isolate";
 import { useDropGone } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
@@ -16,6 +16,7 @@ import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
 import { FollowControl, StateNotice } from "../people/FollowControl";
 import { useLeave } from "../people/useLeave";
+import type { PostMenuProps } from "../profile/PostMenu";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 import { ShareButton } from "../share/ShareButton";
@@ -34,6 +35,8 @@ import type { PublicWords } from "./api";
  * kind, its posts, each with its author, and the way to follow it. One that
  * is not public, one that a moderator removed and one that does not exist
  * read the same. Its owners and admins can take the posts of others off it.
+ * `voiceMenu` is what the menu of a post in its own voice offers besides the
+ * report.
  */
 export function PublicPage<P extends PublicWords>({
   api,
@@ -42,6 +45,7 @@ export function PublicPage<P extends PublicWords>({
   read,
   words,
   followable,
+  voiceMenu,
   children,
 }: {
   api: AccountApi;
@@ -52,6 +56,8 @@ export function PublicPage<P extends PublicWords>({
   words: Readonly<Record<"loading" | "missing", MessageId>>;
   /** Whether the hub lets people follow a page of this kind. */
   followable: boolean;
+  /** The same function while the screen is open. */
+  voiceMenu?: (page: P, post: string) => PostMenuProps;
   children: (page: P) => ReactNode;
 }) {
   const intl = useIntl();
@@ -64,7 +70,14 @@ export function PublicPage<P extends PublicWords>({
   useEffect(() => void load(), [load]);
   if (answer?.ok) {
     return (
-      <Found api={api} id={id} kind={kind} page={answer.value} followable={followable}>
+      <Found
+        api={api}
+        id={id}
+        kind={kind}
+        page={answer.value}
+        followable={followable}
+        voiceMenu={voiceMenu}
+      >
         {children(answer.value)}
       </Found>
     );
@@ -92,21 +105,24 @@ export function PublicPage<P extends PublicWords>({
   );
 }
 
-function Found({
+function Found<P extends PublicWords>({
   api,
   id,
   kind,
-  page: { name, description, links, manages },
+  page,
   followable,
+  voiceMenu,
   children,
 }: {
   api: AccountApi;
   id: string;
   kind: PageKind;
-  page: PublicWords;
+  page: P;
   followable: boolean;
+  voiceMenu: ((page: P, post: string) => PostMenuProps) | undefined;
   children: ReactNode;
 }) {
+  const { name, description, links, manages } = page;
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
@@ -121,27 +137,29 @@ function Found({
   useDropGone(likes, list, focused, start);
   useEffect(() => void list.load(), [list]);
   const snapshot = useSnapshot(list);
-  const takeOff = useCallback(
-    (post: { id: string; author: string }): TakeOff =>
+  const menuOf = useCallback(
+    (post: { id: string; author: string }): PostMenuProps =>
       // A post in the voice of the page is its own, and not attached to it.
-      !manages || post.author === id
-        ? {}
-        : {
-            subject: "pagePost",
-            values: { name: isolate(name) },
-            onDelete: async () => {
-              const answer = await api.takeOffPage(post.id, id);
-              if (!answer.ok) return answer;
-              list.filter((entry) => entry.id !== post.id);
-              // The focused menu left with its post.
-              focus(start.current);
-              announcer.say("pagePost.takenOff");
-              return { ok: true };
+      post.author === id
+        ? (voiceMenu?.(page, post.id) ?? {})
+        : !manages
+          ? {}
+          : {
+              subject: "pagePost",
+              values: { name: isolate(name) },
+              onDelete: async () => {
+                const answer = await api.takeOffPage(post.id, id);
+                if (!answer.ok) return answer;
+                list.filter((entry) => entry.id !== post.id);
+                // The focused menu left with its post.
+                focus(start.current);
+                announcer.say("pagePost.takenOff");
+                return { ok: true };
+              },
             },
-          },
-    [api, id, name, manages, list, announcer],
+    [api, id, page, name, manages, voiceMenu, list, announcer],
   );
-  const items = useEntryItems(api, snapshot.items, takeOff);
+  const items = useEntryItems(api, snapshot.items, menuOf);
   const refresh = () => void list.refresh();
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID={`${kind}-page`}>

@@ -133,6 +133,7 @@ export function memoryOrganisations(
               website,
               verifiedAt,
               manages: managedBy(hub.own, stored),
+              role: stored.members.find(({ account }) => account === hub.own)?.role ?? null,
             },
           }
         : gone;

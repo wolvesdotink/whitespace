@@ -12,9 +12,12 @@ export function pageHref(handle: string, account?: string): Href {
   };
 }
 
-/** Who likes one of the account's own posts. */
-export function likersHref(postId: string): Href {
-  return { pathname: "/likes/[post]", params: { post: postId } };
+/** Who likes one of the account's own posts, or how many like one by `organisation`. */
+export function likersHref(postId: string, organisation?: string): Href {
+  return {
+    pathname: "/likes/[post]",
+    params: { post: postId, ...(organisation !== undefined && { organisation }) },
+  };
 }
 
 /** Where one of the account's own posts shows. */

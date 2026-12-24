@@ -209,6 +209,18 @@ describe("the author's list of who likes a post", () => {
     expect(await api.readLikers(P1, null)).toEqual({ ok: true, value: null });
   });
 
+  it("reads the number alone for a member of the organisation whose post it is", async () => {
+    const { hub, api } = await signedIn();
+    const route = "GET /social/post-likes/{post_id}/likers";
+    const body = { post_id: P1, total: 3, accounts: [], next_cursor: null };
+    hub.queue(route, { status: 200, body }, problem(404, "organisation_not_found"));
+    const value = { total: 3, accounts: [], nextCursor: null };
+    expect(await api.readLikers(P1, null, B)).toEqual({ ok: true, value });
+    expect(likeRequests(hub)).toMatchObject([{ query: `organisation=${B}` }]);
+    // They left it.
+    expect(await api.readLikers(P1, null, B)).toEqual({ ok: true, value: null });
+  });
+
   it("takes a 404 with another code for a refusal, not for a post that is gone", async () => {
     const { hub, api } = await signedIn();
     hub.queue("GET /social/post-likes/{post_id}/likers", problem(404, "not_found"));

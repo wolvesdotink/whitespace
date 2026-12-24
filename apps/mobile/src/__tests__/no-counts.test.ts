@@ -35,8 +35,9 @@
 // answered only to the liker, so the names that read and change it
 // (`readLikes`, `setLike`, the hub's `likes` and `liked`, the store's
 // `likes`) pass only in the files that list them. How many accounts like a
-// post, and who, is the author's alone: `readLikers` is an owner-only slot,
-// and `total` passes only where the author's list reads and shows it.
+// post, and who, is the author's alone, and how many the members' of the
+// organisation in whose voice it is: `readLikers` is an owner-only slot, and
+// `total` passes only where they read it.
 //
 // How often a post or a story was viewed is its author's alone too:
 // `readOwnViews` and the component that shows its answer, `OwnViews`, are
@@ -413,6 +414,21 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/people/PeopleList.tsx",
     name: "readLikers",
     reason: "The author's list of who likes one of its posts, which only the own profile opens.",
+  },
+  {
+    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    name: "readLikers",
+    reason: "How many like a post of an organisation, which the hub answers only its members.",
+  },
+  {
+    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    name: "total",
+    reason: "That number, on the screen that only its members open.",
+  },
+  {
+    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    name: "count",
+    reason: "The value of that number in its sentence.",
   },
   {
     file: "apps/mobile/src/session/controller.ts",
