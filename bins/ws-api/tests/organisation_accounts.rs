@@ -2523,6 +2523,7 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "PUT /comments/by-post/{post_id}/closed",
     "PUT /posts/{post_id}",
     "PUT /posts/{post_id}/pages",
+    "PUT /posts/{post_id}/topic",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -2612,6 +2613,8 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     // Also on its author's timeline and on the page of an organisation.
     let pages = [Some(&*id(&org)), Some(&*project)];
     place(setup, &author, &post, pages, true).await;
+    let (topic, nature) = (format!("/posts/{post}/topic"), json!({"topic": "nature"}));
+    worked(&tell(setup, &author, "PUT", &topic, &nature).await);
 
     let naming = named_by(&["post", "post_id", "post_ids", "post_or_story_id"]);
     let report = json!({"category": "hate", "ground": "guideline", "post_id": post,
@@ -2659,6 +2662,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
             ("GET /posts/by-account/{account}", page(&project)),
             ("GET /posts/explore", get("/posts/explore")),
             ("GET /posts/search", get("/posts/search?q=moss")),
+            ("GET /posts/by-topic/{topic}", get("/posts/by-topic/nature")),
             ("GET /posts/feed", feed),
             ("GET /comments/by-post/{post_id}", get(&comments)),
             (
@@ -4310,6 +4314,10 @@ async fn an_organisation_posts_in_the_projects_it_is_in(pool: PgPool) {
     let created = put(setup, &admin, &at(&post, there)).await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
     let later = post_of(setup, &editor, &org).await;
+    let topic = as_org(&format!("/posts/{later}/topic"), &org);
+    let nature = json!({"topic": "nature"});
+    worked(&tell(setup, &editor, "PUT", &topic, &nature).await);
+    not_acting(&tell(setup, creator, "PUT", &topic, &nature).await);
     let moves = as_org(&format!("/posts/{later}/pages"), &org);
     let to = |page: Option<&str>| json!({"organisation": page, "project": project, "on_timeline": false});
     not_acting(&tell(setup, &editor, "PUT", &moves, &to(None)).await);

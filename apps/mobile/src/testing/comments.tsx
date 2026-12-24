@@ -63,6 +63,7 @@ export async function renderComments(memory: Memory, post = P, author?: string) 
       "post-comments/[post]": () => (
         <CommentsScreen api={memory.api} post={post} {...(author !== undefined && { author })} />
       ),
+      "topic/[topic]": () => null,
       "hidden-comments/[post]": () => <HiddenCommentsScreen api={memory.api} post={post} />,
     },
     `/post-comments/${post}`,

@@ -20,6 +20,7 @@ import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../plac
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
 import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/controller";
 import { type PageKind, type Problem, problemOf } from "../session/problems";
+import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
 
@@ -157,6 +158,8 @@ export type Draft = {
   readonly unread: PageIds;
   /** Whose comments the post takes. The person chooses it anew for each post. */
   readonly commentsFrom: CommentsFrom;
+  /** What the post is about, or `null` for no topic. The person chooses it anew for each post. */
+  readonly topic: Topic | null;
   /**
    * The organisation the post is by, or `null` for the person. They choose it
    * anew for each post. Such a post stands on its page, so `pages` are none.
@@ -238,6 +241,7 @@ const EMPTY: Omit<Draft, "pending"> = {
   pages: NO_PAGES,
   unread: { organisation: null, project: null },
   commentsFrom: "everyone",
+  topic: null,
   voice: null,
   unreadVoice: null,
   photos: [],
@@ -308,7 +312,7 @@ export class DraftStore {
     this.#kept = kept;
     const words = kept.read("post");
     const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
-    const { commentsFrom = EMPTY.commentsFrom, voice: unreadVoice = null } = words;
+    const { commentsFrom = EMPTY.commentsFrom, topic = null, voice: unreadVoice = null } = words;
     this.#draft = {
       ...this.#draft,
       text,
@@ -316,6 +320,7 @@ export class DraftStore {
       paidPartnership,
       unread,
       commentsFrom,
+      topic,
       unreadVoice,
     };
     this.#recording = new RecordingFiles({
@@ -347,7 +352,7 @@ export class DraftStore {
             ? "signed"
             : "unsigned";
     this.#draft = { ...next, pending };
-    const { text, language, paidPartnership, commentsFrom, photos, publishing } = next;
+    const { text, language, paidPartnership, commentsFrom, topic, photos, publishing } = next;
     const pages = {
       organisation: next.pages.organisation?.id ?? next.unread.organisation,
       project: next.pages.project?.id ?? next.unread.project,
@@ -356,7 +361,7 @@ export class DraftStore {
     const settled = publishing.kind === "open" || publishing.kind === "published";
     const sent = settled ? null : signed ? "maybe" : "no";
     const voice = next.voice?.id ?? next.unreadVoice;
-    const words = { text, language, paidPartnership, pages, commentsFrom, voice };
+    const words = { text, language, paidPartnership, pages, commentsFrom, topic, voice };
     this.#kept.keep("post", { ...words, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
@@ -390,6 +395,10 @@ export class DraftStore {
 
   setCommentsFrom(commentsFrom: CommentsFrom): void {
     if (this.#open()) this.#edit({ commentsFrom });
+  }
+
+  setTopic(topic: Topic | null): void {
+    if (this.#open()) this.#edit({ topic });
   }
 
   setPage(kind: PageKind, page: PlacePage | null): void {
@@ -663,7 +672,7 @@ export class DraftStore {
         if (recording !== null && !recordingReady(recording)) return false;
         const held = this.#pending.value;
         const from = held !== null && !held.abandoned ? held : null;
-        const { text, paidPartnership, commentsFrom } = this.#draft;
+        const { text, paidPartnership, commentsFrom, topic } = this.#draft;
         const prepared = this.#api.preparePost(
           {
             text,
@@ -673,6 +682,7 @@ export class DraftStore {
             recording: recording && this.#recording.composed(recording.words),
             places: placesOfNew(pages),
             commentsFrom,
+            topic,
             organisation: voice?.id ?? null,
           },
           from,

@@ -422,6 +422,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "places.title" }) }}
         />
         <Stack.Screen
+          name="topic/[topic]"
+          options={{ title: intl.formatMessage({ id: "topic.title" }) }}
+        />
+        <Stack.Screen
           name="hidden-comments/[post]"
           options={{ title: intl.formatMessage({ id: "comments.hiddenTitle" }) }}
         />

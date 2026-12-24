@@ -205,7 +205,8 @@ export function fakeHub(
       // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/explore":
         return answer(200, pages.get("explore") ?? EMPTY_PAGE);
-      // A search finds nothing, unless a test queues a page.
+      // A search and a topic hold nothing, unless a test queues a page.
+      case "GET /posts/by-topic/music":
       case "GET /posts/search":
         return answer(200, EMPTY_PAGE);
       case "GET /projects/search":

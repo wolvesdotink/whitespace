@@ -245,6 +245,8 @@ export interface PendingPost {
   readonly pages: PostPages | null;
   /** Whose comments the post takes from its publication on, or null for everyone's. No signature covers it. */
   readonly comments: CommentLimit | null;
+  /** What the post is about from its publication on, or null for no topic. No signature covers it. */
+  readonly topic: PostTopic | null;
   /** The organisation the post is by, 32 lowercase hex digits, or null for the person. */
   readonly organisation: string | null;
   /** The hosted provider the grants name, once the first grant arrived. */
@@ -273,14 +275,19 @@ export type PostPages = NonNullable<NewPostBody["pages"]>;
 /** Whose comments a new post takes, as `PUT /posts/{post_id}` takes it. */
 export type CommentLimit = NonNullable<NewPostBody["comments"]>;
 
+/** What a new post is about, as `PUT /posts/{post_id}` takes it. */
+export type PostTopic = NonNullable<NewPostBody["topic"]>;
+
 /**
  * What a person means to publish, and where. Without `pages`, on their
- * profile alone; without `comments`, for comments of everyone. With
+ * profile alone; without `comments`, for comments of everyone; without
+ * `topic`, about none. With
  * `organisation` it is by that one, and shows on its page.
  */
 export type PlacedDraft = PostDraft & {
   readonly pages?: PostPages | null;
   readonly comments?: CommentLimit | null;
+  readonly topic?: PostTopic | null;
   readonly organisation?: string | null;
 };
 
@@ -403,6 +410,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       paidPartnership: draft.paidPartnership ?? false,
       pages: draft.pages ?? null,
       comments: draft.comments ?? null,
+      topic: draft.topic ?? null,
       organisation: draft.organisation ?? null,
       provider: null,
       uploads: Object.freeze(uploads),
@@ -416,8 +424,8 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
 /**
  * `pending` with `draft` as what the person means to publish now.
  *
- * Text, alt text, language, label, pages and whose comments it takes may
- * change at any step before the post is signed: the manifest stays. A change of the files keeps the uploads of
+ * Text, alt text, language, label, pages, whose comments it takes and its
+ * topic may change at any step before the post is signed: the manifest stays. A change of the files keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
  * or the next `publishPost` deletes at the hub. Another author keeps neither,
  * since the uploads count for the account that asked for them. Once the post is signed it
@@ -440,19 +448,18 @@ export function revisePost(
     const { revision, retired } = { revision: pending.revision + 1, retired: retire(pending) };
     return { ok: true, pending: Object.freeze({ ...next, revision, retired }) };
   }
+  const revised = {
+    ...pending,
+    revision: pending.revision + 1,
+    blocks: next.blocks,
+    language: next.language,
+    paidPartnership: next.paidPartnership,
+    pages: next.pages,
+    comments: next.comments,
+    topic: next.topic,
+  };
   if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
-    return {
-      ok: true,
-      pending: Object.freeze({
-        ...pending,
-        revision: pending.revision + 1,
-        blocks: next.blocks,
-        language: next.language,
-        paidPartnership: next.paidPartnership,
-        pages: next.pages,
-        comments: next.comments,
-      }),
-    };
+    return { ok: true, pending: Object.freeze(revised) };
   }
   const uploads: Record<string, UploadState> = {};
   for (const id of Object.keys(next.uploads)) {
@@ -461,13 +468,7 @@ export function revisePost(
   return {
     ok: true,
     pending: Object.freeze({
-      ...pending,
-      revision: pending.revision + 1,
-      blocks: next.blocks,
-      language: next.language,
-      paidPartnership: next.paidPartnership,
-      pages: next.pages,
-      comments: next.comments,
+      ...revised,
       uploads: Object.freeze(uploads),
       manifest: null,
       retired: retire(pending),
@@ -1774,6 +1775,7 @@ class Run {
           post: post.envelope,
           ...(this.pending.pages !== null && { pages: this.pending.pages }),
           ...(this.pending.comments !== null && { comments: this.pending.comments }),
+          ...(this.pending.topic !== null && { topic: this.pending.topic }),
         },
         ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
       });

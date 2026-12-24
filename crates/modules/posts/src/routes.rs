@@ -39,14 +39,14 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::ordering::{Rule, explore_hour};
+use crate::ordering::{Rule, Topic, explore_hour};
 use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
 use ws_core::HubRecordSigner;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// member names, the pages and the limit of the comments.
+/// member names, the pages, the limit of the comments and the topic.
 pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 256;
 
 /// `Cache-Control` of every answer of the module. A deleted post must stop
@@ -75,6 +75,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::PostWrite, routes!(put_post_pages)))
         .routes(limited(LimitClass::PostWrite, routes!(delete_post_page)))
+        .routes(limited(LimitClass::PostWrite, routes!(put_post_topic)))
         .routes(limited(LimitClass::PostRead, routes!(get_post)))
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
         .routes(limited(
@@ -83,6 +84,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_project_post)))
         .routes(limited(LimitClass::PostRead, routes!(get_explore)))
+        .routes(limited(LimitClass::PostRead, routes!(list_topic_posts)))
         .routes(limited(LimitClass::PostSearch, routes!(search_posts)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
         .routes(open_to_closed(limited(
@@ -122,6 +124,17 @@ pub struct NewPost {
     /// everyone's.
     #[serde(default)]
     pub comments: Option<CommentLimit>,
+    /// What the post is about from the start. Without it, it has no topic.
+    #[serde(default)]
+    pub topic: Option<Topic>,
+}
+
+/// What a post is about.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PostTopic {
+    /// The topic, or null for none.
+    pub topic: Option<Topic>,
 }
 
 /// Where a post shows.
@@ -217,6 +230,10 @@ pub struct PostView {
     /// post shows on, 32 lowercase hex digits. Absent if there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Hub data, outside every signature: what the post is about, as its author
+    /// said. Absent if they said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<Topic>,
     /// Whether the post is on its author's timeline. Only `GET /posts/own`
     /// says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,6 +493,8 @@ enum Kind {
     SearchNewest = 0x06,
     /// The `cursor` of a search, oldest first.
     SearchOldest = 0x07,
+    /// The `cursor` of the posts of one topic.
+    Topic = 0x08,
 }
 
 /// The largest sequence number a cursor or mark carries: the largest value
@@ -622,6 +641,7 @@ fn post_views(served: &Served) -> Vec<PostView> {
                 .collect(),
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
+            topic: post.topic,
             on_timeline: post.readers.map(|_| post.places.on_timeline),
             readers: post.readers,
         })
@@ -857,7 +877,7 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             body = PublishedView,
             headers(("Location" = String, description = "The path of the post.")),
         ),
-        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it.", body = PublishedView),
+        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. And `topic`: `PUT /posts/{post_id}/topic` changes it.", body = PublishedView),
         (
             status = 400,
             description = "`malformed`: the path, the query or the body does not parse, or the \
@@ -970,7 +990,10 @@ async fn put_post(
     let post_id = path_post_id(post_id)?;
     pick(signed.query_pairs(), [])?;
     let body: NewPost = serde_json::from_slice(signed.body()).map_err(|_| {
-        malformed("The body is not a JSON object with a post, its pages and its limit of comments.")
+        malformed(
+            "The body is not a JSON object with a post, its pages, its limit of comments and \
+             its topic.",
+        )
     })?;
     let wanted = body.pages.map(PostPlaces::places).transpose()?;
     if wanted.is_some() {
@@ -995,6 +1018,7 @@ async fn put_post(
         &post,
         wanted,
         body.comments,
+        body.topic,
         &shared.env,
     )
     .await?;
@@ -1664,31 +1688,45 @@ async fn list_account_posts(
     let before = decode(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
     let audience = audience(&state, reader)?;
-    let place = (&account, before, limit);
+    let place = (Listed::Page(&account), before, limit);
     let page = list_posts(&state, &audience, Kind::Account, place).await?;
     Ok(Json(page))
 }
 
-/// The page `limit` long of the posts of `account` below `before`, with
+/// Whose posts a list holds.
+#[derive(Debug, Clone, Copy)]
+enum Listed<'a> {
+    /// Those of a person, an organisation or a project.
+    Page(&'a AccountId),
+    /// Everybody's with the topic.
+    Topic(Topic),
+}
+
+/// The page `limit` long of the posts that are `listed`, below `before`, with
 /// cursors of `kind`: those that the `audience` reads there.
 async fn list_posts(
     state: &AppState,
     audience: &Audience<'_>,
     kind: Kind,
-    (account, before, limit): (&AccountId, Option<u64>, u32),
+    (listed, before, limit): (Listed<'_>, Option<u64>, u32),
 ) -> Result<PostPage, Failure> {
     for _ in 0..READ_ATTEMPTS {
-        let page = store::account_page(
-            state.pool(),
-            directory(state)?,
-            hub(state)?,
-            records(state)?,
-            audience,
-            account,
-            before,
-            limit,
-        )
-        .await?;
+        let (pool, directory) = (state.pool(), directory(state)?);
+        let (hub, records) = (hub(state)?, records(state)?);
+        let page = match listed {
+            Listed::Page(account) => {
+                store::account_page(
+                    pool, directory, hub, records, audience, account, before, limit,
+                )
+                .await?
+            }
+            Listed::Topic(topic) => {
+                store::topic_page(
+                    pool, directory, hub, records, audience, topic, before, limit,
+                )
+                .await?
+            }
+        };
         let answers = directory_answers(state, &page.served, page.following_post.as_ref()).await?;
         let Some(directory) = answers else {
             continue;
@@ -1740,7 +1778,7 @@ async fn list_project_posts(
     let before = decode(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
     let audience = member_audience(&state, &signed)?;
-    let place = (&project, before, limit);
+    let place = (Listed::Page(&project), before, limit);
     let page = list_posts(&state, &audience, Kind::Account, place).await?;
     Ok(Json(page))
 }
@@ -1828,7 +1866,7 @@ async fn list_own_posts(
         own: true,
         ..audience(&state, Reader::signed_in())?
     };
-    let place = (&account, before, limit);
+    let place = (Listed::Page(&account), before, limit);
     let page = list_posts(&state, &audience, Kind::Own, place).await?;
     Ok(Json(page))
 }
@@ -1920,6 +1958,74 @@ async fn put_post_pages(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Say what a post is about.
+///
+/// The author gives the post one topic of the list, another one or none, at
+/// any time, and an editor, an admin or an owner of an organisation does so for a
+/// post in its voice. Its place in time stays, on every page and in every feed.
+/// The post itself does not change: the topic is the hub's word, which no
+/// signature of the post covers. Idempotent.
+#[utoipa::path(
+    put,
+    path = "/{post_id}/topic",
+    tag = "posts",
+    params(
+        ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits."),
+    ),
+    request_body(content = PostTopic, description = "The topic of the post."),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The post has this topic, or none."),
+        (
+            status = 400,
+            description = "`malformed`: the path, the query or the body does not parse, or the \
+                           list has no such topic. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: no post of the caller, or of the organisation, has \
+                           this id, or a moderator removed it. `organisation_not_found`: the \
+                           caller is no editor, admin or owner of an organisation with this id \
+                           that has a voice key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn put_post_topic(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let post_id = path_post_id(post_id)?;
+    pick(signed.query_pairs(), [b"organisation"])?;
+    let body: PostTopic = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body does not name a topic of the list, or null."))?;
+    store::set_topic(&state, &signed, &post_id, body.topic).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Take a post off a page.
 ///
 /// An owner or an admin of an organisation or a project takes a post off it.
@@ -2000,7 +2106,9 @@ async fn delete_post_page(
 /// age, and a new period begins within a minute of a publication. Each
 /// account contributes at most three posts, its newest. The hub draws the
 /// sample once per period at random, and nobody can know the order before
-/// the period is drawn. The
+/// the period is drawn. It draws equally from every topic: of each 13 posts one
+/// is from each topic that has at least ten posts to draw from, while they
+/// last, and the others are from all other posts, also those without a topic. The
 /// answer names the rule in `rule`. Nothing about the caller decides the
 /// order: the request is not signed and the hub learns nothing about who
 /// looked.
@@ -2089,6 +2197,73 @@ async fn get_explore(
         next_cursor: last.map(|last| encode_explore(period, last.saturating_add(1))),
         rule: Rule::ExploreSample,
     }))
+}
+
+/// The posts of one topic.
+///
+/// The posts whose authors gave them this topic, newest first as in
+/// `GET /posts/by-account/{account}`, in pages. They are those that the same
+/// reader finds in Explore and in the search: none that shows on no public page,
+/// none of a closed account and, without a reading pass, none of an account that
+/// keeps its posts for people who are signed in. No answer says how many there
+/// are. The topic is its author's word, by the hub, which no signature covers.
+#[utoipa::path(
+    get,
+    path = "/by-topic/{topic}",
+    tag = "posts",
+    params(
+        ("topic" = Topic, Path, description = "The topic."),
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+    ),
+    security((), ("whitespace_reading_pass" = [])),
+    responses(
+        (status = 200, description = "One page of the posts of the topic, newest first.", body = PostPage),
+        (
+            status = 400,
+            description = "`malformed`: the list has no such topic, or the query has another \
+                           parameter, or one twice. `invalid_cursor`: the cursor is malformed or \
+                           belongs to another list. `invalid_limit`: the limit is not a whole \
+                           number from 1 to 50.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
+        (
+            status = 500,
+            description = "Internal error.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn list_topic_posts(
+    State(state): State<AppState>,
+    reader: Reader,
+    topic: PathParam,
+    query: RawQuery,
+) -> Result<Json<PostPage>, Failure> {
+    let topic = topic
+        .ok()
+        .and_then(|Path(word)| Topic::from_word(&word))
+        .ok_or_else(|| malformed("The list has no such topic."))?;
+    let query = unsigned_query(&query)?;
+    let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
+    let place = (
+        Listed::Topic(topic),
+        decode(Kind::Topic, cursor)?,
+        page_limit(limit)?,
+    );
+    let audience = audience(&state, reader)?;
+    let page = list_posts(&state, &audience, Kind::Topic, place).await?;
+    Ok(Json(page))
 }
 
 /// Search posts by their words.
@@ -2521,6 +2696,7 @@ mod tests {
                                     on_timeline: true,
                                     author_left: false,
                                 },
+                                topic: None,
                                 readers: None,
                             })
                             .collect(),
@@ -2589,6 +2765,7 @@ mod tests {
                 on_timeline: false,
             }),
             comments: Some(CommentLimit::Followers),
+            topic: Some(Topic::Photography),
         })
         .unwrap_or_default();
         assert!(body.len() <= BODY_LIMIT_BYTES, "{}", body.len());

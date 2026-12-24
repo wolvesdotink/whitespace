@@ -3890,6 +3890,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/by-topic/{topic}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The posts of one topic.
+         * @description The posts whose authors gave them this topic, newest first as in
+         *     `GET /posts/by-account/{account}`, in pages. They are those that the same
+         *     reader finds in Explore and in the search: none that shows on no public page,
+         *     none of a closed account and, without a reading pass, none of an account that
+         *     keeps its posts for people who are signed in. No answer says how many there
+         *     are. The topic is its author's word, by the hub, which no signature covers.
+         */
+        get: operations["list_topic_posts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/explore": {
         parameters: {
             query?: never;
@@ -3905,7 +3930,9 @@ export interface paths {
          *     age, and a new period begins within a minute of a publication. Each
          *     account contributes at most three posts, its newest. The hub draws the
          *     sample once per period at random, and nobody can know the order before
-         *     the period is drawn. The
+         *     the period is drawn. It draws equally from every topic: of each 13 posts one
+         *     is from each topic that has at least ten posts to draw from, while they
+         *     last, and the others are from all other posts, also those without a topic. The
          *     answer names the rule in `rule`. Nothing about the caller decides the
          *     order: the request is not signed and the hub learns nothing about who
          *     looked.
@@ -4290,6 +4317,30 @@ export interface paths {
          */
         get: operations["get_publisher"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{post_id}/topic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say what a post is about.
+         * @description The author gives the post one topic of the list, another one or none, at
+         *     any time, and an editor, an admin or an owner of an organisation does so for a
+         *     post in its voice. Its place in time stays, on every page and in every feed.
+         *     The post itself does not change: the topic is the hub's word, which no
+         *     signature of the post covers. Idempotent.
+         */
+        put: operations["put_post_topic"];
         post?: never;
         delete?: never;
         options?: never;
@@ -8565,6 +8616,7 @@ export interface components {
              *     32 of docs/protocol/posts.md, in base64url without padding.
              */
             post: string;
+            topic?: components["schemas"]["Topic"] | null;
         };
         /**
          * @description Where the push service of the caller's device reaches it. `kind` names
@@ -9758,6 +9810,10 @@ export interface components {
          * @enum {string}
          */
         PostReaders: "everyone" | "project" | "author";
+        /** @description What a post is about. */
+        PostTopic: {
+            topic?: components["schemas"]["Topic"] | null;
+        };
         /**
          * @description One post as a viewer verifies it: the envelope and the record, exactly
          *     as the hub stores them, and for a post with media the manifest
@@ -9822,6 +9878,7 @@ export interface components {
             /** @description The publication record, in base64url without padding. */
             publication: string;
             readers?: components["schemas"]["PostReaders"] | null;
+            topic?: components["schemas"]["Topic"] | null;
         };
         /**
          * @description An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.
@@ -11743,6 +11800,12 @@ export interface components {
              */
             version: string;
         };
+        /**
+         * @description What a post is about, as its author says: at most one of this fixed list.
+         *     No signature covers it.
+         * @enum {string}
+         */
+        Topic: "art" | "photography" | "music" | "film" | "books" | "games" | "science" | "nature" | "food" | "sport" | "travel" | "society";
         /**
          * @description The state of a transfer intent, as section 2 of the decision defines it.
          * @enum {string}
@@ -22630,6 +22693,66 @@ export interface operations {
             };
         };
     };
+    list_topic_posts: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The topic. */
+                topic: components["schemas"]["Topic"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the posts of the topic, newest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`: the list has no such topic, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_explore: {
         parameters: {
             query?: {
@@ -23134,7 +23257,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. */
+            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. And `topic`: `PUT /posts/{post_id}/topic` changes it. */
             200: {
                 content: {
                     "application/json": components["schemas"]["PublishedView"];
@@ -23516,6 +23639,68 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_post_topic: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The topic of the post. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostTopic"];
+            };
+        };
+        responses: {
+            /** @description The post has this topic, or none. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the path, the query or the body does not parse, or the list has no such topic. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: no post of the caller, or of the organisation, has this id, or a moderator removed it. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

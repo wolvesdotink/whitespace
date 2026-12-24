@@ -8,6 +8,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome, Post, PostPlaces } from "../session/controller";
 import { mayHaveArrived, type PageKind } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { PostTopic } from "../topics/PostTopic";
 import { Opening } from "./Opening";
 import { PageChoice } from "./PageChoice";
 import { type ChosenPages, hidesElsewhere, placesOf, readersOf, readPlacePage } from "./pages";
@@ -44,7 +45,8 @@ async function readShown(api: AccountApi, id: string): Promise<Outcome<Shown>> {
 /**
  * Where one of the account's own posts shows: on its profile, on the page of
  * an organisation, in a project. Every opening asks the hub, since an owner
- * or admin may have taken the post off meanwhile.
+ * or admin may have taken the post off meanwhile. Its topic stands here too:
+ * a post that not everybody reads has no page of its own to change it on.
  */
 export function PostPlacesScreen({ api, id }: { api: AccountApi; id: string }) {
   const leave = useLeave("/profile");
@@ -78,6 +80,7 @@ function PlacesForm({
   const [picking, setPicking] = useEntered(change, PICKING_NONE);
   // After a lost answer the hub may hold another choice than `now`.
   const [unsure, setUnsure] = useState(false);
+  const [topic, setTopic] = useState(post.topic ?? null);
   const wanted = placesOf(chosen, onTimeline);
   const same =
     wanted.organisation === now.organisation &&
@@ -170,6 +173,17 @@ function PlacesForm({
           <Text aria-live="polite">{intl.formatMessage({ id: "places.nowhere" })}</Text>
         )}
       </Panel>
+      <PostTopic
+        api={api}
+        post={post.id}
+        topic={topic}
+        named
+        onChanged={setTopic}
+        onFailed={async () => {
+          const stands = await readShown(api, post.id);
+          if (stands.ok) setTopic(stands.value.post.topic ?? null);
+        }}
+      />
     </ActionScreen>
   );
 }

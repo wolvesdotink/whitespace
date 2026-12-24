@@ -1387,6 +1387,15 @@ export const operationTable = {
       }
     }
   },
+  "/posts/by-topic/{topic}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/explore": {
     "get": {
       "signed": false,
@@ -1494,6 +1503,14 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/posts/{post_id}/topic": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

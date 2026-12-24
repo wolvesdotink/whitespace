@@ -125,6 +125,9 @@ impl Site {
             let saved = setup.signed(&device, "PUT", "/profiles/me", &profile);
             assert_eq!(setup.send(saved).await.status, StatusCode::CREATED);
             posts.push(publish(&setup, &device, handle).await);
+            let topic = format!("/posts/{}/topic", posts[posts.len() - 1]);
+            let set = setup.signed(&device, "PUT", &topic, r#"{"topic": "nature"}"#);
+            assert_eq!(setup.send(set).await.status, StatusCode::NO_CONTENT);
             send(&setup, &device, &comment(&device, &posts[0], handle)).await;
             assert_eq!(review(&setup).await.decided, 1);
             let text = TextBlock::new(handle).unwrap_or_else(|err| panic!("{err}"));
@@ -235,12 +238,13 @@ impl Site {
 
     /// Each unsigned list of what several accounts published, as its route,
     /// what its parameter names and the member with the items.
-    fn lists(&self) -> [(&'static str, String, &'static str); 5] {
+    fn lists(&self) -> [(&'static str, String, &'static str); 6] {
         let post = self.posts[0].clone();
         let account = hex(self.people[0].account.as_bytes());
         [
             ("GET /comments/by-post/{post_id}", post, "comments"),
             ("GET /posts/explore", String::new(), "posts"),
+            ("GET /posts/by-topic/{topic}", "nature".to_owned(), "posts"),
             ("GET /posts/search", String::new(), "posts"),
             ("GET /profiles/search", String::new(), "profiles"),
             ("GET /payments/supporters/{recipient}", account, "accounts"),

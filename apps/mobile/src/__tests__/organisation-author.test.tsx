@@ -199,12 +199,14 @@ it("lists all its posts for its members, says who sees each, and lets an editor 
   ]);
 });
 
-it("lets an editor manage the comments on a post in its voice, on the way from its page", async () => {
+it("lets an editor manage the topic and the comments of a post in its voice, on the way from its page", async () => {
   const { api, requests } = hub([{ account: OWN, role: "editor" }]);
   await openMenu(api);
   await fireEvent.press(await screen.findByRole("link", { name: en["comments.open"] }));
   const named = (id: "comments.hideName" | "comments.pinName" | "comments.showAgainName") =>
     en[id].replace("{name}", inSentence("Mira"));
+  await press(en["topic.change"]);
+  await press(en["topic.music"]);
   await press(named("comments.pinName"));
   await screen.findByText(en["comments.pinned"]);
   await press(named("comments.hideName"));
@@ -225,6 +227,7 @@ it("lets an editor manage the comments on a post in its voice, on the way from i
   await screen.findByText(en["comments.hiddenEmptyTitle"]);
   const acted = requests.filter((request) => request.includes(`?organisation=${NORTH}`));
   expect(acted).toEqual([
+    `PUT /posts/${POST}/topic?organisation=${NORTH} music`,
     `PUT /comments/k1/pinned?organisation=${NORTH}`,
     `PUT /comments/k1/hidden?organisation=${NORTH}`,
     `PUT /comments/by-post/${POST}/closed?organisation=${NORTH}&except=followers`,

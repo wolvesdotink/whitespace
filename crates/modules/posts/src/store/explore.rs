@@ -10,7 +10,7 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{
     Audience, DbRow, MAX_BATCH, Page, Row, begin, begin_page, begin_read, page_of,
-    published_accounts, row, servable,
+    published_accounts, row, servable, topic_from_db,
 };
 use crate::env::Env;
 use crate::error::Failure;
@@ -28,9 +28,9 @@ const EXPLORE_LOCK_CLASS: i32 = 0x6578_706c;
 
 /// The candidates of a draw: from the posts published at `$1` or later, the
 /// newest `$2` of each account.
-const WINDOW_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
+const WINDOW_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at, p.topic
      FROM (
-         SELECT q.post_id, q.account, q.seq, q.published_at,
+         SELECT q.post_id, q.account, q.seq, q.published_at, q.topic,
                 ROW_NUMBER() OVER (PARTITION BY q.account ORDER BY q.seq DESC) AS rn
          FROM posts.posts q
          WHERE q.published_at >= $1 AND NOT q.deleted AND q.withheld_by IS NULL
@@ -42,7 +42,7 @@ const WINDOW_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
 /// time and stops at the last one it needs. Postgres looks the oldest place
 /// of an account up once and keeps it, so an account with many posts costs
 /// one read of each. On a busy window it is slower than [`WINDOW_SQL`].
-const NEWEST_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
+const NEWEST_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at, p.topic
      FROM posts.posts p
      LEFT JOIN LATERAL (
          SELECT n.seq FROM posts.posts n
@@ -75,23 +75,27 @@ async fn current(conn: &mut PgConnection, now: i64, hour: i64) -> Result<Option<
     Ok(period.map(i64::unsigned_abs))
 }
 
+/// `post_id`, `account`, `seq`, `published_at`, `topic`.
+type CandidateRow = (Vec<u8>, Vec<u8>, i64, i64, Option<String>);
+
 async fn candidates(
     conn: &mut PgConnection,
     sql: &'static str,
     first: i64,
 ) -> Result<Vec<PostAttributes>, Failure> {
-    let found: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(sql)
+    let found: Vec<CandidateRow> = sqlx::query_as(sql)
         .bind(first)
         .bind(i64::from(EXPLORE_POSTS_PER_ACCOUNT))
         .fetch_all(conn)
         .await?;
     found
         .into_iter()
-        .map(|(post_id, account, seq, published_at)| {
+        .map(|(post_id, account, seq, published_at, topic)| {
             Ok(PostAttributes {
                 post_id: text::post_id_from_db(&post_id)?,
                 account: text::account_from_db(&account)?,
                 pages: [None, None],
+                topic: topic_from_db(topic),
                 published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
                 seq: text::seq_from_db(seq)?,
             })
@@ -210,7 +214,7 @@ pub(crate) async fn draw_explore(
 /// The query of a page: the columns of a [`DbRow`], then the position.
 const PAGE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
             p.envelope, p.signer_key_id, p.record, p.manifest_id, p.organisation, p.project,
-            p.on_timeline, p.author_left, s.position
+            p.on_timeline, p.author_left, p.topic, s.position
      FROM posts.explore_sample s
      JOIN posts.posts p ON p.post_id = s.post_id
         AND NOT p.deleted AND p.withheld_by IS NULL

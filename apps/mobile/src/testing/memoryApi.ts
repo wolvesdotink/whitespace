@@ -655,6 +655,12 @@ export function memoryApi(
       hintsFit: image.hints !== null,
     };
   };
+  /** What everybody reads, newest first. */
+  const everybodys = () =>
+    [...state.posts.values()]
+      .flat()
+      .filter((post) => post.kind === "text" && !state.deleted.has(post.author))
+      .sort((a, b) => publishedOf(b) - publishedOf(a));
   const api: AccountApi = {
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     voice: NO_VOICE,
@@ -915,14 +921,15 @@ export function memoryApi(
       requests.push(`GET /posts/explore${cursor === null ? "" : `?cursor=${cursor}`}`);
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readExplore");
       if (answer !== undefined) return answer;
-      const all = [...state.posts.values()]
-        .flat()
-        .filter((post) => {
-          const author = post.kind === "text" ? post.author : null;
-          return author !== null && !state.deleted.has(author);
-        })
-        .sort((a, b) => publishedOf(b) - publishedOf(a));
-      const { items, nextCursor } = page(all, cursor);
+      const { items, nextCursor } = page(everybodys(), cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readTopic: async (topic, cursor) => {
+      requests.push(`GET /posts/by-topic/${topic}${cursor === null ? "" : `?cursor=${cursor}`}`);
+      const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readTopic");
+      if (answer !== undefined) return answer;
+      const about = everybodys().filter((post) => post.kind === "text" && post.topic === topic);
+      const { items, nextCursor } = page(about, cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
     readFeed: async (cursor) => {
@@ -1452,6 +1459,7 @@ export function memoryApi(
         paidPartnership: post.paidPartnership,
         pages: pagesOf(post.places),
         comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
+        topic: post.topic,
         organisation: post.organisation,
         provider: null,
         uploads: from?.uploads ?? {},
@@ -1560,8 +1568,8 @@ export function memoryApi(
           const { contentId, width, height, altText } = block.image;
           return photo(contentId, width / height, altText);
         });
-        const { paidPartnership } = pending;
-        const stored = { ...imagePost(post.id, author, parts, newest), paidPartnership };
+        const { paidPartnership, topic } = pending;
+        const stored = { ...imagePost(post.id, author, parts, newest), paidPartnership, topic };
         state.posts.set(author, [stored, ...own]);
         if (pending.comments !== null) state.commentsFrom.set(post.id, pending.comments);
       }
@@ -1653,6 +1661,19 @@ export function memoryApi(
         OWN,
         posts.map((post) =>
           post.id === postId && post.kind === "text" ? { ...post, places } : post,
+        ),
+      );
+      return { ok: true, value: null };
+    },
+    setTopic: async (postId, topic, organisation) => {
+      requests.push(`PUT /posts/${postId}/topic${ofOrganisation(organisation)} ${topic}`);
+      const answer = queued<null>("setTopic");
+      if (answer !== undefined) return answer;
+      const author = organisation ?? OWN;
+      state.posts.set(
+        author,
+        (state.posts.get(author) ?? []).map((post) =>
+          post.id === postId && post.kind === "text" ? { ...post, topic } : post,
         ),
       );
       return { ok: true, value: null };

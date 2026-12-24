@@ -7,6 +7,7 @@ import type { CommentsFrom } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import type { PageKind } from "../session/problems";
 import type { KeyValue } from "../stories/opened";
+import { isTopic, type Topic } from "../topics/topics";
 
 export type Words = {
   readonly text: string;
@@ -16,6 +17,8 @@ export type Words = {
   readonly pages?: PageIds;
   /** Whose comments a post takes, for the same reason. */
   readonly commentsFrom?: CommentsFrom;
+  /** What a post is about. */
+  readonly topic?: Topic | null;
   /** The id of the organisation a post is by, without which it would come back as the person's own. */
   readonly voice?: string | null;
   /** How many photos were with the text. They are not kept. */
@@ -41,6 +44,7 @@ function wordsIn(value: unknown): Words {
     paidPartnership,
     pages,
     commentsFrom,
+    topic,
     voice,
     photos,
     sent,
@@ -56,6 +60,7 @@ function wordsIn(value: unknown): Words {
     },
     commentsFrom:
       commentsFrom === "followers" || commentsFrom === "nobody" ? commentsFrom : "everyone",
+    topic: isTopic(topic) ? topic : null,
     voice: typeof voice === "string" ? voice : null,
     photos: typeof photos === "number" ? photos : 0,
     sent: sent === "no" || sent === "maybe" ? sent : null,

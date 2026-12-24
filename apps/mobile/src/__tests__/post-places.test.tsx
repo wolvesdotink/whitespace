@@ -125,6 +125,23 @@ it("warns that a post on the page of an organisation tells a membership the pers
   expect(await meaning("organisation")).toHaveTextContent(new RegExp(en["places.hiddenMember"]));
 });
 
+it("changes the topic of a post in a private project at once, and after a lost answer shows the one the hub holds", async () => {
+  const world = hub({ ...PROFILE, project: SHIFT }, "project");
+  await open(world);
+  expect(screen.getByText(en["topic.unset"])).toBeOnTheScreen();
+  await press(en["topic.change"]);
+  await press(en["topic.film"]);
+  expect(await screen.findByText("Topic: Film")).toBeOnTheScreen();
+  expect(sent(world)).toEqual([`PUT /posts/${POST}/topic film`]);
+  // The hub took the change whose answer is lost.
+  world.memory.queue("setTopic", refused({ kind: "unreachable" }));
+  const post = { ...textPost(POST, OWN, "Dusk", 1), places: { ...PROFILE, project: SHIFT } };
+  world.memory.world.posts.set(OWN, [{ ...post, topic: "music" }]);
+  await press(en["topic.change"]);
+  await press(en["topic.music"]);
+  expect(await screen.findByText("Topic: Music")).toBeOnTheScreen();
+});
+
 it("says of a private project that nobody else sees the post, and from which day everyone does", async () => {
   await open(hub());
   await press(en["places.changeProject"]);
