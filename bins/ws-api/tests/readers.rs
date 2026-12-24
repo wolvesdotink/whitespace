@@ -202,7 +202,7 @@ impl Site {
 
     /// Each unsigned list of what several accounts published, as its route,
     /// what its parameter names and the member with the items.
-    fn lists(&self) -> [(&'static str, String, &'static str); 4] {
+    fn lists(&self) -> [(&'static str, String, &'static str); 5] {
         let post = self.posts[0].clone();
         let account = hex(self.people[0].account.as_bytes());
         [
