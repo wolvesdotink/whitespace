@@ -10,7 +10,7 @@ import { createIntl } from "react-intl";
 import type { Post, Statement, WithheldComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
-import { RULES, statementText } from "../statements/sentences";
+import { inVoice, RULES, statementText } from "../statements/sentences";
 import { fakeHub } from "../testing/fakeHub";
 import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -45,13 +45,13 @@ function statement(change: Change = {}): Statement {
   return Object.assign(base, change);
 }
 
-/** A verified post of the own account, written in German, that is advertising. */
-function german(publishedAt: number): Post {
+/** A verified post, of the own account unless `author` says otherwise, written in German, that is advertising. */
+function german(publishedAt: number, author = OWN): Post {
   const parts = [{ kind: "text", text: "Ein Beitrag." }] as const;
   return {
     id: POST,
     kind: "text",
-    author: OWN,
+    author,
     parts,
     language: "de",
     paidPartnership: true,
@@ -159,7 +159,7 @@ describe("the sentences of a statement", () => {
     const text = statementText(statement({ ...story, media_delisted: false }));
     expect(say(text.decision)).toEqual([
       "Whitespace removed your story on January 15, 2027.",
-      expect.stringMatching(/^You published this story on January 15, 2027, 7:00/),
+      expect.stringMatching(/^This story was published on January 15, 2027, 7:00/),
       en["statements.reachPlatform"],
       en["statements.storyEnd"],
       "The decision says the story breaks the law: \u2068Section 130 of the Criminal Code\u2069.",
@@ -767,5 +767,73 @@ describe("a complaint", () => {
     expect(second).toEqual(first);
     expect(memory.complaints).toHaveLength(2);
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["complaint.received"]);
+  });
+});
+
+describe("the decisions about an organisation", () => {
+  const NORTH = "b".repeat(32);
+  const ref = (kind: "post" | "story" | "organisation" | "project") => ({
+    content: {
+      kind,
+      ...(kind === "organisation" && { organisation_id: NORTH }),
+      ...(kind === "project" && { project_id: NORTH }),
+      ...((kind === "post" || kind === "story") && { author: NORTH }),
+      ...(kind === "post" && { post_id: POST }),
+      ...(kind === "story" && { story_id: POST }),
+    },
+  });
+
+  it.each(["post", "story", "organisation", "project"] as const)(
+    "speak of a %s as such, and as nothing of the reader's own",
+    (kind) => {
+      const intl = createIntl({ locale: "en", messages: en });
+      const states: Change[] = [
+        { kept_until: DECIDED + 86_400, terrorist: true, published_at: DECIDED - 60 },
+        { withheld_nothing: true, complaint: { state: "not_available" } },
+        { complaint: { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED } },
+        { complaint: decided("upheld") },
+        REVERSED,
+      ];
+      for (const change of states) {
+        const { decision, facts, complaint } = inVoice(
+          statementText(statement({ ...ref(kind), media_delisted: false, ...change })),
+        );
+        const lines = [
+          ...decision,
+          ...facts,
+          ...(complaint?.lines ?? []),
+          ...(complaint?.after ?? []),
+        ];
+        const said = decision.map(({ id, values }) => intl.formatMessage({ id }, values)).join(" ");
+        expect(said).toContain(kind);
+        expect(/\bpost\b/.test(said)).toBe(kind === "post");
+        for (const { id, values } of lines) {
+          expect(intl.formatMessage({ id }, values)).not.toMatch(/\byou\b|\byour\b|each person/i);
+        }
+      }
+    },
+  );
+
+  it("show an admin what was removed and take the organisation's complaint", async () => {
+    const north = german(DECIDED - 60, NORTH);
+    const memory = memoryApi({
+      statements: [statement(ref("post"))],
+      withheld: new Map([[POST, { post: north, delisted: [] }]]),
+      time: DECIDED + 86_400,
+    });
+    await renderScreens(memory.api, {
+      index: () => <StatementsScreen api={memory.api} organisation={NORTH} />,
+    });
+    expect(await screen.findByText("Ein Beitrag.")).toBeOnTheScreen();
+    expect(screen.getByText(en["statements.voice.intro"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: /^Complain about this decision/ }));
+    await fireEvent.changeText(screen.getByLabelText(en["complaint.label"]), REASONS);
+    await fireEvent.press(screen.getByRole("button", { name: en["complaint.send"] }));
+    expect(await screen.findByText(/received the organisation's complaint/)).toBeOnTheScreen();
+    expect(memory.requests).toEqual([
+      `GET /moderation/statements?organisation=${NORTH}`,
+      `GET /posts/withheld/${POST}?organisation=${NORTH}`,
+      `POST /moderation/complaints?organisation=${NORTH}`,
+    ]);
   });
 });

@@ -404,3 +404,30 @@ export function statementText(statement: Statement): StatementText {
     complete: known.every(Boolean),
   };
 }
+
+/** The sentences that speak of the reader's own content or complaint, as they stand about an organisation's. */
+const IN_VOICE: Partial<Record<MessageId, MessageId>> = {
+  "statements.removed": "statements.voice.removed",
+  "statements.removedGone": "statements.voice.removedGone",
+  "statements.reversedPost": "statements.voice.reversed",
+  "statements.complaintNotAvailable": "statements.voice.complaintNotAvailable",
+  "statements.complaintLodged": "statements.voice.complaintLodged",
+  "statements.complaintUpheld": "statements.voice.complaintUpheld",
+  "statements.complaintReversed": "statements.voice.complaintReversed",
+  "statements.complaintFinal": "statements.voice.complaintFinal",
+};
+
+/** `text` for the members of the organisation whose content it is about, who have one complaint together. */
+export function inVoice(text: StatementText): StatementText {
+  const said = (line: Line): Line => ({ ...line, id: IN_VOICE[line.id] ?? line.id });
+  const { complaint } = text;
+  return {
+    ...text,
+    decision: text.decision.map(said),
+    complaint: complaint && {
+      ...complaint,
+      lines: complaint.lines.map(said),
+      after: complaint.after.map(said),
+    },
+  };
+}

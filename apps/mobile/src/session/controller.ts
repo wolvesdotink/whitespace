@@ -67,7 +67,7 @@ import { answerOf, type ReplacementApi } from "../devices/replacement";
 import { type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
-import { isPageId } from "../members/api";
+import { isPageId, type MembershipsApi } from "../members/api";
 import { PLACES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
@@ -81,7 +81,13 @@ import {
   preparePhoto,
 } from "../photos/prepare";
 import type { PostRecording } from "../player/read";
-import { type ProjectsApi, projectsApi } from "../projects/api";
+import {
+  type ProjectEntry,
+  type ProjectsApi,
+  projectsApi,
+  projectsOf,
+  type Role,
+} from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { ImageGate, ReadImage } from "../state/images";
@@ -586,12 +592,24 @@ export type StoryRowAccount = { readonly account: string; readonly newestStoryId
 /** The computer an account connected for its photos, as the hub knows it. */
 export type OwnNode = components["schemas"]["NodeView"];
 
+/** The blocks of this account, or of an organisation it acts for. */
+export interface BlocksApi {
+  /** Whether it blocks `account`. */
+  readBlock(account: string): Promise<Outcome<boolean>>;
+  /** Blocks `account`, or lifts the block. Doing it twice changes nothing. */
+  setBlock(account: string, on: boolean): Promise<Outcome<null>>;
+  /** One page of the accounts it blocks, newest block first, of `limit` at most 100. */
+  readBlocks(cursor: string | null, limit?: number): Promise<Outcome<AccountsPage>>;
+}
+
 /** What a signed-in screen can ask the hub, as this account. */
-export interface AccountApi {
+export interface AccountApi extends BlocksApi {
   readonly organisations: OrganisationsApi;
   /** Posting as one of them. */
   readonly voice: VoiceApi;
   readonly projects: ProjectsApi;
+  /** The projects of `organisation`, of which this account is an admin or owner. */
+  projectsOf(organisation: string): MembershipsApi<Role, ProjectEntry>;
   readonly collaborations: CollaborationsApi;
   readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */
@@ -600,20 +618,25 @@ export interface AccountApi {
   readProfile(): Promise<Outcome<OwnProfile | null>>;
   saveProfile(input: ProfileInput): Promise<Outcome<OwnProfile>>;
   readOwnNumbers(): Promise<Outcome<OwnNumbers>>;
-  /** One page of the account's posts, newest first. `null` for the first page. */
-  readPosts(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One page of the account's posts, newest first, or of those in the voice
+   * of `organisation`, for its members. `null` for the first page.
+   */
+  readPosts(cursor: string | null, organisation?: string): Promise<Outcome<PostsPage>>;
   /**
    * One page of the statements of reasons about this account's content,
-   * newest first. Signed.
+   * newest first, or with `organisation` of those about it that this member
+   * of it may read. Signed.
    */
-  readStatements(cursor: string | null): Promise<Outcome<StatementsPage>>;
+  readStatements(cursor: string | null, organisation?: string): Promise<Outcome<StatementsPage>>;
   /**
    * One of this account's posts that a moderation decision withheld,
    * verified as the own posts are, or `null` when the hub serves none: it
    * no longer holds the post, or, as an older hub, has no such route. An
-   * id that is not a post id gets `null` without a request. Signed.
+   * id that is not a post id gets `null` without a request. One by
+   * `organisation` is verified as the posts of others are. Signed.
    */
-  readWithheldPost(postId: string): Promise<Outcome<WithheldPost | null>>;
+  readWithheldPost(postId: string, organisation?: string): Promise<Outcome<WithheldPost | null>>;
   /**
    * One of this account's comments that a moderation decision withheld, or
    * `null` when the hub serves none: the writer deleted it, or, as an
@@ -625,18 +648,24 @@ export interface AccountApi {
   readReports(cursor: string | null): Promise<Outcome<ReportsPage>>;
   /**
    * One page of this account's notifications, newest first; with
-   * `newerThan`, only those with a higher id. Signed.
+   * `newerThan`, only those with a higher id. With `organisation`, those of
+   * the organisation, for its editors, admins and owners. Signed.
    */
-  readNotifications(query: {
-    readonly cursor: string | null;
-    readonly newerThan: number | null;
-  }): Promise<Outcome<NotificationsPage>>;
+  readNotifications(
+    query: { readonly cursor: string | null; readonly newerThan: number | null },
+    organisation?: string,
+  ): Promise<Outcome<NotificationsPage>>;
   /**
    * Lodges the account's complaint against the decision `about` names. The
    * hub answers a repeat with the first complaint, so sending the same
-   * again after a lost answer changes nothing. Signed.
+   * again after a lost answer changes nothing. With `organisation`, as an
+   * owner or admin of it. Signed.
    */
-  lodgeComplaint(about: ComplaintAbout, explanation: string): Promise<Outcome<ComplaintReceived>>;
+  lodgeComplaint(
+    about: ComplaintAbout,
+    explanation: string,
+    organisation?: string,
+  ): Promise<Outcome<ComplaintReceived>>;
   /**
    * Reports a post, or a comment under it. The hub answers a repeat while
    * the case is open with the first report, so sending the same again
@@ -692,12 +721,8 @@ export interface AccountApi {
   readFollow(account: string): Promise<Outcome<boolean>>;
   /** Follows `account`, or stops following it. Doing it twice changes nothing. */
   setFollow(account: string, on: boolean): Promise<Outcome<null>>;
-  /** Whether this account blocks `account`. */
-  readBlock(account: string): Promise<Outcome<boolean>>;
-  /** Blocks `account`, or lifts the block. Doing it twice changes nothing. */
-  setBlock(account: string, on: boolean): Promise<Outcome<null>>;
-  /** One page of the accounts this account blocks, newest block first, of `limit` at most 100. */
-  readBlocks(cursor: string | null, limit?: number): Promise<Outcome<AccountsPage>>;
+  /** The blocks of `organisation`, of which this account is an admin or owner. */
+  blocksOf(organisation: string): BlocksApi;
   /** One page of one of the account's own lists. */
   readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** Removes `account` from the accounts that follow this one. */
@@ -735,9 +760,10 @@ export interface AccountApi {
    * How often one of this account's posts or stories was viewed, or `null`
    * if the hub has no such number for this account: the content is another
    * account's, deleted, or a story that ended. An id of another form gets
-   * `null` without a request.
+   * `null` without a request. With `organisation`, of what it published, and
+   * `null` also for whoever is neither editor, admin nor owner there.
    */
-  readOwnViews(kind: SeenKind, id: string): Promise<Outcome<number | null>>;
+  readOwnViews(kind: SeenKind, id: string, organisation?: string): Promise<Outcome<number | null>>;
   /**
    * One page of a post's published comments, each verified on this device,
    * or `null` if the hub publishes no such post. An id that is not a post
@@ -752,12 +778,15 @@ export interface AccountApi {
   /**
    * One page of the comments this account hid under its post `postId`,
    * verified as `readComments` verifies, or `null` if the hub has no such
-   * post of this account. Signed, as the hub's route is.
+   * post of this account. Signed, as the hub's route is. With
+   * `organisation`, here and in the three calls below, for a post in its
+   * voice, of which this account is an editor or above.
    */
   readHiddenComments(
     postId: string,
     cursor: string | null,
     signal: AbortSignal,
+    organisation?: string,
   ): Promise<Outcome<CommentsPage | null>>;
   /**
    * Hides a published comment under one of this account's posts, or shows
@@ -766,19 +795,31 @@ export interface AccountApi {
    * removed by a moderator) answers `"gone"`: nothing was hidden or shown,
    * and it is out of the list asked about either way.
    */
-  setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<"done" | "gone">>;
+  setCommentHidden(
+    commentId: string,
+    hidden: boolean,
+    organisation?: string,
+  ): Promise<Outcome<"done" | "gone">>;
   /**
    * Pins a published comment under one of this account's posts, in place of
    * the one pinned before, or takes its pin away. Doing it twice is safe. A
    * comment the hub no longer publishes under such a post answers `"gone"`.
    */
-  setCommentPinned(commentId: string, pinned: boolean): Promise<Outcome<"done" | "gone">>;
+  setCommentPinned(
+    commentId: string,
+    pinned: boolean,
+    organisation?: string,
+  ): Promise<Outcome<"done" | "gone">>;
   /**
    * Sets whose new comments one of this account's posts takes.
    * Doing it twice is safe. A post the hub no longer holds as this
    * account's answers `"gone"`.
    */
-  setCommentsFrom(postId: string, from: CommentsFrom): Promise<Outcome<"done" | "gone">>;
+  setCommentsFrom(
+    postId: string,
+    from: CommentsFrom,
+    organisation?: string,
+  ): Promise<Outcome<"done" | "gone">>;
   /**
    * Signs a comment on the post `postId` with this device's key. The text
    * goes through the text construction of the posts protocol first, and
@@ -909,8 +950,11 @@ export interface AccountApi {
   pendingStore(): MemoryPendingStore;
   /** The ids of the stories this account opened on this device (`stories/opened.ts`). */
   openedStorage(): OpenedStorage;
-  /** The highest notification id this device showed the account (`notifications/seen.ts`). */
-  seenStorage(): SeenStorage;
+  /**
+   * The highest notification id this device showed the account
+   * (`notifications/seen.ts`), with `organisation` in the list of that one.
+   */
+  seenStorage(organisation?: string): SeenStorage;
   /** Up to when this account has seen its feed on this device (`feed/rules.ts`). */
   feedSeenStorage(): AccountValue<number>;
   /** From whose own computers this device always loads photos (`state/nodeChoices.ts`). */
@@ -987,17 +1031,31 @@ export interface AccountApi {
   readReaders(): Promise<Outcome<Readers>>;
   /** Changes it, and answers what the hub then holds. Repeating it is safe. */
   setReaders(readers: Readers): Promise<Outcome<Readers>>;
-  /** One page of the account's usage per finished UTC day, newest first. Signed. */
-  readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
+  /**
+   * One page of the account's usage per finished UTC day, newest first, or
+   * with `organisation` of its usage, for its owners and admins. Signed.
+   */
+  readUsage(
+    before: string | null,
+    organisation?: string,
+  ): Promise<Outcome<components["schemas"]["UsagePage"]>>;
   /** The hub, as a computer of the person's own must know it: its address and the key id of its root key. */
   readonly hub: { readonly address: string; readonly keyId: string };
-  /** The account's own computer for photos, or `null`. */
-  readNode(): Promise<Outcome<OwnNode | null>>;
+  /**
+   * The account's own computer for photos, or `null`. With `organisation`,
+   * as in the next two, its computer: owners and admins read it, and owners
+   * connect and disconnect it.
+   */
+  readNode(organisation?: string): Promise<Outcome<OwnNode | null>>;
   /** Sends the connect code. The hub checks the computer first, for up to 20 seconds. The same code again changes nothing. */
-  connectNode(code: string): Promise<Outcome<OwnNode>>;
+  connectNode(code: string, organisation?: string): Promise<Outcome<OwnNode>>;
   /** Ends uploads to the computer. Photos that lie there stay there. */
-  disconnectNode(): Promise<Outcome<null>>;
-  exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary | null>>;
+  disconnectNode(organisation?: string): Promise<Outcome<null>>;
+  /** Saves the account's export in a file, or with `organisation` that one's, which only an owner gets. */
+  exportAccount(
+    signal?: AbortSignal,
+    organisation?: string,
+  ): Promise<Outcome<ExportSummary | null>>;
   /**
    * Downloads an image of a verified post from the providers its signed
    * manifest names and decodes it on this platform, only once its bytes
@@ -2571,6 +2629,7 @@ export class SessionController {
       organisations,
       voice: voiceApi(organisationKeys, organisations),
       projects: projectsApi(hub),
+      projectsOf: (organisation) => projectsOf(hub, organisation),
       collaborations: collaborationsApi(hub, {
         readTerms: (request) =>
           this.#readTerms(env, crypto, hub, { account, request }, live, stored),
@@ -2618,8 +2677,17 @@ export class SessionController {
           ? { ok: true, value: answer.data }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readPosts: async (cursor) => {
+      readPosts: async (cursor, organisation) => {
         const query = cursor === null ? {} : { cursor };
+        if (organisation !== undefined) {
+          const answer = await hub.get("/posts/own", { query: { organisation, ...query } });
+          if (answer.ok) return verifyOthers(answer.data, organisation);
+          const { error } = answer;
+          return {
+            ok: false,
+            problem: lostRole(error) ? { kind: "voice", why: "posts" } : problemOf(error, "signed"),
+          };
+        }
         // The own list also holds the posts nobody else reads. A hub that
         // puts no posts on pages has none and answers with no list.
         const own = PLACES_OFFERED ? await hub.get("/posts/own", { query }) : null;
@@ -2633,11 +2701,20 @@ export class SessionController {
           ? { ok: true, value: { posts: posts.value, nextCursor: answer.data.next_cursor ?? null } }
           : posts;
       },
-      readStatements: async (cursor) => {
+      readStatements: async (cursor, organisation) => {
         const answer = await hub.get("/moderation/statements", {
-          query: cursor === null ? {} : { cursor },
+          query: {
+            ...(organisation !== undefined && { organisation }),
+            ...(cursor !== null && { cursor }),
+          },
         });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) {
+          const { error } = answer;
+          return {
+            ok: false,
+            problem: lostRole(error) ? DECISIONS_LOST : problemOf(error, "signed"),
+          };
+        }
         const {
           statements,
           comment_statements,
@@ -2693,22 +2770,34 @@ export class SessionController {
           },
         };
       },
-      readNotifications: async ({ cursor, newerThan }) => {
+      readNotifications: async ({ cursor, newerThan }, organisation) => {
         const answer = await hub.get("/notifications/mine", {
           query: {
+            ...(organisation !== undefined && { organisation }),
             ...(cursor !== null && { cursor }),
             ...(newerThan !== null && { newer_than: String(newerThan) }),
           },
         });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) {
+          const { error } = answer;
+          return {
+            ok: false,
+            problem: lostRole(error)
+              ? { kind: "voice", why: "notifications" }
+              : problemOf(error, "signed"),
+          };
+        }
         const { notifications, next_cursor } = answer.data;
         return { ok: true, value: { notifications, nextCursor: next_cursor ?? null } };
       },
-      lodgeComplaint: async (about, explanation) => {
+      lodgeComplaint: async (about, explanation, organisation) => {
         const answer = await hub.post("/moderation/complaints", {
           body: { ...about, explanation },
+          ...(organisation !== undefined && { query: { organisation } }),
         });
-        return complaintOutcome(answer);
+        return !answer.ok && lostRole(answer.error)
+          ? { ok: false, problem: DECISIONS_LOST }
+          : complaintOutcome(answer);
       },
       reportPost: async (report) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
@@ -2749,9 +2838,12 @@ export class SessionController {
           ? { ok: true, value: { ...answer.data, repeat: answer.status === 200 } }
           : { ok: false, problem: { kind: "server" } };
       },
-      readWithheldPost: async (postId) => {
+      readWithheldPost: async (postId, organisation) => {
         if (!isPostId(postId)) return { ok: true, value: null };
-        const answer = await hub.get("/posts/withheld/{post_id}", { path: { post_id: postId } });
+        const answer = await hub.get("/posts/withheld/{post_id}", {
+          path: { post_id: postId },
+          ...(organisation !== undefined && { query: { organisation } }),
+        });
         if (!answer.ok) {
           const { error } = answer;
           const absent =
@@ -2760,13 +2852,19 @@ export class SessionController {
             ? { ok: true, value: null }
             : { ok: false, problem: problemOf(error, "signed") };
         }
-        const verified = await verifyOwn({
-          posts: [answer.data],
-          directory: answer.data.directory,
-        });
-        if (!verified.ok) return verified;
+        const page = { posts: [answer.data], directory: answer.data.directory };
+        let posts: readonly Post[];
+        if (organisation === undefined) {
+          const verified = await verifyOwn(page);
+          if (!verified.ok) return verified;
+          posts = verified.value;
+        } else {
+          const verified = await verifyOthers(page, null);
+          if (!verified.ok) return verified;
+          posts = verified.value.posts;
+        }
         // Only the post asked for stands for it.
-        const post = verified.value.find((shown) => shown.id === postId) ?? {
+        const post = posts.find((shown) => shown.id === postId) ?? {
           id: postId,
           kind: "unverified",
         };
@@ -2911,31 +3009,8 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readBlock: async (other) => {
-        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
-        const answer = await hub.get("/social/blocks/{account}", { path: { account: other } });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const blocked: unknown = answer.data.blocked;
-        return typeof blocked === "boolean"
-          ? { ok: true, value: blocked }
-          : { ok: false, problem: { kind: "unexpected" } };
-      },
-      setBlock: async (other, on) => {
-        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
-        const options = { path: { account: other } };
-        const answer = on
-          ? await hub.put("/social/blocks/{account}", options)
-          : await hub.delete("/social/blocks/{account}", options);
-        return answer.ok
-          ? { ok: true, value: null }
-          : { ok: false, problem: problemOf(answer.error, "signed") };
-      },
-      readBlocks: async (cursor, limit = 50) => {
-        const query = cursor === null ? { limit } : { cursor, limit };
-        const answer = await hub.get("/social/blocks", { query });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        return checkedAccounts(answer.data);
-      },
+      ...blocksApi(hub),
+      blocksOf: (organisation) => blocksApi(hub, organisation),
       readPeople: async (list, cursor) => {
         const query = cursor === null ? {} : { cursor };
         const answer =
@@ -3129,29 +3204,47 @@ export class SessionController {
           stored,
         );
       },
-      readHiddenComments: async (postId, cursor, signal) => {
+      readHiddenComments: async (postId, cursor, signal, organisation) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         return this.#readComments(
           env,
           crypto,
           hub,
-          { account, postId, cursor, signal, hidden: true },
+          { account, postId, cursor, signal, hidden: true, organisation },
           live,
           stored,
         );
       },
-      setCommentHidden: async (commentId, hidden) =>
-        onOwnPost(await env.core.setCommentHidden({ client: hub, commentId, hidden })),
-      setCommentPinned: async (commentId, pinned) =>
-        onOwnPost(await env.core.setCommentPinned({ client: hub, commentId, pinned })),
-      setCommentsFrom: async (postId, from) => {
-        const answer = await env.core.setCommentsFrom({ client: hub, postId, from });
-        if (answer.ok) return { ok: true, value: "done" };
-        if (answer.error.kind === "problem" && answer.error.is("post_not_found")) {
-          return { ok: true, value: "gone" };
-        }
-        return { ok: false, problem: problemOf(answer.error, "signed") };
-      },
+      setCommentHidden: async (commentId, hidden, organisation) =>
+        onOwnPost(
+          await env.core.setCommentHidden({
+            client: hub,
+            commentId,
+            hidden,
+            ...(organisation !== undefined && { organisation }),
+          }),
+          "comment_not_found",
+        ),
+      setCommentPinned: async (commentId, pinned, organisation) =>
+        onOwnPost(
+          await env.core.setCommentPinned({
+            client: hub,
+            commentId,
+            pinned,
+            ...(organisation !== undefined && { organisation }),
+          }),
+          "comment_not_found",
+        ),
+      setCommentsFrom: async (postId, from, organisation) =>
+        onOwnPost(
+          await env.core.setCommentsFrom({
+            client: hub,
+            postId,
+            from,
+            ...(organisation !== undefined && { organisation }),
+          }),
+          "post_not_found",
+        ),
       signComment: (postId, text, language) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
@@ -3298,9 +3391,12 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readOwnViews: async (kind, id) => {
+      readOwnViews: async (kind, id, organisation) => {
         if (!isPostId(id)) return { ok: true, value: null };
-        const answer = await hub.get(`/${kind}/views`, { query: { ids: id } });
+        const answer = await hub.get(`/${kind}/views`, {
+          query: { ids: id, ...(organisation !== undefined && { organisation }) },
+        });
+        if (!answer.ok && lostRole(answer.error)) return { ok: true, value: null };
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         const counts: unknown = answer.data.counts;
         if (Array.isArray(counts) && counts.length === 0) return { ok: true, value: null };
@@ -3409,7 +3505,12 @@ export class SessionController {
         const stored = env.opened.of(account);
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
-      seenStorage: () => whileLive(env.seen.of(account)),
+      seenStorage: (organisation) =>
+        whileLive(
+          organisation === undefined
+            ? env.seen.of(account)
+            : env.seen.ofOrganisation(account, organisation),
+        ),
       feedSeenStorage: () => whileLive(env.feedSeen.of(account)),
       nodeStorage: () => whileLive(env.nodes.of(account)),
       readDevices: async () => {
@@ -3565,22 +3666,38 @@ export class SessionController {
       readReaders: async () => readersOf(await hub.get("/identity/readers")),
       setReaders: async (readers) =>
         readersOf(await hub.put("/identity/readers", { body: { readers } })),
-      readUsage: async (before) => {
+      readUsage: async (before, organisation) => {
         const answer = await hub.get("/costs/usage", {
-          ...(before !== null && { query: { before } }),
+          query: {
+            ...(organisation !== undefined && { organisation }),
+            ...(before !== null && { before }),
+          },
         });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) {
+          const { error } = answer;
+          return {
+            ok: false,
+            problem: lostRole(error) ? { kind: "voice", why: "usage" } : problemOf(error, "signed"),
+          };
+        }
         return { ok: true, value: answer.data };
       },
       hub: {
         address: env.hub.baseUrl,
         keyId: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
       },
-      readNode: async () => nodeAnswer(await hub.get("/media/nodes"), ({ node }) => node),
-      connectNode: async (code) =>
-        nodeAnswer(await hub.post("/media/nodes", { body: { code } }), (node) => node, "node"),
-      disconnectNode: async () => nodeAnswer(await hub.delete("/media/nodes"), () => null),
-      exportAccount: async (signal) => {
+      readNode: async (organisation) =>
+        nodeAnswer(await hub.get("/media/nodes", askedFor(organisation)), ({ node }) => node),
+      connectNode: async (code, organisation) =>
+        nodeAnswer(
+          await hub.post("/media/nodes", { body: { code }, ...askedFor(organisation) }),
+          (node) => node,
+          "node",
+        ),
+      disconnectNode: async (organisation) =>
+        nodeAnswer(await hub.delete("/media/nodes", askedFor(organisation)), () => null),
+      exportAccount: async (signal, organisation) => {
+        const exported = organisation ?? account;
         const session = this.#session;
         const save = env.saveFile;
         // The hub hands out account ids, so only the record says that the
@@ -3594,7 +3711,7 @@ export class SessionController {
         let sealed: Uint8Array | undefined;
         let bundle: Uint8Array | undefined;
         try {
-          request = crypto.createExportRequest(env.core.fromHex(account), env.hub.hubRootKey);
+          request = crypto.createExportRequest(env.core.fromHex(exported), env.hub.hubRootKey);
           // The request id is the hash of the signature the request carries
           // (section 10.9), so this one request gets a signer that keeps it.
           let signature: string | undefined;
@@ -3617,9 +3734,14 @@ export class SessionController {
           const answer = await exporting.post("/identity/accounts/{account}/export", {
             path: { account },
             body: request.body(),
+            ...askedFor(organisation),
             ...(signal !== undefined && { signal }),
           });
-          if (!answer.ok) return { ok: false, problem: problemOfExport(answer.error) };
+          if (!answer.ok) {
+            const { error } = answer;
+            const lost = { kind: "voice", why: "export" } as const;
+            return { ok: false, problem: lostRole(error) ? lost : problemOfExport(error) };
+          }
           sealed = answer.data.bytes;
           if (sealed === undefined || signature === undefined) {
             return { ok: false, problem: { kind: "unexpected" } };
@@ -3630,7 +3752,7 @@ export class SessionController {
             return { ok: false, problem: { kind: "export_failed" } };
           }
           const checked = checkBundle(bundle, {
-            account,
+            account: exported,
             hub: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
           });
           if (checked === null) return { ok: false, problem: { kind: "export_failed" } };
@@ -3638,7 +3760,7 @@ export class SessionController {
           if (!live() || signal?.aborted === true) {
             return { ok: false, problem: { kind: "unexpected" } };
           }
-          const name = exportFileName(account, checked.exportedAt);
+          const name = exportFileName(exported, checked.exportedAt);
           const saved = await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
           return { ok: true, value: saved === false ? null : { name, ...checked } };
         } catch (error: unknown) {
@@ -3712,7 +3834,7 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    { account, postId, cursor, signal, hidden }: CommentsRead,
+    { account, postId, cursor, signal, hidden, organisation }: CommentsRead,
     live: () => boolean,
     stored: () => Promise<boolean>,
   ): Promise<Outcome<CommentsPage | null>> {
@@ -3722,7 +3844,14 @@ export class SessionController {
       const viewer =
         this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
       if (viewer === null) return unexpected;
-      const options = { client: hub, viewer, postId, signal, ...(cursor !== null && { cursor }) };
+      const options = {
+        client: hub,
+        viewer,
+        postId,
+        signal,
+        ...(cursor !== null && { cursor }),
+        ...(organisation !== undefined && { organisation }),
+      };
       const gone = (error: ApiError) =>
         error.kind === "problem" && error.status === 404 && error.is("post_not_found");
       const read = hidden ? env.core.readHiddenComments : env.core.readPostComments;
@@ -3734,7 +3863,7 @@ export class SessionController {
       if (!page.ok) {
         const { error } = page;
         if (gone(error)) return { ok: true, value: null };
-        return { ok: false, problem: problemOf(error, hidden ? "signed" : undefined) };
+        return { ok: false, problem: hidden ? commentsProblem(error) : problemOf(error) };
       }
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const shown = ({ comment }: (typeof page.comments)[number]): PostComment[] =>
@@ -4151,16 +4280,67 @@ function isNamed(error: unknown, name: string): boolean {
   return error instanceof Error && error.name === name;
 }
 
-/** What a change of a comment under an own post came to: `"gone"` if the hub holds none it can change. */
+/** The blocks of the account that signs for `hub`, or of `organisation`. */
+function blocksApi(hub: ApiClient, organisation?: string): BlocksApi {
+  const acting = organisation === undefined ? {} : { organisation };
+  const refused = (error: ApiError) => {
+    const problem: Problem = lostRole(error)
+      ? { kind: "voice", why: "blocks" }
+      : problemOf(error, "signed");
+    return { ok: false, problem } as const;
+  };
+  return {
+    readBlock: async (account) => {
+      if (!isAccountId(account)) return { ok: false, problem: { kind: "unexpected" } };
+      const options = { path: { account }, query: acting };
+      const answer = await hub.get("/social/blocks/{account}", options);
+      if (!answer.ok) return refused(answer.error);
+      const blocked: unknown = answer.data.blocked;
+      return typeof blocked === "boolean"
+        ? { ok: true, value: blocked }
+        : { ok: false, problem: { kind: "unexpected" } };
+    },
+    setBlock: async (account, on) => {
+      if (!isAccountId(account)) return { ok: false, problem: { kind: "unexpected" } };
+      const options = { path: { account }, query: acting };
+      const answer = on
+        ? await hub.put("/social/blocks/{account}", options)
+        : await hub.delete("/social/blocks/{account}", options);
+      return answer.ok ? { ok: true, value: null } : refused(answer.error);
+    },
+    readBlocks: async (cursor, limit = 50) => {
+      const query = { ...acting, ...(cursor !== null && { cursor }), limit };
+      const answer = await hub.get("/social/blocks", { query });
+      return answer.ok ? checkedAccounts(answer.data) : refused(answer.error);
+    },
+  };
+}
+
+/** The query with which a request is about `organisation` instead of the account. */
+const askedFor = (organisation: string | undefined) =>
+  organisation === undefined ? {} : { query: { organisation } };
+
+/** Whether the account may not act for the organisation that the request named, or no longer. */
+const lostRole = (error: ApiError) =>
+  error.kind === "problem" && error.is("organisation_not_found");
+
+/** The account reads or contests the decisions about an organisation no more. */
+const DECISIONS_LOST = { kind: "voice", why: "decisions" } as const;
+
+/** What a change under an own post came to: `"gone"` if the hub holds nothing it can change. */
 function onOwnPost(
   answer: { readonly ok: true } | { readonly ok: false; readonly error: ApiError },
+  gone: "comment_not_found" | "post_not_found",
 ): Outcome<"done" | "gone"> {
   if (answer.ok) return { ok: true, value: "done" };
-  if (answer.error.kind === "problem" && answer.error.is("comment_not_found")) {
-    return { ok: true, value: "gone" };
-  }
-  return { ok: false, problem: problemOf(answer.error, "signed") };
+  const { error } = answer;
+  if (error.kind === "problem" && error.is(gone)) return { ok: true, value: "gone" };
+  return { ok: false, problem: commentsProblem(error) };
 }
+
+/** Why the hub refused what only the author of a post does with its comments. */
+const commentsProblem = (error: ApiError): Problem =>
+  lostRole(error) ? { kind: "voice", why: "comments" } : problemOf(error, "signed");
 
 /** What a deletion did. `gone` says that nothing has the id any more, which is what the person asked for. */
 function deletedOf(
@@ -4170,10 +4350,9 @@ function deletedOf(
   if (answer.ok) return { ok: true, value: null };
   const { error } = answer;
   if (error.kind === "problem" && error.is(gone)) return { ok: true, value: null };
-  const lost = error.kind === "problem" && error.is("organisation_not_found");
   return {
     ok: false,
-    problem: lost ? { kind: "voice", why: "delete" } : problemOf(error, "signed"),
+    problem: lostRole(error) ? { kind: "voice", why: "delete" } : problemOf(error, "signed"),
   };
 }
 
@@ -4194,9 +4373,12 @@ function nodeAnswer<T, V>(
   read: (data: T) => V,
   context?: "node",
 ): Outcome<V> {
-  return answer.ok
-    ? { ok: true, value: read(answer.data) }
-    : { ok: false, problem: problemOf(answer.error, context) };
+  if (answer.ok) return { ok: true, value: read(answer.data) };
+  const { error } = answer;
+  if (lostRole(error)) return { ok: false, problem: { kind: "voice", why: "node" } };
+  return error.kind === "problem" && error.is("device_too_new")
+    ? { ok: false, problem: { kind: "node", code: "device_too_new" } }
+    : { ok: false, problem: problemOf(error, context) };
 }
 
 /** Whether the person has to write the phrase down here, and no other is about to replace it. */
@@ -4686,4 +4868,6 @@ type CommentsRead = {
   readonly signal: AbortSignal;
   /** The hidden comments, which only the post's author reads, in place of the published ones. */
   readonly hidden: boolean;
+  /** The organisation whose post it is, for its editors and above. */
+  readonly organisation?: string | undefined;
 };

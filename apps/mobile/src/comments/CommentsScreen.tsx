@@ -69,6 +69,10 @@ type FailedRow = { readonly id: string; readonly kind: "failed" };
 const writerOf = (entry: CommentRow | FailedRow) =>
   entry.kind === "comment" ? entry.comment.writer : null;
 
+/** What a reader of a post for followers' comments reads, by whose post it is. */
+export const followersOnly = (above: FeedEntry | null | undefined) =>
+  above?.byline.kind === "organisation" ? "comments.voiceFollowersOnly" : "comments.followersOnly";
+
 export const LABELS = {
   loading: "comments.loading",
   loadingMore: "comments.loadingMore",
@@ -282,7 +286,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * marked as published, until the pages read so far hold it. For the post's
  * `author`, when it is this account, each comment of another account
  * offers "Hide" beside "Report", every one "Pin" or "Unpin", and
- * `AuthorControls` stands above. After
+ * `AuthorControls` stands above. The same on a post by `organisation`, of
+ * which this account is an editor or above. After
  * an action that takes a comment or its control off the screen, focus goes
  * to the start of the list and the announcements say what happened.
  */
@@ -290,10 +295,12 @@ export function CommentsScreen({
   api,
   post,
   author,
+  organisation,
 }: {
   api: AccountApi;
   post: string;
   author?: string;
+  organisation?: string | undefined;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -414,7 +421,9 @@ export function CommentsScreen({
     [api, markAppealed, tryReload, announcer],
   );
   // A shared address names no author, so the post does once it is there.
-  const authored = (above ? (authorOf(above.post) ?? author) : author) === api.account;
+  const by = above ? (authorOf(above.post) ?? author) : author;
+  const voice = by === organisation ? organisation : undefined;
+  const authored = by === api.account || voice !== undefined;
 
   const setFrom = useCallback(
     (next: CommentsFrom) => list.setMeta({ ...list.getSnapshot().meta, from: next }),
@@ -422,19 +431,19 @@ export function CommentsScreen({
   );
   const hideComment = useCallback(
     async (id: string) => {
-      const answer = await api.setCommentHidden(id, true);
+      const answer = await api.setCommentHidden(id, true, voice);
       if (!answer.ok) return answer;
       list.filter((entry) => entry.id !== id);
       focus(start.current);
       announcer.say(answer.value === "gone" ? "comments.notFound" : "comments.hidden");
       return { ok: true } as const;
     },
-    [api, list, announcer],
+    [api, voice, list, announcer],
   );
 
   const pinComment = useCallback(
     async (id: string, on: boolean) => {
-      const answer = await api.setCommentPinned(id, on);
+      const answer = await api.setCommentPinned(id, on, voice);
       if (!answer.ok) return answer;
       focus(start.current);
       if (answer.value === "gone") {
@@ -451,7 +460,7 @@ export function CommentsScreen({
       void list.refresh();
       return { ok: true } as const;
     },
-    [api, list, announcer],
+    [api, voice, list, announcer],
   );
 
   const items = useCommentRows(
@@ -468,7 +477,7 @@ export function CommentsScreen({
             <CommentAction
               labels={NAMED_LABELS.hideComment}
               values={{ name: isolate(writer) }}
-              question="comments.hideConfirm"
+              question={voice ? "comments.hideForVoice" : "comments.hideConfirm"}
               run={() => hideComment(comment.id)}
             />
           )}
@@ -482,7 +491,7 @@ export function CommentsScreen({
           )}
         </>
       ),
-      [api, post, authored, deleteComment, hideComment, pinComment],
+      [api, post, authored, voice, deleteComment, hideComment, pinComment],
     ),
   );
   const first = snapshot.first;
@@ -533,6 +542,7 @@ export function CommentsScreen({
               <AuthorControls
                 api={api}
                 post={post}
+                organisation={voice}
                 from={from}
                 onChanged={setFrom}
                 signal={stop.signal}
@@ -544,7 +554,7 @@ export function CommentsScreen({
             {from === "followers" && !authored && !gone && (
               <Notice
                 testID="followers-notice"
-                text={intl.formatMessage({ id: "comments.followersOnly" })}
+                text={intl.formatMessage({ id: followersOnly(above) })}
               />
             )}
             {closed && sendProblem?.kind === "comments_closed" && mode.text !== "" && (

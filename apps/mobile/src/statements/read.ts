@@ -56,8 +56,15 @@ function withheldOf(statement: Statement): Withheld | null {
 
 const keyOf = ({ kind, id }: Withheld) => `${kind}:${id}`;
 
-async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<ContentOfStatement> {
-  const read = kind === "post" ? await api.readWithheldPost(id) : await api.readWithheldComment(id);
+async function readWithheld(
+  api: AccountApi,
+  { kind, id }: Withheld,
+  organisation: string | undefined,
+): Promise<ContentOfStatement> {
+  const read =
+    kind === "post"
+      ? await api.readWithheldPost(id, organisation)
+      : await api.readWithheldComment(id);
   if (!read.ok) return { kind: "failed", problem: read.problem };
   if (read.value === null) return { kind: "gone" };
   return "kind" in read.value
@@ -70,13 +77,14 @@ async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<Co
  * organisations, projects and requests to work together, as one list in the
  * hub's order, newest first and by case id within a second; then the content of each that is still withheld, a few
  * at once. The statement about a profile, a page or a request holds its words,
- * so there is nothing to read.
+ * so there is nothing to read. With `organisation`, those about it.
  */
 export async function readStatementsPage(
   api: AccountApi,
   cursor: string | null,
+  organisation?: string,
 ): Promise<Outcome<Page<StatementEntry>>> {
-  const answer = await api.readStatements(cursor);
+  const answer = await api.readStatements(cursor, organisation);
   if (!answer.ok) return answer;
   const {
     statements,
@@ -108,7 +116,7 @@ export async function readStatementsPage(
   }
   const contents = new Map<string, ContentOfStatement>();
   await inBatches([...toRead], READS_AT_ONCE, async ([key, withheld]) => {
-    contents.set(key, await readWithheld(api, withheld));
+    contents.set(key, await readWithheld(api, withheld, organisation));
   });
   const items = merged.map((statement): StatementEntry => {
     const withheld = withheldOf(statement);

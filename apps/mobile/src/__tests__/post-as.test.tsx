@@ -101,6 +101,22 @@ it("is by the organisation, on its page alone and in its language, once the comp
   expect(opened.draft.getSnapshot()).toMatchObject({ voice: null, language: undefined });
 });
 
+it("takes the comments of the organisation's followers and members, by those words", async () => {
+  const { memory } = await open();
+  await write();
+  await press(en["compose.changeComments"]);
+  await press(en["comments.fromFollowers"]);
+  expect(screen.getByText("Who can comment: your followers")).toBeOnTheScreen();
+  await choose("Studio North");
+  const chosen = "Who can comment: followers and members of the organisation";
+  expect(await screen.findByText(chosen)).toBeOnTheScreen();
+  await press(en["compose.changeComments"]);
+  await press(en["comments.fromVoiceFollowers"]);
+  await press(POST_AS);
+  expect(await screen.findByText("page of the organisation")).toBeOnTheScreen();
+  expect([...memory.world.commentsFrom.values()]).toEqual(["followers"]);
+});
+
 it("takes the place of the pages chosen for a post of one's own", async () => {
   const { draft } = await open();
   await press(en["places.changeOrganisation"]);

@@ -20,32 +20,52 @@ type Switching =
   | { readonly kind: "running" | "done" | "gone"; readonly asked: CommentsFrom }
   | { readonly kind: "failed"; readonly problem: Problem; readonly asked: CommentsFrom };
 
-/** What a post can be set to, with what says so once the hub took it. */
-export const COMMENTS_FROM = [
-  { from: "everyone", label: "comments.fromEveryone", now: "comments.nowEveryone" },
-  { from: "followers", label: "comments.fromFollowers", now: "comments.nowFollowers" },
-  { from: "nobody", label: "comments.fromNobody", now: "comments.nowNobody" },
-] as const;
+const FOLLOWERS = {
+  from: "followers",
+  label: "comments.fromFollowers",
+  now: "comments.nowFollowers",
+} as const;
+/** The hub lets the members of an organisation comment without following its page. */
+const VOICE_FOLLOWERS = {
+  from: "followers",
+  label: "comments.fromVoiceFollowers",
+  now: "comments.nowVoiceFollowers",
+} as const;
 
 /**
- * What the post's author has above the comments: the link to the ones they
- * hid, and whose comments the post takes. `onChanged` gets the new choice
+ * What a post can be set to, with what says so once the hub took it: the
+ * account's own, or with `voice` one by an organisation.
+ */
+export const commentChoices = (voice: boolean) =>
+  [
+    { from: "everyone", label: "comments.fromEveryone", now: "comments.nowEveryone" },
+    voice ? VOICE_FOLLOWERS : FOLLOWERS,
+    { from: "nobody", label: "comments.fromNobody", now: "comments.nowNobody" },
+  ] as const;
+
+/**
+ * What the post's author has above the comments: the link to the hidden
+ * ones, and whose comments the post takes. `onChanged` gets the new choice
  * once the hub took it.
  */
 export function AuthorControls({
   api,
   post,
+  organisation,
   from,
   onChanged,
   signal,
 }: {
   api: AccountApi;
   post: string;
+  /** The author, if the account acts for an organisation. */
+  organisation: string | undefined;
   from: CommentsFrom;
   onChanged: (from: CommentsFrom) => void;
   signal: AbortSignal;
 }) {
   const intl = useIntl();
+  const choices = commentChoices(organisation !== undefined);
   const linkTo = useLinkTo();
   const { announcer } = storesFor(api);
   const [switching, setSwitching] = useState<Switching>({ kind: "idle" });
@@ -62,9 +82,9 @@ export function AuthorControls({
       setSwitching({ kind: "done", asked: from });
     }
   }, [switching, from]);
-  const choose = async ({ from: asked, now }: (typeof COMMENTS_FROM)[number]) => {
+  const choose = async ({ from: asked, now }: (typeof choices)[number]) => {
     setSwitching({ kind: "running", asked });
-    const answer = await api.setCommentsFrom(post, asked);
+    const answer = await api.setCommentsFrom(post, asked, organisation);
     if (signal.aborted) return;
     if (!answer.ok) {
       setSwitching({ kind: "failed", problem: answer.problem, asked });
@@ -81,11 +101,11 @@ export function AuthorControls({
         <PillButton
           testID="hidden-comments-link"
           label={intl.formatMessage({ id: "comments.hiddenTitle" })}
-          {...linkTo(hiddenCommentsHref(post))}
+          {...linkTo(hiddenCommentsHref(post, organisation))}
         />
       </View>
       <Choices testID="comments-from" question={intl.formatMessage({ id: "comments.from" })}>
-        {COMMENTS_FROM.map((choice) => (
+        {choices.map((choice) => (
           <PillButton
             key={choice.from}
             {...(switching.kind !== "idle" && switching.asked === choice.from && { ref: chosen })}
@@ -107,7 +127,7 @@ export function AuthorControls({
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
             onPress: () => {
-              const again = COMMENTS_FROM.find((choice) => choice.from === switching.asked);
+              const again = choices.find((choice) => choice.from === switching.asked);
               if (again !== undefined) void choose(again);
             },
           }}

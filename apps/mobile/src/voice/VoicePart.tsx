@@ -11,12 +11,23 @@ import { isolate } from "../i18n/isolate";
 import { Section } from "../members/Section";
 import type { Change } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { OWN_COMPUTER_OPEN } from "../node/open";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Organisation } from "../organisations/api";
-import { organisationDevicesHref } from "../organisations/routes";
+import {
+  organisationBlocksHref,
+  organisationComputerHref,
+  organisationDecisionsHref,
+  organisationDevicesHref,
+  organisationExportHref,
+  organisationFootprintHref,
+  organisationInboxHref,
+  organisationPostsHref,
+  organisationProjectsHref,
+} from "../organisations/routes";
 import { nameOf } from "../people/PeopleList";
 import type { AccountApi, Outcome } from "../session/controller";
-import { type Byline, bylinesOf, storesFor } from "../state/accountStores";
+import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import type { Voice } from "./api";
 import { Renew } from "./Renew";
@@ -218,8 +229,37 @@ export function VoicePart({
           />
         ))}
         {can && manages && <Text tone="muted">{say("voice.missing")}</Text>}
+        <PillButton label={say("voicePosts.title")} {...linkTo(organisationPostsHref(id))} />
+        <InboxLink api={api} organisation={id} />
+        <PillButton
+          label={say("statements.voice.title")}
+          {...linkTo(organisationDecisionsHref(id))}
+        />
         {manages && (
-          <PillButton label={say("voice.seeDevices")} {...linkTo(organisationDevicesHref(id))} />
+          <>
+            <PillButton label={say("voice.seeDevices")} {...linkTo(organisationDevicesHref(id))} />
+            <PillButton
+              label={say("projects.voice.title")}
+              {...linkTo(organisationProjectsHref(id))}
+            />
+            <PillButton label={say("block.listLink")} {...linkTo(organisationBlocksHref(id))} />
+            <PillButton
+              label={say("footprint.voice.title")}
+              {...linkTo(organisationFootprintHref(id))}
+            />
+            {role === "owner" && (
+              <PillButton
+                label={say("exportData.voice.title")}
+                {...linkTo(organisationExportHref(id))}
+              />
+            )}
+            {OWN_COMPUTER_OPEN && (
+              <PillButton
+                label={say("computer.voice.title")}
+                {...linkTo(organisationComputerHref(id))}
+              />
+            )}
+          </>
         )}
       </>
     );
@@ -230,6 +270,23 @@ export function VoicePart({
         {body()}
       </Panel>
     </Section>
+  );
+}
+
+/** The way to the organisation's notifications, which says whether it has a new one. It asks once, when it shows. */
+function InboxLink({ api, organisation }: { api: AccountApi; organisation: string }) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const mark = storesFor(api).newNotificationsOf(organisation);
+  const fresh = useSnapshot(mark);
+  useEffect(() => void mark.check(), [mark]);
+  return (
+    <PillButton
+      label={intl.formatMessage({
+        id: fresh ? "notifications.voice.linkNew" : "notifications.voice.title",
+      })}
+      {...linkTo(organisationInboxHref(organisation))}
+    />
   );
 }
 

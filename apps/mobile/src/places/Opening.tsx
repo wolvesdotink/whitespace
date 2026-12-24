@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Text } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
@@ -10,12 +11,14 @@ export function Opening<T>({
   testID,
   back,
   read,
+  loading = "places.loading",
   children,
 }: {
   testID: string;
   back: () => void;
   /** The same function while the screen is open. */
   read: () => Promise<Outcome<T>>;
+  loading?: MessageId;
   children: (value: T) => ReactNode;
 }) {
   const intl = useIntl();
@@ -30,7 +33,7 @@ export function Opening<T>({
     <ActionScreen testID={testID} back={back}>
       {answer === null ? (
         <Text tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: "places.loading" })}
+          {intl.formatMessage({ id: loading })}
         </Text>
       ) : (
         <ProblemNotice

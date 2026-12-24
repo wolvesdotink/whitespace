@@ -20,12 +20,31 @@ type ExportState =
   | { readonly kind: "saved"; readonly summary: ExportSummary }
   | { readonly kind: "failed"; readonly problem: Problem };
 
+const OWN = {
+  title: "exportData.title",
+  body: "exportData.body",
+  leavesOut: "exportData.leavesOut",
+  notBackup: "exportData.notBackup",
+  checks: "exportData.checks",
+  export: "exportData.export",
+} as const;
+const VOICE = {
+  title: "exportData.voice.title",
+  body: "exportData.voice.body",
+  leavesOut: "exportData.voice.leavesOut",
+  notBackup: "exportData.voice.notBackup",
+  checks: "exportData.voice.checks",
+  export: "exportData.voice.export",
+} as const;
+
 /**
- * Exports the account's data into one file the person keeps. Leaving the
+ * Exports the account's data into one file the person keeps, or with
+ * `organisation` the data of one they own. Leaving the
  * screen stops an export that runs, so no file arrives later from a screen
  * the person left.
  */
-export function ExportScreen({ api }: { api: AccountApi }) {
+export function ExportScreen({ api, organisation }: { api: AccountApi; organisation?: string }) {
+  const words = organisation === undefined ? OWN : VOICE;
   const intl = useIntl();
   const leave = useLeave("/account");
   const [state, setState] = useState<ExportState>({ kind: "idle" });
@@ -41,7 +60,7 @@ export function ExportScreen({ api }: { api: AccountApi }) {
     const controller = new AbortController();
     running.current = controller;
     setState({ kind: "running" });
-    void api.exportAccount(controller.signal).then(
+    void api.exportAccount(controller.signal, organisation).then(
       (outcome) => {
         running.current = null;
         if (controller.signal.aborted) return;
@@ -88,7 +107,7 @@ export function ExportScreen({ api }: { api: AccountApi }) {
           {state.kind === "failed" && <ProblemNotice problem={state.problem} />}
           <PillButton
             variant="primary"
-            label={intl.formatMessage({ id: busy ? "exportData.exporting" : "exportData.export" })}
+            label={intl.formatMessage({ id: busy ? "exportData.exporting" : words.export })}
             onPress={start}
             disabled={busy}
           />
@@ -97,12 +116,12 @@ export function ExportScreen({ api }: { api: AccountApi }) {
     >
       <Panel gap="lg">
         <Text variant="title" level={1}>
-          {intl.formatMessage({ id: "exportData.title" })}
+          {intl.formatMessage({ id: words.title })}
         </Text>
-        <Text>{intl.formatMessage({ id: "exportData.body" })}</Text>
-        <Text>{intl.formatMessage({ id: "exportData.leavesOut" })}</Text>
-        <Text>{intl.formatMessage({ id: "exportData.notBackup" })}</Text>
-        <Text tone="muted">{intl.formatMessage({ id: "exportData.checks" })}</Text>
+        <Text>{intl.formatMessage({ id: words.body })}</Text>
+        <Text>{intl.formatMessage({ id: words.leavesOut })}</Text>
+        <Text>{intl.formatMessage({ id: words.notBackup })}</Text>
+        <Text tone="muted">{intl.formatMessage({ id: words.checks })}</Text>
       </Panel>
     </ActionScreen>
   );

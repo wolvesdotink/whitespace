@@ -4,13 +4,19 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { AccessibilityInfo } from "react-native";
 import StoriesRoute from "../app/account-stories/[account]";
+import HiddenCommentsRoute from "../app/hidden-comments/[post]";
 import LikersRoute from "../app/likes/[post]";
+import CommentsRoute from "../app/post-comments/[post]";
 import PublishedByRoute from "../app/published-by/[content]";
+import StoryViewsRoute from "../app/story-views/[story]";
 import { FeedScreen } from "../feed/FeedScreen";
+import { OrganisationPosts } from "../organisations/OrganisationPosts";
 import { PublicPageScreen } from "../organisations/PublicPageScreen";
 import type { AccountApi } from "../session/controller";
 import { StoriesScreen } from "../stories/StoriesScreen";
+import { comment } from "../testing/comments";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, textPost } from "../testing/memoryApi";
 import type { StoredOrganisation } from "../testing/memoryPages";
@@ -18,13 +24,17 @@ import { renderScreens } from "../testing/screens";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
 let mockApi: AccountApi;
-jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => mockApi }));
+jest.mock("../session/SessionProvider", () => ({
+  useAccountApi: () => mockApi,
+  useReaderApi: () => mockApi,
+}));
 
 const en = MESSAGES.en;
 const NORTH = "a1".repeat(16);
 const GONE = "a2".repeat(16);
 const MIRA = "b1".repeat(16);
 const POST = `01${"1".repeat(64)}`;
+const STORY = `01${"5".repeat(64)}`;
 const NOW = 1_800_000_000;
 
 /** Studio North with its `members`, and an account that has neither a profile nor a public page. */
@@ -32,10 +42,15 @@ const hub = (members: StoredOrganisation["members"] = []) =>
   memoryApi({
     publishers: new Map([
       [POST, MIRA],
-      ["s1", null],
+      [STORY, null],
     ]),
     profiles: new Map([[MIRA, profileOf(MIRA, "mira", "Mira")]]),
     likes: new Map([[POST, [GONE, "a3".repeat(16)]]]),
+    comments: new Map([[POST, [comment("k1", MIRA, "Is there a ramp?")]]]),
+    views: new Map([
+      [POST, 31],
+      [STORY, 9],
+    ]),
     following: [NORTH, GONE],
     posts: new Map([
       [NORTH, [textPost(POST, NORTH, "Doors open at eight", 2)]],
@@ -60,7 +75,7 @@ const hub = (members: StoredOrganisation["members"] = []) =>
         NORTH,
         [
           {
-            id: "s1",
+            id: STORY,
             account: NORTH,
             content: { kind: "text" as const, text: "The ink is dry." },
             language: "en",
@@ -105,6 +120,9 @@ const openMenu = async (api: AccountApi) => {
     "likes/[post]": LikersRoute,
     "account-stories/[account]": StoriesRoute,
     "published-by/[content]": PublishedByRoute,
+    "story-views/[story]": StoryViewsRoute,
+    "post-comments/[post]": CommentsRoute,
+    "hidden-comments/[post]": HiddenCommentsRoute,
   });
   await fireEvent.press(await screen.findByRole("button", { name: en["postMenu.label"] }));
   return screen.queryByRole("link", { name: en["likers.howMany"] });
@@ -117,6 +135,23 @@ it("tells its members how many like a post in its voice, and not who", async () 
   await fireEvent.press(link);
   expect(await screen.findByText("2 people like this post.")).toBeOnTheScreen();
   expect(screen.getByText(en["likers.forMembers"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["views.forEditors"])).toBeNull();
+});
+
+it("tells an editor how often a post and a story in its voice were viewed, one press away", async () => {
+  const { api, requests } = hub([{ account: OWN, role: "editor" }]);
+  await openMenu(api);
+  await fireEvent.press(screen.getByRole("link", { name: en["likers.open"] }));
+  expect(await screen.findByText("31 views.")).toBeOnTheScreen();
+  expect(screen.getByText(en["views.forEditors"])).toBeOnTheScreen();
+  await act(async () => router.back());
+  await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
+  const link = await screen.findByRole("link", { name: en["views.storyTitle"] });
+  // The viewer reads unsigned: a signed read beside it would name the reader.
+  expect(requests.filter((request) => request.startsWith("GET /stories/views"))).toEqual([]);
+  await fireEvent.press(link);
+  expect(await screen.findByText("9 views.")).toBeOnTheScreen();
+  expect(screen.getByText(en["views.forEditors"])).toBeOnTheScreen();
 });
 
 it("lets an editor delete a post in its voice, whoever published it", async () => {
@@ -128,13 +163,100 @@ it("lets an editor delete a post in its voice, whoever published it", async () =
   expect(requests).toContain(`DELETE /posts/${POST}?organisation=${NORTH}`);
 });
 
+it("lists all its posts for its members, says who sees each, and lets an editor delete one", async () => {
+  const { api, requests, world } = hub([{ account: OWN, role: "editor" }]);
+  const everywhere = { organisation: null, project: null, onTimeline: true };
+  const inside = textPost("3".repeat(66), NORTH, "Keys are at the desk", 1);
+  world.posts.set(NORTH, [
+    { ...textPost(POST, NORTH, "Doors open at eight", 2), places: everywhere, readers: "everyone" },
+    { ...inside, places: everywhere, readers: "author" },
+  ]);
+  await renderScreens(api, {
+    index: () => <OrganisationPosts api={api} organisation={NORTH} />,
+    "post-comments/[post]": () => null,
+  });
+  expect(await screen.findByText("Keys are at the desk")).toBeOnTheScreen();
+  expect(screen.getAllByText(en["places.voiceNowhere"])).toHaveLength(1);
+  // The hub serves the comments only of the one that everyone reads.
+  expect(screen.getAllByRole("link", { name: en["comments.open"] })).toHaveLength(1);
+  const [menu] = screen.getAllByRole("button", { name: en["postMenu.label"] });
+  if (menu === undefined) throw new Error("no menu");
+  await fireEvent.press(menu);
+  await press(en["postMenu.delete"]);
+  await press(en["postMenu.delete"]);
+  await waitFor(() => expect(screen.queryByText("Doors open at eight")).toBeNull());
+  expect(requests).toEqual([
+    `GET /organisations/${NORTH}`,
+    `GET /posts/own?organisation=${NORTH}`,
+    `DELETE /posts/${POST}?organisation=${NORTH}`,
+  ]);
+});
+
+it("lets an editor manage the comments on a post in its voice, on the way from its page", async () => {
+  const { api, requests } = hub([{ account: OWN, role: "editor" }]);
+  await openMenu(api);
+  await fireEvent.press(await screen.findByRole("link", { name: en["comments.open"] }));
+  const named = (id: "comments.hideName" | "comments.pinName" | "comments.showAgainName") =>
+    en[id].replace("{name}", inSentence("Mira"));
+  await press(named("comments.pinName"));
+  await screen.findByText(en["comments.pinned"]);
+  await press(named("comments.hideName"));
+  expect(screen.getByText(en["comments.hideForVoice"])).toBeOnTheScreen();
+  await press(en["comments.hide"]);
+  await waitFor(() => expect(screen.queryByText("Is there a ramp?")).toBeNull());
+  const spoken = jest
+    .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+    .mockImplementation();
+  await press(en["comments.fromVoiceFollowers"]);
+  const now = en["comments.nowVoiceFollowers"];
+  await waitFor(() => expect(spoken).toHaveBeenCalledWith(now, { queue: true }));
+  spoken.mockRestore();
+  await fireEvent.press(screen.getByTestId("comments-from-nobody"));
+  await screen.findByTestId("closed-notice");
+  await fireEvent.press(screen.getByTestId("hidden-comments-link"));
+  await press(named("comments.showAgainName"));
+  await screen.findByText(en["comments.hiddenEmptyTitle"]);
+  const acted = requests.filter((request) => request.includes(`?organisation=${NORTH}`));
+  expect(acted).toEqual([
+    `PUT /comments/k1/pinned?organisation=${NORTH}`,
+    `PUT /comments/k1/hidden?organisation=${NORTH}`,
+    `PUT /comments/by-post/${POST}/closed?organisation=${NORTH}&except=followers`,
+    `PUT /comments/by-post/${POST}/closed?organisation=${NORTH}`,
+    `GET /comments/by-post/${POST}/hidden?organisation=${NORTH}`,
+    `DELETE /comments/k1/hidden?organisation=${NORTH}`,
+  ]);
+});
+
+it("offers nothing on the comments when the address names an organisation that did not write the post", async () => {
+  mockApi = hub([{ account: OWN, role: "editor" }]).api;
+  await renderScreens(
+    mockApi,
+    { index: () => null, "post-comments/[post]": CommentsRoute },
+    `/post-comments/${POST}?organisation=${GONE}`,
+  );
+  await screen.findByText("Is there a ramp?");
+  expect(screen.queryByTestId("comments-from")).toBeNull();
+});
+
+it("offers a member below editor nothing on the comments", async () => {
+  const { api, world } = hub([{ account: OWN, role: "member" }]);
+  world.commentsFrom.set(POST, "followers");
+  await openMenu(api);
+  await fireEvent.press(await screen.findByRole("link", { name: en["comments.open"] }));
+  await screen.findByText("Is there a ramp?");
+  // The hub takes a member's comment without a follow, so the words name them.
+  expect(screen.getByText(en["comments.voiceFollowersOnly"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("comments-from")).toBeNull();
+  expect(screen.queryByText(en["comments.hide"])).toBeNull();
+});
+
 it("lets an editor delete its story, on the way from its page", async () => {
   const { api, requests } = hub([{ account: OWN, role: "editor" }]);
   await openMenu(api);
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   await press(en["stories.delete"]);
   await press(en["stories.delete"]);
-  await waitFor(() => expect(requests).toContain(`DELETE /stories/s1?organisation=${NORTH}`));
+  await waitFor(() => expect(requests).toContain(`DELETE /stories/${STORY}?organisation=${NORTH}`));
 });
 
 it("offers a member below editor no deletion", async () => {
@@ -143,6 +265,7 @@ it("offers a member below editor no deletion", async () => {
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   expect(await screen.findByText("The ink is dry.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["stories.delete"] })).toBeNull();
+  expect(screen.queryByRole("link", { name: en["views.storyTitle"] })).toBeNull();
 });
 
 it("tells an admin who published a post and a story in its voice", async () => {
@@ -155,7 +278,7 @@ it("tells an admin who published a post and a story in its voice", async () => {
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   await fireEvent.press(await screen.findByRole("link", { name: en["publishedBy.title"] }));
   expect(await screen.findByText(en["publishedBy.deleted"])).toBeOnTheScreen();
-  expect(requests.at(-1)).toBe(`GET /stories/s1/publisher?organisation=${NORTH}`);
+  expect(requests.at(-1)).toBe(`GET /stories/${STORY}/publisher?organisation=${NORTH}`);
 });
 
 it("offers an editor deletion, and not who published", async () => {

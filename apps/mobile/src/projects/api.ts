@@ -3,6 +3,7 @@ import {
   type Entry,
   isPageId,
   isRemoved,
+  type MembershipsApi,
   managesPage,
   type PagesApi,
   type PublicWords,
@@ -57,6 +58,13 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Project => ({
   publicAt: sent.public_at ?? null,
   pageRemoved: isRemoved(sent),
 });
+
+/** The projects of `organisation`, which its owners and admins act for. */
+export const projectsOf = (
+  hub: ApiClient,
+  organisation: string,
+): MembershipsApi<Role, ProjectEntry> =>
+  pagesApi(hub, "project", ROLES, entryOf, pageOf, { organisation });
 
 export function projectsApi(hub: ApiClient): ProjectsApi {
   return {

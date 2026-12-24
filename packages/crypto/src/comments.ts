@@ -77,6 +77,10 @@ export interface PageOptions {
   readonly signal?: AbortSignal;
 }
 
+/** The query with which a request acts for an organisation in the place of the caller. */
+const actingFor = (organisation: string | undefined) =>
+  organisation === undefined ? {} : { query: { organisation } };
+
 /** The `query` and `signal` of a page request. */
 function pageRequest(options: PageOptions) {
   return {
@@ -239,14 +243,18 @@ export async function readPostComments({
  * Reads a page of the comments the caller hid under its post `postId`
  * (hex), oldest first, in a signed request, and verifies them as
  * `readPostComments` does. The hub answers 404 `post_not_found` for a post
- * of another account.
+ * of another account. With `organisation`, those hidden under a post in its
+ * voice, for its editors and above.
  */
-export async function readHiddenComments(
-  options: PostPageOptions,
-): Promise<CommentPage<PublishedComment>> {
+export async function readHiddenComments({
+  organisation,
+  ...options
+}: PostPageOptions & { readonly organisation?: string }): Promise<CommentPage<PublishedComment>> {
+  const { query, ...request } = pageRequest(options);
   const answer = await options.client.get("/comments/by-post/{post_id}/hidden", {
     path: { post_id: options.postId },
-    ...pageRequest(options),
+    query: { ...query, ...actingFor(organisation).query },
+    ...request,
   });
   return verifyPostPage(answer, options);
 }
@@ -261,10 +269,13 @@ export async function setCommentHidden(options: {
   /** Hex. */
   readonly commentId: string;
   readonly hidden: boolean;
+  /** Act for this organisation, of whose post the comment is, as an editor or above. */
+  readonly organisation?: string;
   readonly signal?: AbortSignal;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
   const request = {
     path: { comment_id: options.commentId },
+    ...actingFor(options.organisation),
     ...(options.signal !== undefined && { signal: options.signal }),
   };
   const answer = options.hidden
@@ -283,8 +294,13 @@ export async function setCommentPinned(options: {
   /** Hex. */
   readonly commentId: string;
   readonly pinned: boolean;
+  /** Act for this organisation, of whose post the comment is, as an editor or above. */
+  readonly organisation?: string;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
-  const request = { path: { comment_id: options.commentId } };
+  const request = {
+    path: { comment_id: options.commentId },
+    ...actingFor(options.organisation),
+  };
   const answer = options.pinned
     ? await options.client.put("/comments/{comment_id}/pinned", request)
     : await options.client.delete("/comments/{comment_id}/pinned", request);
@@ -299,10 +315,13 @@ export async function setCommentsFrom(options: {
   readonly client: ApiClient;
   readonly postId: string;
   readonly from: CommentsFrom;
+  /** Act for this organisation, whose post it is, as an editor or above. */
+  readonly organisation?: string;
   readonly signal?: AbortSignal;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
   const request = {
     path: { post_id: options.postId },
+    ...actingFor(options.organisation),
     ...(options.signal !== undefined && { signal: options.signal }),
   };
   const answer =
@@ -310,7 +329,10 @@ export async function setCommentsFrom(options: {
       ? await options.client.delete("/comments/by-post/{post_id}/closed", request)
       : await options.client.put("/comments/by-post/{post_id}/closed", {
           ...request,
-          ...(options.from === "followers" && { query: { except: "followers" } }),
+          query: {
+            ...actingFor(options.organisation).query,
+            ...(options.from === "followers" && { except: "followers" }),
+          },
         });
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }

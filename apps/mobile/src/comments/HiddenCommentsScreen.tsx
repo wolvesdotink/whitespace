@@ -16,14 +16,23 @@ import { CommentAction } from "./CommentAction";
 import { commentList, LABELS, useCommentRows } from "./CommentsScreen";
 
 /**
- * The comments the account hid under its post, oldest first, in pages,
+ * The comments hidden under the account's post, or under one by
+ * `organisation`, of which it is an editor or above, oldest first, in pages,
  * each verified as the public list's are. Each offers "Show again": on the
  * hub's answer it leaves this list, focus goes to the start of the list,
  * and the announcements say so. The public list shows it again when it is
  * next read. The hub answers another account's post as a post it does not
  * serve.
  */
-export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: string }) {
+export function HiddenCommentsScreen({
+  api,
+  post,
+  organisation,
+}: {
+  api: AccountApi;
+  post: string;
+  organisation?: string | undefined;
+}) {
   const intl = useIntl();
   const leave = useLeave();
   const { announcer } = storesFor(api);
@@ -31,7 +40,7 @@ export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: str
   useEffect(() => () => stop.abort(), [stop]);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readHiddenComments(post, cursor, stop.signal)),
+    commentList(api, (cursor) => api.readHiddenComments(post, cursor, stop.signal, organisation)),
   );
   const snapshot = useSnapshot(list);
   useFocusEffect(
@@ -47,7 +56,7 @@ export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: str
           labels={NAMED_LABELS.showComment}
           values={{ name: isolate(writer) }}
           run={async () => {
-            const answer = await api.setCommentHidden(comment.id, false);
+            const answer = await api.setCommentHidden(comment.id, false, organisation);
             if (!answer.ok) return answer;
             list.filter((entry) => entry.id !== comment.id);
             focus(start.current);
@@ -56,7 +65,7 @@ export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: str
           }}
         />
       ),
-      [api, list, announcer],
+      [api, organisation, list, announcer],
     ),
   );
   const first = snapshot.first;

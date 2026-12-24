@@ -18,24 +18,42 @@ import { PagedList, type PageReader } from "../state/pagedList";
 import { averageBytes, daysBetween, formatBytes, monthlyCost } from "./format";
 import type { UsageDay } from "./store";
 
+const WORDS = {
+  title: "footprint.title",
+  intro: "footprint.intro",
+  storageNote: "footprint.storageNote",
+  explain: "footprint.explain",
+} as const;
+
+const VOICE_WORDS = {
+  title: "footprint.voice.title",
+  intro: "footprint.voice.intro",
+  storageNote: "footprint.voice.storageNote",
+  explain: "footprint.voice.explain",
+} as const;
+
 /**
- * The account's usage per day, with a sum for the days shown and an estimate
- * of what they cost, at the prices that `costs` holds. Signed in only: the
- * hub serves a person's usage only to that person.
+ * The usage per day of the account, or with `voice` of an organisation, with
+ * a sum for the days shown and an estimate of what they cost, at the prices
+ * that `costs` holds. Signed in only: the hub serves a person's usage only to
+ * that person, and an organisation's to its owners and admins.
  */
 export function FootprintScreen({
   read,
   readNode,
   costs,
+  voice = false,
 }: {
   read: PageReader<UsageDay>;
-  readNode: AccountApi["readNode"];
+  readNode: () => ReturnType<AccountApi["readNode"]>;
   costs: CostStore;
+  voice?: boolean;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave("/account");
   const [list] = useState(() => new PagedList<UsageDay>(read));
+  const words = voice ? VOICE_WORDS : WORDS;
   const { first, items: days, more } = useSnapshot(list);
   const { showMore, rowRef } = useShowMore(list);
   useEffect(() => {
@@ -48,12 +66,12 @@ export function FootprintScreen({
   return (
     <ActionScreen testID="footprint" back={leave}>
       <Text variant="title" level={1} role="heading">
-        {intl.formatMessage({ id: "footprint.title" })}
+        {intl.formatMessage({ id: words.title })}
       </Text>
-      <Text>{intl.formatMessage({ id: "footprint.intro" })}</Text>
-      <Text tone="muted">{intl.formatMessage({ id: "footprint.storageNote" })}</Text>
-      <Text tone="muted">{intl.formatMessage({ id: "footprint.explain" })}</Text>
-      {OWN_COMPUTER_OPEN && <OwnComputer read={readNode} />}
+      <Text>{intl.formatMessage({ id: words.intro })}</Text>
+      <Text tone="muted">{intl.formatMessage({ id: words.storageNote })}</Text>
+      <Text tone="muted">{intl.formatMessage({ id: words.explain })}</Text>
+      {OWN_COMPUTER_OPEN && <OwnComputer read={readNode} voice={voice} />}
       {summary !== null && (
         <Panel gap="lg" testID="footprint-summary">
           <Text variant="title" level={2}>
@@ -174,20 +192,28 @@ function Estimate({
 }
 
 /**
- * That the numbers leave out what lies on the person's own computer, if one
- * is connected: the hub meters its own storage only.
+ * That the numbers leave out what lies on the computer the person or the
+ * organisation chose, if one is connected: the hub meters its own storage only.
  */
-function OwnComputer({ read }: { read: AccountApi["readNode"] }) {
+function OwnComputer({
+  read,
+  voice,
+}: {
+  read: () => ReturnType<AccountApi["readNode"]>;
+  voice: boolean;
+}) {
   const intl = useIntl();
   const [answer, setAnswer] = useState<Awaited<ReturnType<typeof read>>>();
-  useEffect(() => void read().then(setAnswer), [read]);
+  // Asked once: what opens the screen for another account makes it anew.
+  const [ask] = useState(() => read);
+  useEffect(() => void ask().then(setAnswer), [ask]);
   if (answer?.ok === false) return <ProblemNotice problem={answer.problem} />;
   const node = answer?.value ?? null;
   if (node === null) return null;
   return (
     <Panel gap="md" testID="footprint-computer">
       <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "computer.yours" })}
+        {intl.formatMessage({ id: voice ? "computer.voice.yours" : "computer.yours" })}
       </Text>
       <Text selectable>{node.base_url}</Text>
       <NodeHealth node={node} />

@@ -464,6 +464,32 @@ describe("exporting the account", () => {
     ]);
   });
 
+  it("saves the bundle of an organisation the person owns, and no other in its place", async () => {
+    const { saved, saveFile } = saving();
+    const organisation = "5".repeat(32);
+    const end = line({ type: "end", records: 1 });
+    let inside = organisation;
+    const loadCore = opensTo((account, hub) => {
+      expect(account).toBe(organisation);
+      return header(inside, hub) + record + end;
+    });
+    const { hub, state } = await signedInDevice({ saveFile, loadCore });
+    hub.answerExportsWith(framedExport());
+    const ask = () => state.api.exportAccount(undefined, organisation);
+    const name = `whitespace-export-${organisation}-2027-01-15.jsonl`;
+    expect(await ask()).toMatchObject({ ok: true, value: { name } });
+    expect(hub.requests.at(-1)).toMatchObject({
+      path: `/identity/accounts/${state.account}/export`,
+      query: `organisation=${organisation}`,
+      signed: true,
+    });
+    inside = state.account;
+    expect(await ask()).toEqual({ ok: false, problem: { kind: "export_failed" } });
+    hub.queue(EXPORT, problem(404, "organisation_not_found"));
+    expect(await ask()).toEqual({ ok: false, problem: { kind: "voice", why: "export" } });
+    expect(saved.map((file) => file.name)).toEqual([name]);
+  });
+
   it.each(["leaves the screen", "signs out"])(
     "saves nothing when the person %s as the answer arrives",
     async (what) => {

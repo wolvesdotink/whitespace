@@ -8,16 +8,33 @@ import type { ComponentType } from "react";
 import { AppState } from "react-native";
 import AccountScreen from "../app/account";
 import DeleteAccountScreen from "../app/delete-account";
+import OrganisationBlocksRoute from "../app/organisation-blocks/[organisation]";
+import OrganisationComputerRoute from "../app/organisation-computer/[organisation]";
+import OrganisationDecisionsRoute from "../app/organisation-decisions/[organisation]";
+import OrganisationExportRoute from "../app/organisation-export/[organisation]";
+import OrganisationFootprintRoute from "../app/organisation-footprint/[organisation]";
+import OrganisationInboxRoute from "../app/organisation-inbox/[organisation]";
+import OrganisationPostsRoute from "../app/organisation-posts/[organisation]";
+import OrganisationProjectsRoute from "../app/organisation-projects/[organisation]";
 import { AccountNotices } from "../devices/AccountNotices";
 import type { Role } from "../organisations/api";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
-import type { AccountApi, SessionState } from "../session/controller";
+import type { AccountApi, Notification, SessionState } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 import type { Voice, VoiceApi } from "../voice/api";
 import { VoiceDevicesScreen } from "../voice/VoiceDevicesScreen";
 
+let mockOpen = false;
+jest.mock("../node/open", () => ({
+  get OWN_COMPUTER_OPEN() {
+    return mockOpen;
+  },
+}));
+afterEach(() => {
+  mockOpen = false;
+});
 jest.mock("../members/offered", () => ({ VOICES_OFFERED: true }));
 
 let mockApi: AccountApi | null = null;
@@ -68,6 +85,7 @@ const holding = (held: readonly KeyKind[], more: Partial<Voice> = {}): Voice => 
 interface Opened {
   readonly Screen?: ComponentType<{ api: AccountApi; id: string }>;
   readonly dueSince?: number | null;
+  readonly notifications?: Notification[];
 }
 
 const DECIDES = holding(["voice", "root"]);
@@ -78,9 +96,10 @@ async function open(
   voice: Voice,
   members: readonly KeyMember[] | Promise<readonly KeyMember[]> = [],
   share: VoiceApi["share"] = async () => ({ ok: true, value: null }),
-  { Screen = OrganisationScreen, dueSince = null }: Opened = {},
+  { Screen = OrganisationScreen, dueSince = null, notifications = [] }: Opened = {},
 ) {
   const memory = memoryApi({
+    notifications,
     profiles: new Map([
       [OWN, profileOf(OWN, "quill", "Quill")],
       [MIRA, profileOf(MIRA, "mira", "Mira")],
@@ -114,8 +133,19 @@ async function open(
     share: jest.fn(share),
   };
   const api = { ...memory.api, voice: calls };
-  await renderScreens(api, { index: () => <Screen api={api} id={ID} /> });
-  return { world, calls };
+  mockApi = api;
+  await renderScreens(api, {
+    index: () => <Screen api={api} id={ID} />,
+    "organisation-blocks/[organisation]": OrganisationBlocksRoute,
+    "organisation-computer/[organisation]": OrganisationComputerRoute,
+    "organisation-decisions/[organisation]": OrganisationDecisionsRoute,
+    "organisation-export/[organisation]": OrganisationExportRoute,
+    "organisation-footprint/[organisation]": OrganisationFootprintRoute,
+    "organisation-inbox/[organisation]": OrganisationInboxRoute,
+    "organisation-posts/[organisation]": OrganisationPostsRoute,
+    "organisation-projects/[organisation]": OrganisationProjectsRoute,
+  });
+  return { world, calls, memory };
 }
 
 /** The sentence `id` about Mira and the organisation. */
@@ -399,3 +429,56 @@ it("lists the devices that can post, with their days, and says what to do about 
   expect(stranger.getByRole("link", { name: en["devices.title"] })).toBeOnTheScreen();
   expect(stranger.getByRole("button", { name: en["voice.renew"] })).toBeOnTheScreen();
 });
+
+it.each([
+  ["admin", "block.listLink", "block.voiceEmpty"],
+  ["editor", "block.listLink", null],
+  ["editor", "voicePosts.title", "voicePosts.none"],
+  ["admin", "projects.voice.title", "projects.voice.empty"],
+  ["editor", "projects.voice.title", null],
+  ["admin", "footprint.voice.title", "footprint.voice.intro"],
+  ["editor", "footprint.voice.title", null],
+  ["admin", "exportData.voice.title", null],
+  ["admin", "computer.voice.title", "computer.voice.about"],
+  ["editor", "computer.voice.title", null],
+] as const)("offers an %s what the role allows: %s", async (role, name, there) => {
+  mockOpen = true;
+  await open(role, holding(VOICE));
+  await screen.findByText(en["voice.can"].replace("{name}", NORTH));
+  const link = screen.queryByRole("link", { name: en[name] });
+  if (there === null) return expect(link).toBeNull();
+  if (link === null) throw new Error("no way there");
+  await fireEvent.press(link);
+  expect(await screen.findByText(en[there])).toBeOnTheScreen();
+});
+
+it("saves the export of the organisation for an owner, and says what it leaves out", async () => {
+  const { memory } = await open("owner", holding(VOICE));
+  const name = en["exportData.voice.title"];
+  await fireEvent.press(await screen.findByRole("link", { name }));
+  expect(await screen.findByText(en["exportData.voice.leavesOut"])).toBeOnTheScreen();
+  await press(en["exportData.voice.export"]);
+  expect(await screen.findByTestId("export-saved")).toHaveTextContent(
+    `Your export is saved as whitespace-export-${ID}-2027-01-15.jsonl, with 7 records.`,
+  );
+  expect(memory.requests.at(-1)).toBe(`POST /identity/accounts/${OWN}/export?organisation=${ID}`);
+});
+
+it("says on the way to the notifications whether one is new, and asks once", async () => {
+  const about = { kind: "project_owned", project: ID } as const;
+  const notifications = [{ id: 3, made_at: 1_800_000_000, about }];
+  const { memory } = await open("editor", holding(VOICE), [], undefined, { notifications });
+  const name = en["notifications.voice.linkNew"];
+  expect(await screen.findByRole("link", { name })).toBeOnTheScreen();
+  expect(memory.count(`GET /notifications/mine?organisation=${ID}`)).toBe(1);
+});
+
+it.each(["statements", "notifications"] as const)(
+  "leads an editor to the %s of the organisation",
+  async (page) => {
+    await open("editor", holding(VOICE));
+    const name = en[`${page}.voice.title`];
+    await fireEvent.press(await screen.findByRole("link", { name }));
+    expect(await screen.findByText(en[`${page}.voice.empty`])).toBeOnTheScreen();
+  },
+);

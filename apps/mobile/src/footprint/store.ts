@@ -3,8 +3,8 @@
 
 import type { components } from "@whitespace/api-client";
 import { type CalendarDay, dayOf } from "../costs/months";
-import type { Outcome } from "../session/controller";
-import type { Page } from "../state/pagedList";
+import type { AccountApi, Outcome } from "../session/controller";
+import type { Page, PageReader } from "../state/pagedList";
 
 type Wire = components["schemas"]["UsagePage"];
 
@@ -18,6 +18,17 @@ export type UsageDay = {
   readonly storedByteSeconds: bigint;
   readonly servedBytes: bigint;
 };
+
+/** Reads the usage of the account, or of `organisation`, in pages. */
+export function usageReader(
+  api: Pick<AccountApi, "readUsage">,
+  organisation?: string,
+): PageReader<UsageDay> {
+  return async (before) => {
+    const answer = await api.readUsage(before, organisation);
+    return answer.ok ? parseUsagePage(answer.value, before) : answer;
+  };
+}
 
 /**
  * Checks the hub's answer to a read with `before` and turns it into a page,

@@ -39,7 +39,8 @@
 // organisation in whose voice it is: `readLikers` is an owner-only slot, and
 // `total` passes only where they read it.
 //
-// How often a post or a story was viewed is its author's alone too:
+// How often a post or a story was viewed is its author's alone too, and for
+// one in the voice of an organisation its editors' and above:
 // `readOwnViews` and the component that shows its answer, `OwnViews`, are
 // owner-only slots.
 //
@@ -449,7 +450,7 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/session/controller.ts",
     name: "readOwnViews",
     reason:
-      "Signs GET /posts/views and /stories/views, which answer only for the signer's own content.",
+      "Signs GET /posts/views and /stories/views, which answer only its author, or editors and above of its organisation.",
   },
   {
     file: "apps/mobile/src/session/controller.ts",
@@ -460,6 +461,21 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/session/controller.ts",
     name: "views",
     reason: "The number of one of them.",
+  },
+  {
+    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    name: "OwnViews",
+    reason: "The views of a post, which the hub answers only to editors and above.",
+  },
+  {
+    file: "apps/mobile/src/organisations/StoryViews.tsx",
+    name: "readOwnViews",
+    reason: "The views of a story, which the hub answers only to editors and above.",
+  },
+  {
+    file: "apps/mobile/src/organisations/StoryViews.tsx",
+    name: "count",
+    reason: "The placeholder of the sentence with the views of a story, on the page above.",
   },
   {
     file: "apps/mobile/src/views/OwnViews.tsx",
@@ -520,7 +536,8 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   {
     file: "apps/mobile/src/session/controller.ts",
     name: "readUsage",
-    reason: "Signs GET /costs/usage, which answers only the caller's own usage.",
+    reason:
+      "Signs GET /costs/usage, which answers the caller's own usage, and that of an organisation to its owners and admins.",
   },
   {
     file: "apps/mobile/src/footprint/store.ts",
@@ -553,9 +570,9 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The footprint screen reads the owner's served bytes to format and show them.",
   },
   {
-    file: "apps/mobile/src/app/footprint.tsx",
+    file: "apps/mobile/src/footprint/store.ts",
     name: "readUsage",
-    reason: "The footprint route calls the signed read of the owner's usage.",
+    reason: "Calls the signed read of the owner's usage for the footprint screen.",
   },
   {
     file: "apps/mobile/src/footprint/format.ts",

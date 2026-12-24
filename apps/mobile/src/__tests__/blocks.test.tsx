@@ -17,6 +17,7 @@ const en = MESSAGES.en;
 const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
+const NORTH = "d".repeat(32);
 
 function world(): Partial<World> {
   return {
@@ -396,5 +397,48 @@ describe("the block store", () => {
     expect(memory.world.blocked).toContain(C);
     expect(blockStore.get(C)).toMatchObject({ kind: "ready", on: true });
     unwatch();
+  });
+});
+
+describe("the blocks of an organisation", () => {
+  const acting = `?organisation=${NORTH}`;
+
+  it("takes an account by its handle, lists it, and lets it go, without touching the own blocks", async () => {
+    const memory = memoryApi(world());
+    const { requests } = memory;
+    const blocks = () => requests.filter((request) => request.includes("/social/blocks/"));
+    await renderScreens(memory.api, {
+      index: () => <BlockedList api={memory.api} organisation={NORTH} />,
+    });
+    expect(await screen.findByText(en["block.voiceEmpty"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["block.voiceBlock"] }));
+    const form = screen.getByTestId("block-form");
+    await fireEvent.changeText(screen.getByTestId("block-handle"), "nobody");
+    await fireEvent.press(within(form).getByRole("button", { name: en["block.block"] }));
+    expect(await screen.findByText(en["organisations.error.unknownHandle"])).toBeOnTheScreen();
+    expect(blocks()).toEqual([]);
+    await fireEvent.changeText(screen.getByTestId("block-handle"), " @Noa");
+    await fireEvent.press(within(form).getByRole("button", { name: en["block.block"] }));
+    await fireEvent.press(await unblockButton());
+    expect(await screen.findByText(en["block.voiceEmpty"])).toBeOnTheScreen();
+    expect(blocks()).toEqual([
+      `PUT /social/blocks/${C}${acting}`,
+      `DELETE /social/blocks/${C}${acting}`,
+    ]);
+    expect(requests).not.toContain("GET /social/blocks");
+    expect(memory.world.following).toEqual([C]);
+  });
+
+  it("says why it failed, also when the person is no admin any more", async () => {
+    const memory = memoryApi(world());
+    const lost = refused({ kind: "voice", why: "blocks" });
+    await renderScreens(memory.api, {
+      index: () => <BlockedList api={memory.api} organisation={NORTH} />,
+    });
+    await fireEvent.press(await screen.findByRole("button", { name: en["block.voiceBlock"] }));
+    await fireEvent.changeText(screen.getByTestId("block-handle"), "noa");
+    memory.queue("setBlock", lost);
+    await fireEvent.press(await blockButton());
+    expect(await screen.findByText(en["compose.error.voice.blocks"])).toBeOnTheScreen();
   });
 });

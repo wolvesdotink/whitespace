@@ -26,6 +26,16 @@ const ABOUT = [
   "computer.aboutDeleted",
 ] as const;
 
+const VOICE_ABOUT = [
+  "computer.voice.about",
+  "computer.aboutChecks",
+  "computer.voice.aboutAsked",
+  "computer.voice.aboutAddress",
+  "computer.voice.aboutOff",
+  "computer.voice.aboutRecordings",
+  "computer.voice.aboutDeleted",
+] as const;
+
 /** The account screen's way to `PhotoComputerScreen`, once it is open. */
 export function PhotoComputerPanel({ disabled }: { disabled: boolean }) {
   const intl = useIntl();
@@ -51,14 +61,24 @@ type Request = "read" | "connect" | "disconnect";
 /**
  * Connects a computer the person chose for their photos, shows how it
  * does, and disconnects it. The screen shows what the hub said it holds:
- * after a lost answer it asks. One request runs at a time.
+ * after a lost answer it asks. One request runs at a time. With
+ * `organisation`, the computer for its photos, which only its owners connect
+ * and disconnect.
  */
-export function PhotoComputerScreen({ api }: { api: AccountApi }) {
+export function PhotoComputerScreen({
+  api,
+  organisation,
+}: {
+  api: AccountApi;
+  organisation?: string;
+}) {
+  const voice = organisation !== undefined;
   const intl = useIntl();
   const leave = useLeave("/account");
   const { announcer } = storesFor(api);
   /** `undefined` until the hub said. */
   const [node, setNode] = useState<OwnNode | null>();
+  const [connects, setConnects] = useState(!voice);
   const [running, setRunning] = useState<Request | null>(null);
   const [failed, setFailed] = useState<{ request: Request; problem: Problem } | null>(null);
   const [renewing, setRenewing] = useState(false);
@@ -73,16 +93,22 @@ export function PhotoComputerScreen({ api }: { api: AccountApi }) {
       setRunning(request);
       setFailed(null);
       const asked = await {
-        read: () => api.readNode(),
-        connect: () => api.connectNode(code?.text ?? ""),
-        disconnect: () => api.disconnectNode(),
+        read: async () => {
+          if (organisation === undefined) return api.readNode();
+          const page = await api.organisations.read(organisation);
+          if (!page.ok) return page;
+          setConnects(page.value.role === "owner");
+          return api.readNode(organisation);
+        },
+        connect: () => api.connectNode(code?.text ?? "", organisation),
+        disconnect: () => api.disconnectNode(organisation),
       }[request]();
       // The answer was lost, or the hub knows of a computer that this screen does not.
       const behind =
         !asked.ok &&
         (["unreachable", "server"].includes(asked.problem.kind) ||
           (asked.problem.kind === "node" && asked.problem.code === "node_conflict"));
-      const answer = behind && request !== "read" ? await api.readNode() : asked;
+      const answer = behind && request !== "read" ? await api.readNode(organisation) : asked;
       busy.current = false;
       setRunning(null);
       if (answer.ok) setNode(answer.value);
@@ -101,7 +127,7 @@ export function PhotoComputerScreen({ api }: { api: AccountApi }) {
       announcer.say(request === "connect" ? "computer.connected" : "computer.disconnected");
       focus(start.current);
     },
-    [api, announcer],
+    [api, organisation, announcer],
   );
   useEffect(() => void run("read"), [run]);
   const notice = failed !== null && (
@@ -121,12 +147,17 @@ export function PhotoComputerScreen({ api }: { api: AccountApi }) {
     <ActionScreen testID="photo-computer" back={leave}>
       <View ref={start} tabIndex={-1}>
         <Text variant="title" level={1}>
-          {intl.formatMessage({ id: "computer.title" })}
+          {intl.formatMessage({ id: voice ? "computer.voice.title" : "computer.title" })}
         </Text>
       </View>
+      {node === null && !connects && (
+        <Text>{intl.formatMessage({ id: "computer.voice.none" })}</Text>
+      )}
       {node != null && (
         <Connected
           node={node}
+          voice={voice}
+          connects={connects}
           renewing={renewing}
           onRenew={() => setRenewing(!renewing)}
           onDisconnect={() => void run("disconnect")}
@@ -134,12 +165,16 @@ export function PhotoComputerScreen({ api }: { api: AccountApi }) {
         />
       )}
       <Panel gap="md">
-        {ABOUT.map((id) => (
+        {(voice ? VOICE_ABOUT : ABOUT).map((id) => (
           <Text key={id}>{intl.formatMessage({ id })}</Text>
         ))}
       </Panel>
-      {(node === null || (node !== undefined && renewing)) && (
-        <Connect api={api} onConnect={(code) => void run("connect", code, node?.answered_at)} />
+      {connects && (node === null || (node !== undefined && renewing)) && (
+        <Connect
+          hub={api.hub}
+          account={organisation ?? api.account}
+          onConnect={(code) => void run("connect", code, node?.answered_at)}
+        />
       )}
       <Text tone="muted" aria-live="polite">
         {running !== null &&
@@ -173,12 +208,18 @@ export function NodeHealth({ node }: { node: OwnNode }) {
 
 function Connected({
   node,
+  voice,
+  connects,
   renewing,
   onRenew,
   onDisconnect,
   notice,
 }: {
   node: OwnNode;
+  /** Whether it is an organisation's. */
+  voice: boolean;
+  /** Whether the person may connect and disconnect it. */
+  connects: boolean;
   renewing: boolean;
   onRenew: () => void;
   onDisconnect: () => void;
@@ -190,7 +231,7 @@ function Connected({
   return (
     <Panel gap="md" testID="photo-computer-state">
       <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "computer.yours" })}
+        {intl.formatMessage({ id: voice ? "computer.voice.yours" : "computer.yours" })}
       </Text>
       <Text selectable>{node.base_url}</Text>
       <Text>{intl.formatMessage({ id: "computer.key" }, { key: shortKey(node.provider_id) })}</Text>
@@ -198,36 +239,49 @@ function Connected({
         {intl.formatMessage({ id: "computer.since" }, { date: new Date(node.connected_at * 1000) })}
       </Text>
       <NodeHealth node={node} />
-      <Text tone="muted">{intl.formatMessage({ id: "computer.checks" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: "computer.renew" })}
-        expanded={renewing}
-        onPress={onRenew}
-      />
-      {confirming ? (
-        <Confirm
-          question={intl.formatMessage({ id: "computer.disconnectAsk" })}
-          confirmLabel={intl.formatMessage({ id: "computer.disconnect" })}
-          cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-          onConfirm={onDisconnect}
-          onCancel={cancel}
-        />
-      ) : (
+      <Text tone="muted">
+        {intl.formatMessage({ id: connects ? "computer.checks" : "computer.voice.owners" })}
+      </Text>
+      {connects && (
         <PillButton
-          ref={trigger}
-          label={intl.formatMessage({ id: "computer.disconnect" })}
-          onPress={ask}
+          label={intl.formatMessage({ id: "computer.renew" })}
+          expanded={renewing}
+          onPress={onRenew}
         />
       )}
+      {connects &&
+        (confirming ? (
+          <Confirm
+            question={intl.formatMessage({ id: "computer.disconnectAsk" })}
+            confirmLabel={intl.formatMessage({ id: "computer.disconnect" })}
+            cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+            onConfirm={onDisconnect}
+            onCancel={cancel}
+          />
+        ) : (
+          <PillButton
+            ref={trigger}
+            label={intl.formatMessage({ id: "computer.disconnect" })}
+            onPress={ask}
+          />
+        ))}
       {notice}
     </Panel>
   );
 }
 
 /** What the command on the computer needs, and the field for the code it prints. */
-function Connect({ api, onConnect }: { api: AccountApi; onConnect: (code: ConnectCode) => void }) {
+function Connect({
+  hub: { address, keyId },
+  account,
+  onConnect,
+}: {
+  hub: AccountApi["hub"];
+  /** The person, or the organisation, whose photos go there. */
+  account: string;
+  onConnect: (code: ConnectCode) => void;
+}) {
   const intl = useIntl();
-  const { address, keyId } = api.hub;
   const [text, setText] = useState("");
   const code = useMemo(() => readConnectCode(text), [text]);
   const fault =
@@ -235,12 +289,12 @@ function Connect({ api, onConnect }: { api: AccountApi; onConnect: (code: Connec
       ? null
       : code === null
         ? "malformed"
-        : code.account !== api.account
+        : code.account !== account
           ? "wrong_account"
           : code.hub !== keyId
             ? "wrong_audience"
             : null;
-  const command = `ws-node --connect ${keyId} ${api.account} https://`;
+  const command = `ws-node --connect ${keyId} ${account} https://`;
   return (
     <Panel gap="lg" testID="photo-computer-connect">
       <Text variant="title" level={2}>
@@ -253,7 +307,7 @@ function Connect({ api, onConnect }: { api: AccountApi; onConnect: (code: Connec
       <Value what="computer.command" value={command} />
       <Text>{intl.formatMessage({ id: "computer.stepParts" })}</Text>
       <Value what="computer.hubKey" value={keyId} />
-      <Value what="computer.account" value={api.account} />
+      <Value what="computer.account" value={account} />
       <TextField
         testID="connect-code"
         label={intl.formatMessage({ id: "computer.code" })}

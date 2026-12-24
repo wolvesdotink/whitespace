@@ -8,9 +8,9 @@
 // the link chose that id.
 
 import { checkHandle, normalizeHandle } from "../profile/rules";
-import type { PublicProfile, ReaderApi } from "../session/controller";
+import type { AccountApi, Outcome, PublicProfile, ReaderApi } from "../session/controller";
 import { isAccountId } from "../session/controller";
-import type { Problem } from "../session/problems";
+import type { PageKind, Problem } from "../session/problems";
 
 export type PageTarget =
   | { readonly kind: "found"; readonly profile: PublicProfile }
@@ -27,6 +27,23 @@ export type PageTarget =
 /** The handle as the hub stores it, from an address that may start with `@`. */
 export function handleOf(value: string): string {
   return normalizeHandle(value.trim().replace(/^@/, ""));
+}
+
+/** The profile with the handle a person typed in a form of a page of this `kind`. */
+export async function profileByHandle(
+  api: AccountApi,
+  typed: string,
+  kind: PageKind,
+): Promise<Outcome<PublicProfile>> {
+  const handle = handleOf(typed);
+  const found =
+    checkHandle(handle) === null
+      ? await api.readProfileByHandle(handle)
+      : ({ ok: true, value: null } as const);
+  if (!found.ok) return found;
+  return found.value === null
+    ? { ok: false, problem: { kind, code: "unknown_handle" } }
+    : { ok: true, value: found.value };
 }
 
 export async function resolvePage(

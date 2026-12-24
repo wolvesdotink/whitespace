@@ -18,16 +18,37 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
-import type { Entry, PagesApi, ReceivedInvitation } from "./api";
+import type { Entry, MembershipsApi, ReceivedInvitation } from "./api";
 import { INVITATION_WORDS } from "./InvitationsPart";
 import type { RoleWords } from "./roles";
 import { Section } from "./Section";
 import { type Change, ChangeNotice, useChange } from "./useChange";
 
+/** Who the page is about: the person, or an organisation they act for. */
+const OWN = {
+  memberships: "organisations.memberships",
+  joined: "organisations.joined",
+  declined: "organisations.declined",
+  invitedPublic: "projects.invitedPublic",
+} as const satisfies Subject;
+export type Subject = Readonly<
+  Record<"memberships" | "joined" | "declined" | "invitedPublic", MessageId>
+>;
+
+/** How an entry is left in the list, for one that has no page to do it on. */
+export type Leaving<E> = {
+  /** What leaving means, with the entry's name, or null where it is not possible. */
+  readonly question: (entry: E) => MessageId | null;
+  /** Why it is not possible. */
+  readonly stays: MessageId;
+  readonly left: MessageId;
+  readonly button: { readonly label: MessageId; readonly name: MessageId };
+};
+
 type Invitation<R extends string> = ReceivedInvitation<R> & { readonly inviter: Byline | null };
 
 /**
- * What the account is a member of, each with its role, and above it the
+ * What the account, or an organisation, is a member of, each with its role, and above it the
  * invitations it can accept or decline. Both are read when the page opens.
  * No number of either, for anyone.
  */
@@ -39,29 +60,38 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   words,
   roles,
   standing,
+  about = OWN,
+  back = "/account",
   hrefOf,
+  leaving,
   createHref,
 }: {
   api: AccountApi;
-  requests: PagesApi<R, E, unknown>;
-  /** The account's list, which `storesFor` owns. */
+  requests: MembershipsApi<R, E>;
+  /** The list, read when the page opens. `storesFor` owns the account's. */
   list: PagedList<E>;
   testID: string;
   /** `open` takes the name and the standing. */
   words: EntriesWords &
-    Readonly<Record<"title" | "open" | "create", MessageId>> & {
+    Readonly<Record<"title", MessageId>> & {
+      readonly open?: MessageId;
+      readonly create?: MessageId;
       /** What accepting an invitation makes public. */
       readonly joining?: MessageId;
     };
   roles: RoleWords<R>;
-  /** The line under an entry's name: the account's role in it, and what else matters. */
+  /** The line under an entry's name: the role in it, and what else matters. */
   standing: (entry: E) => string;
-  hrefOf: (id: string) => Href;
-  createHref: Href;
+  about?: Subject;
+  back?: Href & string;
+  /** The page of an entry, unless the person has none to open. */
+  hrefOf?: (id: string) => Href;
+  leaving?: Leaving<E>;
+  createHref?: Href;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const leave = useLeave("/account");
+  const leave = useLeave(back);
   const { announcer } = storesFor(api);
   const [invitations] = useState(
     () =>
@@ -93,7 +123,12 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
     invitations.filter((item) => item.id !== invitation.id);
     if (said === "joined") void list.refresh();
     focus(start.current);
-    announcer.say(`organisations.${said}`, { name: isolate(invitation.name) });
+    announcer.say(about[said], { name: isolate(invitation.name) });
+  };
+  const left = (entry: E, words: Leaving<E>) => {
+    list.filter((item) => item.id !== entry.id);
+    focus(start.current);
+    announcer.say(words.left, { name: isolate(entry.name) });
   };
   return (
     <ActionScreen
@@ -102,7 +137,9 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
       actions={
         <>
           <ChangeNotice change={change} />
-          <PillButton label={intl.formatMessage({ id: words.create })} {...linkTo(createHref)} />
+          {words.create !== undefined && createHref !== undefined && (
+            <PillButton label={intl.formatMessage({ id: words.create })} {...linkTo(createHref)} />
+          )}
         </>
       }
     >
@@ -128,6 +165,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
                     invitation={invitation}
                     words={roles}
                     joining={words.joining}
+                    invitedPublic={about.invitedPublic}
                     change={change}
                     accept={() =>
                       void change.run(
@@ -146,7 +184,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
               </PagedEntries>
             </Section>
           )}
-          <Section title={intl.formatMessage({ id: "organisations.memberships" })}>
+          <Section title={intl.formatMessage({ id: about.memberships })}>
             <PagedEntries list={list} words={words} testID={testID}>
               {(entry) => {
                 const line = standing(entry);
@@ -158,15 +196,31 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
                         // the line below it, where both are read as one text.
                         name: `${entry.name} `,
                         handle: line,
-                        open: {
-                          label: intl.formatMessage(
-                            { id: words.open },
-                            { name: isolate(entry.name), role: line },
-                          ),
-                          ...linkTo(hrefOf(entry.id)),
-                        },
+                        ...(words.open !== undefined &&
+                          hrefOf !== undefined && {
+                            open: {
+                              label: intl.formatMessage(
+                                { id: words.open },
+                                { name: isolate(entry.name), role: line },
+                              ),
+                              ...linkTo(hrefOf(entry.id)),
+                            },
+                          }),
                       }}
                     />
+                    {leaving !== undefined && (
+                      <LeavePart
+                        entry={entry}
+                        leaving={leaving}
+                        change={change}
+                        leave={() =>
+                          void change.run(
+                            () => requests.leave(entry.id),
+                            () => left(entry, leaving),
+                          )
+                        }
+                      />
+                    )}
                   </Panel>
                 );
               }}
@@ -178,10 +232,50 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   );
 }
 
+/** The way out of one entry, after a question, or why there is none. */
+function LeavePart<E extends Entry<string>>({
+  entry,
+  leaving,
+  change: { busy, failed },
+  leave,
+}: {
+  entry: E;
+  leaving: Leaving<E>;
+  change: Change;
+  leave: () => void;
+}) {
+  const intl = useIntl();
+  const { confirming, ask, cancel, trigger } = useConfirmation(failed);
+  const question = leaving.question(entry);
+  if (question === null) return <Text>{intl.formatMessage({ id: leaving.stays })}</Text>;
+  const values = { name: isolate(entry.name) };
+  return confirming ? (
+    <Confirm
+      question={intl.formatMessage({ id: question }, values)}
+      confirmLabel={intl.formatMessage({ id: leaving.button.label })}
+      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+      onConfirm={leave}
+      onCancel={cancel}
+      busy={busy}
+    />
+  ) : (
+    <View style={{ flexDirection: "row" }}>
+      <PillButton
+        ref={trigger}
+        label={intl.formatMessage({ id: leaving.button.label })}
+        name={intl.formatMessage({ id: leaving.button.name }, values)}
+        onPress={ask}
+        disabled={busy}
+      />
+    </View>
+  );
+}
+
 function InvitationPanel<R extends string>({
   invitation: { name, role, inviter, invitedBy, publicAt },
   words,
   joining,
+  invitedPublic,
   change: { busy, failed },
   accept,
   decline,
@@ -189,6 +283,7 @@ function InvitationPanel<R extends string>({
   invitation: Invitation<R>;
   words: RoleWords<R>;
   joining: MessageId | undefined;
+  invitedPublic: MessageId;
   change: Change;
   accept: () => void;
   decline: () => void;
@@ -209,10 +304,7 @@ function InvitationPanel<R extends string>({
       {joining !== undefined && <Text>{intl.formatMessage({ id: joining })}</Text>}
       {publicAt && (
         <Text>
-          {intl.formatMessage(
-            { id: "projects.invitedPublic" },
-            { date: new Date(publicAt * 1000) },
-          )}
+          {intl.formatMessage({ id: invitedPublic }, { date: new Date(publicAt * 1000) })}
         </Text>
       )}
       {inviter === null ? (

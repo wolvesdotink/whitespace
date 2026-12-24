@@ -27,6 +27,11 @@ export function publishedByHref(what: Published, content: string, organisation: 
   return { pathname: "/published-by/[content]", params: { content, organisation, what } };
 }
 
+/** How often a story in the voice of `organisation` was viewed. */
+export function storyViewsHref(story: string, organisation: string): Href {
+  return { pathname: "/story-views/[story]", params: { story, organisation } };
+}
+
 /** Where one of the account's own posts shows. */
 export function postPagesHref(postId: string): Href {
   return { pathname: "/post-pages/[post]", params: { post: postId } };
@@ -35,22 +40,32 @@ export function postPagesHref(postId: string): Href {
 /**
  * The published comments under a post. `author`, when the app knows it,
  * lets the screen offer the post's author what only the author can do.
- * `comment` names one of them, for a report.
+ * `comment` names one of them, for a report. `organisation` is the one that
+ * wrote the post, where the account decides about its comments.
  */
-export function commentsHref(postId: string, author?: string, comment?: string): Href {
+export function commentsHref(
+  postId: string,
+  author?: string,
+  comment?: string,
+  organisation?: string,
+): Href {
   return {
     pathname: "/post-comments/[post]",
     params: {
       post: postId,
       ...(author !== undefined && { author }),
       ...(comment !== undefined && { comment }),
+      ...(organisation !== undefined && { organisation }),
     },
   };
 }
 
-/** The comments the account hid under one of its posts. */
-export function hiddenCommentsHref(postId: string): Href {
-  return { pathname: "/hidden-comments/[post]", params: { post: postId } };
+/** The comments hidden under one of the account's posts, or under one by `organisation`. */
+export function hiddenCommentsHref(postId: string, organisation?: string): Href {
+  return {
+    pathname: "/hidden-comments/[post]",
+    params: { post: postId, ...(organisation !== undefined && { organisation }) },
+  };
 }
 
 /** The form that reports another account's post, or with `commentId` a comment under it. */
