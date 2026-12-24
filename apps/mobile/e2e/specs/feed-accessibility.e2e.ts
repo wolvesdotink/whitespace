@@ -20,6 +20,9 @@ import { expectAccessible } from "../support/checks";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
+// Two accounts and axe twice on each screen take up to 50 seconds on a busy machine of CI.
+test.setTimeout(120_000);
+
 async function check(page: Page, screen: string): Promise<void> {
   for (const scheme of ["light", "dark"] as const) {
     await showScheme(page, scheme);
