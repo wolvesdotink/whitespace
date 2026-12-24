@@ -20,12 +20,28 @@ type Switching =
   | { readonly kind: "running" | "done" | "gone"; readonly asked: CommentsFrom }
   | { readonly kind: "failed"; readonly problem: Problem; readonly asked: CommentsFrom };
 
-/** What a post can be set to, with what says so once the hub took it. */
-export const COMMENTS_FROM = [
-  { from: "everyone", label: "comments.fromEveryone", now: "comments.nowEveryone" },
-  { from: "followers", label: "comments.fromFollowers", now: "comments.nowFollowers" },
-  { from: "nobody", label: "comments.fromNobody", now: "comments.nowNobody" },
-] as const;
+const FOLLOWERS = {
+  from: "followers",
+  label: "comments.fromFollowers",
+  now: "comments.nowFollowers",
+} as const;
+/** The hub lets the members of an organisation comment without following its page. */
+const VOICE_FOLLOWERS = {
+  from: "followers",
+  label: "comments.fromVoiceFollowers",
+  now: "comments.nowVoiceFollowers",
+} as const;
+
+/**
+ * What a post can be set to, with what says so once the hub took it: the
+ * account's own, or with `voice` one by an organisation.
+ */
+export const commentChoices = (voice: boolean) =>
+  [
+    { from: "everyone", label: "comments.fromEveryone", now: "comments.nowEveryone" },
+    voice ? VOICE_FOLLOWERS : FOLLOWERS,
+    { from: "nobody", label: "comments.fromNobody", now: "comments.nowNobody" },
+  ] as const;
 
 /**
  * What the post's author has above the comments: the link to the ones they
@@ -46,6 +62,7 @@ export function AuthorControls({
   signal: AbortSignal;
 }) {
   const intl = useIntl();
+  const choices = commentChoices(organisation !== undefined);
   const linkTo = useLinkTo();
   const { announcer } = storesFor(api);
   const [switching, setSwitching] = useState<Switching>({ kind: "idle" });
@@ -62,7 +79,7 @@ export function AuthorControls({
       setSwitching({ kind: "done", asked: from });
     }
   }, [switching, from]);
-  const choose = async ({ from: asked, now }: (typeof COMMENTS_FROM)[number]) => {
+  const choose = async ({ from: asked, now }: (typeof choices)[number]) => {
     setSwitching({ kind: "running", asked });
     const answer = await api.setCommentsFrom(post, asked);
     if (signal.aborted) return;
@@ -85,7 +102,7 @@ export function AuthorControls({
         />
       </View>
       <Choices testID="comments-from" question={intl.formatMessage({ id: "comments.from" })}>
-        {COMMENTS_FROM.map((choice) => (
+        {choices.map((choice) => (
           <PillButton
             key={choice.from}
             {...(switching.kind !== "idle" && switching.asked === choice.from && { ref: chosen })}
@@ -107,7 +124,7 @@ export function AuthorControls({
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
             onPress: () => {
-              const again = COMMENTS_FROM.find((choice) => choice.from === switching.asked);
+              const again = choices.find((choice) => choice.from === switching.asked);
               if (again !== undefined) void choose(again);
             },
           }}

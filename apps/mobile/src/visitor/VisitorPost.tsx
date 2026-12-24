@@ -2,7 +2,7 @@ import { PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { commentList, LABELS, useCommentRows } from "../comments/CommentsScreen";
+import { commentList, followersOnly, LABELS, useCommentRows } from "../comments/CommentsScreen";
 import { PostAbove } from "../comments/PostAbove";
 import { BottomBar } from "../components/BottomBar";
 import { listMore, listStatus } from "../page/lists";
@@ -57,7 +57,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
             {meta !== undefined && meta.from !== "everyone" && (
               <Text>
                 {intl.formatMessage({
-                  id: meta.from === "nobody" ? "comments.closed" : "comments.followersOnly",
+                  id: meta.from === "nobody" ? "comments.closed" : followersOnly(meta.above),
                 })}
               </Text>
             )}

@@ -68,6 +68,10 @@ type FailedRow = { readonly id: string; readonly kind: "failed" };
 const writerOf = (entry: CommentRow | FailedRow) =>
   entry.kind === "comment" ? entry.comment.writer : null;
 
+/** What a reader of a post for followers' comments reads, by whose post it is. */
+export const followersOnly = (above: FeedEntry | null | undefined) =>
+  above?.byline.kind === "organisation" ? "comments.voiceFollowersOnly" : "comments.followersOnly";
+
 export const LABELS = {
   loading: "comments.loading",
   loadingMore: "comments.loadingMore",
@@ -543,7 +547,7 @@ export function CommentsScreen({
             {from === "followers" && !authored && !gone && (
               <Notice
                 testID="followers-notice"
-                text={intl.formatMessage({ id: "comments.followersOnly" })}
+                text={intl.formatMessage({ id: followersOnly(above) })}
               />
             )}
             {closed && sendProblem?.kind === "comments_closed" && mode.text !== "" && (

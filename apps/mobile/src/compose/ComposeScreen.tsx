@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, View } from "react-native";
-import { COMMENTS_FROM } from "../comments/AuthorControls";
+import { commentChoices } from "../comments/AuthorControls";
 import { ActionScreen } from "../components/ActionScreen";
 import { Choice } from "../components/Choice";
 import { type FocusTarget, focus } from "../components/focus";
@@ -664,9 +664,17 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         )}
         <Choice
           testID="compose-comments"
-          chosen={intl.formatMessage({ id: "compose.comments" }, { from: state.commentsFrom })}
+          chosen={intl.formatMessage(
+            { id: "compose.comments" },
+            {
+              from:
+                voice !== null && state.commentsFrom === "followers"
+                  ? "voiceFollowers"
+                  : state.commentsFrom,
+            },
+          )}
           change={intl.formatMessage({ id: "compose.changeComments" })}
-          choices={COMMENTS_FROM.map(({ from, label }) => ({
+          choices={commentChoices(voice !== null).map(({ from, label }) => ({
             key: from,
             label: intl.formatMessage({ id: label }),
           }))}
