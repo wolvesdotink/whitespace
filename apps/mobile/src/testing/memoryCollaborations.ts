@@ -2,7 +2,12 @@
 // do what are not here; a test queues the refusal it wants to see.
 
 import type { TermsRead, TermsSignatureState } from "@whitespace/crypto";
-import type { CollaborationRequest, CollaborationsApi, RequestList } from "../collaborations/api";
+import type {
+  CollaborationRequest,
+  CollaborationsApi,
+  RequestList,
+  RequestsFrom,
+} from "../collaborations/api";
 import type { Outcome } from "../session/controller";
 
 export function memoryCollaborations(
@@ -17,6 +22,7 @@ export function memoryCollaborations(
     ) => { items: T[]; nextCursor: string | null };
   },
 ): CollaborationsApi {
+  let requestsFrom: RequestsFrom = "verified_organisations";
   /** Changes what the hub stores, also when only its answer is lost. */
   const write = async (
     method: keyof CollaborationsApi,
@@ -30,6 +36,34 @@ export function memoryCollaborations(
     return answer ?? { ok: true, value: null };
   };
   return {
+    readRequestsFrom: async () => {
+      hub.requests.push("GET /collaborations/requests-from");
+      return (
+        (await hub.queued<RequestsFrom>("readRequestsFrom")) ?? { ok: true, value: requestsFrom }
+      );
+    },
+    setRequestsFrom: async (from) => {
+      const saved = await write(
+        "setRequestsFrom",
+        `PUT /collaborations/requests-from ${from}`,
+        () => {
+          requestsFrom = from;
+        },
+      );
+      return saved.ok ? { ok: true, value: from } : saved;
+    },
+    readMayAsk: async (account) => {
+      hub.requests.push(`GET /collaborations/reach/${account}`);
+      return (await hub.queued<boolean>("readMayAsk")) ?? { ok: true, value: false };
+    },
+    sendRequest: ({ account, title, brief, creationKey }) =>
+      write("sendRequest", `POST /collaborations/requests ${account} ${creationKey}`, () => {
+        if (lists.sent.some(({ id }) => id === creationKey)) return;
+        const sent_at = 1_800_000_000;
+        const times = { sent_at, expires_at: sent_at + 30 * 86_400 };
+        const made = { id: creationKey, account, title, brief, state: "open", ...times } as const;
+        lists.sent = [made, ...lists.sent];
+      }),
     readRequests: async (list, cursor) => {
       hub.requests.push(`GET /collaborations/requests/${list}`);
       const answer =

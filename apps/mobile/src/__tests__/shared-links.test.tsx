@@ -149,6 +149,7 @@ it("shows a visitor an account's page and a post, keeps nothing of it, and leads
 it.each([
   ["a tab", "/explore", en["explore.empty"]],
   ["a page over the tabs", "/following", en["people.emptyTitle"]],
+  ["asking somebody to work together", "/ask/aurelia", en["collaborations.ask.brief"]],
   [
     "an organisation's public page",
     `/organisation-page/${"0f".repeat(16)}`,
@@ -258,6 +259,7 @@ describe("on a device with an account", () => {
     ["/new-story", "story-writer"],
     ["/new-recovery-words", "replace-words"],
     [`/report/profile/${AUTHOR}`, "report"],
+    ["/ask/aurelia", "ask-title"],
   ])("a reload of the form %s opens it again", async (url, form) => {
     await reload(url);
     expect(await screen.findByTestId(form)).toBeOnTheScreen();

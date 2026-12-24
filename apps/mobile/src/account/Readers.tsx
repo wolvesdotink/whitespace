@@ -1,21 +1,20 @@
-import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
-import { Choices } from "../components/Choices";
-import { type FocusTarget, refocus } from "../components/focus";
-import { ProblemNotice } from "../components/ProblemNotice";
+import { HeldChoice, type HeldSetting } from "../components/HeldChoice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Readers } from "../session/controller";
-import type { Problem } from "../session/problems";
-import { storesFor } from "../state/accountStores";
 
-const CHOICES: readonly { readers: Readers; label: MessageId; holds: MessageId }[] = [
-  { readers: "everybody", label: "readers.everybody", holds: "readers.nowEverybody" },
-  { readers: "signed_in", label: "readers.signedIn", holds: "readers.nowSignedIn" },
-];
+const READERS: HeldSetting<Readers> = {
+  choices: [
+    { value: "everybody", label: "readers.everybody", holds: "readers.nowEverybody" },
+    { value: "signed_in", label: "readers.signedIn", holds: "readers.nowSignedIn" },
+  ],
+  read: (api) => api.readReaders(),
+  save: (api, wanted) => api.setReaders(wanted),
+};
 
 const LIMITS = [
   "readers.limitCollected",
@@ -43,54 +42,11 @@ export function ReadersPanel({ disabled }: { disabled: boolean }) {
   );
 }
 
-/**
- * Shows and changes who can see what the account publishes. A press saves
- * at once. The screen shows only what the hub said it holds: after a save
- * without an answer it asks, and until it knows, neither choice is on. One
- * request runs at a time: two saves could reach the hub in another order
- * than their answers come back.
- */
+/** Shows and changes who can see what the account publishes. */
 export function ReadersScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const leave = useLeave("/account");
-  const [held, setHeld] = useState<Readers | null>(null);
-  const [running, setRunning] = useState<"read" | "save" | null>("read");
-  const [failed, setFailed] = useState<{ problem: Problem; wanted: Readers | null } | null>(null);
   const [limits, setLimits] = useState(false);
-  const first = useRef<FocusTarget>(null);
-  // The request that runs. An answer to any other one changes nothing.
-  const request = useRef<object | null>(null);
-  const run = useCallback(
-    async (wanted: Readers | null) => {
-      if (request.current !== null) return;
-      const own = {};
-      request.current = own;
-      setRunning(wanted === null ? "read" : "save");
-      setFailed(null);
-      const asked = await (wanted === null ? api.readReaders() : api.setReaders(wanted));
-      const answer = asked.ok || wanted === null ? asked : await api.readReaders();
-      if (request.current !== own) return;
-      request.current = null;
-      const now = answer.ok ? answer.value : null;
-      setHeld(now);
-      setRunning(null);
-      if (!asked.ok && (now === null || now !== wanted)) {
-        setFailed({ problem: asked.problem, wanted });
-      } else if (wanted !== null) {
-        storesFor(api).announcer.say(
-          now === "signed_in" ? "readers.nowSignedIn" : "readers.nowEverybody",
-        );
-      }
-    },
-    [api],
-  );
-  useEffect(() => {
-    void run(null);
-    return () => {
-      request.current = null;
-    };
-  }, [run]);
-  const holds = CHOICES.find(({ readers }) => readers === held)?.holds;
   return (
     <ActionScreen testID="who-can-see" back={leave}>
       <Text variant="title" level={1}>
@@ -98,46 +54,13 @@ export function ReadersScreen({ api }: { api: AccountApi }) {
       </Text>
       <Panel gap="lg">
         <Text>{intl.formatMessage({ id: "readers.covers" })}</Text>
-        <Choices
-          question={intl.formatMessage({ id: "readers.question" })}
+        <HeldChoice
+          api={api}
+          setting={READERS}
+          question="readers.question"
+          description={["readers.closes", "readers.accountsStill"]}
           testID="readers"
-          description={[
-            intl.formatMessage({ id: "readers.closes" }),
-            intl.formatMessage({ id: "readers.accountsStill" }),
-          ]}
-        >
-          {CHOICES.map(({ readers, label }, index) => (
-            // Never disabled: a browser drops the focus of a disabled button.
-            <PillButton
-              key={readers}
-              {...(index === 0 && { ref: first })}
-              label={intl.formatMessage({ id: label })}
-              variant={held === readers ? "primary" : "outline"}
-              active={held === readers}
-              onPress={() => {
-                if (held !== readers) void run(readers);
-              }}
-            />
-          ))}
-        </Choices>
-        {running !== null ? (
-          <Text tone="muted" aria-live="polite">
-            {intl.formatMessage({ id: running === "read" ? "readers.reading" : "readers.saving" })}
-          </Text>
-        ) : (
-          holds !== undefined && (
-            <Text testID="readers-now">{intl.formatMessage({ id: holds })}</Text>
-          )
-        )}
-        {failed !== null && (
-          <ProblemNotice
-            problem={failed.problem}
-            action={{
-              label: intl.formatMessage({ id: "common.tryAgain" }),
-              onPress: () => void run(failed.wanted).then(() => refocus(first.current)),
-            }}
-          />
-        )}
+        />
       </Panel>
       <Panel gap="lg">
         <PillButton

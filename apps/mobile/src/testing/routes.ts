@@ -9,6 +9,7 @@ import HomeScreen from "../app/(tabs)/index";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
+import AskScreen from "../app/ask/[handle]";
 import BlockedAccountsScreen from "../app/blocked-accounts";
 import ConversationScreen from "../app/conversation/[account]";
 import DecisionsScreen from "../app/decisions";
@@ -95,6 +96,7 @@ export const ROUTES = {
   "organisation-devices/[organisation]": OrganisationDevicesScreen,
   "your-projects": ProjectsScreen,
   "working-together": RequestsScreen,
+  "ask/[handle]": AskScreen,
   "request-terms/[request]": TermsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,

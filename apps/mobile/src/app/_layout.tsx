@@ -478,6 +478,10 @@ function Routes({
           name="request-terms/[request]"
           options={{ title: intl.formatMessage({ id: "collaborations.terms.title" }) }}
         />
+        <Stack.Screen
+          name="ask/[handle]"
+          options={{ title: intl.formatMessage({ id: "collaborations.ask.open" }) }}
+        />
       </Stack.Protected>
       {/* What people share: a device without an account reads these too. */}
       <Stack.Protected guard={!onboarding || visitor} redirectTo="welcome">

@@ -11,6 +11,8 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { AskLink } from "../collaborations/AskScreen";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { CommentsLink } from "../comments/CommentsLink";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
@@ -307,6 +309,9 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
           {!blocked && <StateNotice store={followStore} account={profile.account} />}
           <StateNotice store={blockStore} account={profile.account} />
           {!blocked && <SupportLink api={api} profile={profile} />}
+          {COLLABORATIONS_OFFERED && !own && blockState.kind === "ready" && !blocked && (
+            <AskLink api={api} profile={profile} />
+          )}
         </>
       }
     >

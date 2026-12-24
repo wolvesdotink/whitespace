@@ -1,10 +1,11 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
+import { HeldChoice, type HeldSetting } from "../components/HeldChoice";
 import { PagedEntries } from "../components/PagedEntries";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
@@ -19,7 +20,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import type { RequestList } from "./api";
+import type { RequestList, RequestsFrom } from "./api";
 import type { RequestEntry } from "./requests";
 import { termsHref } from "./routes";
 
@@ -32,19 +33,32 @@ const wordsOf = (list: RequestList) =>
     loadingMore: "collaborations.loadingMore",
   }) as const;
 
+const REQUESTS_FROM: HeldSetting<RequestsFrom> = {
+  choices: (["everyone", "verified_organisations", "following", "nobody"] as const).map(
+    (value) => ({
+      value,
+      label: `collaborations.from.${value}`,
+      holds: `collaborations.fromNow.${value}`,
+    }),
+  ),
+  read: (api) => api.collaborations.readRequestsFrom(),
+  save: (api, wanted) => api.collaborations.setRequestsFrom(wanted),
+};
+
 /** What a person does with an open request. Accepting binds to nothing, so it asks nothing. */
 type Act = "accept" | "decline" | "takeBack";
 
 /**
  * The requests to work together: those that wait for an answer of this account
  * among the ones it received, and what became of the ones it sent. Both lists
- * are read when the page opens. No number of either, for anyone.
+ * are read when the page opens, and who may ask once its button opens that. No number of either, for anyone.
  */
 export function RequestsScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const leave = useLeave("/account");
   const { announcer, requestsReceived, requestsSent } = storesFor(api);
   const { first } = useSnapshot(requestsReceived);
+  const [choosing, setChoosing] = useState(false);
   const receivedStart = useRef<FocusTarget>(null);
   const sentStart = useRef<FocusTarget>(null);
   const read = useCallback(() => {
@@ -100,6 +114,22 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
         {intl.formatMessage({ id: "collaborations.title" })}
       </Text>
       <Text>{intl.formatMessage({ id: "collaborations.intro" })}</Text>
+      <Panel gap="lg">
+        <PillButton
+          label={intl.formatMessage({ id: "collaborations.from.open" })}
+          expanded={choosing}
+          onPress={() => setChoosing(!choosing)}
+        />
+        {choosing && (
+          <HeldChoice
+            api={api}
+            setting={REQUESTS_FROM}
+            question="collaborations.from.question"
+            description={["collaborations.from.means"]}
+            testID="requests-from"
+          />
+        )}
+      </Panel>
       {part("received")}
       {/* Later than the part above it, so nothing moves under a finger. */}
       {first.kind !== "idle" && first.kind !== "loading" && part("sent")}
