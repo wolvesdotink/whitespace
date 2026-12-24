@@ -11,33 +11,39 @@ use super::{State, begin, is_closed, lock_switch_shared, publish_comment, publis
 use crate::error::Failure;
 use crate::text;
 
-/// The writer and the post of `id` if it is published, with `lock` under a
-/// shared lock of its row, for [`ws_core::PublishedComments`].
+/// A row that names a published comment: its writer, post and project.
+type OfRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+fn comment_of((writer, post_id, project): OfRow) -> Result<CommentOf, Failure> {
+    let project = project.map(|id| text::account_from_db(&id)).transpose()?;
+    Ok(CommentOf {
+        writer: text::account_from_db(&writer)?,
+        post_id: text::id_from_db(&post_id)?,
+        project,
+    })
+}
+
+/// The comment `id` if it is published, with `lock` under a shared lock of its
+/// row, for [`ws_core::PublishedComments`].
 pub(crate) async fn published(
     conn: &mut PgConnection,
     id: &ContentId,
     lock: bool,
-) -> Result<Option<(AccountId, ContentId)>, Failure> {
+) -> Result<Option<CommentOf>, Failure> {
     if lock {
         sqlx::query("SELECT FROM comments.comments WHERE comment_id = $1 FOR SHARE")
             .bind(&id.to_bytes()[..])
             .execute(&mut *conn)
             .await?;
     }
-    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT account, post_id FROM comments.comments
+    let row: Option<OfRow> = sqlx::query_as(
+        "SELECT account, post_id, project FROM comments.comments
          WHERE comment_id = $1 AND state = 'published'",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    row.map(|(account, post_id)| {
-        Ok((
-            text::account_from_db(&account)?,
-            text::id_from_db(&post_id)?,
-        ))
-    })
-    .transpose()
+    row.map(comment_of).transpose()
 }
 
 /// For [`ws_core::PublishedComments::recent_writers`]. Locks nothing.
@@ -47,10 +53,10 @@ pub(crate) async fn recent_writers(
     post_ids: &[ContentId],
 ) -> Result<Vec<CommentOf>, Failure> {
     let post_ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
-    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT DISTINCT asked.post_id, newest.account
+    let rows: Vec<OfRow> = sqlx::query_as(
+        "SELECT DISTINCT newest.account, asked.post_id, newest.project
          FROM unnest($2::bytea[]) AS asked (post_id) CROSS JOIN LATERAL (
-             SELECT account FROM comments.comments
+             SELECT account, project FROM comments.comments
              WHERE post_id = asked.post_id AND state = 'published' AND account <> $1
              ORDER BY position DESC LIMIT 50) AS newest",
     )
@@ -58,14 +64,7 @@ pub(crate) async fn recent_writers(
     .bind(&post_ids)
     .fetch_all(conn)
     .await?;
-    rows.into_iter()
-        .map(|(post_id, account)| {
-            Ok(CommentOf {
-                writer: text::account_from_db(&account)?,
-                post_id: text::id_from_db(&post_id)?,
-            })
-        })
-        .collect()
+    rows.into_iter().map(comment_of).collect()
 }
 
 /// For [`ws_core::PublishedComments::decided_comments`]. Only an upheld

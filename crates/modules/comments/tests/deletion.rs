@@ -342,6 +342,7 @@ async fn only_a_published_comment_answers_as_published_with_its_writer_and_post(
     let published = CommentOf {
         writer: account(1),
         post_id: under,
+        project: None,
     };
     // Published, held, the rephrasing, waiting, hidden, withheld, and
     // never sent.

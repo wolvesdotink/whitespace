@@ -510,6 +510,18 @@ impl PublishedPosts for PostsRecords {
         })
     }
 
+    fn private_project<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async move {
+            store::private_project(conn, &self.pages(), post_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
     fn author_left<'a>(
         &'a self,
         conn: &'a mut PgConnection,

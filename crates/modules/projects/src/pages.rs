@@ -92,11 +92,9 @@ impl Pages for ProjectPages {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(id).collect();
             let rows: Vec<([u8; 16], [u8; 16])> = sqlx::query_as(
-                "SELECT m.project, m.member FROM projects.members m
-                 JOIN projects.projects p ON p.id = m.project
-                 WHERE m.project = ANY($1) AND (m.member = $2 OR m.member_kind = $3)
-                     AND (coalesce(p.public_at > now(), TRUE) OR p.removed_by <> '{}')
-                 ORDER BY m.member = $2 DESC",
+                "SELECT project, member FROM projects.members
+                 WHERE project = ANY($1) AND (member = $2 OR member_kind = $3)
+                 ORDER BY member = $2 DESC",
             )
             .bind(ids)
             .bind(id(person))

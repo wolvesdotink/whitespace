@@ -113,6 +113,11 @@ impl Module for Comments {
                 "the comment a post's author pinned",
                 include_str!("../migrations/0008_pins.sql"),
             ),
+            Migration::new(
+                9,
+                "comments for the members of a project",
+                include_str!("../migrations/0009_project.sql"),
+            ),
         ]
     }
 
@@ -190,7 +195,6 @@ impl PublishedComments for CommentRecords {
         Box::pin(async move {
             store::published(conn, comment_id, lock)
                 .await
-                .map(|found| found.map(|(writer, post_id)| CommentOf { writer, post_id }))
                 .map_err(lookup_error)
         })
     }

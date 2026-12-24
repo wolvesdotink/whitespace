@@ -105,7 +105,7 @@ pub(crate) async fn enter_order(
         if !without(name) {
             continue;
         }
-        let Some(case_id) = case_of(&mut tx, with, keep, order.kind, *reported).await? else {
+        let Some(case_id) = case_of(&mut tx, &with, keep, order.kind, *reported).await? else {
             continue;
         };
         sqlx::query(
@@ -153,7 +153,7 @@ pub(crate) async fn enter_order(
 /// it does not run ([`preserve`]).
 async fn case_of(
     tx: &mut Transaction<'static, Postgres>,
-    with: Reporting<'_>,
+    with: &Reporting<'_>,
     keep: &Restrictions<'_>,
     kind: OrderKind,
     reported: Reported,

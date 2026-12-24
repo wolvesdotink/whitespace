@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use ws_protocol::AccountId;
 
-use crate::{Event, LookupFuture, PageStanding, parse_hex};
+use crate::{Event, LookupError, LookupFuture, PageStanding, parse_hex};
 
 /// What a page is of. It never changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -73,9 +73,9 @@ pub trait Pages: Any + Send + Sync + 'static {
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool>;
 
-    /// Those of `ids` that not everyone reads and whose posts `person` reads as
-    /// a member: the projects they are in, and those of an organisation they act
-    /// for. Nobody reads the page of an organisation so. Locks
+    /// Those of `ids` whose posts `person` reads as a member, also while not
+    /// everyone does: the projects they are in, and those of an organisation
+    /// they act for. Nobody reads the page of an organisation so. Locks
     /// nothing.
     fn read_by<'a>(
         &'a self,
@@ -111,4 +111,25 @@ impl Event for ProjectDeleted {
     fn accounts(&self) -> Vec<AccountId> {
         Vec::new()
     }
+}
+
+/// Those of `projects` in which `person` reads what is for the members, or none
+/// for somebody the hub does not know. Locks nothing.
+///
+/// # Errors
+///
+/// Those of [`Pages::read_by`].
+pub async fn read_as_member(
+    pages: &[&dyn Pages],
+    conn: &mut PgConnection,
+    person: Option<&AccountId>,
+    projects: &[AccountId],
+) -> Result<Vec<AccountId>, LookupError> {
+    let mut read = Vec::new();
+    if let (Some(person), false) = (person, projects.is_empty()) {
+        for pages in pages {
+            read.extend(pages.read_by(&mut *conn, projects, person).await?);
+        }
+    }
+    Ok(read)
 }

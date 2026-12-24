@@ -904,6 +904,16 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// The project that `post_id` stands in, unless everyone may read it there.
+    /// Locks nothing.
+    fn private_project<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Notes on the posts of `author` in the private `project` that they `left`
     /// it, or that they are back. Once it is public, the posts of those who left
     /// show nowhere until their author says where. Call it in the transaction
@@ -998,6 +1008,9 @@ pub struct CommentOf {
     pub writer: AccountId,
     /// The post the comment stands under.
     pub post_id: ContentId,
+    /// The private project the post stood in when the comment was sent: only
+    /// who is in it ([`read_as_member`](crate::read_as_member)) reads the comment.
+    pub project: Option<AccountId>,
 }
 
 /// Who a comment a moderator can read is served to now.
