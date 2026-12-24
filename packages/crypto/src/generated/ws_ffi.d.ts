@@ -193,6 +193,43 @@ export class ExportRequest {
 }
 
 /**
+ * A smaller version of an image.
+ */
+export class ImageVersion {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The content id in hex.
+     */
+    readonly contentId: string;
+    /**
+     * The height in pixels.
+     */
+    readonly height: number;
+    /**
+     * The provider ids, in hex.
+     */
+    readonly locations: string[];
+    /**
+     * The media type code.
+     */
+    readonly mediaType: number;
+    /**
+     * The content id of the original in hex.
+     */
+    readonly original: string;
+    /**
+     * The size in bytes.
+     */
+    readonly size: number;
+    /**
+     * The width in pixels.
+     */
+    readonly width: number;
+}
+
+/**
  * The keys of the messenger. They stay in the memory of this module until
  * `free` wipes them.
  */
@@ -1019,6 +1056,10 @@ export class ViewerState {
      */
     verifyDerivation(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], original: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number): DerivedObject[];
     /**
+     * Verifies the derivations of the images of a post.
+     */
+    verifyImageVersions(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], derivations: Uint8Array[], system_time: number): ImageVersion[];
+    /**
      * Verifies a comment of the viewer's own account.
      */
     verifyOwnComment(comment: Uint8Array | number[], standings: Uint8Array[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedComment;
@@ -1134,6 +1175,7 @@ export interface InitOutput {
     readonly __wbg_derivedobject_free: (a: number, b: number) => void;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
+    readonly __wbg_imageversion_free: (a: number, b: number) => void;
     readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
     readonly __wbg_organisationkey_free: (a: number, b: number) => void;
@@ -1193,6 +1235,13 @@ export interface InitOutput {
     readonly hubAudience: (a: number, b: number) => [number, number, number, number];
     readonly hubImageMaxBytes: () => number;
     readonly hubImageTypes: () => [number, number];
+    readonly imageversion_contentId: (a: number) => [number, number];
+    readonly imageversion_height: (a: number) => number;
+    readonly imageversion_locations: (a: number) => [number, number];
+    readonly imageversion_mediaType: (a: number) => number;
+    readonly imageversion_original: (a: number) => [number, number];
+    readonly imageversion_size: (a: number) => number;
+    readonly imageversion_width: (a: number) => number;
     readonly mediaTypeCode: (a: number, b: number) => number;
     readonly mediaTypeMime: (a: number) => [number, number];
     readonly messengerkeys_view: (a: number) => any;
@@ -1356,6 +1405,7 @@ export interface InitOutput {
     readonly viewerstate_statedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
+    readonly viewerstate_verifyImageVersions: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

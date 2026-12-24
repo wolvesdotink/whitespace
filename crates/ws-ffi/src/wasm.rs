@@ -34,9 +34,9 @@ use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
 
 use self::results::{
-    CleanFile, CleanVideo, CollaborationTerms, DerivedObject, SignedComment, SignedManifest,
-    SignedPost, SignedStatement, SignedStory, VerifiedComment, VerifiedPost, VerifiedStory,
-    VerifiedTermsSignature,
+    CleanFile, CleanVideo, CollaborationTerms, DerivedObject, ImageVersion, SignedComment,
+    SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment, VerifiedPost,
+    VerifiedStory, VerifiedTermsSignature,
 };
 use crate::{ClientError, ErrorCode};
 
@@ -1311,6 +1311,34 @@ impl ViewerState {
             time(system_time)?,
         ))?;
         Ok(objects.into_iter().map(DerivedObject).collect())
+    }
+
+    /// Verifies the derivations of the images of a post.
+    #[wasm_bindgen(js_name = verifyImageVersions)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of posts section 11 and of storage section 9.2"
+    )]
+    pub fn verify_image_versions(
+        &self,
+        record: &[u8],
+        post: &[u8],
+        manifest: &[u8],
+        standings: Vec<Uint8Array>,
+        requested_post: &[u8],
+        derivations: Vec<Uint8Array>,
+        system_time: f64,
+    ) -> JsResult<Vec<ImageVersion>> {
+        let versions = wrap(self.0.verify_image_versions(
+            record,
+            post,
+            manifest,
+            standings.iter().map(Uint8Array::to_vec).collect(),
+            requested_post,
+            derivations.iter().map(Uint8Array::to_vec).collect(),
+            time(system_time)?,
+        ))?;
+        Ok(versions.into_iter().map(ImageVersion).collect())
     }
 
     /// Verifies a published comment.

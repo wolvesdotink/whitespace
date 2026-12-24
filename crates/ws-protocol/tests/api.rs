@@ -3,6 +3,8 @@
 
 mod support;
 
+use core::num::NonZeroU16;
+
 use support::*;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{
@@ -770,6 +772,20 @@ fn derivation_payload_rules() {
         verify_derivation(&envelope(count), &manifest).map(|_| ()),
         Err(Error::OverLimit)
     );
+}
+
+#[test]
+fn a_rendition_states_its_pixel_size_once() {
+    let sides = |w, h| [w, h].map(|side| NonZeroU16::new(side).unwrap());
+    let other = Extension::new(3, b"kept").unwrap();
+    let entry = simple_derivation(ContentId::of(b"m")).objects()[0].clone();
+    let entry = entry.with_extensions(vec![other.clone()]).unwrap();
+    assert_eq!(entry.pixel_size(), None);
+    let entry = entry.with_pixel_size(sides(720, 540)).unwrap();
+    let entry = entry.with_pixel_size(sides(1440, 1080)).unwrap();
+    assert_eq!(entry.pixel_size(), Some(sides(1440, 1080)));
+    let stated = Extension::new(1, &[5, 160, 4, 56]).unwrap();
+    assert_eq!(entry.extensions(), [stated, other]);
 }
 
 #[test]

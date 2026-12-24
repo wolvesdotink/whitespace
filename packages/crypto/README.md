@@ -307,6 +307,7 @@ This package holds the client side of media below the app's screens: signing man
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `pictureOf(block, displayHints)` | The same of one block: an image, the poster of a video or the cover of a recording. |
 | `ViewerState.verifyDerivation(input, original, derivation)` | The playlists and segments a player may load for a video or a recording, from the derivation the hub signed for its original and no other. |
+| `ViewerState.verifyImageVersions(input, derivations)` | The smaller versions of the images of a post, each with the original it stands for, its media type and its pixels, from the derivations the hub signed for them. One that does not verify gives none, so the original shows. |
 | `readPlayback(objects, load, which?)` | What to play of them: the versions, the one of the fewest bytes first, each with its codecs, its size, where playing starts, and the segments with their times. `"original"` as `which` gives the original's version alone, the one a moderator judges. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |

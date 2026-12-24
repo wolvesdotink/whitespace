@@ -16,15 +16,15 @@ use ws_protocol::post::{Block, KeyStatus};
 use ws_protocol::story::{PublishedStory, StoryContent};
 use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
-    SignedDerivation, TimeFloor, UnixTime, VerifiedManifest,
+    SignedDerivation, TimeFloor, UnixTime, VerifiedDerivation, VerifiedManifest,
 };
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
 use crate::{
-    BlockKind, DerivedObject, PostBlock, StoryImage, VerifiedComment, VerifiedPost, VerifiedStory,
-    VerifiedStoryContent,
+    BlockKind, DerivedObject, ImageVersion, PostBlock, StoryImage, VerifiedComment, VerifiedPost,
+    VerifiedStory, VerifiedStoryContent,
 };
 
 /// The key directory state of one viewer of one hub: the hub key
@@ -73,10 +73,25 @@ impl Inner {
         self.floor.now(UnixTime::from_secs(system_time))
     }
 
+    /// The derivation `envelope` of `manifest`. The key that signed it must be
+    /// usable at `now`; the times of the derivation and the manifest are
+    /// checked at `at`.
+    fn derivation(
+        &self,
+        envelope: &[u8],
+        manifest: &VerifiedManifest,
+        now: UnixTime,
+        at: UnixTime,
+    ) -> Result<VerifiedDerivation> {
+        let signed = SignedDerivation::from_bytes(envelope)?;
+        let keyring = self.state.keyring();
+        let signer = keyring.usable(HubKeyRole::Media, &signed.signer_key_id(), now)?;
+        Ok(signed.verify(signer.key(), manifest, at)?)
+    }
+
     /// What a player may load for `original` by the derivation `envelope` of
-    /// `manifest`: its playlists and its segments of the media type
-    /// `segments`. The key that signed it must be usable at `now`; the times
-    /// of the derivation and the manifest are checked at `at`.
+    /// `manifest`, checked as [`derivation`](Self::derivation) says: its
+    /// playlists and its segments of the media type `segments`.
     fn playable(
         &self,
         envelope: &[u8],
@@ -85,10 +100,7 @@ impl Inner {
         now: UnixTime,
         at: UnixTime,
     ) -> Result<Vec<DerivedObject>> {
-        let signed = SignedDerivation::from_bytes(envelope)?;
-        let keyring = self.state.keyring();
-        let signer = keyring.usable(HubKeyRole::Media, &signed.signer_key_id(), now)?;
-        let verified = signed.verify(signer.key(), manifest, at)?;
+        let verified = self.derivation(envelope, manifest, now, at)?;
         if verified.contents().source() != original {
             return Err(ErrorCode::UnknownSource.into());
         }
@@ -723,6 +735,76 @@ impl ViewerState {
             return Err(ErrorCode::UnknownSource.into());
         };
         inner.playable(derivation, manifest, (original, segments), now, now)
+    }
+
+    /// Verifies the derivations the hub signed for the images of the post
+    /// `requested_post`, and returns the smaller versions they list (storage
+    /// section 9.4), those of one derivation in its order. A derivation that
+    /// fails a check gives none, so its image shows as its original.
+    ///
+    /// It verifies the post again, once for all of them, as
+    /// [`verify_derivation`](Self::verify_derivation) does and for the same
+    /// reason.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`verify_post`](Self::verify_post), then
+    /// [`UnknownSource`](ErrorCode::UnknownSource) for a post without media.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of posts section 11 and of storage section 9.2"
+    )]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists by value"
+    )]
+    pub fn verify_image_versions(
+        &self,
+        record: &[u8],
+        post: &[u8],
+        manifest: &[u8],
+        standings: Vec<Vec<u8>>,
+        requested_post: &[u8],
+        derivations: Vec<Vec<u8>>,
+        system_time: u64,
+    ) -> Result<Vec<ImageVersion>> {
+        let requested_post =
+            ContentId::from_bytes(requested_post).map_err(|_| ErrorCode::InvalidInput)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let published = inner.state.verify_published_post(
+            record,
+            post,
+            Some(manifest),
+            standings.iter().map(Vec::as_slice),
+            Some(&requested_post),
+            None,
+            now,
+        )?;
+        let manifest = published.manifest().ok_or(ErrorCode::UnknownSource)?;
+        let mut versions = Vec::new();
+        for envelope in &derivations {
+            let Ok(verified) = inner.derivation(envelope, manifest, now, now) else {
+                continue;
+            };
+            let original = verified.contents().source().to_text();
+            for entry in verified.contents().objects() {
+                let Some([width, height]) = entry.pixel_size() else {
+                    continue;
+                };
+                let fields = image_fields(entry);
+                versions.push(ImageVersion {
+                    original: original.clone(),
+                    content_id: entry.id().to_text(),
+                    size: fields.size,
+                    media_type: fields.media_type_code,
+                    width: width.get(),
+                    height: height.get(),
+                    locations: fields.locations,
+                });
+            }
+        }
+        Ok(versions)
     }
 
     /// Verifies the derivation the hub signed for the video of the story

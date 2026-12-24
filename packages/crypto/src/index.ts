@@ -58,6 +58,7 @@ export {
   type DraftSound,
   type DraftVideo,
   ExportRequest,
+  type ImageVersion,
   maxUnixSeconds,
   type NewAccountBody,
   type NewAccountDeletionBody,

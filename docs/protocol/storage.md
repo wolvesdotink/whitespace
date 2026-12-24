@@ -355,7 +355,7 @@ Each entry:
 | length | `u16`         | 0 to 1024   |
 | value  | `bytes[length]` |           |
 
-An even type is critical, an odd type is optional. Version 1 defines no extension types. Parsing an extension list, in this order for each entry:
+An even type is critical, an odd type is optional. A type number belongs to the structure its list is on, or to the object entry. Version 1 defines one type, for an object entry (section 7.4). Parsing an extension list, in this order for each entry:
 
 1. Count above 8: `over_limit` (checked once, before the first entry).
 2. Type less than or equal to the type before it: `malformed`.
@@ -467,6 +467,17 @@ Code 0 is invalid. Other codes are unknown in version 1, with a size limit of 4 
 ### 7.3 Locations
 
 A location is the provider id of a storage provider that holds the object, in order of preference. The directory maps a provider id to the provider's current addresses. Locations are hints: integrity comes from the content id, so a viewer MAY fetch an object from any source, including one the hub suggests later, such as a proxy or a new provider after a creator moved their storage. An entry with no locations means that the viewer asks the hub where to fetch it.
+
+### 7.4 Pixel size
+
+Extension type 1 of an object entry with role rendition and an image media type (codes 1 to 5) states the pixels of the image as it is shown:
+
+| Field  | Type  | Rule      |
+|--------|-------|-----------|
+| width  | `u16` | 1 or more |
+| height | `u16` | 1 or more |
+
+A value of another length or with a side of 0 states no size, and so does this extension on any other entry. Neither is an error, and a parser keeps both, as it keeps every optional extension: a parser that does not know the type cannot see the fault, and the two would disagree on whether the structure is valid.
 
 ## 8. Media manifest
 
@@ -651,6 +662,14 @@ Before it hands a playlist to the player, the viewer MUST:
 Order. The multivariant playlist is the last entry of D with role HLS playlist, and the version of S itself is the last one it names. The others were made of S by another program. So a viewer that must show what the creator signed, such as a moderator's, plays the last one.
 
 A rejected playlist is not played at all. If it is the playlist of one version, a viewer may play the others. The viewer applies the same checks to each playlist a multivariant playlist names, before the player gets it, and verifies each segment by section 5.3 before the player gets its bytes. The player MUST get every playlist and segment through these checks, for example through a local resource loader, and never fetch from the network itself.
+
+### 9.4 Smaller versions of an image
+
+A derivation whose source is an image lists smaller versions of it: entries with role rendition and an image media type, each with its pixel size (section 7.4). A viewer MAY show one of them where it would show the original, after it verified the derivation by section 9.2 and the bytes by section 5.3. It chooses by the stated size and MUST NOT use an entry that states none. If a version cannot be had or does not verify, the viewer shows the original. Unlike the objects of a playback, each version stands alone, so a viewer may use entries of several derivations of the same original.
+
+The size is signed because a viewer needs it before it loads anything. It is the hub's word, as the version itself is: the frame a viewer reserves comes from the block the creator signed, not from this size.
+
+Rejected alternative: the size beside the derivation, as the hub sends its display hints. Nobody could check it, and whoever changes an answer on its way could make a viewer load the largest version in place of the smallest.
 
 ## 10. Upload grants and leases
 
@@ -1286,7 +1305,7 @@ The file is JSON with these members:
   - `now`: the current time to use.
   - `provider`, for grants and leases: the name of the key whose key id is the verifying provider's own id.
   - `manifest`, for derivations: the name of the envelope case that holds the manifest to check against. That case is valid at its own `now`. Verify the manifest at that time, then the derivation at the derivation case's `now`.
-  - `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field. Byte fields are hex, content ids are in text form, media types and roles are codes, and extensions are lists of `type` and `value`. An `expires_at` or `retain_until` of never, the largest `u64`, is `null`, so that every number in the file fits in 53 bits.
+  - `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field. Byte fields are hex, content ids are in text form, media types and roles are codes, and extensions are lists of `type` and `value`. An object entry that states a pixel size (section 7.4) has it as `pixel_size`, width before height. An `expires_at` or `retain_until` of never, the largest `u64`, is `null`, so that every number in the file fits in 53 bits.
 
 - `lease_acknowledgements`: the cases of section 10.5. Each has the `acknowledgement` bytes in hex, the name of the envelope case of the `lease` it answers, and `expected`: either an error code, or `{"result": "ok", "contents": ..., "absent": ...}` with the parsed lease id, the states as `present` or `absent`, the extensions, and the content ids reported absent. Verify the named lease case at its own `now` with its own provider, then parse the acknowledgement and check it against that lease.
 

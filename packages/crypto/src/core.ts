@@ -570,6 +570,21 @@ export interface DerivedObject {
   readonly locations: readonly string[];
 }
 
+/** A smaller version of an image of a post, from a derivation the hub signed. */
+export interface ImageVersion {
+  /** The content id of the image it was made of, hex: `imageOriginal` of a block. */
+  readonly original: string;
+  /** The content id, hex. */
+  readonly contentId: string;
+  readonly size: number;
+  /** The media type code to decode it as. */
+  readonly mediaType: number;
+  readonly width: number;
+  readonly height: number;
+  /** As in `DerivedObject`. */
+  readonly locations: readonly string[];
+}
+
 /** A post that passed the checks of posts protocol section 11. */
 export interface VerifiedPost {
   readonly postId: Uint8Array;
@@ -1879,6 +1894,38 @@ export class ViewerState {
       ),
     );
     return derivedObjects(made);
+  }
+
+  /**
+   * Verifies the derivations the hub signed for the images of the post of
+   * `input`, and returns the smaller versions they list (storage protocol
+   * section 9.4). One that does not check out gives none, so its image shows
+   * as its original.
+   */
+  verifyImageVersions(
+    input: Required<Omit<PostToVerify, "requestedAccount">>,
+    derivations: readonly Uint8Array[],
+  ): readonly ImageVersion[] {
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyImageVersions(
+        input.record,
+        input.post,
+        input.manifest,
+        [...input.standings],
+        input.requestedPost,
+        [...derivations],
+        now,
+      ),
+    );
+    return Object.freeze(
+      made.map((version) => {
+        const { original, contentId, size, mediaType, width, height } = version;
+        const locations = Object.freeze(version.locations);
+        version.free();
+        return Object.freeze({ original, contentId, size, mediaType, width, height, locations });
+      }),
+    );
   }
 
   /** Verifies a published comment (comments protocol section 9). */
