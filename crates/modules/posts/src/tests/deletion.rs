@@ -20,6 +20,7 @@ use super::gated_site;
 use crate::PostsRecords;
 use crate::hooks::Point;
 use crate::ordering::EXPLORE_PERIOD_SECS;
+use crate::store::{delete_row, index};
 
 /// A publication that holds its signing key commits before the account
 /// deletion can lock the key, so the handler sees and removes the post.
@@ -293,4 +294,35 @@ async fn a_post_erased_during_the_explore_draw_is_not_in_the_sample(pool: PgPool
         .unwrap_or_else(|err| panic!("{err}"));
     reply.assert_status(StatusCode::OK);
     assert_eq!(reply.post_ids(), [post_id(&kept)]);
+}
+
+/// The task read a post without words before its deletion committed. It waits
+/// for the row, finds the post deleted and leaves it without words, which the
+/// check of the table asks for.
+#[sqlx::test(migrations = false)]
+async fn storing_the_words_of_a_post_that_is_being_deleted_changes_nothing(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let quill = site.creator(account(1), 1).await;
+    let envelope = quill.post("From before the search.");
+    let published = site.publish(&quill, &envelope).await;
+    published.assert_status(StatusCode::CREATED);
+    let wordless = "UPDATE posts.posts SET words = NULL";
+    let done = sqlx::query(wordless).execute(&pool).await;
+    done.unwrap_or_else(|err| panic!("{err}"));
+
+    let mut deletion = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let post = ContentId::of(&envelope);
+    let deleted = delete_row(&mut deletion, &post, &quill.account).await;
+    assert!(deleted.is_ok());
+    let (stored, ()) = tokio::join!(index(&pool), async {
+        site.wait_for_lock_waiters(1).await;
+        let done = deletion.commit().await;
+        done.unwrap_or_else(|err| panic!("{err}"));
+    });
+    assert!(stored.is_ok());
+    let left: (bool, bool) = sqlx::query_as("SELECT deleted, words IS NULL FROM posts.posts")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, (true, true));
 }

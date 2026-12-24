@@ -32,6 +32,7 @@
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/{post_id}/in-project` | yes | A post in a project, for its members |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
+//! | `GET /posts/search` | no | The posts with the words a person looks for, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
 //! | `POST /posts/views` | yes | Counts a view of each post the caller's device showed |
@@ -103,7 +104,9 @@
 //! [`ordering::Rule::NewestFirst`]: newest first by publication time, and
 //! within a second the post the hub published later first. The explore
 //! sample uses [`ordering::Rule::ExploreSample`]: a deterministic shuffle
-//! the hub draws once per period with a random seed. Every page names the
+//! the hub draws once per period with a random seed. A search uses
+//! [`ordering::Rule::NewestFirst`] or [`ordering::Rule::OldestFirst`], as the
+//! person chooses. Every page names the
 //! rule in `rule`. The [`ordering`] module docs give the rules and what
 //! they may use. The following feed inserts nothing. Collapsing a run of
 //! posts of one account is left to the app.
@@ -340,6 +343,16 @@ impl Module for Posts {
                 "how often a post was viewed",
                 include_str!("../migrations/0013_views.sql"),
             ),
+            Migration::new(
+                14,
+                "the words of a post",
+                include_str!("../migrations/0014_words.sql"),
+            ),
+            Migration::new(
+                15,
+                "the search by the words of posts",
+                include_str!("../migrations/0015_words_indexes.sql"),
+            ),
         ]
     }
 
@@ -360,11 +373,14 @@ impl Module for Posts {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        vec![Task::every(
-            "release_kept",
-            RELEASE_INTERVAL,
-            |state| async move { release_kept(&state).await },
-        )]
+        vec![
+            Task::every("release_kept", RELEASE_INTERVAL, |state| async move {
+                release_kept(&state).await
+            }),
+            Task::every("index_posts", INDEX_INTERVAL, |state| async move {
+                index_posts(&state).await
+            }),
+        ]
     }
 }
 
@@ -382,6 +398,22 @@ pub async fn release_kept(state: &AppState) -> Result<(), String> {
         .content_cases()
         .ok_or("the app cannot tell which posts a case needs")?;
     store::release(state.pool(), cases)
+        .await
+        .map_err(|failure| export::handler_error(failure).to_string())
+}
+
+/// How often the worker looks for posts without their words: those that a hub
+/// from before the search published, also while an update still runs one.
+const INDEX_INTERVAL: Duration = Duration::from_secs(300);
+
+/// One round of the task: stores the words of every post that has none yet,
+/// so that a search finds it.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no post and no account.
+pub async fn index_posts(state: &AppState) -> Result<(), String> {
+    store::index(state.pool())
         .await
         .map_err(|failure| export::handler_error(failure).to_string())
 }

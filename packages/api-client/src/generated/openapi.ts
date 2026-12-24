@@ -3812,6 +3812,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search posts by their words.
+         * @description Finds the posts whose text blocks have every word of the query: as the
+         *     start of a word, or in another form of it in German or English. So `Haus`
+         *     finds `Haustür` and `Häuser`, and `Tür` does not find `Haustür`. It does not
+         *     look into the text beside an image or the title of a recording. The post that
+         *     the hub published last comes first, or with `sort=oldest` the one it published
+         *     first. The answer names the rule in `rule`. Nothing else decides the order.
+         *
+         *     It finds what the same reader can open: no post that is deleted or removed,
+         *     none that shows on no public page, none of a closed account and, without a
+         *     reading pass, none of an account that keeps its posts for people who are
+         *     signed in.
+         *
+         *     The request is not signed, so the hub does not learn who searched, and it
+         *     stores nothing about the search. The request log records only the route, not
+         *     the query. A search ends when 1000 matches do not fill a page, because this
+         *     reader cannot open them.
+         */
+        get: operations["search_posts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/views": {
         parameters: {
             query?: never;
@@ -10490,7 +10525,7 @@ export interface components {
          *     "How this is sorted" text.
          * @enum {string}
          */
-        Rule: "newest_first" | "explore_sample";
+        Rule: "newest_first" | "oldest_first" | "explore_sample";
         /**
          * @description Where the scan of a video stands.
          * @enum {string}
@@ -21665,6 +21700,67 @@ export interface operations {
                 };
             };
             /** @description Internal error, as for `GET /posts/{post_id}`. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_posts: {
+        parameters: {
+            query: {
+                /** @description The search query. Any text is one: the first 8 words of its first 100 characters count, and one without a word finds nothing. */
+                q: string;
+                /** @description `newest` (default) or `oldest`. */
+                sort?: string;
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the matches. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`: `q` is missing or not UTF-8, `sort` is another word, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list or order. `invalid_limit`: the limit is not a whole number from 1 to 50. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_search`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
             500: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

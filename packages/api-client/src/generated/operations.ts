@@ -1333,6 +1333,15 @@ export const operationTable = {
       }
     }
   },
+  "/posts/search": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/views": {
     "get": {
       "signed": true,

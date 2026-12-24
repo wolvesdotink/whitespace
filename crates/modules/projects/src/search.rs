@@ -38,7 +38,7 @@ pub(crate) async fn search(
     limit: usize,
 ) -> Result<Page<Match>, Failure> {
     let mut conn = pool.acquire().await?;
-    let words = words_tsquery(&mut conn, text).await?;
+    let words = words_tsquery(&mut conn, text, &[]).await?;
     let sql = match order {
         SearchOrder::Newest => search_sql!("<", "DESC"),
         SearchOrder::Oldest => search_sql!(">", "ASC"),

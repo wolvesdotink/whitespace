@@ -178,11 +178,12 @@ impl Site {
 
     /// Each unsigned list of what several accounts published, as its route,
     /// what its parameter names and the member with the items.
-    fn lists(&self) -> [(&'static str, String, &'static str); 3] {
+    fn lists(&self) -> [(&'static str, String, &'static str); 4] {
         let post = self.posts[0].clone();
         [
             ("GET /comments/by-post/{post_id}", post, "comments"),
             ("GET /posts/explore", String::new(), "posts"),
+            ("GET /posts/search", String::new(), "posts"),
             ("GET /profiles/search", String::new(), "profiles"),
         ]
     }
@@ -194,7 +195,11 @@ impl Site {
         // An item names its account in hex or in a signed envelope.
         let mut forms = base64_forms(account);
         forms.push(hex(account));
-        let query = if member == "profiles" { "q=fern&" } else { "" };
+        let query = if target.ends_with("/search") {
+            "q=fern&"
+        } else {
+            ""
+        };
         let mut items = BTreeSet::new();
         let mut cursor = String::new();
         loop {

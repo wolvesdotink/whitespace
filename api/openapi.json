@@ -17757,6 +17757,136 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/posts/search": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Search posts by their words.",
+        "description": "Finds the posts whose text blocks have every word of the query: as the\nstart of a word, or in another form of it in German or English. So `Haus`\nfinds `Haustür` and `Häuser`, and `Tür` does not find `Haustür`. It does not\nlook into the text beside an image or the title of a recording. The post that\nthe hub published last comes first, or with `sort=oldest` the one it published\nfirst. The answer names the rule in `rule`. Nothing else decides the order.\n\nIt finds what the same reader can open: no post that is deleted or removed,\nnone that shows on no public page, none of a closed account and, without a\nreading pass, none of an account that keeps its posts for people who are\nsigned in.\n\nThe request is not signed, so the hub does not learn who searched, and it\nstores nothing about the search. The request log records only the route, not\nthe query. A search ends when 1000 matches do not fill a page, because this\nreader cannot open them.",
+        "operationId": "search_posts",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The search query. Any text is one: the first 8 words of its first 100 characters count, and one without a word finds nothing.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`newest` (default) or `oldest`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many posts a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the matches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: `q` is missing or not UTF-8, `sort` is another word, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list or order. `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_search`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_search"
+      }
+    },
     "/posts/views": {
       "get": {
         "tags": [
@@ -35445,6 +35575,7 @@
         "description": "A rule that sorts a list, by name.\n\nThe `rule` member of every page names one, and the app maps it to its\n\"How this is sorted\" text.",
         "enum": [
           "newest_first",
+          "oldest_first",
           "explore_sample"
         ]
       },

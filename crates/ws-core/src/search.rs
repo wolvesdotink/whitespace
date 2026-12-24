@@ -89,20 +89,27 @@ pub fn plain_text(text: &str) -> String {
 }
 
 /// The tsquery that matches a [`plain_text`] with every word of `text` as the
-/// start of a word, one of a single character as a whole word. Empty if
-/// `text` has no word. Refuses nothing: of a longer text it takes the first
-/// 100 characters, and of those the first 8 different words.
-pub async fn words_tsquery(conn: &mut PgConnection, text: &str) -> Result<String, sqlx::Error> {
+/// start of a word, one of a single character as a whole word, or with the
+/// same stem in one of the `languages`, which name text search configurations.
+/// Empty if `text` has no word. Refuses nothing: of a longer text it takes the
+/// first 100 characters, and of those the first 8 different words.
+pub async fn words_tsquery(
+    conn: &mut PgConnection,
+    text: &str,
+    languages: &[&str],
+) -> Result<String, sqlx::Error> {
     let text: String = plain_text(text).chars().take(MAX_TEXT).collect();
     sqlx::query_scalar(
-        "SELECT coalesce(string_agg(
+        "SELECT coalesce(string_agg('(' || concat_ws(' | ',
                     quote_literal(lexeme) || CASE WHEN length(lexeme) > 1 THEN ':*' ELSE '' END,
-                    ' & '), '')
+                    (SELECT string_agg(nullif(plainto_tsquery(l::regconfig, lexeme)::text, ''), ' | ')
+                     FROM unnest($3::text[]) AS l)) || ')', ' & '), '')
          FROM (SELECT lexeme FROM unnest(to_tsvector('simple', $1))
                ORDER BY positions[1] LIMIT $2) AS words",
     )
     .bind(text)
     .bind(MAX_WORDS)
+    .bind(languages)
     .fetch_one(conn)
     .await
 }

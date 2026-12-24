@@ -2655,6 +2655,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
             ("GET /posts/by-account/{account}", page(&id(&org))),
             ("GET /posts/by-account/{account}", page(&project)),
             ("GET /posts/explore", get("/posts/explore")),
+            ("GET /posts/search", get("/posts/search?q=moss")),
             ("GET /posts/feed", feed),
             ("GET /comments/by-post/{post_id}", get(&comments)),
             (

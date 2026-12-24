@@ -166,6 +166,8 @@ classes! {
     OpenReport = "open_report",
     /// Profile search, more costly than a single lookup.
     ProfileSearch = "profile_search",
+    /// The search for posts by their words, the most costly unsigned read.
+    PostSearch = "post_search",
     /// Creating and writing organisations.
     OrganisationWrite = "organisation_write",
     /// Fetching the proof of an organisation's website from that website.
@@ -258,6 +260,7 @@ impl LimitClass {
             | LimitClass::Staff
             | LimitClass::OpenReport
             | LimitClass::ProfileSearch
+            | LimitClass::PostSearch
             | LimitClass::PaymentWebhook => false,
         }
     }
@@ -331,6 +334,7 @@ impl LimitClass {
             | LimitClass::LegalRead
             | LimitClass::Staff
             | LimitClass::ProfileSearch
+            | LimitClass::PostSearch
             | LimitClass::PaymentWebhook => true,
         }
     }

@@ -40,7 +40,7 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::ordering::{Rule, explore_hour};
-use crate::store::{self, Audience, Eligibility, Outcome, Places, Served};
+use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
 use ws_core::HubRecordSigner;
 
@@ -83,6 +83,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_project_post)))
         .routes(limited(LimitClass::PostRead, routes!(get_explore)))
+        .routes(limited(LimitClass::PostSearch, routes!(search_posts)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,
@@ -471,6 +472,10 @@ enum Kind {
     Explore = 0x04,
     /// The `cursor` of an account's own list.
     Own = 0x05,
+    /// The `cursor` of a search, newest first.
+    SearchNewest = 0x06,
+    /// The `cursor` of a search, oldest first.
+    SearchOldest = 0x07,
 }
 
 /// The largest sequence number a cursor or mark carries: the largest value
@@ -527,6 +532,31 @@ fn decode_explore(value: Option<&[u8]>) -> Result<Option<(u64, u32)>, Failure> {
         let from = u32::try_from(packed & 0xFFFF_FFFF).unwrap_or(u32::MAX);
         (packed >> 32, from)
     }))
+}
+
+/// The cursor of a search: a kind, and when the hub published the last post of
+/// a page before its sequence number, 8 bytes each. An index gives the posts of
+/// all accounts by time, and none by number.
+fn encode_place(kind: Kind, (published_at, seq): Place) -> String {
+    let mut out = vec![kind as u8];
+    out.extend_from_slice(&published_at.to_be_bytes());
+    out.extend_from_slice(&seq.to_be_bytes());
+    text::hex(&out)
+}
+
+/// The place in `value`, a cursor of a search in the order of `kind`.
+fn decode_place(kind: Kind, value: &[u8]) -> Result<Place, Failure> {
+    let bytes = text::parse_hex::<{ CURSOR_BYTES + 8 }>(value).ok_or_else(invalid_cursor)?;
+    let (of, place) = bytes.split_first().ok_or_else(invalid_cursor)?;
+    let (at, seq) = place.split_at(8);
+    let number = |bytes: &[u8]| {
+        let number = bytes.try_into().map(u64::from_be_bytes);
+        number.ok().filter(|number| *number <= LARGEST)
+    };
+    match (number(at), number(seq)) {
+        (Some(at), Some(seq)) if *of == kind as u8 => Ok((at, seq)),
+        _ => Err(invalid_cursor()),
+    }
 }
 
 /// What a feed page says about new posts, given the caller's `since`.
@@ -2059,6 +2089,108 @@ async fn get_explore(
         next_cursor: last.map(|last| encode_explore(period, last.saturating_add(1))),
         rule: Rule::ExploreSample,
     }))
+}
+
+/// Search posts by their words.
+///
+/// Finds the posts whose text blocks have every word of the query: as the
+/// start of a word, or in another form of it in German or English. So `Haus`
+/// finds `Haustür` and `Häuser`, and `Tür` does not find `Haustür`. It does not
+/// look into the text beside an image or the title of a recording. The post that
+/// the hub published last comes first, or with `sort=oldest` the one it published
+/// first. The answer names the rule in `rule`. Nothing else decides the order.
+///
+/// It finds what the same reader can open: no post that is deleted or removed,
+/// none that shows on no public page, none of a closed account and, without a
+/// reading pass, none of an account that keeps its posts for people who are
+/// signed in.
+///
+/// The request is not signed, so the hub does not learn who searched, and it
+/// stores nothing about the search. The request log records only the route, not
+/// the query. A search ends when 1000 matches do not fill a page, because this
+/// reader cannot open them.
+#[utoipa::path(
+    get,
+    path = "/search",
+    tag = "posts",
+    params(
+        ("q" = String, Query, description = "The search query. Any text is one: the first 8 words of its first 100 characters count, and one without a word finds nothing."),
+        ("sort" = Option<String>, Query, description = "`newest` (default) or `oldest`."),
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+    ),
+    security((), ("whitespace_reading_pass" = [])),
+    responses(
+        (status = 200, description = "One page of the matches.", body = PostPage),
+        (
+            status = 400,
+            description = "`malformed`: `q` is missing or not UTF-8, `sort` is another word, or \
+                           the query has another parameter, or one twice. `invalid_cursor`: the \
+                           cursor is malformed or belongs to another list or order. \
+                           `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
+        (
+            status = 500,
+            description = "Internal error.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn search_posts(
+    State(state): State<AppState>,
+    reader: Reader,
+    query: RawQuery,
+) -> Result<Json<PostPage>, Failure> {
+    let query = unsigned_query(&query)?;
+    let [q, sort, cursor, limit] = pick(query.pairs(), [b"q", b"sort", b"cursor", b"limit"])?;
+    let words = q
+        .and_then(|q| std::str::from_utf8(q).ok())
+        .ok_or_else(|| malformed("q is a text."))?;
+    let (rule, kind) = match sort {
+        None | Some(b"newest") => (Rule::NewestFirst, Kind::SearchNewest),
+        Some(b"oldest") => (Rule::OldestFirst, Kind::SearchOldest),
+        Some(_) => return Err(malformed("sort is newest or oldest.")),
+    };
+    let after = cursor
+        .map(|cursor| decode_place(kind, cursor))
+        .transpose()?;
+    let limit = page_limit(limit)?;
+    let audience = audience(&state, reader)?;
+    for _ in 0..READ_ATTEMPTS {
+        let (page, last) = store::search_page(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            records(&state)?,
+            &audience,
+            words,
+            rule,
+            after,
+            limit,
+        )
+        .await?;
+        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
+        if let Some(directory) = answers {
+            return Ok(Json(PostPage {
+                posts: post_views(&page.served),
+                directory,
+                next_cursor: last.map(|last| encode_place(kind, last)),
+                rule,
+            }));
+        }
+    }
+    Err(Failure::Busy)
 }
 
 /// Your following feed.
