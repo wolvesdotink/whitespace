@@ -1,5 +1,5 @@
 import { isPublic } from "../organisations/api";
-import type { AccountApi, Outcome, PostPlaces } from "../session/controller";
+import type { AccountApi, Outcome, Post, PostPlaces } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 
 /** An organisation or project, as the choice of where a post shows needs it. */
@@ -23,6 +23,11 @@ export type PlacePage = {
 /** The pages a post shows on, at most one of each kind. */
 export type ChosenPages = Readonly<Record<PageKind, PlacePage | null>>;
 
+/** In the order in which a person chooses. */
+export const PAGE_KINDS = ["organisation", "project"] as const satisfies readonly PageKind[];
+
+export const NO_PAGES: ChosenPages = { organisation: null, project: null };
+
 /**
  * Whether a post in `project` may show nowhere else while it is there. Of a
  * project the account left and cannot see, the app does not know it.
@@ -41,9 +46,15 @@ export function readersOf(
   return everyone ? "everyone" : "author";
 }
 
-/** Whether a post is on no page and not on the profile, so that the hub serves it to nobody. */
-export const showsNowhere = ({ organisation, project, onTimeline }: PostPlaces) =>
-  organisation === null && project === null && !onTimeline;
+/**
+ * Who reads an own post: the hub's word, or, until it has said it of new
+ * places, "author" of a post that is nowhere and null of every other.
+ */
+export function readByOf({ places, readers }: Extract<Post, { kind: "text" }>) {
+  if (readers != null || places === undefined) return readers ?? null;
+  const { organisation, project, onTimeline } = places;
+  return organisation === null && project === null && !onTimeline ? "author" : null;
+}
 
 /** What the hub is asked to keep for `pages`. */
 export const placesOf = (
@@ -54,6 +65,13 @@ export const placesOf = (
   project: project?.id ?? null,
   onTimeline,
 });
+
+/**
+ * Where a new post for `pages` shows: also on its author's profile, unless a
+ * project hides it there. Then it stays off the profile when the project
+ * goes public, as nothing said it would show there.
+ */
+export const placesOfNew = (pages: ChosenPages) => placesOf(pages, !hidesElsewhere(pages.project));
 
 /** Reads one page as its member, or as everyone does once the account left it. */
 export async function readPlacePage(

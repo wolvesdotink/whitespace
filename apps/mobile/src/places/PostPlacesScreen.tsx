@@ -59,7 +59,7 @@ export function PostPlacesScreen({ api, id }: { api: AccountApi; id: string }) {
   );
 }
 
-const READING_NONE: Readonly<Record<PageKind, boolean>> = { organisation: false, project: false };
+const PICKING_NONE: Readonly<Record<PageKind, boolean>> = { organisation: false, project: false };
 
 function PlacesForm({
   api,
@@ -74,8 +74,8 @@ function PlacesForm({
   const change = useChange(useCallback(() => ownPosts.markStale(), [ownPosts]));
   const [chosen, setChosen] = useEntered(change, pages);
   const [onTimeline, setOnTimeline] = useEntered(change, now.onTimeline);
-  // Which picks are not settled yet: also a new pick is another choice than the one that failed.
-  const [reading, setReading] = useEntered(change, READING_NONE);
+  // Which picks are open: also a new pick is another choice than the one that failed.
+  const [picking, setPicking] = useEntered(change, PICKING_NONE);
   // After a lost answer the hub may hold another choice than `now`.
   const [unsure, setUnsure] = useState(false);
   const wanted = placesOf(chosen, onTimeline);
@@ -83,7 +83,7 @@ function PlacesForm({
     wanted.organisation === now.organisation &&
     wanted.project === now.project &&
     wanted.onTimeline === now.onTimeline;
-  const settling = reading.organisation || reading.project;
+  const open = picking.organisation || picking.project;
   const before = readersOf(pages, now.onTimeline);
   const readers = readersOf(chosen, onTimeline);
   const hidden = hidesElsewhere(chosen.project);
@@ -104,8 +104,10 @@ function PlacesForm({
   const save = () =>
     change.run(send, () => {
       ownPosts.update(post.id, (current) =>
-        current.kind === "text" ? { ...current, places: wanted } : current,
+        current.kind === "text" ? { ...current, places: wanted, readers: null } : current,
       );
+      // The hub says who reads it now.
+      ownPosts.markStale();
       announcer.say("places.saved");
       leave();
     });
@@ -119,7 +121,7 @@ function PlacesForm({
       stands={now[kind] !== null}
       hidden={hidden && kind === "organisation"}
       editable={!change.busy}
-      onReading={(on) => setReading((current) => ({ ...current, [kind]: on }))}
+      onOpen={(on) => setPicking((current) => ({ ...current, [kind]: on }))}
       onChoose={(page) => setChosen((current) => ({ ...current, [kind]: page }))}
     />
   );
@@ -142,7 +144,7 @@ function PlacesForm({
           <PillButton
             variant="primary"
             label={intl.formatMessage({ id: "places.save" })}
-            disabled={(same && !unsure) || settling || change.busy}
+            disabled={(same && !unsure) || open || change.busy}
             onPress={() => void save()}
           />
         </>

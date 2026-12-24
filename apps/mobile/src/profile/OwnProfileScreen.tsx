@@ -16,7 +16,7 @@ import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
 import { likersHref, postPagesHref } from "../people/routes";
 import { PlacesLine } from "../places/PlacesLine";
-import { showsNowhere } from "../places/pages";
+import { readByOf } from "../places/pages";
 import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -73,14 +73,15 @@ export function OwnProfileScreen({
   const items = useMemo(
     () =>
       posts.items.map((post) => {
-        // Where nobody else reads the post, the hub serves it no address, comments or likes.
-        const alone =
-          post.kind === "text" && post.places !== undefined && showsNowhere(post.places);
+        // The hub serves an address and comments only of a post that everyone reads,
+        // and nobody likes one that only its author does.
+        const readBy = post.kind === "text" ? readByOf(post) : null;
+        const open = readBy === null || readBy === "everyone";
         return postItem(post, intl, {
           menu: (
             <>
-              {!alone && <CommentsLink postId={post.id} author={api.account} />}
-              {post.kind === "text" && !alone && <ShareButton post={post.id} />}
+              {open && <CommentsLink postId={post.id} author={api.account} />}
+              {post.kind === "text" && open && <ShareButton post={post.id} />}
               <PostMenu
                 onDelete={async () => {
                   const answer = await api.deletePost(post.id);
@@ -93,7 +94,7 @@ export function OwnProfileScreen({
                 }}
                 {...(post.kind === "text" && {
                   links: [
-                    ...(alone
+                    ...(readBy === "author"
                       ? []
                       : [
                           {
@@ -112,7 +113,7 @@ export function OwnProfileScreen({
                   ],
                 })}
               />
-              {post.kind === "text" && <PlacesLine places={post.places} />}
+              {post.kind === "text" && <PlacesLine post={post} />}
             </>
           ),
         });

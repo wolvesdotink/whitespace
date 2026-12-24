@@ -15,10 +15,11 @@ import type {
 import type { MessageId } from "@whitespace/i18n";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
+import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
 import type { AccountApi, ComposedPhoto } from "../session/controller";
-import { type Problem, problemOf } from "../session/problems";
-import { KeptWords } from "./keptWords";
+import { type PageKind, type Problem, problemOf } from "../session/problems";
+import { KeptWords, type PageIds } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
 
 /**
@@ -146,6 +147,13 @@ export type Draft = {
   readonly language: string | null | undefined;
   /** Whether the post says it is advertising. The person says so anew for each post. */
   readonly paidPartnership: boolean;
+  /** The pages the post is for. The person chooses them anew for each post. */
+  readonly pages: ChosenPages;
+  /**
+   * The ids of pages chosen before the app ended. Until each is read and set
+   * again, nothing says who would see the post, and it is not published.
+   */
+  readonly unread: PageIds;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
   /** At most one: an upload has to end within the time of a grant, and each fills up to 1 GiB. */
@@ -217,6 +225,8 @@ const EMPTY: Omit<Draft, "pending"> = {
   text: "",
   language: undefined,
   paidPartnership: false,
+  pages: NO_PAGES,
+  unread: { organisation: null, project: null },
   photos: [],
   recording: null,
   refused: [],
@@ -268,8 +278,8 @@ export class DraftStore {
     this.#pending = pending;
     this.#clock = clock;
     this.#kept = kept;
-    const { text, language, paidPartnership } = kept.read("post");
-    this.#draft = { ...this.#draft, text, language, paidPartnership };
+    const { text, language, paidPartnership, pages: unread = EMPTY.unread } = kept.read("post");
+    this.#draft = { ...this.#draft, text, language, paidPartnership, unread };
     this.#recording = new RecordingFiles({
       kit: api.recordings,
       get: () => (this.#open() ? this.#draft.recording : null),
@@ -300,10 +310,15 @@ export class DraftStore {
             : "unsigned";
     this.#draft = { ...next, pending };
     const { text, language, paidPartnership, photos, publishing } = next;
+    const pages = {
+      organisation: next.pages.organisation?.id ?? next.unread.organisation,
+      project: next.pages.project?.id ?? next.unread.project,
+    };
     const signed = pending === "signed" || pending === "abandoning_signed";
     const settled = publishing.kind === "open" || publishing.kind === "published";
     const sent = settled ? null : signed ? "maybe" : "no";
-    this.#kept.keep("post", { text, language, paidPartnership, photos: photos.length, sent });
+    const words = { text, language, paidPartnership, pages };
+    this.#kept.keep("post", { ...words, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -332,6 +347,12 @@ export class DraftStore {
 
   setPaidPartnership(paidPartnership: boolean): void {
     if (this.#open()) this.#edit({ paidPartnership });
+  }
+
+  setPage(kind: PageKind, page: PlacePage | null): void {
+    if (!this.#open()) return;
+    const { pages, unread } = this.#draft;
+    this.#edit({ pages: { ...pages, [kind]: page }, unread: { ...unread, [kind]: null } });
   }
 
   setAltText(key: string, altText: string): void {
@@ -580,7 +601,8 @@ export class DraftStore {
       case "open":
       case "published": {
         if (!this.#open()) return false;
-        const { photos, recording } = this.#draft;
+        const { photos, recording, pages, unread } = this.#draft;
+        if (unread.organisation !== null || unread.project !== null) return false;
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
         if (recording !== null && !recordingReady(recording)) return false;
         const held = this.#pending.value;
@@ -593,6 +615,7 @@ export class DraftStore {
             paidPartnership,
             photos: this.#composed(),
             recording: recording && this.#recording.composed(recording.words),
+            places: placesOfNew(pages),
           },
           from,
         );

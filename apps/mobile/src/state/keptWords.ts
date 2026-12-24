@@ -4,17 +4,22 @@
 
 import { AppState } from "react-native";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
+import type { PageKind } from "../session/problems";
 import type { KeyValue } from "../stories/opened";
 
 export type Words = {
   readonly text: string;
   readonly language?: string | null | undefined;
   readonly paidPartnership: boolean;
+  /** The ids of the pages chosen for a post, without which it would come back for everyone. */
+  readonly pages?: PageIds;
   /** How many photos were with the text. They are not kept. */
   readonly photos: number;
   /** While a send is not settled: whether the hub may have it. */
   readonly sent: "no" | "maybe" | null;
 };
+
+export type PageIds = Readonly<Record<PageKind, string | null>>;
 
 export const NO_WORDS: Words = { text: "", paidPartnership: false, photos: 0, sent: null };
 
@@ -25,12 +30,23 @@ export type Kept = Readonly<Record<string, Words>>;
 type CutOff = Pick<Words, "sent" | "photos"> & { readonly name: "post" | "story" };
 
 function wordsIn(value: unknown): Words {
-  const { text, language, paidPartnership, photos, sent }: Partial<Record<keyof Words, unknown>> =
-    Object(value);
+  const {
+    text,
+    language,
+    paidPartnership,
+    pages,
+    photos,
+    sent,
+  }: Partial<Record<keyof Words, unknown>> = Object(value);
+  const { organisation, project }: Partial<Record<PageKind, unknown>> = Object(pages);
   return {
     text: typeof text === "string" ? text : "",
     language: typeof language === "string" || language === null ? language : undefined,
     paidPartnership: paidPartnership === true,
+    pages: {
+      organisation: typeof organisation === "string" ? organisation : null,
+      project: typeof project === "string" ? project : null,
+    },
     photos: typeof photos === "number" ? photos : 0,
     sent: sent === "no" || sent === "maybe" ? sent : null,
   };

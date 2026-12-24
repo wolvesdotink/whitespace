@@ -300,10 +300,10 @@ This package holds the client side of media below the app's screens: signing man
 
 | Function | What it does |
 |---|---|
-| `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. |
+| `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. `pages` beside the draft say where the post shows; without them, on the author's profile alone. |
 | `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused while a signed post may be at the hub, and after an abandon. |
 | `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
-| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
+| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, for one with `pages` also in the author's own list, since the public read serves no post that only some may read, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `pictureOf(block, displayHints)` | The same of one block: an image, the poster of a video or the cover of a recording. |
 | `ViewerState.verifyDerivation(input, original, derivation)` | The playlists and segments a player may load for a video or a recording, from the derivation the hub signed for its original and no other. |
@@ -390,6 +390,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | a text post that may still arrive by the answer's `Date`: `in_flight`; no `Date` to read: `retry`; otherwise the manifests are given up | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | anything else | `retry` | fake |
+| `GET /posts/own`, by `abandonPost` after the 404 of a post with `pages` | the post is in the list; or no list | `published`; or `retry` | fake |
 
 The real hub reaches no answer the fake covers alone without a wait or a fault the test cannot cause: an expired grant at the provider needs 15 minutes, and `reservation_lost` and `provider_failure` need a failing store.
 

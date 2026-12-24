@@ -60,6 +60,8 @@ export class World {
   readonly manifests = new Map<string, string>();
   /** Posts the hub published, by id. */
   readonly posts = new Map<string, string>();
+  /** The pages each post came with. Anybody reads one that came without. */
+  readonly pages = new Map<string, unknown>();
   /** Manifests deleted, in order. A deleted id is never accepted again. */
   readonly deleted: string[] = [];
   /** Whether the provider is the account's own storage node. */
@@ -178,18 +180,28 @@ export class World {
     const post = url.match(/^\/posts\/([0-9a-f]{66})$/);
     if (post !== null && method === "GET") {
       const id = post[1] ?? "";
-      if (!this.posts.has(id)) return problem(404, "post_not_found");
+      if (!this.posts.has(id) || this.pages.has(id)) return problem(404, "post_not_found");
       return json(200, { post_id: id, post: "", publication: "", manifest: null });
     }
     if (post !== null && method === "PUT") {
       const id = post[1] ?? "";
       const known = this.posts.has(id);
       this.posts.set(id, id);
+      const { pages } = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
+        pages?: unknown;
+      };
+      if (pages !== undefined && !known) this.pages.set(id, pages);
       for (const manifest of this.manifests.keys()) this.inUse.add(manifest);
       return json(known ? 200 : 201, {
         post_id: id,
         publication: toBase64Url(new Uint8Array([1, 2, 3])),
       });
+    }
+    // The own list, whose first page holds none of them.
+    if (method === "GET" && url.startsWith("/posts/own?")) {
+      const first = !url.includes("cursor=");
+      const posts = first ? [] : [...this.posts.keys()].map((post_id) => ({ post_id }));
+      return json(200, { posts, next_cursor: first ? "older" : null });
     }
     return problem(404, "not_found");
   }

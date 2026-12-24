@@ -3,7 +3,7 @@
 // composer's store runs them.
 
 import type { PublishResult } from "@whitespace/crypto";
-import type { AccountApi, ComposedPost } from "../session/controller";
+import type { AccountApi, ComposedPost, PostPlaces } from "../session/controller";
 
 /**
  * Runs one post through `preparePost` and `publishPost` until it ends with
@@ -33,6 +33,9 @@ export async function publishThrough(
   return result;
 }
 
+/** The places of a post that is on no page. */
+export const ON_PROFILE: PostPlaces = { organisation: null, project: null, onTimeline: true };
+
 /** Publishes a text post and answers its id. */
 export async function publishText(api: AccountApi, text: string, language = "en"): Promise<string> {
   const result = await publishThrough(api, {
@@ -41,6 +44,7 @@ export async function publishText(api: AccountApi, text: string, language = "en"
     paidPartnership: false,
     photos: [],
     recording: null,
+    places: ON_PROFILE,
   });
   if (result.kind !== "published") throw new Error(`not published: ${result.kind}`);
   return result.postId;

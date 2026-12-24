@@ -68,6 +68,7 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  pagesOf,
   type Readers,
   type ReportsPage,
   type SearchPage,
@@ -1199,6 +1200,7 @@ export function memoryApi(
         blocks,
         language: post.language,
         paidPartnership: post.paidPartnership,
+        pages: pagesOf(post.places),
         provider: null,
         uploads: from?.uploads ?? {},
         manifest: null,
@@ -1281,7 +1283,8 @@ export function memoryApi(
       const post = pending.post;
       if (post === null) return aborted();
       progress("publishing");
-      requests.push(`PUT /posts/${post.id}`);
+      const pages = pending.pages === null ? "" : ` ${JSON.stringify(pending.pages)}`;
+      requests.push(`PUT /posts/${post.id}${pages}`);
       publications.push(post.id);
       if (step?.kind === "retry") {
         return { kind: "retry", pending, reason: step.reason, after: step.after };
