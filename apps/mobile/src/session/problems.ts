@@ -216,7 +216,11 @@ const NODE_MESSAGES = {
   device_too_new: "computer.error.deviceTooNew",
 } as const satisfies Partial<Record<MediaProblemCode | "device_too_new", MessageId>>;
 
-/** The refusals of the payments module that a person can meet. */
+/** What other modules refuse to who asks for the money of an organisation. */
+type OrganisationMoney = "device_too_new" | "organisation_not_found";
+type OwnRefusal = "page_not_public" | "receive_first" | "no_goal" | "no_page" | "not_kept";
+
+/** The refusals of a request about money that a person can meet. */
 const PAYMENT_MESSAGES = {
   payments_off: "money.receive.closed",
   words_outdated: "money.error.words",
@@ -225,18 +229,26 @@ const PAYMENT_MESSAGES = {
   country_fixed: "money.error.countryFixed",
   provider_unavailable: "money.error.provider",
   cannot_receive: "money.error.cannotReceive",
+  device_too_new: "money.error.deviceTooNew",
+  organisation_not_found: "money.error.notAnOwner",
+  project_not_found: "money.error.notInProject",
+  not_the_owner: "money.error.notTheOwner",
+  not_a_member: "money.error.memberLeft",
+  split_changed: "money.error.splitChanged",
   support_limit_reached: "money.error.limit",
   support_closed: "money.payment.over",
   goal_open: "money.error.goalOpen",
   goal_ended: "money.error.goalEnded",
   goal_words_invalid: "money.error.goalWords",
   goal_words_removed: "money.error.goalWordsRemoved",
-  // The app's own: see `raise` and `pay` in money/api.ts and the form.
+  // The app's own: see `startReceiving`, `acceptShare`, `raise` and `pay` in money/api.ts and the form.
+  page_not_public: "money.error.pageNotPublic",
+  receive_first: "money.error.receiveFirst",
   no_goal: "money.error.noGoal",
   no_page: "money.give.noPage",
   not_kept: "money.give.notKept",
 } as const satisfies Partial<
-  Record<PaymentProblemCode | "no_goal" | "no_page" | "not_kept", MessageId>
+  Record<PaymentProblemCode | OrganisationMoney | OwnRefusal, MessageId>
 >;
 
 /** The refusals of the collaborations module that a person can meet. */

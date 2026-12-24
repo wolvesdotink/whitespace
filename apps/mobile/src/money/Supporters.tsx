@@ -13,7 +13,8 @@ import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, ReaderApi } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { useList } from "./SupportLists";
+import { bylinesOf } from "../state/accountStores";
+import { PagedList } from "../state/pagedList";
 import { useRead } from "./useRead";
 
 const WORDS = {
@@ -24,7 +25,7 @@ const WORDS = {
   loadingMore: "money.supporters.loadingMore",
 } as const;
 
-/** The way from an account's page to who supports it. Nothing where the hub names nobody. */
+/** The way from the page of an account or a project to who supports it. Nothing where the hub names nobody. */
 export function SupportersLink({ api, account }: { api: ReaderApi; account: string }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -46,8 +47,22 @@ export function SupportersScreen({ api, account }: { api: ReaderApi; account: st
   const intl = useIntl();
   const linkTo = useLinkTo();
   const leave = useLeave();
-  const read = (cursor: string | null) => api.money.readSupporters(account, cursor);
-  const list = useList(api, read, ({ id }) => id);
+  const [list] = useState(
+    () =>
+      new PagedList(async (cursor) => {
+        const page = await api.money.readSupporters(account, cursor);
+        if (!page.ok) return page;
+        const bylines = await bylinesOf(
+          api,
+          page.value.items.map(({ id }) => id),
+        );
+        const items = page.value.items.map(({ id }) => ({
+          id,
+          byline: bylines.get(id) ?? ({ kind: "unknown" } as const),
+        }));
+        return { ok: true, value: { ...page.value, items } };
+      }),
+  );
   useEffect(() => {
     void list.refresh();
   }, [list]);
@@ -58,37 +73,56 @@ export function SupportersScreen({ api, account }: { api: ReaderApi; account: st
       </Text>
       <Text>{intl.formatMessage({ id: "money.supporters.intro" })}</Text>
       <PagedEntries list={list} words={WORDS} testID="supporters">
-        {({ id, other }) =>
-          other && (
-            <Panel testID="supporter">
-              <BylineView
-                byline={bylineOf(other.byline, intl, (handle) => linkTo(pageHref(handle, id)))}
-              />
-            </Panel>
-          )
-        }
+        {({ id, byline }) => (
+          <Panel testID="supporter">
+            <BylineView byline={bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, id)))} />
+          </Panel>
+        )}
       </PagedEntries>
     </ActionScreen>
   );
 }
 
-/** Whether everybody reads who supports this account, as it is now, and the choice. */
+const PANEL_WORDS = {
+  account: {
+    title: "money.supporters.own",
+    question: "money.supporters.question",
+    means: "money.supporters.means",
+  },
+  project: {
+    title: "money.supporters.project",
+    question: "money.supporters.projectQuestion",
+    means: "money.supporters.projectMeans",
+  },
+} as const;
+
+/**
+ * Whether everybody reads who supports `of`, as it is now, and the choice of
+ * its owner. The words for an account say "you" to an organisation too, as
+ * the page around them does.
+ */
 export function SupportersPanel({
   api,
+  of,
+  kind = "account",
   shown,
   again,
 }: {
   api: AccountApi;
+  /** The id of the account or of the project. */
+  of: string;
+  kind?: keyof typeof PANEL_WORDS;
   shown: boolean;
   again: () => Promise<unknown>;
 }) {
   const intl = useIntl();
+  const words = PANEL_WORDS[kind];
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const choose = async (wish: boolean) => {
     setAsking(true);
     setProblem(null);
-    const saved = await api.money.showSupporters(api.account, wish);
+    const saved = await api.money.showSupporters(of, wish);
     if (saved.ok) await again();
     else setProblem(saved.problem);
     setAsking(false);
@@ -96,12 +130,12 @@ export function SupportersPanel({
   return (
     <Panel gap="lg">
       <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "money.supporters.own" })}
+        {intl.formatMessage({ id: words.title })}
       </Text>
       <Choices
         testID="show-supporters"
-        question={intl.formatMessage({ id: "money.supporters.question" })}
-        description={[intl.formatMessage({ id: "money.supporters.means" })]}
+        question={intl.formatMessage({ id: words.question })}
+        description={[intl.formatMessage({ id: words.means })]}
       >
         {[true, false].map((choice) => (
           <PillButton

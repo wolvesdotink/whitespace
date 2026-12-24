@@ -1,6 +1,7 @@
 import { isolate } from "../i18n/isolate";
 import { MemberScreen } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
+import { OrganisationMoney } from "../money/ReceiveScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { ifDecides } from "../voice/decides";
@@ -58,6 +59,7 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
           {VOICES_OFFERED && page.role !== "member" && (
             <VoicePart api={api} page={page} change={change} />
           )}
+          {page.role === "owner" && <OrganisationMoney api={api} page={page} />}
         </>
       )}
       givesUp={(role) =>

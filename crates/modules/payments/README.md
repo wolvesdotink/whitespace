@@ -60,7 +60,7 @@ The three routes under `/payments/onboarding` are signed, answer about the calle
 >
 > Ich bin 18 oder älter. Ich weiß, dass das Gesetz von mir ein Impressum verlangen kann, wenn ich hier Geld erhalte.
 
-The app's screen (`/receive-money`) takes its text from the app's translations. Other words, which the lawyer's answers can bring (questions 6 and 8), need a new version in `WORDS` and a decision whether everybody states them again.
+The app's screens (`/receive-money`, `/organisation-money/<id>`) take their text from the app's translations. Other words, which the lawyer's answers can bring (questions 6 and 8), need a new version in `WORDS` and a decision whether everybody states them again.
 
 **The state** is `null` before the statement, then `pending` (a link leads to the provider's questions, at first or again), `in_review` (wait), `enabled` (money can arrive) or `disabled` (the provider closed the account). The app has a sentence for each; nothing of the provider's text passes through. The hub reads the account when the provider says that it changed. Each read takes a number before it asks, and an answer older than the stored one is dropped, so an account that was disabled does not come back as able.
 
@@ -228,10 +228,9 @@ The worker makes the project's owner the payee of the fund each time it is about
 
 Not built:
 
-- What the owner says the fund is for, and the list of what it was spent on. Both come after the screens of step 22.
+- What the owner says the fund is for, and the list of what it was spent on. Both come in a change of their own.
 - A part for which the charge has too little left once somebody kept a large part they had to give back. The provider lets no transfer of this charge pay it, so it waits, and staff see it as `waits_for_payee` after 60 days. Paying it needs a transfer from the platform's balance that names no charge.
 - Holding back the part of one member. Staff can hold back the whole project, or a person by a payment to that person. That holds their parts too, which go to the fund after 60 days.
-- A screen for any of this. The app shows a payment to a project, and support to one each month, as if for a deleted account.
 - A project without an owner whose charge also lost a dispute over a part of it: the provider refunds nothing then, and the rest stays with staff as `refund_refused`.
 
 ## A project
@@ -334,7 +333,7 @@ A reason of `apply` stays until staff close the case, because a later read does 
 | `charge_amount`, `second_charge`, `fee_amount` | The charge does not fit the payment |
 | `unknown_transfer`, `unknown_reversal`, `second_part_refused` | A transfer or a reversal the hub did not ask for, or cannot enter |
 
-`GET /payments/cases/{id}` answers for any payment, so staff can also refund one that no reason names. `recipient_deleted` says that the recipient deleted their account, so what staff send goes to the account at the provider that was theirs. `supporter` is the `state` that the supporter reads, and `null` until the hub entered the money. Its `possible` lists the actions that work now:
+`GET /payments/cases/{id}` answers for any payment, so staff can also refund one that no reason names. `recipient_deleted` says that the recipient deleted their account, so what staff send goes to the account at the provider that was theirs. `to_project` says that the payment is to a project, whose money the two actions about holding back are then about. `supporter` is the `state` that the supporter reads, and `null` until the hub entered the money. Its `possible` lists the actions that work now:
 
 | Action | Possible | Does |
 |---|---|---|

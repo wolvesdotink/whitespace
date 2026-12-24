@@ -15,6 +15,7 @@ import {
   type PaymentView,
   reasonText,
   supporterText,
+  wordsFor,
 } from "../../payments/words";
 import { Heading } from "../../screens/Heading";
 import { type Refusal, readsMeAgain, refusalOf } from "../../staff/refusal";
@@ -143,7 +144,7 @@ function Now({ id, view }: { id: string; view: PaymentView }) {
       <Text>{t(`payments.transfer.${view.transfer ?? "none"}`)}</Text>
       {view.refund_owed > 0 && <Text>{t("payments.owed", { amount: owed })}</Text>}
       {view.recipient_deleted && <Text>{t("payments.recipient_deleted")}</Text>}
-      {view.suspended && <Text>{t("payments.suspended")}</Text>}
+      {view.suspended && <Text>{t("payments.suspended", wordsFor(view))}</Text>}
     </Panel>
   );
 }
@@ -173,7 +174,7 @@ function History({ view }: { view: PaymentView }) {
               <Text variant="caption" tone="muted">
                 {t("payments.by", { at: when(intl, at), staff })}
               </Text>
-              <Text>{label === null ? plain(action) : t(label)}</Text>
+              <Text>{label === null ? plain(action) : t(label, wordsFor(view))}</Text>
               <Text>{t("payments.because", { reason: plain(reason) })}</Text>
             </View>
           );

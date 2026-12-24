@@ -18,7 +18,7 @@ export type Receiving = {
   readonly state: components["schemas"]["AccountStatus"] | "not_begun" | "closed";
   /** Where the hub lets a person receive money, ISO 3166-1 alpha-2. */
   readonly countries: readonly string[];
-  /** Whether everybody reads who supports this account, or `null` where the hub shows no such lists. */
+  /** Whether everybody reads who supports it, or `null` where the hub shows no such lists. */
   readonly supporters: boolean | null;
 };
 
@@ -30,9 +30,20 @@ export type Terms = {
   readonly commission: number;
   /** Whether the hub lets somebody give the same amount each month. */
   readonly monthly: boolean;
-  /** Whether everybody reads who supports the account and lets everybody know. */
+  /** Whether everybody reads who supports it and lets everybody know. */
   readonly supporters: boolean;
 };
+/** How the money of a project is divided now, as a supporter reads it. */
+export type Split = components["schemas"]["SupportSplit"];
+/** The same for a project. `split` is `null` if its owner hides it. */
+export type ProjectTerms = Terms & { readonly split: Split | null };
+/** The same as the members of the project read it, also what nobody accepted yet. */
+export type ProjectSplit = components["schemas"]["SplitView"];
+/** Who gets a payment: an account, a project whose members divide it, or the platform itself. */
+export type Receiver =
+  | { readonly recipient: string }
+  | { readonly project: string }
+  | { readonly platform: true };
 
 /** Who learns who gave. */
 export type Visibility = components["schemas"]["Visibility"];
@@ -41,8 +52,7 @@ export type Visibility = components["schemas"]["Visibility"];
 export type Payment = {
   /** The id the app made, 32 lowercase hex digits. */
   readonly id: string;
-  /** The account that gets it, or `null` if that is the platform itself. */
-  readonly recipient: string | null;
+  readonly to: Receiver;
   /** In euro cents. */
   readonly amount: number;
   readonly visibility: Visibility;
@@ -81,7 +91,8 @@ type Device = {
   readonly saveFile?: ((file: ExportFile) => Promise<unknown>) | undefined;
 };
 
-export interface MoneyApi extends Device {
+/** The money that one payee gets: this account, or an organisation that it owns. */
+export interface ReceivingApi {
   readReceiving(): Promise<Outcome<Receiving>>;
   /**
    * States what the form says, once, and answers the provider's page to open.
@@ -91,12 +102,21 @@ export interface MoneyApi extends Device {
   /** A new page of the provider, for somebody who made the statement. */
   continueReceiving(): Promise<Outcome<string>>;
   readPayouts(): Promise<Outcome<Payouts>>;
+  readonly readReceived: PageReader<ReceivedPayment>;
+  /** What came in each year, the newest first. Nothing before money came. */
+  readYears(): Promise<Outcome<readonly ReceivedYear[]>>;
+}
+
+export interface MoneyApi extends Device, ReceivingApi {
+  /** The same for an organisation. The hub answers its owners and nobody else. */
+  receivingOf(organisation: string): ReceivingApi;
   /**
    * The terms on which this account can support `account`, or the platform
    * itself for `null`. Answers `null` if it cannot. The phone app never offers
    * the platform: section 11 of decision 0006 says why.
    */
   readTerms(account: string | null): Promise<Outcome<Terms | null>>;
+  readProjectTerms(project: string): Promise<Outcome<ProjectTerms | null>>;
   /**
    * Asks for `payment` and answers the provider's page to pay it on, for a
    * repeat the same one. From here on it is the one under way.
@@ -107,11 +127,21 @@ export interface MoneyApi extends Device {
    * nobody can have paid it. One that ended is under way no more.
    */
   readPayment(id: string): Promise<Outcome<GivenPayment | null>>;
-  /** What this account gave, and what it got. */
+  /** What a project got, for its members, each with the reader's own part. */
+  receivedBy(project: string): PageReader<ReceivedPayment>;
+  readSplit(project: string): Promise<Outcome<ProjectSplit>>;
+  /** Sets who gets which part from now on, by the project's owner. A repeat changes nothing. */
+  declareSplit(
+    project: string,
+    wish: components["schemas"]["SplitInput"],
+  ): Promise<Outcome<ProjectSplit>>;
+  /** Accepts the own share as it was read. A repeat changes nothing. */
+  acceptShare(
+    project: string,
+    read: components["schemas"]["AcceptInput"],
+  ): Promise<Outcome<ProjectSplit>>;
+  /** What this account gave. */
   readonly readGiven: PageReader<GivenPayment>;
-  readonly readReceived: PageReader<ReceivedPayment>;
-  /** What came in each year, the newest first. Nothing before money came. */
-  readYears(): Promise<Outcome<readonly ReceivedYear[]>>;
   /** What this account gives each month, also what ended. */
   readonly readMonthly: PageReader<MonthlySupport>;
   /** Stops a monthly support, and answers how it stands then. A repeat changes nothing. */
@@ -125,12 +155,12 @@ export interface MoneyApi extends Device {
   raise(wish: components["schemas"]["RaisingInput"]): Promise<Outcome<Raising>>;
   /** What everybody reads of what `account` raises, or `null` if that is nothing. Unsigned. */
   readRaised(account: string): Promise<Outcome<Raised | null>>;
-  /** Who supports `account` and lets everybody know, by id. Nobody where the hub shows no list. Unsigned. */
-  readSupporters(account: string, cursor: string | null): Promise<Outcome<Page<Supporter>>>;
-  /** Lets everybody read who supports `account`, or nobody. A repeat changes nothing. */
-  showSupporters(account: string, shown: boolean): Promise<Outcome<unknown>>;
-  /** Takes this account off the list of who supports `account`. A repeat changes nothing. */
-  leaveSupporters(account: string): Promise<Outcome<unknown>>;
+  /** Who supports `of`, an account or a project, and lets everybody know, by id. Nobody where the hub shows no list. Unsigned. */
+  readSupporters(of: string, cursor: string | null): Promise<Outcome<Page<Supporter>>>;
+  /** Lets everybody read who supports `of`, which this account is or owns, or nobody. A repeat changes nothing. */
+  showSupporters(of: string, shown: boolean): Promise<Outcome<unknown>>;
+  /** Takes this account off the list of who supports `of`. A repeat changes nothing. */
+  leaveSupporters(of: string): Promise<Outcome<unknown>>;
   /** The id of the payment made last on this device, until its end is known. */
   underWay(): string | null;
 }
@@ -141,6 +171,8 @@ const WORDS = 1;
 /** Whether the hub says that nobody can pay the payment any more. */
 export const isClosed = (problem: Problem) =>
   problem.kind === "payment" && problem.code === "support_closed";
+
+const NOBODY = { ok: true, value: null } as const;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
 
@@ -176,13 +208,31 @@ const answered = <T>(answer: ApiFailure | { ok: true; data: T }) =>
     ? { ok: true as const, value: answer.data }
     : failed(problemOf(answer.error, "payment"));
 
+/** What a hub that takes no payments says about terms: nobody can support anybody. */
+const noTerms = ({ error }: ApiFailure): Outcome<null> =>
+  error.kind === "problem" && error.is("payments_off")
+    ? NOBODY
+    : failed(problemOf(error, "payment"));
+
+/** The terms in an answer about somebody or a project, or `null` if nobody can support them. */
+function termsOf(
+  answer: ApiFailure | { ok: true; data: components["schemas"]["RecipientView"] },
+): Outcome<Terms | null> {
+  if (!answer.ok) return noTerms(answer);
+  const { can_receive, minimum, maximum, monthly } = answer.data;
+  const { commission_basis_points: commission, supporters_shown: supporters } = answer.data;
+  const terms = { minimum, maximum, commission, monthly, supporters };
+  return { ok: true, value: can_receive ? terms : null };
+}
+
 const after = (cursor: string | null) => (cursor === null ? {} : { query: { cursor } });
 
-export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Device): MoneyApi {
+/** What `organisation` gets, or without one the account that signs. */
+function receivingApi(hub: ApiClient, organisation?: string): ReceivingApi {
+  const query = organisation === undefined ? {} : { organisation };
   return {
-    ...device,
     readReceiving: async () => {
-      const answer = await hub.get("/payments/onboarding");
+      const answer = await hub.get("/payments/onboarding", { query });
       if (answer.ok) {
         const { state, countries, supporters_shown: supporters = null } = answer.data;
         return { ok: true, value: { state: state ?? "not_begun", countries, supporters } };
@@ -194,52 +244,84 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
     },
     startReceiving: async (country) => {
       const answer = await hub.post("/payments/onboarding", {
-        body: { adult: true, legal_notice_read: true, words: WORDS, country },
+        query,
+        body: {
+          adult: true,
+          legal_notice_read: true,
+          words: WORDS,
+          country,
+          ...(organisation !== undefined && { may_act: true }),
+        },
       });
-      return answer.ok ? pageOf(answer.data.url) : failed(problemOf(answer.error, "payment"));
+      if (answer.ok) return pageOf(answer.data.url);
+      const problem = problemOf(answer.error, "payment");
+      // The words for this code are those for a giver.
+      const closed = problem.kind === "payment" && problem.code === "cannot_receive";
+      return failed(closed ? { kind: "payment", code: "page_not_public" } : problem);
     },
     continueReceiving: async () => {
-      const answer = await hub.post("/payments/onboarding/link");
+      const answer = await hub.post("/payments/onboarding/link", { query });
       return answer.ok ? pageOf(answer.data.url) : failed(problemOf(answer.error, "payment"));
     },
-    readPayouts: async () => {
-      const answer = await hub.get("/payments/payouts");
-      return answer.ok
-        ? { ok: true, value: answer.data }
-        : failed(problemOf(answer.error, "payment"));
+    readPayouts: async () => answered(await hub.get("/payments/payouts", { query })),
+    readReceived: async (cursor) => {
+      const page = cursor === null ? query : { ...query, cursor };
+      return pageOfPayments(await hub.get("/payments/received", { query: page }));
     },
+    readYears: async () => {
+      const answer = answered(await hub.get("/payments/received/years", { query }));
+      return answer.ok ? { ok: true, value: answer.value.years } : answer;
+    },
+  };
+}
+
+export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Device): MoneyApi {
+  return {
+    ...device,
+    ...receivingApi(hub),
+    receivingOf: (organisation) => receivingApi(hub, organisation),
     readTerms: async (account) => {
-      const off = (error: ApiFailure["error"]): Outcome<null> =>
-        error.kind === "problem" && error.is("payments_off")
-          ? { ok: true, value: null }
-          : failed(problemOf(error, "payment"));
-      if (account === null) {
-        if (Platform.OS !== "web") return { ok: true, value: null };
-        const answer = await hub.get("/payments/platform");
-        if (!answer.ok) return off(answer.error);
-        return {
-          ok: true,
-          value: { ...answer.data, commission: 0, monthly: false, supporters: false },
-        };
+      if (account !== null) {
+        return termsOf(await hub.get("/payments/recipients/{account}", { path: { account } }));
       }
-      const answer = await hub.get("/payments/recipients/{account}", { path: { account } });
-      if (!answer.ok) return off(answer.error);
-      const { can_receive, minimum, maximum, monthly } = answer.data;
-      const { commission_basis_points: commission, supporters_shown: supporters } = answer.data;
-      const terms = { minimum, maximum, commission, monthly, supporters };
-      return { ok: true, value: can_receive ? terms : null };
+      if (Platform.OS !== "web") return NOBODY;
+      const answer = await hub.get("/payments/platform");
+      if (!answer.ok) return noTerms(answer);
+      return {
+        ok: true,
+        value: { ...answer.data, commission: 0, monthly: false, supporters: false },
+      };
     },
-    pay: async ({ recipient, ...payment }) => {
+    readProjectTerms: async (id) => {
+      const answer = await hub.get("/payments/projects/{id}/terms", { path: { id } });
+      const terms = termsOf(answer);
+      if (!terms.ok || terms.value === null) return terms.ok ? NOBODY : terms;
+      const split = answer.ok ? (answer.data.split ?? null) : null;
+      return { ok: true, value: { ...terms.value, split } };
+    },
+    receivedBy: (id) => async (cursor) =>
+      pageOfPayments(
+        await hub.get("/payments/projects/{id}/received", { path: { id }, ...after(cursor) }),
+      ),
+    readSplit: async (id) =>
+      answered(await hub.get("/payments/projects/{id}/split", { path: { id } })),
+    declareSplit: async (id, body) =>
+      answered(await hub.put("/payments/projects/{id}/split", { path: { id }, body })),
+    acceptShare: async (id, body) => {
+      const path = { path: { id }, body };
+      const answer = answered(await hub.post("/payments/projects/{id}/split/acceptance", path));
+      const { problem } = answer.ok ? { problem: null } : answer;
+      // The words of a giver would be wrong here.
+      return problem?.kind === "payment" && problem.code === "cannot_receive"
+        ? failed({ kind: "payment", code: "receive_first" })
+        : answer;
+    },
+    pay: async ({ to, ...payment }) => {
       const earlier = kept.read();
       // Before the request: the tab can close at any time after it.
       kept.write(payment.id);
       const answer = await hub.post("/payments/support", {
-        body: {
-          ...payment,
-          ...(recipient === null ? { platform: true } : { recipient }),
-          adult: true,
-          words: WORDS,
-        },
+        body: { ...payment, ...to, adult: true, words: WORDS },
       });
       if (answer.ok) return pageOf(answer.data.url);
       const problem = problemOf(answer.error, "payment");
@@ -262,12 +344,6 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
       return { ok: true, value: answer.data };
     },
     readGiven: async (cursor) => pageOfPayments(await hub.get("/payments/support", after(cursor))),
-    readReceived: async (cursor) =>
-      pageOfPayments(await hub.get("/payments/received", after(cursor))),
-    readYears: async () => {
-      const answer = answered(await hub.get("/payments/received/years"));
-      return answer.ok ? { ok: true, value: answer.value.years } : answer;
-    },
     readMonthly: async (cursor) => {
       const answer = await hub.get("/payments/monthly", after(cursor));
       if (!answer.ok) return failed(problemOf(answer.error, "payment"));

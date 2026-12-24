@@ -4,14 +4,22 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import type { Outcome } from "../session/controller";
 
-/** What a screen about the account with `handle` says while it has no account to show. */
+const WORDS = {
+  person: { loading: "accountPage.loading", missing: "accountPage.missingBody" },
+  organisation: { loading: "organisation.loading", missing: "organisationPage.missing" },
+  project: { loading: "project.loading", missing: "projectPage.missing" },
+} as const;
+
+/** What a screen about the account with `handle`, or about an organisation or a project, says while it has nobody to show. */
 export function HandleNotice({
   answer,
+  kind = "person",
   handle,
   again,
 }: {
-  /** What the read answered: nothing yet, a problem, or that nobody has the handle. */
+  /** What the read answered: nothing yet, a problem, or that nobody is there. */
   answer: Outcome<unknown> | null;
+  kind?: keyof typeof WORDS;
   handle: string;
   again: () => unknown;
 }) {
@@ -19,15 +27,13 @@ export function HandleNotice({
   if (answer === null) {
     return (
       <Text tone="muted" aria-live="polite">
-        {intl.formatMessage({ id: "accountPage.loading" })}
+        {intl.formatMessage({ id: WORDS[kind].loading })}
       </Text>
     );
   }
   if (answer.ok) {
     return (
-      <Text>
-        {intl.formatMessage({ id: "accountPage.missingBody" }, { handle: isolate(handle) })}
-      </Text>
+      <Text>{intl.formatMessage({ id: WORDS[kind].missing }, { handle: isolate(handle) })}</Text>
     );
   }
   return (

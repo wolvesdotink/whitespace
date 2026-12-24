@@ -7,6 +7,9 @@ import { isolate } from "../i18n/isolate";
 import { MEMBER_WORDS, withNames } from "../members/MemberScreen";
 import { PublicPage } from "../members/PublicPage";
 import { Section } from "../members/Section";
+import { supportProjectHref } from "../money/routes";
+import { SupportersLink } from "../money/Supporters";
+import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -34,6 +37,8 @@ export function ProjectPageScreen({ api, id }: { api: AccountApi; id: string }) 
     >
       {({ name, archived }) => (
         <>
+          <SupportLink api={api} of={id} project href={supportProjectHref(id)} />
+          <SupportersLink api={api} account={id} />
           {archived && (
             <Text tone="muted">{intl.formatMessage({ id: "projectPage.archived" })}</Text>
           )}

@@ -1,5 +1,6 @@
 import { CostsScreen } from "../costs/CostsScreen";
 import { publicCosts } from "../costs/store";
+import { PLATFORM_PATH } from "../money/routes";
 import { SupportLink } from "../money/SupportScreen";
 import { useAccountApi } from "../session/SessionProvider";
 
@@ -10,6 +11,6 @@ import { useAccountApi } from "../session/SessionProvider";
  */
 export default function CostsRoute() {
   const api = useAccountApi();
-  const support = api && <SupportLink key={api.account} api={api} profile={null} />;
+  const support = api && <SupportLink key={api.account} api={api} of={null} href={PLATFORM_PATH} />;
   return <CostsScreen store={publicCosts()} support={support} />;
 }

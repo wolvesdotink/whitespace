@@ -620,6 +620,21 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The money an account chose to show as received, rounded down, not how many gave.",
   },
   {
+    file: "apps/mobile/src/money/Divided.tsx",
+    name: "shares",
+    reason: "Which part of a project's money each member gets, not how often anything was shared.",
+  },
+  {
+    file: "apps/mobile/src/money/ProjectMoney.tsx",
+    name: "shares",
+    reason: "Whether a part of the project's money waits for the reader's yes.",
+  },
+  {
+    file: "apps/mobile/src/money/SharesScreen.tsx",
+    name: "shares",
+    reason: "Which part of a project's money each member gets, for its members.",
+  },
+  {
     file: "apps/mobile/src/money/YearsPanel.tsx",
     name: "total",
     reason: "The sums of money of a year, in the owner's own statement.",

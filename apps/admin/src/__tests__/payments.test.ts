@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ApiProblem } from "@whitespace/api-client";
-import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
+import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import openapi from "../../../../api/openapi.json";
 import {
@@ -16,6 +16,7 @@ import {
   rowsOf,
   sentOf,
   supporterText,
+  wordsFor,
 } from "../payments/words";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
@@ -32,6 +33,7 @@ const VIEW: PaymentView = {
   supporter: "paid",
   refund_owed: 990,
   suspended: false,
+  to_project: false,
   recipient_deleted: false,
   transfer: "held",
   reasons: ["refund_owed"],
@@ -64,6 +66,26 @@ test("every action has a label and a question with its amount: what is owed for 
   const suspended = { ...VIEW, suspended: true };
   expect(questionOf(intl, suspended, "send_transfer")).toContain("nothing is sent until");
   expect(questionOf(intl, VIEW, "send_transfer")).not.toContain("until");
+});
+
+test("the words about holding money back name the project of a payment to one", () => {
+  const holds = ["suspend_transfers", "resume_transfers"] as const;
+  for (const locale of ["en", "de"] as const) {
+    const intl = createIntl({ locale, messages: ADMIN_MESSAGES[locale] });
+    const said = (to_project: boolean) => {
+      const view = { ...VIEW, to_project };
+      const say = (id: AdminMessageId) => intl.formatMessage({ id }, wordsFor(view));
+      return holds
+        .flatMap((act) => [
+          questionOf(intl, view, act),
+          say(`payments.do.${act}`),
+          say(`payments.does.${act}`),
+        ])
+        .concat(say("payments.suspended"));
+    };
+    expect(said(true).filter((text) => !/project|Projekt/.test(text))).toEqual([]);
+    expect(said(false).filter((text) => /project|Projekt/.test(text))).toEqual([]);
+  }
 });
 
 test("staff read what the supporter reads, and nothing before the money is there", () => {

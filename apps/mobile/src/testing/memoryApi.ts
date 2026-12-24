@@ -34,6 +34,8 @@ import {
   type MoneyApi,
   type MonthlySupport,
   type Payouts,
+  type ProjectSplit,
+  type ProjectTerms,
   type Raised,
   type Raising,
   type ReceivedPayment,
@@ -620,6 +622,10 @@ export function memoryApi(
       page,
     }),
     money: {
+      // A test queues what the hub answers, about the one or the other.
+      receivingOf: () => api.money,
+      receivedBy: () => async () =>
+        (await queued<Page<ReceivedPayment>>("receivedBy")) ?? { ok: true, value: page([], null) },
       readReceiving: async () =>
         (await queued<Receiving>("readReceiving")) ?? {
           ok: true,
@@ -642,10 +648,26 @@ export function memoryApi(
         requests.push(`GET /payments/${account === null ? "platform" : `recipients/${account}`}`);
         return (await queued<Terms | null>("readTerms")) ?? { ok: true, value: null };
       },
-      pay: async ({ id, recipient, amount, visibility, terms, monthly, goal }) => {
+      readProjectTerms: async (project) => {
+        requests.push(`GET /payments/projects/${project}/terms`);
+        return (await queued<ProjectTerms | null>("readProjectTerms")) ?? { ok: true, value: null };
+      },
+      readSplit: async () =>
+        (await queued<ProjectSplit>("readSplit")) ?? { ok: false, problem: OFF },
+      declareSplit: async (_, wish) => {
+        requests.push(`PUT split ${JSON.stringify(wish)}`);
+        return (await queued<ProjectSplit>("declareSplit")) ?? { ok: false, problem: OFF };
+      },
+      acceptShare: async (_, { share, of }) => {
+        requests.push(`POST split ${share} of ${of}`);
+        return (await queued<ProjectSplit>("acceptShare")) ?? { ok: false, problem: OFF };
+      },
+      pay: async ({ id, to, amount, visibility, terms, monthly, goal }) => {
         const rhythm = `${monthly ? "monthly" : "once"}${goal ? ` for ${goal}` : ""}`;
+        const receiver =
+          "project" in to ? `project ${to.project}` : "recipient" in to ? to.recipient : "platform";
         requests.push(
-          `POST /payments/support ${id} ${recipient ?? "platform"} ${amount} ${visibility} ${rhythm} ${terms}`,
+          `POST /payments/support ${id} ${receiver} ${amount} ${visibility} ${rhythm} ${terms}`,
         );
         payment.of(OWN).write(id);
         return (await queued<string>("pay")) ?? { ok: false, problem: OFF };

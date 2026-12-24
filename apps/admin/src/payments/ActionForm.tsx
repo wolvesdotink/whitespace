@@ -17,6 +17,7 @@ import {
   type PaymentView,
   questionOf,
   sentOf,
+  wordsFor,
 } from "./words";
 
 /** How long the hub lets a reason be. */
@@ -51,9 +52,12 @@ export function ActionForm({
   // A new read of the payment can end what was chosen, but not what was sent.
   const action = chosen !== null && (locked || view.possible.includes(chosen)) ? chosen : null;
   const label = action && actionLabel(action);
+  const words = wordsFor(view);
   const options = view.possible.flatMap((value) => {
     const id = actionLabel(value);
-    return id === null ? [] : [{ value, label: t(id), hint: t(`payments.does.${value}`) }];
+    return id === null
+      ? []
+      : [{ value, label: t(id, words), hint: t(`payments.does.${value}`, words) }];
   });
   if (options.length === 0 && !locked) {
     const none = view.possible.length === 0;
@@ -103,7 +107,7 @@ export function ActionForm({
               sending: "payments.sending",
               lost: "payments.lost",
             }}
-            values={{}}
+            values={words}
             onSubmit={() => {
               if (fits(reason, LONGEST_REASON)) return sending.ask(inputOf(action, reason));
               setWrong(true);

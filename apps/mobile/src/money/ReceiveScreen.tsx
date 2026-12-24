@@ -1,21 +1,32 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { isPublic, type Organisation } from "../organisations/api";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
+import type { ReceivingApi } from "./api";
 import { GoalPanel } from "./GoalPanel";
-import { leaveFor } from "./leaveFor";
+import { leaveToReceive } from "./leaveFor";
 import { NoticePanel } from "./NoticePanel";
-import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
+import {
+  GIVEN_PATH,
+  organisationMoneyHref,
+  organisationSupportHref,
+  RECEIVE_PATH,
+  RECEIVED_PATH,
+} from "./routes";
 import { SupportersPanel } from "./Supporters";
 import { useRead } from "./useRead";
+import { useReceiving } from "./useReceiving";
 import { YearsPanel } from "./YearsPanel";
 
 /** The account screen's way to money. A hub that takes no payments, or did not say, shows none of it. */
@@ -59,18 +70,75 @@ export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boole
 }
 
 /**
- * Sets up receiving money: what it means, the statement the hub asks for
- * first, the way to the provider's pages, and how far the account is, read
- * from the hub again each time the person comes back.
+ * An owner's way to the money of an organisation. Nothing stands here while
+ * the hub takes no payments, and before the page is public, without which
+ * nobody can begin.
  */
-export function ReceiveScreen({ api }: { api: AccountApi }) {
+export function OrganisationMoney({ api, page }: { api: AccountApi; page: Organisation }) {
   const intl = useIntl();
-  const leave = useLeave("/account");
+  const linkTo = useLinkTo();
+  const money = useReceiving(api, page.id);
+  const [answer] = useRead(money.readReceiving);
+  if (!answer?.ok || answer.value.state === "closed") return null;
+  const begun = answer.value.state !== "not_begun";
+  if (!begun && !isPublic(page)) return null;
+  return (
+    <Panel gap="lg" testID="organisation-money">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "money.title" })}
+      </Text>
+      <Text>{intl.formatMessage({ id: "money.organisation.body" })}</Text>
+      <PillButton
+        label={intl.formatMessage({ id: "money.receive.title" })}
+        {...linkTo(organisationMoneyHref(page.id))}
+      />
+      {begun && (
+        <PillButton
+          label={intl.formatMessage({ id: "money.organisation.received" })}
+          {...linkTo(organisationSupportHref(page.id))}
+        />
+      )}
+    </Panel>
+  );
+}
+
+/** Whom the page is about: the own profile, or the name of the organisation and whether its page is hidden. */
+async function readPage(api: AccountApi, organisation: string | undefined) {
+  if (organisation === undefined) {
+    const own = await api.readProfile();
+    const profile = own.ok ? own.value : null;
+    return { own: profile, name: profile?.handle, isHidden: false };
+  }
+  const page = await api.organisations.read(organisation);
+  return page.ok
+    ? { own: null, name: page.value.name, isHidden: !isPublic(page.value) }
+    : { own: null, name: undefined, isHidden: false };
+}
+
+/**
+ * Sets up receiving money, for the account or for an organisation it owns:
+ * what it means, the statement the hub asks for first, the way to the
+ * provider's pages, and how far the setup is, read from the hub again each
+ * time the person comes back. The words about money at the provider say
+ * "you" to an organisation too, and the page says so.
+ */
+export function ReceiveScreen({
+  api,
+  organisation,
+}: {
+  api: AccountApi;
+  organisation?: string | undefined;
+}) {
+  const intl = useIntl();
+  const leave = useLeave(organisation === undefined ? "/account" : `/organisation/${organisation}`);
+  const money = useReceiving(api, organisation);
   const read = useCallback(async () => {
-    const [receiving, own] = await Promise.all([api.money.readReceiving(), api.readProfile()]);
-    if (!receiving.ok) return receiving;
-    return { ok: true as const, value: { ...receiving.value, own: own.ok ? own.value : null } };
-  }, [api]);
+    const [receiving, page] = await Promise.all([
+      money.readReceiving(),
+      readPage(api, organisation),
+    ]);
+    return receiving.ok ? { ok: true as const, value: { ...receiving.value, ...page } } : receiving;
+  }, [api, money, organisation]);
   const [answer, again] = useRead(read);
   const [country, setCountry] = useState<string | null>(null);
   const [adult, setAdult] = useState(false);
@@ -83,12 +151,13 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
     : { state: null, countries: [], own: null, supporters: null };
   const problem = failed?.at === state ? failed?.problem : undefined;
   const ready = country !== null && adult && notice;
+  const words = organisation === undefined ? "money.receive" : "money.organisation";
 
   const go = async (ask: () => Promise<Outcome<string>>) => {
     setAsking(true);
     setFailed(null);
     const page = await ask();
-    const left = page.ok && (await leaveFor(page.value));
+    const left = page.ok && (await leaveToReceive(page.value, organisation));
     // The statement is stored, also where the provider gave no page.
     const next = await again();
     if (!left) {
@@ -116,8 +185,8 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
                 label={intl.formatMessage({ id: asking ? "money.opening" : "money.toProvider" })}
                 disabled={asking || (state === "not_begun" && !ready)}
                 onPress={() => {
-                  if (state === "pending") void go(api.money.continueReceiving);
-                  else if (country !== null) void go(() => api.money.startReceiving(country));
+                  if (state === "pending") void go(money.continueReceiving);
+                  else if (country !== null) void go(() => money.startReceiving(country));
                 }}
               />
             )}
@@ -143,16 +212,25 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
           </Text>
         ) : answer.ok ? (
           <>
-            {answer.value.own !== null && (
+            {answer.value.name !== undefined && (
               <Text tone="muted">
-                {intl.formatMessage(
-                  { id: "ownProfile.handle" },
-                  { handle: answer.value.own.handle },
-                )}
+                {organisation === undefined
+                  ? intl.formatMessage({ id: "ownProfile.handle" }, { handle: answer.value.name })
+                  : intl.formatMessage(
+                      { id: "money.organisation.you" },
+                      { name: isolate(answer.value.name) },
+                    )}
               </Text>
             )}
             <Text testID="receiving">
-              {intl.formatMessage({ id: `money.receive.${answer.value.state}` })}
+              {intl.formatMessage({
+                id:
+                  answer.value.isHidden && answer.value.state === "enabled"
+                    ? "money.organisation.enabledHidden"
+                    : answer.value.state === "not_begun" || answer.value.state === "enabled"
+                      ? `${words}.${answer.value.state}`
+                      : `money.receive.${answer.value.state}`,
+              })}
             </Text>
           </>
         ) : (
@@ -169,19 +247,22 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
       {state === "not_begun" && (
         <Panel gap="lg">
           <CountryChoice
+            question={`${words}.country`}
             countries={countries}
             country={country}
             onChoose={setCountry}
             disabled={asking}
           />
           <Checkbox
-            label={intl.formatMessage({ id: "money.adult" })}
+            label={intl.formatMessage({
+              id: organisation === undefined ? "money.adult" : "money.organisation.mayAct",
+            })}
             checked={adult}
             onChange={setAdult}
             disabled={asking}
           />
           <Checkbox
-            label={intl.formatMessage({ id: "money.receive.notice" })}
+            label={intl.formatMessage({ id: `${words}.notice` })}
             checked={notice}
             onChange={setNotice}
             disabled={asking}
@@ -195,13 +276,23 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
       {state !== null && state !== "closed" && state !== "not_begun" && (
         <>
           <PayoutsPanel
-            api={api}
+            money={money}
             disabled={asking}
-            onProvider={() => void go(api.money.continueReceiving)}
+            onProvider={() => void go(money.continueReceiving)}
           />
-          <GoalPanel api={api} able={state === "enabled"} />
-          {supporters !== null && <SupportersPanel {...{ api, again }} shown={supporters} />}
-          <YearsPanel api={api} />
+          {organisation === undefined && <GoalPanel api={api} able={state === "enabled"} />}
+          {supporters !== null && (
+            <SupportersPanel
+              {...{ api, again }}
+              of={organisation ?? api.account}
+              shown={supporters}
+            />
+          )}
+          <YearsPanel
+            money={money}
+            account={organisation ?? api.account}
+            saveFile={api.money.saveFile}
+          />
         </>
       )}
       {state !== null && state !== "closed" && (
@@ -212,7 +303,7 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
           <Text>{intl.formatMessage({ id: "money.receive.meansGift" })}</Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansProvider" })}</Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansShares" })}</Text>
-          <Text>{intl.formatMessage({ id: "money.receive.meansPublic" })}</Text>
+          <Text>{intl.formatMessage({ id: `${words}.meansPublic` })}</Text>
         </Panel>
       )}
     </ActionScreen>
@@ -221,16 +312,16 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
 
 /** When money leaves the provider for the person's bank, or why none does, and what left. */
 function PayoutsPanel({
-  api,
+  money,
   disabled,
   onProvider,
 }: {
-  api: AccountApi;
+  money: ReceivingApi;
   disabled: boolean;
   onProvider: () => void;
 }) {
   const intl = useIntl();
-  const [answer, again] = useRead(api.money.readPayouts);
+  const [answer, again] = useRead(money.readPayouts);
   if (answer === null) return null;
   if (!answer.ok) {
     const label = intl.formatMessage({ id: "common.tryAgain" });
@@ -276,13 +367,15 @@ function PayoutsPanel({
   );
 }
 
-/** Where the person lives, from the countries the hub names, by their names in the reader's language. */
+/** Where the person lives or the organisation has its seat, from the countries the hub names, by their names in the reader's language. */
 function CountryChoice({
+  question,
   countries,
   country,
   onChoose,
   disabled,
 }: {
+  question: MessageId;
   countries: readonly string[];
   country: string | null;
   onChoose: (country: string) => void;
@@ -298,7 +391,7 @@ function CountryChoice({
   const sorted = [...countries].sort((a, b) => nameOf(a).localeCompare(nameOf(b), intl.locale));
   return (
     <View style={{ gap: theme.space.sm, alignItems: "flex-start" }}>
-      <Text>{intl.formatMessage({ id: "money.receive.country" })}</Text>
+      <Text>{intl.formatMessage({ id: question })}</Text>
       <PillButton
         label={
           country === null

@@ -6,6 +6,8 @@ import { SupportScreen } from "../../money/SupportScreen";
 export default function SupportRoute() {
   const { handle } = useLocalSearchParams<{ handle: string }>();
   return (
-    <ForAccount>{(api) => <SupportScreen key={handle} api={api} handle={handle} />}</ForAccount>
+    <ForAccount>
+      {(api) => <SupportScreen key={handle} api={api} kind="person" of={handle} />}
+    </ForAccount>
   );
 }

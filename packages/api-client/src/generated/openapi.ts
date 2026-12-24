@@ -9395,6 +9395,11 @@ export interface components {
              *     the project.
              */
             suspended: boolean;
+            /**
+             * @description Whether the payment is to a project. Each member then has a part, and
+             *     staff hold back or let go the money of the project.
+             */
+            to_project: boolean;
             transfer?: components["schemas"]["TransferState"] | null;
         };
         PaymentCases: {

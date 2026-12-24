@@ -672,4 +672,5 @@ async fn of_two_who_hold_a_project_back_at_once_by_two_payments_one_does(pool: P
         }
     );
     assert_eq!((first.0, second.0), (200, 409));
+    assert_eq!(first.1["to_project"], true);
 }

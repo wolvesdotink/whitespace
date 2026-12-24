@@ -292,6 +292,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.payoutFailed",
     ["/receive-money"],
   ],
+  [
+    "a returned payout of an organisation",
+    { kind: "organisation_payout_failed", organisation: CASE },
+    "notifications.organisationPayoutFailed",
+    [`/organisation-money/${CASE}`],
+  ],
+  [
+    "a former owner who may still have the login",
+    { kind: "organisation_login_open", organisation: CASE },
+    "notifications.organisationLoginOpen",
+    [`/organisation-money/${CASE}`],
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
   const words = notificationSentence(notification(1, about), OWN);

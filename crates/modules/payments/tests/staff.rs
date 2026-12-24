@@ -197,6 +197,7 @@ async fn a_refused_transfer_goes_again_once_staff_let_it(pool: PgPool) {
         let done = act(&site.pool, payment.id, action).await;
         assert_eq!(done.0, 200, "{action}: {:#}", done.1);
         assert_eq!(done.1["suspended"], day < 3);
+        assert_eq!(done.1["to_project"], false);
         site.work(DUE + day * DAY).await;
         let transfers = site.transfers(payment.id).await;
         assert_eq!(transfers.len(), sent, "{action}");

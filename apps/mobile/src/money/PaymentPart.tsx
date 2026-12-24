@@ -9,11 +9,19 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { euros } from "./amount";
-import { type GivenPayment, isClosed, type Payment } from "./api";
+import { type GivenPayment, isClosed, type Payment, type Receiver } from "./api";
 import { leaveFor } from "./leaveFor";
+import { type Other, otherName, otherOf } from "./other";
 import { MONTHLY_PATH } from "./routes";
 import { givenState, isOver } from "./state";
 import { useRead } from "./useRead";
+
+/** Who gets a payment that somebody made before, or `null` once the hub names nobody. */
+function receiverOf({ recipient, project, platform }: GivenPayment): Receiver | null {
+  if (platform) return { platform };
+  if (recipient != null) return { recipient };
+  return project != null ? { project } : null;
+}
 
 /** What became of the payment under way: where the provider sends the browser back. */
 export function PaymentScreen({ api }: { api: AccountApi }) {
@@ -50,10 +58,9 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
   const [answer, again] = useRead(
     useCallback(async () => {
       const read = await api.money.readPayment(id);
-      if (!read.ok || !read.value?.recipient) return read;
-      const profile = await api.readProfileOf(read.value.recipient);
-      const name = profile.ok ? profile.value?.display_name : undefined;
-      return { ok: true as const, value: { ...read.value, name } };
+      if (!read.ok) return read;
+      if (read.value === null) return { ok: true as const, value: null };
+      return { ok: true as const, value: { ...read.value, other: await otherOf(api, read.value) } };
     }, [api, id]),
   );
   const [asking, setAsking] = useState(false);
@@ -70,15 +77,13 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
     await again();
     setAsking(false);
   };
-  const held: (GivenPayment & { name?: string | undefined }) | null = answer?.ok
-    ? answer.value
-    : null;
+  const held: (GivenPayment & { other: Other }) | null = answer?.ok ? answer.value : null;
   const open = held?.state === "open";
   const over = open && (closed || isOver(held));
-  const recipient = held?.recipient ?? null;
+  const to = held && receiverOf(held);
   const name = held?.platform
     ? intl.formatMessage({ id: "money.platform.name" })
-    : held?.name && isolate(held.name);
+    : held?.other && isolate(otherName(held.other, intl));
   const price = held && euros(intl, held.amount);
   return (
     <Panel gap="lg" testID="payment">
@@ -101,14 +106,14 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
         <ProblemNotice problem={answer.problem} />
       )}
       {problem !== null && <ProblemNotice problem={problem} />}
-      {open && !over && (recipient !== null || held.platform) && (
+      {open && !over && to !== null && (
         <PillButton
           variant="primary"
           label={intl.formatMessage({ id: asking ? "money.opening" : "money.payment.goOn" })}
           onPress={() => {
             const { amount, visibility, terms } = held;
             const [monthly, goal] = [held.monthly != null, held.goal_id ?? null];
-            void pay({ id, recipient, amount, visibility, terms, monthly, goal });
+            void pay({ id, to, amount, visibility, terms, monthly, goal });
           }}
         />
       )}

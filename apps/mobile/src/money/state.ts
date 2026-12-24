@@ -25,7 +25,18 @@ export function givenState(intl: IntlShape, payment: GivenPayment, over = isOver
 /** Where the money is, as its recipient reads it. */
 export function receivedState(intl: IntlShape, payment: ReceivedPayment): string {
   const date = dateOf(payment.due_at ?? 0);
-  return (
-    intl.formatMessage({ id: `money.received.${payment.state}` }, { date }) + reason(intl, payment)
-  );
+  return intl.formatMessage({ id: receivedId(payment) }, { date }) + reason(intl, payment);
+}
+
+function receivedId({ state, project, fund }: ReceivedPayment) {
+  if (project == null) return `money.received.${state}` as const;
+  switch (state) {
+    case "held":
+      return "money.project.held";
+    case "cannot_receive":
+      // A member's part goes to the fund in the end. The fund itself can only go back.
+      return (fund ?? 0) > 0 ? "money.project.fundWaits" : "money.project.cannot_receive";
+    default:
+      return `money.received.${state}` as const;
+  }
 }
