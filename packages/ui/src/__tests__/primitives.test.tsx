@@ -153,3 +153,21 @@ describe("findClippingRisks", () => {
     ]);
   });
 });
+
+it.each([
+  ["on a phone", { width: 360, fontScale: 1 }, 24],
+  ["at 200 percent zoom in a browser", { width: 195, fontScale: 1 }, 16],
+  ["with text twice as large on a phone", { width: 390, fontScale: 2 }, 16],
+])("keeps the text of a panel %s off its edge", async (_, window, padding) => {
+  const rn = jest.requireActual("react-native") as typeof import("react-native");
+  const spy = jest
+    .spyOn(rn, "useWindowDimensions")
+    .mockReturnValue({ height: 780, scale: 2, ...window });
+  await renderWithTheme(
+    <Panel testID="panel">
+      <Text>Photography</Text>
+    </Panel>,
+  );
+  expect(screen.getByTestId("panel")).toHaveStyle({ padding });
+  spy.mockRestore();
+});
