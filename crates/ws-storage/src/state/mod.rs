@@ -38,9 +38,9 @@ use std::future::Future;
 use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
 pub use postgres::{
-    AccountEnded, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS, PgStateStore,
-    RenewedFuture, RenewedObjects, SCHEMA, StateClaim, WithheldFuture, WithheldObject,
-    delist_content, end_account, has_state, limit_hold, object_file,
+    AccountEnded, AttachedObjects, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS,
+    PgStateStore, RenewedFuture, RenewedObjects, SCHEMA, StateClaim, WithheldFuture,
+    WithheldObject, delist_content, end_account, has_state, limit_hold, object_file,
 };
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};

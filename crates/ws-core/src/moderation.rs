@@ -190,6 +190,11 @@ pub struct MessagesWarned {
     pub case_id: String,
     /// The account that sent the messages, as 32 lowercase hex digits.
     pub account: String,
+    /// Whether the decision put the photos of those messages on the delist
+    /// list, for the media module, as for a [`PostRemoved`]. False for an
+    /// event recorded before a message could have a photo.
+    #[serde(default)]
+    pub delist_media: bool,
 }
 
 impl MessagesWarned {

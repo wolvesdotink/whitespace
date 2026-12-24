@@ -335,10 +335,15 @@ type MessagesRead = Parameters<typeof messagesShown>[0];
 const said = (id: string, replies_to: string | null = null, replies_to_other = false) => ({
   ...{ message_id: id, received_at: NOW, text: id, replies_to, replies_to_other },
   replies_to_story: false,
+  photo: id.startsWith("photo") ? "image/jpeg" : null,
 });
 const readMessages = (...messages: ReturnType<typeof said>[]) =>
   messagesShown({ ok: true, data: { account: null, messages } } as MessagesRead);
-const someMessages: Shown = { kind: "messages", shown: readMessages(said("a"), said("b")) };
+const messagesOf = (shown: ReturnType<typeof messagesShown> | null, seen = 0): Shown => ({
+  ...{ kind: "messages", shown, seen },
+});
+const someMessages = messagesOf(readMessages(said("a"), said("b")));
+const aPhoto = messagesOf(readMessages(said("photo"), said("b")));
 const warning = { ...guideline, outcome: "warned" } as const;
 
 test("reported messages say what each answers", () => {
@@ -356,11 +361,33 @@ test("reported messages say what each answers", () => {
     "case.message_answers_story",
     {},
   ]);
-  expect(unseenOf(t, { kind: "messages", shown })).toBeNull();
-  expect(unseenOf(t, { kind: "messages", shown: readMessages() })).toMatch(/without having seen/);
+  expect(unseenOf(t, messagesOf(shown))).toBeNull();
+  expect(unseenOf(t, messagesOf(readMessages()))).toMatch(/without having seen/);
+  expect(unseenOf(t, aPhoto)).toBe(
+    "You have not seen 1 photo of these messages here. You decide on less than the reporter sent.",
+  );
+  expect(unseenOf(t, messagesOf(readMessages(said("photo")), 1))).toBeNull();
 });
 
-test.each<[string, Partial<Draft>, ReturnType<typeof bodyOf>]>([
+test.each<[string, Partial<Draft>, ReturnType<typeof bodyOf>, Shown?]>([
+  [
+    "a warning that takes the photo of a message off the platform",
+    { ...illegal, outcome: "warned", messages: [1, 0], delist: true, explanation: why },
+    {
+      ok: true,
+      body: {
+        ...{ ...illegal, outcome: "warned", messages: [0, 1], delist_media: true },
+        explanation: why,
+      },
+    },
+    aPhoto,
+  ],
+  [
+    "a warning that takes photos off the platform and is about none",
+    { ...illegal, outcome: "warned", messages: [1], delist: true, explanation: why },
+    { ok: false, fields: ["delist_media"] },
+    aPhoto,
+  ],
   [
     "a warning that suspends, with the places in order and nothing delisted",
     { ...illegal, ...suspends, outcome: "warned", messages: [1, 0], delist: true },
@@ -378,8 +405,8 @@ test.each<[string, Partial<Draft>, ReturnType<typeof bodyOf>]>([
     { outcome: "warned", messages: [0], explanation: "" },
     { ok: false, fields: ["ground", "explanation"] },
   ],
-])("the form's body for messages: %s", (_, given, expected) => {
-  expect(bodyOf(draft(given), someMessages, NOW)).toEqual(expected);
+])("the form's body for messages: %s", (_, given, expected, content = someMessages) => {
+  expect(bodyOf(draft(given), content, NOW)).toEqual(expected);
 });
 
 const goneProfile: Shown = { kind: "profile", shown: { kind: "gone" } };
@@ -566,6 +593,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     "a warning that closes the account",
     { ...warning, messages: [0, 2], close_account: "after_suspension", explanation: why },
     "Decide: a warning as against the guideline, rule: spam. The person who wrote the messages reads the decision, your explanation and messages 1, 3 among their decisions. The messages stay where they are. Also close the account of the person who wrote the messages for good, after an earlier suspension. This does not end by itself. Nobody sees the person's profile, posts, comments and stories any more. They can still sign in, read the decision, complain, export their data and delete the account, and nothing else.",
+    "messages",
+  ],
+  [
+    "a warning that takes photos off the platform",
+    { ...illegal, outcome: "warned", messages: [1], delist_media: true, explanation: why },
+    "Decide: a warning as against the law. The person who wrote the messages reads the decision, your explanation and message 2 among their decisions. The messages stay where they are. The photos in them are taken off the platform for good.",
     "messages",
   ],
   [
@@ -1416,9 +1449,12 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
   ],
   [
     "a warning, reversed by a complaint",
-    decision({ outcome: "warned", withheld: false, messages: [2] }),
+    decision({ outcome: "warned", withheld: false, messages: [2], delist_media: true }),
     true,
-    ["A complaint reversed this decision: the warning no longer applies and counts for nothing."],
+    [
+      "A complaint reversed this decision: the warning no longer applies and counts for nothing.",
+      "The decision orders the photos of the messages at fault taken off the platform (delisted). This cannot be undone.",
+    ],
     "messages",
   ],
 ])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
@@ -1556,7 +1592,7 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
 
 test("a complaint reverses no action with a warning only for messages the page has", () => {
   const offered = (shown: MessagesShown | null) =>
-    outcomesFor("remove", { kind: "messages", shown }).includes("reversed");
+    outcomesFor("remove", messagesOf(shown)).includes("reversed");
   const failed = { kind: "failed", refusal: "refusal.unreachable" } as const;
   expect([offered({ kind: "gone" }), offered(failed), offered(null)]).toEqual([false, false, true]);
 });

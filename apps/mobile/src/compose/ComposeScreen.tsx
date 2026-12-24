@@ -43,19 +43,21 @@ import { useStanding } from "./standing";
 import { VoiceChoice } from "./VoiceChoice";
 import { languagesOf } from "./voices";
 
-const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
-  {
-    network: "compose.wait.network",
-    rate_limited: "compose.wait.rateLimited",
-    unavailable: "compose.wait.unavailable",
-    node_off: "compose.wait.nodeOff",
-    node_full: "compose.wait.nodeFull",
-    node_slow: "compose.wait.nodeSlow",
-    upload_running: "compose.wait.uploadRunning",
-    unexpected: "compose.wait.unexpected",
-    in_flight: "compose.wait.inFlight",
-    scan_pending: "compose.wait.scan",
-  };
+export const WAIT_REASONS: Record<
+  Extract<Draft["publishing"], { kind: "waiting" }>["reason"],
+  MessageId
+> = {
+  network: "compose.wait.network",
+  rate_limited: "compose.wait.rateLimited",
+  unavailable: "compose.wait.unavailable",
+  node_off: "compose.wait.nodeOff",
+  node_full: "compose.wait.nodeFull",
+  node_slow: "compose.wait.nodeSlow",
+  upload_running: "compose.wait.uploadRunning",
+  unexpected: "compose.wait.unexpected",
+  in_flight: "compose.wait.inFlight",
+  scan_pending: "compose.wait.scan",
+};
 
 const FAULTS: Record<PhotoFault, MessageId> = {
   metadata: "compose.photo.fault.metadata",

@@ -18,7 +18,8 @@
 //!    together, through [`ws_core::CollaborationRequests`]: shared for a report,
 //!    exclusive to withhold or lift;
 //! 4. the rows of the media module's delist list of the post or the story,
-//!    through [`ws_core::MediaDelisting::delist_media`];
+//!    through [`ws_core::MediaDelisting::delist_media`], or of the photos of
+//!    messages, through [`ws_core::MessageAttachments::delist`];
 //! 5. the case row, and of several the one that opened first, then the rows
 //!    of its messages;
 //! 6. the case's report rows, by report id;
@@ -36,7 +37,7 @@
 //! | [`answer_order`] | the order's row; 9 |
 //! | [`hold`] | in the transaction of a publication, which has 1 for itself, or in one of its own: 1; 2 the author; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
-//! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
+//! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3; 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | for an organisation 2 the person who acts for it, and its row, shared; 2 the complainant and the organisations they own; 7, by inserting it |
 //! | [`complain_with_code`] | 7, by inserting it |
@@ -132,7 +133,7 @@ pub(crate) use complaints::{
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
 pub(crate) use known::{expect_known, held, hold, tell, tell_due, told};
-pub(crate) use messages::{CaseMessage, ShownMessage, ShownMessages, drop_unneeded};
+pub(crate) use messages::{CaseMessage, ShownMessage, ShownMessages, drop_unneeded, photos_needed};
 pub(crate) use orders::{Which, answer_order, enter_order, orders};
 pub(crate) use own::{
     OwnDecision, OwnReport, Review, Statement, TimePosition, Verdict, export_statements,

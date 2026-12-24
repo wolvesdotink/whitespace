@@ -443,6 +443,13 @@ export function messagesShown(
   return messages.length === 0 ? { kind: "gone" } : { kind: "messages", messages };
 }
 
+/** How many of the messages of `shown` have a photo. */
+export function photosOf(shown: MessagesShown | null): number {
+  return shown?.kind === "messages"
+    ? shown.messages.filter(({ photo }) => photo != null).length
+    : 0;
+}
+
 /** The numbers of the messages at `places`, which count from 0, as the page numbers them. */
 export function numbersOf(places: readonly number[]): {
   readonly count: number;
@@ -629,7 +636,7 @@ export type Shown =
   | { readonly kind: "profile"; readonly shown: ProfileShown | null }
   | { readonly kind: PageKind; readonly shown: PageShown | null }
   | { readonly kind: "request"; readonly shown: RequestShown | null }
-  | { readonly kind: "messages"; readonly shown: MessagesShown | null };
+  | { readonly kind: "messages"; readonly shown: MessagesShown | null; readonly seen: number };
 
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
@@ -643,7 +650,7 @@ export function reversedOf(view: CaseView): boolean {
  * (`reversed`), and why an order was not followed; for a topic taken off,
  * which, and that the post stays or that a complaint reversed it; for a warning, the messages it is
  * about, or that a complaint reversed it; for a removal, that it withholds the content, or that a
- * complaint reversed it, and that it orders its media delisted,
+ * complaint reversed it; for both, that it orders the media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
  * chose. Then that it is terrorist content. Last, until when it suspended the author, or that it closed their
@@ -684,8 +691,9 @@ export function decisionNotes(
     const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);
     notes.push([reversed ? "case.reversed" : "case.withheld", { kind: of, ...hidden, closed }]);
-    if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
+  if (decision.delist_media && (decision.withheld || outcome === "warned"))
+    notes.push(["case.delist_media", { kind }]);
   if (decision.terrorist) notes.push(["case.terrorist", {}]);
   const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
   if (kept.length > 0 && of !== "picture") notes.push(["case.fields_kept", fieldValues(t, kept)]);

@@ -34,10 +34,12 @@ use crate::store::{self, GrantRequest, KeptScan, Outcome, Receipt};
 use crate::text;
 use crate::video::{ScanState, VIDEO_TYPES};
 
+mod attachments;
 mod nodes;
 mod pictures;
 mod relay;
 
+pub use attachments::AttachmentBody;
 pub use nodes::{ConnectBody, NodeView, OwnNodeView};
 pub use pictures::PictureView;
 
@@ -70,6 +72,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .merge(nodes::router())
         .merge(pictures::router())
         .merge(relay::router())
+        .merge(attachments::router())
         .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
         .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))

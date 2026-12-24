@@ -916,8 +916,8 @@ fn who_comes_into_a_group_reads_from_then_on_and_who_goes_reads_until_then() {
     let came = world.moved(&[3], &[], [&[4], &[]]);
     assert_eq!(world.read(2), [hello(1), came]);
     // What was sent before stays closed to it, if the hub gave it out too.
-    let outside = Outcome::Refused(MessengerError::UnknownConversation);
-    assert_eq!(world.read(3), [outside.clone(), Outcome::Joined(None)]);
+    let outside = || Outcome::Refused(MessengerError::UnknownConversation);
+    assert_eq!(world.read(3), [outside(), Outcome::Joined(None)]);
     let unread = Outcome::Refused(MessengerError::Mls);
     assert_eq!(world.get(3, &before), unread);
 
@@ -950,7 +950,7 @@ fn who_comes_into_a_group_reads_from_then_on_and_who_goes_reads_until_then() {
         world.read(2),
         [world.moved(&[], &[1], [&[], &[2]]), hello(4)]
     );
-    assert_eq!(world.read(1), [Outcome::Ended, outside]);
+    assert_eq!(world.read(1), [Outcome::Ended, outside()]);
 }
 
 #[test]

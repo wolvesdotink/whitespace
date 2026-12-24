@@ -2777,8 +2777,16 @@ export class SessionController {
       if (!live()) return Promise.resolve({ kind: "aborted" });
       return readImage(
         {
-          download: (shown, stop) =>
-            env.core.downloadImage({ crypto, image: shown, signal: stop, ...way }),
+          download: async (shown, stop) => {
+            const options = { ...way, signal: stop };
+            const { open } = shown;
+            if (open === undefined) {
+              return env.core.downloadImage({ ...options, crypto, image: shown });
+            }
+            const viewer = await ownPins();
+            if (viewer === null) return { ok: false, reason: "not_served", attempts: [] };
+            return open({ ...options, addresses: lookupOf(viewer) });
+          },
           decode: env.decodeImage,
           types: crypto.hubImageTypes(),
           hintsFit: env.core.hintsFit,
@@ -3856,7 +3864,8 @@ export class SessionController {
         const session = this.#session;
         if (!live() || session === undefined || viewer === null) throw new Error("no session");
         const clock = this.#clock(env);
-        const options = { client: hub, session, viewer, store: env.messages, clock };
+        const { fetch, messages: store } = env;
+        const options = { crypto, client: hub, fetch, session, viewer, store, clock };
         return withinTime(CORE_LOAD_LIMIT_MS, () => env.core.Messages.open(options));
       },
       blockDevice: async (device, phrase) => {

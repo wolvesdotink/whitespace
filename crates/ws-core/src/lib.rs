@@ -265,12 +265,12 @@ pub use records::{
     GoalWords, GoalWordsRefused, HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest,
     HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
     LegalNotice, LiveStory, LocationView, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints,
-    PageStanding, PageWords, PostStanding, ProfileField, ProfileWords, PublishedComments,
-    PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories, RecordedDevice,
-    RecordedRevocation, RecordedRootKey, Recording, ReviewCounts, ReviewDecision, ReviewDecisions,
-    ReviewVerdict, SignedAnswers, Standing, StoryMention, StoryStanding, plays_as_signed,
-    without_blocked,
+    ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting, MessageAttachments, NodeAddress,
+    ObjectHints, PageStanding, PageWords, PostStanding, ProfileField, ProfileWords,
+    PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, Recording, ReviewCounts, ReviewDecision,
+    ReviewDecisions, ReviewVerdict, SignedAnswers, Standing, StoryMention, StoryStanding,
+    plays_as_signed, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};
 pub use review::{

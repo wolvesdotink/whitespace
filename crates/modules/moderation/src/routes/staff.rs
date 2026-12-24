@@ -863,8 +863,8 @@ pub(super) async fn get_case_request(
 
 /// The messages a case is about. Requires `moderate`.
 ///
-/// The messages that the reporters handed over, each as its author sent it, in
-/// the order in which the hub took them. The hub checked who sent them, what
+/// The messages that the reporters handed over, each as its author sent it and
+/// without its photo, in the order in which the hub took them. The hub checked who sent them, what
 /// they say and when, and cannot see whether others lie between them. Empty
 /// once their author's account is deleted, or 184 days after the decision while
 /// no complaint is open. The staff log holds an entry `case_read` of this
@@ -903,11 +903,78 @@ pub(super) async fn get_case_messages(
         replies_to_other: message.replies_to_other,
         replies_to_story: message.replies_to_story,
         text: message.text,
+        photo: message
+            .photo
+            .and_then(|photo| photo.media_type.mime())
+            .map(str::to_owned),
     };
     Ok(Json(CaseMessages {
         account: sender.map(|account| hex(account.as_bytes())),
         messages: messages.into_iter().map(view).collect(),
     }))
+}
+
+/// The photo of a message a case is about. Requires `moderate`.
+///
+/// The hub opens the sealed bytes that the sender uploaded with the key that
+/// the reported message holds, for this answer alone, and keeps no opened
+/// copy. Only the hub's own storage is asked, never a place the sender names.
+/// The bytes are those the message names, and no scan has seen them: the
+/// caller checks that they are an image of the type the message gives. The
+/// staff log holds an entry `case_read` of this opening of the case before it
+/// answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/messages/{message_id}/photo",
+    tag = "moderation",
+    params(
+        ("case_id" = String, Path, description = "The case id, 32 lowercase hex digits."),
+        ("message_id" = String, Path, description = "The id of the message, 32 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The photo.", body = [u8], content_type = "application/octet-stream"),
+        (status = 400, description = "`malformed`: the case id or the message id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_message_photo(
+    State(state): State<AppState>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<([(HeaderName, &'static str); 1], Vec<u8>), Failure> {
+    let ids = path.ok().and_then(|Path((case_id, message_id))| {
+        parse_hex::<16>(case_id.as_bytes()).zip(parse_hex::<16>(message_id.as_bytes()))
+    });
+    let (case_id, message_id) =
+        ids.ok_or_else(|| malformed("The path holds a case id and a message id."))?;
+    let (_, messages) = store::read_case_messages(
+        state.pool(),
+        staff_log(&state)?,
+        standing(&state)?,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
+    let named = messages.into_iter().find(|one| one.id == message_id);
+    let held = named.and_then(|one| one.photo?.held);
+    let photo = match held {
+        Some(held) => {
+            let attachments = wired(state.message_attachments(), "the app has no attachments")?;
+            let sealed = attachments.sealed_for_case(&state, held.object, held.sealed_size());
+            sealed.await?.and_then(|sealed| held.open(&sealed))
+        }
+        None => None,
+    };
+    let photo = photo.ok_or_else(|| {
+        Failure::refuse(
+            Code::ImageNotFound,
+            "The hub holds no such photo for this case.",
+        )
+    })?;
+    Ok(([(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], photo))
 }
 
 /// Decide a case. Requires `moderate`.

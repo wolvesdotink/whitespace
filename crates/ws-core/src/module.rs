@@ -25,8 +25,8 @@ use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, Conversations,
     FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers,
-    MediaDelisting, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
-    PublishedStories,
+    MediaDelisting, MessageAttachments, PublishedComments, PublishedPages, PublishedPosts,
+    PublishedProfiles, PublishedStories,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -71,6 +71,7 @@ pub struct AppState {
     message_tagger: Option<Arc<dyn MessageTagger>>,
     message_checker: Option<Arc<dyn MessageChecker>>,
     conversations: Option<Arc<dyn Conversations>>,
+    message_attachments: Option<Arc<dyn MessageAttachments>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
@@ -122,6 +123,7 @@ impl AppState {
             message_tagger: None,
             message_checker: None,
             conversations: None,
+            message_attachments: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
@@ -294,6 +296,12 @@ impl AppState {
     /// Sets the source of who is in a conversation.
     pub fn with_conversations(mut self, conversations: impl Conversations) -> Self {
         self.conversations = Some(Arc::new(conversations));
+        self
+    }
+
+    /// Sets the source of the attachments of private messages.
+    pub fn with_message_attachments(mut self, attachments: impl MessageAttachments) -> Self {
+        self.message_attachments = Some(Arc::new(attachments));
         self
     }
 
@@ -530,6 +538,11 @@ impl AppState {
     /// The source of who is in a conversation, if one is set.
     pub fn conversations(&self) -> Option<&dyn Conversations> {
         self.conversations.as_deref()
+    }
+
+    /// The source of the attachments of private messages, if one is set.
+    pub fn message_attachments(&self) -> Option<&dyn MessageAttachments> {
+        self.message_attachments.as_deref()
     }
 
     /// The records of media manifests, if they are set.

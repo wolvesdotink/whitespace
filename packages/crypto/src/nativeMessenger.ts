@@ -28,6 +28,10 @@ export function messenger(native: NativeMessenger, run: <T>(use: () => T) => T):
     process: (entry, tree, now) => run(() => native.process(entry, tree ?? undefined, now)),
     encrypt: (id, message, text, to, account, now) =>
       run(() => native.encrypt(id, message, text, to ?? undefined, account ?? undefined, now)),
+    enclose: (mediaType, photo) => run(() => native.enclose(mediaType, Uint8Array.from(photo))),
+    reveal: (photo, sealed) => run(() => native.reveal(photo, Uint8Array.from(sealed))),
+    attach: (id, message, photo, caption, now) =>
+      run(() => native.attach(id, message, photo, caption, now)),
     plaintext: (message, text, to, account) =>
       run(() => native.plaintext(message, text, to ?? undefined, account ?? undefined)),
     encryptName: (id, message, name, now) => run(() => native.encryptName(id, message, name, now)),

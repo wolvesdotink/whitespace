@@ -16,7 +16,8 @@ use openmls_traits::{OpenMlsProvider as _, signatures::Signer as _};
 use serde::{Deserialize, Serialize};
 use ws_crypto::{SymmetricKey, random_bytes};
 use ws_protocol::message::{
-    Evidence, Message, MessageId, ReplyTo, encode_group_name, encode_text, evidence, frank, open,
+    Attachment, Evidence, Message, MessageId, ReplyTo, encode_attachment, encode_group_name,
+    encode_text, evidence, frank, open,
 };
 use ws_protocol::post::PublishCode;
 use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
@@ -149,7 +150,7 @@ pub enum Content {
 }
 
 /// What an entry of the queue led to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// A new message of the account the entry names, and what a report of it
     /// needs from this device, which the app stores with it.
@@ -1274,6 +1275,24 @@ impl<R: Records> Messenger<R> {
         self.seal(id, || encode_group_name(message, name), basis)
     }
 
+    /// Encrypts the reference to a file that is at a provider, as
+    /// [`encrypt`](Self::encrypt) does a text.
+    pub fn encrypt_attachment(
+        &self,
+        id: &ConversationId,
+        message: MessageId,
+        attachment: &Attachment,
+        caption: &str,
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<Vec<u8>>> {
+        self.seal(
+            id,
+            || encode_attachment(message, attachment, caption),
+            basis,
+        )
+    }
+
+    /// What [`encrypt`](Self::encrypt) says, for the message `plaintext` gives.
     fn seal(
         &self,
         id: &ConversationId,

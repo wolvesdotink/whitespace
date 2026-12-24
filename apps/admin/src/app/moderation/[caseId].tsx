@@ -313,14 +313,14 @@ function CaseBody({
   const page = usePage(client, hub, paged !== null ? view : null, reversed);
   const request = useRequest(client, hub, kind === "request" ? view : null, reversed);
   const messages = useMessages(client, hub, kind === "messages" ? view : null);
-  // A case shows the images of a post or of a story, never of both.
+  // A case shows the images of a post, of a story or of messages, never of two of them.
   const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
-  const pictured = kind === "story" ? story.shown : read;
+  const pictured = kind === "story" ? story.shown : kind === "messages" ? messages.shown : read;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
+  const source =
+    kind === "story" ? story : kind === "comment" ? under : kind === "messages" ? messages : post;
   const frames = useImageFrames(
-    kind === "profile" || paged !== null
-      ? pictureOpener(client, view)
-      : (kind === "story" ? story : kind === "comment" ? under : post).open,
+    kind === "profile" || paged !== null ? pictureOpener(client, view) : source.open,
     delisted,
   );
   const { seen } = frames;
@@ -348,7 +348,7 @@ function CaseBody({
       case "request":
         return { kind, shown: request.shown };
       case "messages":
-        return { kind, shown: messages.shown };
+        return { kind, shown: messages.shown, seen };
     }
   })();
   return (
@@ -492,7 +492,7 @@ function CaseBody({
       {kind === "profile" && <ReportedProfile view={view} profile={profile} frames={frames} />}
       {paged !== null && <ReportedPage kind={paged} view={view} page={page} frames={frames} />}
       {kind === "request" && <ReportedRequest view={view} request={request} />}
-      {kind === "messages" && <ReportedMessages view={view} messages={messages} />}
+      {kind === "messages" && <ReportedMessages view={view} messages={messages} frames={frames} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}

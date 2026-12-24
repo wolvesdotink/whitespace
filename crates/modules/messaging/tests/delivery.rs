@@ -9,7 +9,7 @@ use openmls::prelude::{Extensions, GroupId, LeafNodeIndex, MlsGroup};
 use openmls_traits::OpenMlsProvider as _;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
-use ws_core::{AccountDeleted, DeviceRevoked};
+use ws_core::{AccountDeleted, Conversations, DeviceRevoked};
 use ws_protocol::{TaggedFields, UnixTime};
 
 /// The hub clock of the tests, and the 30 days an entry waits.
@@ -227,6 +227,20 @@ const GROUPS: &str = "SELECT count(*) FROM messaging.groups";
 
 /// The messages the hub holds, in whatever queues.
 const BODIES: &str = "SELECT count(*) FROM messaging.messages";
+
+/// What other modules hear: whether each device can send into the group, and
+/// whether the group goes on.
+async fn conversation(site: &Site, id: u8, devices: &[&Device]) -> (Vec<bool>, bool) {
+    let records = ws_messaging::ConversationRecords;
+    let mut conn = site.pool.acquire().await.expect("a connection");
+    let mut can_send = Vec::new();
+    for device in devices {
+        let answer = records.can_send(&mut conn, &[id; 32], &device.id).await;
+        can_send.push(answer.expect("an answer"));
+    }
+    let goes_on = records.goes_on(&mut conn, &[id; 32]).await;
+    (can_send, goes_on.expect("an answer"))
+}
 
 #[sqlx::test(migrations = false)]
 async fn a_commit_and_its_welcome_wait_until_each_device_acknowledged_them(pool: PgPool) {
@@ -697,6 +711,8 @@ async fn a_group_hears_of_a_revoked_device_and_a_deleted_account(pool: PgPool) {
     }
     let queues = "SELECT count(*) FROM messaging.queues";
     assert_eq!(site.number(queues).await, 4);
+    let senders = conversation(&site, 7, &[&bob, &tablet, &dave]).await;
+    assert_eq!(senders, (vec![true, false, false], true));
 
     // The directory says no more about the key of a deleted account, so the
     // groups hear of the deletion too, also with every device revoked.
@@ -815,6 +831,8 @@ async fn an_account_leaves_with_all_its_devices(pool: PgPool) {
     first.assert(StatusCode::NO_CONTENT);
     late.assert_refused(409, "epoch_conflict");
     hub::drop_pending_commit(&mut alice.client);
+    let senders = conversation(&site, 7, &[&alice, &bob]).await;
+    assert_eq!(senders, (vec![true, false], true));
 
     // The others have the proposals, and nothing more of his counts.
     let leaves = async |device: &Device| {
@@ -855,6 +873,8 @@ async fn an_account_leaves_with_all_its_devices(pool: PgPool) {
     let last = leave(&site, &alice, 7, &left).await;
     last.assert(StatusCode::NO_CONTENT);
     assert_eq!(site.number(GROUPS).await, 0);
+    let senders = conversation(&site, 7, &[&alice]).await;
+    assert_eq!(senders, (vec![false], false));
 
     // It also goes with the last account that is deleted, and then one that
     // left before hears no more of it.

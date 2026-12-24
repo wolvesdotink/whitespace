@@ -5,14 +5,15 @@ import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
 import { ReportMessagesScreen } from "../messages/ReportMessagesScreen";
 import type { AccountApi, NewReport } from "../session/controller";
-import { NO_GROUPS } from "../testing/groups";
 import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import { noMessages } from "../testing/noMessages";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const ADA = "b".repeat(32);
 const [OLD, NEW] = ["1".repeat(64), "2".repeat(64)];
 const PROOF = { device: "d", epoch: 1, tag: "t", opening_key: "k", plaintext: null };
+const PHOTO = { content_id: "c", key: "k", size: 1, media_type: "image/jpeg", locations: ["p"] };
 type Message = Extract<MessageLine, { kind: "message" }>;
 
 const message = (text: string | null, more: Partial<Message> = {}): Message => ({
@@ -32,19 +33,14 @@ async function open(
     ...{ group: null, at: 1_800_000_000, unread: false },
   }));
   const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
-    ...NO_GROUPS,
+    ...noMessages,
     conversations,
-    sync: async () => null,
-    seen: async () => {},
-    start: async () => ({ ok: false, error: "not_reachable" }),
-    send: async () => null,
-    end: async () => {},
     lines: async (id, from, to) => (lines[id] ?? []).slice(from - 1, to),
     reported: (chosen) => {
       if (!readable) throw new Error("the store does not open");
       return chosen.map((line) => ({
         ...{ ...PROOF, received_at: line.at },
-        plaintext: line.kind === "message" ? (line.text ?? "") : "",
+        plaintext: (line.kind === "message" && (line.evidence?.plaintext ?? line.text)) || "",
       }));
     },
   };
@@ -82,10 +78,12 @@ it("sends the chosen messages of one conversation in their order, whole, and not
       message(long),
       message(null),
       message("No proof.", { evidence: null }),
+      message("", { photo: PHOTO, evidence: { ...PROOF, plaintext: "the photo" } }),
+      message("Your door.", { photo: PHOTO }),
       message("Look outside."),
     ],
   });
-  expect(boxes).toHaveLength(3);
+  expect(boxes).toHaveLength(5);
   expect(screen.queryByText(/Mine|No proof/)).toBeNull();
   expect(screen.getByText(/^Some messages from .+ are missing here/)).toBeOnTheScreen();
   expect(screen.getByText(en["report.messagesWhat"])).toBeOnTheScreen();
@@ -93,10 +91,13 @@ it("sends the chosen messages of one conversation in their order, whole, and not
     screen.getByText(/^Whitespace does not tell .+ that you reported\. But /),
   ).toBeOnTheScreen();
   expect(screen.getByTestId("report-missing")).toHaveTextContent(en["report.missing.messages"]);
-  const [before, first, last] = boxes;
-  if (!before || !first || !last) throw new Error("three messages");
+  expect(screen.getByRole("checkbox", { name: /: Photo: .?Your door\..?$/ })).toBeOnTheScreen();
+  const [before, first, photo, , last] = boxes;
+  if (!before || !first || !photo || !last) throw new Error("five messages");
+  expect(photo).toHaveAccessibleName(/: An image without a description\.$/);
 
   await fireEvent.press(last);
+  await fireEvent.press(photo);
   await fireEvent.press(first);
   expect(before).toBeDisabled();
   expect(screen.getByText(/^A report is about one conversation/)).toBeOnTheScreen();
@@ -112,6 +113,7 @@ it("sends the chosen messages of one conversation in their order, whole, and not
       explanation: "They follow me.",
       messages: [
         { ...proof, plaintext: long },
+        { ...proof, plaintext: "the photo" },
         { ...proof, plaintext: "Look outside." },
       ],
     },

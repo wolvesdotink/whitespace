@@ -2,9 +2,11 @@
 // `Messages` itself does is tested in packages/crypto against the hub.
 
 import type { Conversation, Group, MessageLine } from "@whitespace/crypto";
+import { png } from "@whitespace/crypto/test-png";
 import { type Chat, ConversationStore, chatsOf, shownText } from "../messages/store";
-import { NO_GROUPS } from "../testing/groups";
 import { manualClock } from "../testing/manualClock";
+import { memoryPhotos } from "../testing/memoryPhotos";
+import { noMessages } from "../testing/noMessages";
 
 const ADA = "a".repeat(32);
 const BEN = "b".repeat(32);
@@ -33,21 +35,21 @@ const line = (at: number, text: string): MessageLine => ({
 });
 
 /** A store over `Messages` that hold `all` with their lines, and count the calls of `sync`. */
-function opened(all: Conversation[], lines: Record<string, MessageLine[]> = {}) {
+function opened(
+  all: Conversation[],
+  lines: Record<string, MessageLine[]> = {},
+  photos = memoryPhotos().kit,
+) {
   const messages = {
-    ...NO_GROUPS,
+    ...noMessages,
     conversations: all,
     sync: jest.fn(async () => null),
-    seen: async () => {},
-    start: async () => ({ ok: false, error: "not_reachable" }) as const,
-    send: async () => null,
-    end: async () => {},
     lines: async (id: string, from: number, to: number) => (lines[id] ?? []).slice(from - 1, to),
-    reported: () => null,
   };
   const openMessages = jest.fn(async () => messages);
   const { clock, advance, pending } = manualClock();
-  const store = new ConversationStore({ openMessages }, async () => new Map(), clock.after);
+  const api = { account: "c".repeat(32), openMessages, photos };
+  const store = new ConversationStore(api, async () => new Map(), clock.after);
   return { store, messages, openMessages, advance, pending };
 }
 
@@ -139,6 +141,28 @@ it("says why an answer to a story is not written down, and calls none failed tha
   Object.assign(messages, { start: async () => ({ ok: true, id: "1" }), send: async () => 1 });
   Object.assign(messages, { lines: stop });
   expect(await store.answer(ADA, "01", "Nice.")).toEqual({ written: "waiting" });
+});
+
+it("stops the upload and frees every copy of a photo when the session ends", async () => {
+  const kit = memoryPhotos();
+  const { store, messages } = opened([conversation("1")], {}, kit.kit);
+  let stopped: AbortSignal | undefined;
+  Object.assign(messages, {
+    uploadPhotos: ({ signal }: { signal: AbortSignal }) => {
+      stopped = signal;
+      return new Promise(() => {});
+    },
+  });
+  await store.look();
+  const file = { name: "a.png", blob: new Blob([png(800, 1000, 1)], { type: "image/png" }) };
+  await store.choosePhoto(ADA, file);
+  const late = store.choosePhoto(BEN, file);
+  expect(store.photoOf(ADA)).toMatchObject({ kind: "ready" });
+  store.close();
+  await late;
+  expect(stopped?.aborted).toBe(true);
+  expect(kit.made).toHaveLength(2);
+  expect(kit.revoked).toEqual(kit.made);
 });
 
 it("shows no more of a text than a composer lets through", () => {

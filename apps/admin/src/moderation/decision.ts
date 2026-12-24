@@ -20,6 +20,7 @@ import {
   type OrderView,
   PROFILE_FIELDS,
   type ProfileField,
+  photosOf,
   postParts,
   removedKind,
   type Shown,
@@ -412,7 +413,7 @@ export function staysInternal(draft: Draft, content: Shown): boolean {
 /**
  * Whether the form offers to delist the media of `content`, `ordered` by an
  * authority or not. Not for a comment, a profile, a page or a request, which have none,
- * nor for a post or a story the page knows to hold none, or to have ended or
+ * nor for messages without a photo, nor for a post or a story the page knows to hold none, or to have ended or
  * gone: the hub then delists nothing. Not by an order against terrorist
  * content, which can turn out wrong. A part of a post this version cannot
  * show may be media.
@@ -430,13 +431,21 @@ export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null
     case "organisation":
     case "project":
     case "request":
-    case "messages":
       return false;
+    case "messages":
+      return photosOf(content.shown) > 0;
     case "story": {
       const { shown } = content;
       return shown !== null && (shown.kind !== "story" || shown.story.content.kind !== "text");
     }
   }
+}
+
+/** Whether `draft` takes the photos of the chosen messages off the platform and none of them has one. */
+function delistsNoPhoto({ ground, delist, messages, ordered }: Draft, content: Shown): boolean {
+  if (content.kind !== "messages" || ground !== "illegal" || !delist) return false;
+  const all = content.shown?.kind === "messages" ? content.shown.messages : [];
+  return offersDelisting(content, ordered) && !messages.some((place) => all[place]?.photo != null);
 }
 
 /**
@@ -501,6 +510,7 @@ export function bodyOf(
   const acts = findsFault(outcome);
   if (outcome === "warned" && draft.messages.length === 0) fields.push("messages");
   if (acts && ground === null) fields.push("ground");
+  if (acts && delistsNoPhoto(draft, content)) fields.push("delist_media");
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (acts && ground === "illegal" && !lawOk) fields.push("law");
   if (acts && ground === "guideline" && rule === null) fields.push("rule");
@@ -585,13 +595,15 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
   const of = removedKind(kind, body.fields);
   const rule = t(`category.${body.rule ?? "other"}`);
-  const warned = { ...numbersOf(body.messages ?? []), ground: body.ground ?? "guideline", rule };
+  const delist = body.delist_media === true ? "yes" : "no";
+  const ground = body.ground ?? "guideline";
+  const warned = { ...numbersOf(body.messages ?? []), ground, rule, delist };
   const decision =
     body.outcome !== "removed"
       ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "", ...warned })
       : body.ground === "guideline"
         ? t("decide.question_guideline", { kind: of, rule })
-        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
+        : t(delist === "yes" ? "decide.question_delist" : "decide.question_illegal", {
             kind: of,
           });
   const basis = body.close_account ?? null;
@@ -741,8 +753,9 @@ export function unseenImagesOf(content: Shown): number {
     case "organisation":
     case "project":
     case "request":
-    case "messages":
       return 0;
+    case "messages":
+      return Math.max(photosOf(content.shown) - content.seen, 0);
     case "story": {
       const { shown, seen } = content;
       return shown?.kind === "story" && shown.story.content.kind === "image" && seen === 0 ? 1 : 0;
@@ -789,9 +802,9 @@ export function unseenOf(t: Format, content: Shown): string | null {
         ? null
         : t("decide.unseen_post", { kind });
     case "messages":
-      return content.shown === null || content.shown.kind === "messages"
-        ? null
-        : t("decide.unseen_post", { kind });
+      if (content.shown === null) return null;
+      if (content.shown.kind !== "messages") return t("decide.unseen_post", { kind });
+      break;
   }
   const images = unseenImagesOf(content);
   return images === 0 && parts === 0 ? null : t("decide.unseen_parts", { kind, images, parts });

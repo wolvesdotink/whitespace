@@ -3,9 +3,9 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, CollaborationRequests, Conversations, HeldPicture, MessageChecker,
-    PagePictures, Pages, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
-    read_as_member,
+    AccountStanding, CollaborationRequests, Conversations, HeldPicture, MessageAttachments,
+    MessageChecker, PagePictures, Pages, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -236,7 +236,9 @@ pub(super) async fn shown(
             }
             // Only now: whoever got a message from a member would learn here
             // whether it is genuine.
-            let (content_id, proven) = shown.prove(checker)?;
+            let (content_id, mut proven) = shown.prove(checker)?;
+            messages::leave_foreign_photos(tx, with.attachments, &shown.sender, &mut proven)
+                .await?;
             let content = Content {
                 author: Some(shown.sender),
                 named: Named::Messages(content_id),
@@ -398,4 +400,5 @@ pub(crate) struct Reporting<'a> {
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) conversations: Option<&'a dyn Conversations>,
     pub(crate) checker: Option<&'a dyn MessageChecker>,
+    pub(crate) attachments: Option<&'a dyn MessageAttachments>,
 }

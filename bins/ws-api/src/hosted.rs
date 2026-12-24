@@ -28,8 +28,9 @@
 //!    is charged by the next step that succeeds, after recovery.
 //!
 //! Recovery and the sweep delete no object whose lease the media module
-//! still renews: [`claim`] gives the state store
-//! [`ws_media::renewed_objects`] to ask. So the start needs no renewal
+//! still renews, and none that a moderation case needs as the photo of a
+//! reported message: [`claim`] gives the state store
+//! [`ws_media::renewed_objects`] and [`ws_moderation::photos_needed`] to ask. So the start needs no renewal
 //! first, however long the hub was away. "Hosted storage" in the root
 //! README has the decision.
 //!
@@ -55,16 +56,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tracing::{error, info};
 use ws_directory::{KeyCheck, KeyError};
 use ws_media::{HostedMedia, ProviderStorage};
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{ContentId, KeyId, ProviderId, UnixTime};
 use ws_storage::{
     ClaimMode, Cutoffs, FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions,
-    StateClaim, SystemClock, UploadPolicy,
+    RenewedFuture, StateClaim, SystemClock, UploadPolicy,
 };
 use ws_storage_http::{Background, StorageHttp};
 
@@ -375,11 +376,26 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
     Ok(Claimed {
         pool,
         state: state
-            .renewed_by(config.provider_id, ws_media::renewed_objects)
-            .withheld_by(ws_media::withheld),
+            .renewed_by(config.provider_id, needed_objects)
+            .withheld_by(ws_media::withheld)
+            .attached_by(ws_media::attached_objects),
         backend,
         claim,
         first_step_pause: FIRST_STEP_PAUSE,
+    })
+}
+
+/// Those of `ids` that the hub needs, whatever became of their leases.
+fn needed_objects<'c>(
+    conn: &'c mut PgConnection,
+    provider: ProviderId,
+    clock: UnixTime,
+    ids: &'c [ContentId],
+) -> RenewedFuture<'c> {
+    Box::pin(async move {
+        let mut needed = ws_media::renewed_objects(&mut *conn, provider, clock, ids).await?;
+        needed.extend(ws_moderation::photos_needed(conn, ids).await?);
+        Ok(needed)
     })
 }
 

@@ -457,6 +457,9 @@ where
         .into_response()
 }
 
+/// The query of a download that counts for no account (section 8.1).
+const UNATTRIBUTED: &str = "attribution=none";
+
 /// A download, section 8 of the binding.
 async fn object<B, S, K, C>(shared: &Shared<B, S, K, C>, request: Request, id: &str) -> Response
 where
@@ -483,6 +486,9 @@ where
         Ok(download) => download,
         Err(error) => return shared.problem(&method, code_of(&error)),
     };
+    if request.uri().query() == Some(UNATTRIBUTED) {
+        download = download.unattributed();
+    }
     let etag = format!("\"{}\"", content_id.to_text());
     let headers = request.headers();
     // Then the preconditions of RFC 9110 section 13.2.2, in its order.

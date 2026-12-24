@@ -20,8 +20,10 @@
 //!   and lifts that, in the identity module.
 //! - [`BlockCheck`]: whether a block stands between two accounts, from
 //!   the social module.
-//! - [`Conversations`]: whether an account is in a conversation, from the
-//!   messaging module.
+//! - [`Conversations`]: who is in a conversation, and which conversations go
+//!   on, from the messaging module.
+//! - [`MessageAttachments`]: the sealed attachments of private messages, for a
+//!   report of one, from the media module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
 //!   whom and when, and the display hints of their images, from the media
 //!   module.
@@ -1931,7 +1933,8 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     }
 }
 
-/// Who is in a conversation, for a report of its messages.
+/// Who is in a conversation, for a report of its messages and for its
+/// attachments.
 ///
 /// The messaging module implements it. It runs on the caller's connection.
 pub trait Conversations: Send + Sync + 'static {
@@ -1944,6 +1947,60 @@ pub trait Conversations: Send + Sync + 'static {
         group_id: &'a [u8; 32],
         account: &'a AccountId,
     ) -> LookupFuture<'a, bool>;
+
+    /// Whether the device `key_id` can send into the group `group_id` now: it
+    /// has a leaf in it, is not revoked and did not leave. Locks nothing.
+    fn can_send<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Whether the group `group_id` still has a device that can send. Locks
+    /// nothing. A group that ended does not come back under its id.
+    fn goes_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+    ) -> LookupFuture<'a, bool>;
+}
+
+/// The sealed attachments of private messages that the hub's own storage
+/// holds, for a report of a message with one.
+///
+/// The media module implements it.
+pub trait MessageAttachments: Send + Sync + 'static {
+    /// Those of `objects`, content ids of sealed bytes, that `account` uploaded
+    /// for a conversation and whose last lease has not ended. Runs on the
+    /// caller's connection. Locks nothing.
+    fn uploaded_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        objects: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>>;
+
+    /// The sealed bytes `object` of `size` bytes, also when the hub serves
+    /// them to nobody, or `None` if it holds none, delisted them or they are
+    /// more than a scan of an image reads. For moderators alone. Uses
+    /// connections of its own.
+    fn sealed_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        object: ContentId,
+        size: u64,
+    ) -> LookupFuture<'a, Option<Vec<u8>>>;
+
+    /// Puts `objects` on the hub's delist list, as
+    /// [`MediaDelisting::delist_media`] does with the media of a post. The
+    /// media module tells its hosted provider when it handles
+    /// [`MessagesWarned`](crate::MessagesWarned).
+    fn delist<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        objects: &'a [ContentId],
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// What revoked a device key, exactly as received, and R, when the hub

@@ -15,7 +15,7 @@ import {
 import { type LoadObject, type RecordingRead, recordingRead } from "@whitespace/crypto/feed";
 import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
-import type { Decision, StoryShown } from "./words";
+import type { Decision, MessagesShown, StoryShown } from "./words";
 
 /** Why an image is not shown. */
 export type ImageFailure =
@@ -25,7 +25,10 @@ export type ImageFailure =
   | "altered"
   /** The signed size or the header's pixel count is above what the hub accepts. */
   | "too_large"
-  /** Every provider that answered said 404: the object is lost or its storage unconfirmed. */
+  /**
+   * Every provider that answered said 404: the object is lost or its storage
+   * unconfirmed. For the photo of a message: the hub does not hold it or cannot open it.
+   */
   | "missing"
   /** No provider has an address the app may use. */
   | "unlisted"
@@ -160,6 +163,30 @@ export async function openPicture(
   return decodedFrame({ decode }, bytes, "image/jpeg", known, signal);
 }
 
+/**
+ * Loads the photo of a reported message with `load`, the hub's staff read,
+ * checks it as `openImage` does and decodes it, or says why not; `null` when
+ * `signal` stopped it. The hub opened the bytes and checked them against the
+ * message. No scan has seen them, and its sender chose `mediaType`.
+ */
+export async function openPhoto(
+  decode: ImageDecoder,
+  load: (signal: AbortSignal) => Promise<Response>,
+  mediaType: string,
+  signal: AbortSignal,
+): Promise<Frame | null> {
+  let bytes: Uint8Array;
+  try {
+    const answer = await load(signal);
+    if (!answer.ok) return failed(answer.status === 404 ? "missing" : "unreachable");
+    bytes = new Uint8Array(await answer.arrayBuffer());
+  } catch {
+    return signal.aborted ? null : failed("unreachable");
+  }
+  return decodedFrame({ decode }, bytes, mediaType, false, signal);
+}
+
+/** Decodes `bytes` if their header states `mediaType` and a pixel count the hub's scan accepts. */
 async function decodedFrame(
   deps: Pick<OpenDeps, "decode">,
   bytes: Uint8Array,
@@ -230,12 +257,17 @@ function failureOf(attempts: Attempts, elsewhere: boolean): ImageFailure {
 /**
  * The originals of a post or a story the hub delisted: those its answer
  * names, and every original once a decision of this case delisted its
- * media, since the case screen does not read it again.
+ * media, since the case screen does not read it again. Of messages, the ids
+ * of those whose photos the warning delisted.
  */
 export function delistedOf(
-  read: PostRead | StoryShown | null,
+  read: PostRead | StoryShown | MessagesShown | null,
   decision: Decision | null,
 ): ReadonlySet<string> {
+  if (read?.kind === "messages") {
+    const places = decision?.delist_media === true ? (decision.messages ?? []) : [];
+    return new Set(places.flatMap((place) => read.messages[place]?.message_id ?? []));
+  }
   if (read?.kind !== "verified" && read?.kind !== "story") return new Set();
   if (decision?.delist_media !== true || !decision.withheld) return new Set(read.delisted);
   const shown = read.kind === "story" ? [read.story.content] : read.post.blocks;

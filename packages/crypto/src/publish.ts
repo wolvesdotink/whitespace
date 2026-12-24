@@ -1251,10 +1251,12 @@ export interface OriginalUploadOptions
   /** Called with the provider of each new grant, before `setState`. */
   readonly setProvider: (provider: GrantProvider) => Promise<void>;
   readonly onProgress?: () => void;
+  /** The conversation that a sealed photo is for. Its grant is one of an attachment. */
+  readonly conversation?: string;
 }
 
 /**
- * The upload of one original within one run, for a post and for a story:
+ * The upload of one original within one run, for a post, a story and a private message:
  * the one place that asks for a grant, sends bytes to the provider and
  * decides what each answer means. Keep it for the whole run: it bounds the
  * grants the run asks for.
@@ -1298,18 +1300,30 @@ export class OriginalUpload {
   }
 
   async #grant(altered: number): Promise<Halt<UploadRefusalCode> | null> {
-    const { contentId: id, size, mediaType, organisation, signal } = this.#o;
+    const { contentId: id, size, mediaType, organisation, conversation, signal } = this.#o;
     // One grant per original and run, and one more to replace a grant that
     // the provider refused or that expired (binding section 5.5, step 4).
     if (this.#grants === 2) return refused("unexpected", [id]);
     const code = this.#o.crypto.mediaTypeCode(mediaType);
     if (code === null) return refused("unknown_media_type", [id]);
-    const answer = await this.#o.client.post("/media/grants", {
-      query: actingFor(organisation),
-      body: { content_id: id, size, media_type: code, role: ORIGINAL },
-      ...(signal !== undefined && { signal }),
-    });
-    if (!answer.ok) return hubHalt(answer.error, mediaProblemCodes);
+    const { client } = this.#o;
+    const aborts = signal !== undefined && { signal };
+    const answer =
+      conversation === undefined
+        ? await client.post("/media/grants", {
+            query: actingFor(organisation),
+            body: { content_id: id, size, media_type: code, role: ORIGINAL },
+            ...aborts,
+          })
+        : await client.post("/media/attachments", {
+            body: { group_id: conversation, content_id: id, size },
+            ...aborts,
+          });
+    if (!answer.ok) {
+      // The queue says next that the conversation is over for this device.
+      const over = answer.error instanceof ApiProblem && answer.error.is("not_a_member");
+      return over ? retry("unexpected") : hubHalt(answer.error, mediaProblemCodes);
+    }
     this.#grants += 1;
     const grant = answer.data;
     if (!isSafeAddress(grant.base_url)) return refused("unsafe_address");

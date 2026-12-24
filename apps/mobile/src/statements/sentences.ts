@@ -339,8 +339,9 @@ function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]
  * The page of an organisation or a project has none either, and no change of
  * its owners brings it back. A decision about its picture alone leaves the page
  * as it is, and it can have another one. Nor has a request to work together, whose removal
- * ends the writing for both sides. A warning for messages removed nothing, and
- * its statement says so while it stands.
+ * ends the writing for both sides. A warning for messages removed no message, and
+ * its statement says so while it stands. It can have delisted their photos, as a
+ * removal does.
  * A suspension of the author has a sentence of its own, with its end, which a
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
@@ -488,7 +489,12 @@ export function statementText(statement: Statement): StatementText {
       id: statement.automated ? "statements.automated" : "statements.byPerson",
       values: { content },
     });
-    if (content !== "post" && content !== "story") {
+    if (warned) {
+      if (statement.media_delisted) {
+        facts.push({ id: "statements.messagePhotosDelisted" });
+        if (reversedAt !== null) facts.push({ id: "statements.messagePhotosStayOff" });
+      }
+    } else if (content !== "post" && content !== "story") {
       known.push(!statement.media_delisted);
       if (content === "profile" && removedSome && reversedAt === null && closed === null) {
         const handle = parts.includes("handle") ? "yes" : "no";

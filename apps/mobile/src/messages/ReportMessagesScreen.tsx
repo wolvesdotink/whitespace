@@ -125,7 +125,13 @@ function MessageChoice({
   const intl = useIntl();
   const theme = useTheme();
   // The hub takes a message only with what proves that it was sent.
-  const offered = sent.filter((message) => message.text !== null && message.evidence != null);
+  const offered = sent.filter(({ text, evidence }) => text !== null && evidence != null);
+  const words = ({ text, photo }: Message) => {
+    if (photo === undefined) return isolate(text ?? "");
+    return text
+      ? intl.formatMessage({ id: "messages.photoOf" }, { description: isolate(text) })
+      : intl.formatMessage({ id: "timeline.imageWithoutAlt" });
+  };
   const full = chosen.length >= MOST;
   const conversation = chosen[0]?.conversation;
   const elsewhere = ({ conversation: other }: Message) =>
@@ -155,7 +161,7 @@ function MessageChoice({
             testID="report-message"
             label={intl.formatMessage(
               { id: "report.message" },
-              { date: dateOf(message.at), text: isolate(message.text ?? "") },
+              { date: dateOf(message.at), text: words(message) },
             )}
             checked={checked}
             disabled={disabled || (!checked && (full || elsewhere(message)))}

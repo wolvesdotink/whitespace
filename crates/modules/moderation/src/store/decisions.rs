@@ -6,11 +6,12 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
-    CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, MessagesWarned,
-    OrganisationRemoved, PagePictures, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileField,
-    ProfileRemoved, ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, ReportDecided, RequestRemoved, StaffAction, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffResource, Standing, StoryRemoved,
+    CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, MessageAttachments,
+    MessagesWarned, OrganisationRemoved, PagePictures, PictureRemoved, PostRemoved,
+    PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved,
+    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
+    RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -110,11 +111,18 @@ impl Ruling {
         }
     }
 
-    /// Whether the decision delists the media of the removed post.
+    /// Whether the decision delists the media of the removed post, or the
+    /// photos of the messages it warns for.
     pub(crate) fn delists_media(&self) -> bool {
         matches!(
             self,
             Self::Removed(
+                Basis::Illegal {
+                    delist_media: true,
+                    ..
+                },
+                _
+            ) | Self::Warned(
                 Basis::Illegal {
                     delist_media: true,
                     ..
@@ -249,6 +257,15 @@ pub(crate) struct Decided {
     pub(crate) decided_at: i64,
     /// Whether its author reads nothing of it yet, see [`super::tell`].
     pub(crate) untold: bool,
+}
+
+impl Decided {
+    /// Whether it delisted media: of content it withheld, or photos of the
+    /// messages it warned for.
+    pub(crate) fn delisted(&self) -> bool {
+        let ruling = &self.decision.ruling;
+        ruling.delists_media() && (self.withheld.any || matches!(ruling, Ruling::Warned(..)))
+    }
 }
 
 /// The decision of `case_id`, if a moderator decided it.
@@ -392,6 +409,7 @@ pub(crate) struct Restrictions<'a> {
     /// For what a removal as terrorist content keeps, and nothing else.
     pub(crate) manifests: Option<&'a dyn ManifestRecords>,
     pub(crate) delisting: &'a dyn MediaDelisting,
+    pub(crate) attachments: Option<&'a dyn MessageAttachments>,
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) blocks: &'a dyn BlockCheck,
     pub(crate) suspension: &'a dyn AccountSuspension,
@@ -659,8 +677,9 @@ impl Restrictions<'_> {
 /// it withheld anything. A removal of
 /// content that is gone, of a story that ended or of fields of a profile that
 /// say other words by now stands as the case's decision and withholds and
-/// lists nothing. A comment, a profile and an organisation have no media, so
-/// `delist_media` on their cases is refused: a picture is refused for its page
+/// lists nothing. A warning that delists lists the photos of the messages it
+/// is about, and is refused when they have none. A comment, a profile, an
+/// organisation and a request have no media, so `delist_media` on their cases is refused: a picture is refused for its page
 /// alone, see [`ws_core::PagePictures::withhold`]. See [`refuse_fields`] for
 /// the fields a removal names.
 /// The reports in `unfounded` are marked, see [`mark`], and one that sets
@@ -751,9 +770,15 @@ pub(crate) async fn decide(
     };
     // Listed with the decision, so the list holds the media if and only if
     // the decision commits.
-    let delisted = withheld.any && decision.ruling.delists_media();
-    if delisted && let Some(id) = content.content_id() {
-        with.delisting.delist_media(&mut tx, &id).await?;
+    let mut delisted = decision.ruling.delists_media();
+    if matches!(content.named, Named::Messages(_)) {
+        delisted = delisted
+            && messages::delist(&mut tx, with.attachments, case_id, &decision.messages).await?;
+    } else {
+        delisted = delisted && withheld.any;
+        if delisted && let Some(id) = content.content_id() {
+            with.delisting.delist_media(&mut tx, &id).await?;
+        }
     }
     if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
@@ -786,6 +811,9 @@ pub(crate) async fn decide(
         lift_of_removed(&mut tx, &case_id).await?;
     }
     messages::at_fault(&mut tx, case_id, &decision.messages, "/messages").await?;
+    if matches!(content.named, Named::Messages(_)) && delisted != decision.ruling.delists_media() {
+        return Err(messages::nothing_to_delist("/delist_media"));
+    }
     let decided_at = record_decision(
         &mut tx, with, caller, case_id, &content, decision, &withheld,
     )
@@ -1062,16 +1090,12 @@ pub(super) fn refuse_delisting(
     pointer: &'static str,
 ) -> Result<(), Failure> {
     match content.named {
-        Named::Comment { .. }
-        | Named::Profile(_)
-        | Named::Page { .. }
-        | Named::Request { .. }
-        | Named::Messages(_)
+        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } | Named::Request { .. }
             if decision.ruling.delists_media() =>
         {
             Err(Failure::invalid_decision(
                 pointer,
-                "Only a post or a story has media to delist.",
+                "Only a post, a story or a message has media to delist.",
             ))
         }
         Named::Comment { .. }
@@ -1246,6 +1270,7 @@ pub(super) async fn record_decision(
             let event = MessagesWarned {
                 case_id: hex(&case_id),
                 account,
+                delist_media: decision.ruling.delists_media(),
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
@@ -1391,7 +1416,8 @@ async fn tell_reporters(
 /// A decision made now, as the staff log tells of it.
 pub(super) struct Made {
     pub(super) case_id: [u8; 16],
-    /// Whether it delists the media of content it withheld.
+    /// Whether it delists the media of content it withheld, or photos of
+    /// messages.
     pub(super) delisted: bool,
     /// What it did to the author's account.
     pub(super) sanction: Option<Sanction>,

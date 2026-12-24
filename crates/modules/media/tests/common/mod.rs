@@ -223,6 +223,7 @@ const TEST_SCHEMA: &str = "
     CREATE SCHEMA IF NOT EXISTS test_posts;
     CREATE TABLE IF NOT EXISTS test_posts.names (manifest_id bytea PRIMARY KEY, need text NOT NULL);
     CREATE TABLE IF NOT EXISTS test_posts.posts (post_id bytea PRIMARY KEY, manifest_id bytea);
+    CREATE TABLE IF NOT EXISTS test_posts.members (group_id bytea NOT NULL, key_id bytea NOT NULL);
 ";
 
 fn lookup(err: sqlx::Error) -> LookupError {
@@ -620,6 +621,43 @@ impl HostedStorage for FakeStorage {
     }
 }
 
+/// The stand-in for the messaging module: the devices of each group.
+pub struct TestConversations;
+
+impl ws_core::Conversations for TestConversations {
+    fn is_member<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 32],
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Err(LookupError::Internal("the media module does not ask this")) })
+    }
+
+    fn can_send<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, bool> {
+        let sql =
+            "SELECT EXISTS (SELECT 1 FROM test_posts.members WHERE group_id = $1 AND key_id = $2)";
+        let query = sqlx::query_scalar(sql).bind(&group_id[..]);
+        let query = query.bind(&key_id.as_bytes()[..]);
+        Box::pin(async move { query.fetch_one(conn).await.map_err(lookup) })
+    }
+
+    fn goes_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+    ) -> LookupFuture<'a, bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM test_posts.members WHERE group_id = $1)";
+        let query = sqlx::query_scalar(sql).bind(&group_id[..]);
+        Box::pin(async move { query.fetch_one(conn).await.map_err(lookup) })
+    }
+}
+
 /// A scanner that accepts every object, for the tests of everything but
 /// the scan. `tests/scan.rs` and `src/tests/scan.rs` use real or counting
 /// scanners.
@@ -931,6 +969,7 @@ impl Site {
             .with_account_standing(TestStanding)
             .with_manifest_records(MediaRecords)
             .with_manifest_users(TestPosts)
+            .with_conversations(TestConversations)
             .with_derivation_signer(TestMediaKey(media_key()));
         if let Some(hosted) = hosted {
             state = state.with_extension(hosted);

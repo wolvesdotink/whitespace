@@ -99,6 +99,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::Staff,
             routes!(staff::get_case_messages),
         ))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(staff::get_case_message_photo),
+        ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
         .routes(limited(LimitClass::Staff, routes!(staff::tell_author)))
@@ -205,6 +209,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         standing: standing(state)?,
         conversations: state.conversations(),
         checker: state.message_checker(),
+        attachments: state.message_attachments(),
     })
 }
 
@@ -220,6 +225,7 @@ pub(crate) fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, 
         requests: requests(state)?,
         manifests: state.manifest_records(),
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
+        attachments: state.message_attachments(),
         standing: standing(state)?,
         blocks: wired(state.block_check(), "the app has no block check")?,
         suspension: wired(

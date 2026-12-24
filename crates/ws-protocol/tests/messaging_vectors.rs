@@ -21,11 +21,12 @@ use serde_json::{Value, json};
 use support::*;
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey, keyed_hash};
 use ws_protocol::{
-    AccountId, ContentId, Error, Extension, KeyId, StructureType, TaggedFields, UnixTime,
+    AccountId, ContentId, Error, Extension, KeyId, MediaType, ProviderId, StructureType,
+    TaggedFields, UnixTime,
     identity::{MlsKeyCertificate, SignedMlsKeyCertificate},
     message::{
-        MessageContent, MessageId, MessageRef, ReplyTo, encode_group_name, encode_text, evidence,
-        frank, open,
+        Attachment, MessageContent, MessageId, MessageRef, ReplyTo, encode_attachment,
+        encode_group_name, encode_text, evidence, frank, open, seal_attachment,
     },
     post::KeyStatus,
     post::PublishCode,
@@ -381,8 +382,57 @@ fn message_outcome(application_data: &[u8], commitment: &[u8]) -> Result<Value, 
             }),
         }),
         MessageContent::GroupName(name) => json!({ "id": id, "group_name": name }),
+        MessageContent::Attachment {
+            attachment,
+            caption,
+        } => json!({
+            "id": id,
+            "content_id": attachment.object().to_text(),
+            "key": hex(attachment.key().export_bytes()),
+            "size": attachment.size(),
+            "media_type": attachment.media_type().code(),
+            "locations": attachment.locations().iter().map(|l| hex(l.as_bytes())).collect::<Vec<_>>(),
+            "caption": caption,
+        }),
         MessageContent::Unsupported(kind) => json!({ "id": id, "unsupported_type": kind }),
     })
+}
+
+/// A seal of messaging section 10.1 that libsodium made from this file under
+/// the key of 32 bytes from 0x40 and the nonce of 24 bytes from 0x90.
+const SEALED: &str = "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7\
+    fdf8120e0d792aff5b4741dc9c9d932a58337f22f4032312ff76c273c7";
+const FILE: &[u8] = b"a small photo";
+
+fn attachment(key: u8, size: usize, sealed: &[u8]) -> Attachment {
+    Attachment::new(
+        ContentId::of(sealed),
+        SymmetricKey::from_random_bytes(&core::array::from_fn(|i| key + u8::try_from(i).unwrap())),
+        u64::try_from(size).unwrap(),
+        MediaType::Jpeg,
+        vec![ProviderId::from_bytes([0x70; 32])],
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_attachment_opens_as_its_sender_sealed_it_and_not_otherwise() {
+    let sealed = unhex(SEALED);
+    let named = attachment(0x40, FILE.len(), &sealed);
+    assert_eq!(named.open(&sealed).as_deref(), Ok(FILE));
+    assert_eq!(named.open(&sealed[1..]), Err(Error::HashMismatch));
+    let other_key = attachment(0x41, FILE.len(), &sealed);
+    assert_eq!(other_key.open(&sealed), Err(Error::Malformed));
+    let other_size = attachment(0x40, FILE.len() + 1, &sealed);
+    assert_eq!(other_size.open(&sealed), Err(Error::SizeMismatch));
+
+    let (key, sealed) = seal_attachment(FILE).unwrap();
+    let id = ContentId::of(&sealed);
+    let made = Attachment::new(id, key, 13, MediaType::Jpeg, Vec::new()).unwrap();
+    assert_eq!(made.open(&sealed).as_deref(), Ok(FILE));
+    // No message names what is nowhere.
+    let nowhere = encode_attachment(MessageId::from_bytes([1; 16]), &made, "");
+    assert_eq!(nowhere, Err(PublishCode::InvalidFormat));
 }
 
 /// The name, the plaintext and the outcome of each message, in which only
@@ -417,6 +467,24 @@ fn messages() -> Vec<Value> {
         assert_eq!(refused, Err(PublishCode::InvalidFormat), "{name:?}");
     }
     let version_2 = [&[2], &text[1..]].concat();
+
+    let sealed = unhex(SEALED);
+    let photo = attachment(0x40, FILE.len(), &sealed);
+    let photo_body = |size: u64, locations: &[u8], caption: &[u8]| {
+        let object = ContentId::of(&sealed).to_bytes();
+        let key: [u8; 32] = core::array::from_fn(|i| 0x40 + u8::try_from(i).unwrap());
+        let count = u8::try_from(locations.len()).unwrap();
+        let locations: Vec<u8> = locations.iter().flat_map(|l| [*l; 32]).collect();
+        let head = [&object[..], &key, &size.to_be_bytes(), &[0, 1, count]].concat();
+        plaintext(3, &[&head[..], &locations, caption].concat(), &[0])
+    };
+    let garden = photo_body(13, &[0x70], b"\x00\x0aThe garden");
+    assert_eq!(encode_attachment(id, &photo, "The garden").unwrap(), garden);
+    let bare = photo_body(13, &[0x70], &[0, 0]);
+    assert_eq!(encode_attachment(id, &photo, "").unwrap(), bare);
+    let long = encode_attachment(id, &photo, &"a".repeat(2001));
+    assert_eq!(long, Err(PublishCode::TooLong));
+    let largest = 100 * 1024 * 1024 - 40;
 
     let one = |body: &[u8]| plaintext(1, body, &[0]);
     let two = |body: &[u8]| plaintext(2, body, &[0]);
@@ -455,6 +523,39 @@ fn messages() -> Vec<Value> {
         (
             "group-name-trailing-byte-in-body",
             plaintext(129, b"\x00\x01a\x00", &[0]),
+            bad,
+        ),
+        ("attachment", garden, None),
+        ("attachment-without-caption", bare, None),
+        (
+            "attachment-of-the-largest-size",
+            photo_body(largest, &[1, 2, 3, 4], &[0, 0]),
+            None,
+        ),
+        (
+            "attachment-too-large",
+            photo_body(largest + 1, &[1], &[0, 0]),
+            Some(OverLimit),
+        ),
+        ("attachment-empty-file", photo_body(0, &[1], &[0, 0]), bad),
+        (
+            "attachment-without-location",
+            photo_body(13, &[], &[0, 0]),
+            bad,
+        ),
+        (
+            "attachment-location-twice",
+            photo_body(13, &[1, 1], &[0, 0]),
+            bad,
+        ),
+        (
+            "attachment-five-locations",
+            photo_body(13, &[1, 2, 3, 4, 5], &[0, 0]),
+            Some(OverLimit),
+        ),
+        (
+            "attachment-trailing-byte-in-body",
+            photo_body(13, &[1], &[0, 0, 0]),
             bad,
         ),
         ("text-optional-extension", optional, None),

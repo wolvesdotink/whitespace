@@ -51,7 +51,7 @@ export type ReadImage = (
  * the hub has no relay.
  */
 export type RelayImage = (
-  image: PostImage,
+  image: PostImage & { readonly shownBy: NonNullable<PostImage["shownBy"]> },
   provider: string,
   signal: AbortSignal,
 ) => Promise<ImageRead | null>;
@@ -103,7 +103,7 @@ export const IMAGE_BUDGET_BYTES = 32 * 1024 * 1024;
  */
 function keyOf(image: PostImage): string {
   const { account, original, mediaType, size, locations, shownBy } = image;
-  return JSON.stringify([account, original, mediaType, size, locations, shownBy.id]);
+  return JSON.stringify([account, original, mediaType, size, locations, shownBy?.id ?? null]);
 }
 
 type Entry = {
@@ -136,9 +136,9 @@ const AWAY: ImageState = Object.freeze({ kind: "failed", failure: "away", retry:
  *
  * It asks no storage node before `nodes` allows it for the image's author:
  * what lies there comes through the hub's relay, or waits for the person's
- * answer where the hub has none. It leaves a node that fails alone for a
- * while (`NODE_PAUSE_MS`). Then the images on screen load again by
- * themselves.
+ * answer where the hub has none and for the photo of a private message. It
+ * leaves a node that fails alone for a while (`NODE_PAUSE_MS`). Then the
+ * images on screen load again by themselves.
  */
 export class ImageStore {
   readonly #read: ReadImage;
@@ -347,16 +347,17 @@ export class ImageStore {
     return failure === "unreachable" && locations.some((provider) => this.#away.has(provider));
   }
 
-  /** Reads `image` through the hub's relay, in a slot of its node, or `null` without a relay. */
+  /** Reads `image` through the hub's relay, in a slot of its node, or `null` where no relay gives it out. */
   async #relayed(
     image: PostImage,
     provider: string,
     signal: AbortSignal,
   ): Promise<ImageRead | null> {
-    if (this.#relay === undefined) return null;
+    const { shownBy } = image;
+    if (this.#relay === undefined || shownBy === null) return null;
     const giveBack = await this.#nodeSlots.gate(provider, signal);
     try {
-      const read = (await this.#relay?.(image, provider, signal)) ?? null;
+      const read = (await this.#relay?.({ ...image, shownBy }, provider, signal)) ?? null;
       if (read === null) this.#relay = undefined;
       return read;
     } finally {

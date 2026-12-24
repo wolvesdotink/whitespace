@@ -490,6 +490,22 @@ export const operationTable = {
       }
     }
   },
+  "/media/attachments": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/media/attachments/{content_id}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/media/grants": {
     "post": {
       "signed": true,
@@ -741,6 +757,14 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/moderation/cases/{case_id}/messages/{message_id}/photo": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "bytes"
       }
     }
   },

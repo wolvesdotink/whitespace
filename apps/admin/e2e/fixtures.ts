@@ -533,7 +533,7 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
             const [writer, reporter] = [await account(crypto, hub), await account(crypto, hub)];
             const open = ({ client, session }: typeof writer) =>
               Messages.open({
-                ...{ client, session, viewer: crypto.createViewerState(hub.rootKey) },
+                ...{ crypto, client, session, viewer: crypto.createViewerState(hub.rootKey) },
                 store: new MemoryMessageStore(),
               });
             const [own, theirs] = [await open(writer), await open(reporter)];

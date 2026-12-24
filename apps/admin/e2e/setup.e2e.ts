@@ -638,7 +638,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
   await page.getByRole("textbox", { name: of("post", "decide.law") }).fill(law);
   await page.getByRole("checkbox", { name: of("post", "decide.delist") }).click();
-  await expect(page.getByText(en["decide.delist_facts"])).toBeVisible();
+  await expect(page.getByText(of("post", "decide.delist_facts"))).toBeVisible();
   await page.getByRole("textbox", { name: of("post", "decide.explanation") }).fill(explanation);
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.

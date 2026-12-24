@@ -118,8 +118,8 @@ const ABOUT_PAGE = {
   media_delisted: false,
 };
 const TEXTS = [
-  { received_at: DECIDED - 60, text: "I know where you live." },
-  { received_at: DECIDED - 30, text: "Look outside." },
+  { received_at: DECIDED - 60, text: "I know where you live.", photo: false },
+  { received_at: DECIDED - 30, text: "Look outside.", photo: true },
 ];
 const WARNED = {
   ...{ outcome: "warned", content: { kind: "messages", author: OWN }, media_delisted: false },
@@ -538,13 +538,19 @@ describe("the page", () => {
     expect(says(/The rest of your profile still shows/)).toEqual([1, 0, 0]);
   });
 
-  it("shows the messages a warning is about with their times, what it means while it stands, and never that they are gone", async () => {
+  it("shows the messages a warning is about with their times, whether they had a photo, what it means while it stands, and never that they are gone", async () => {
     const { messages: _, ...dropped } = WARNED;
     const memory = memoryApi({
       statements: [
         statement({ ...WARNED, ...GUIDELINE }),
-        statement({ ...WARNED, suspended_until: DECIDED + 60, case_id: "6".repeat(32) }),
-        statement({ ...dropped, ...REVERSED, case_id: "8".repeat(32), decided_at: 1 }),
+        statement({
+          ...{ ...WARNED, media_delisted: true, suspended_until: DECIDED + 60 },
+          case_id: "6".repeat(32),
+        }),
+        statement({
+          ...{ ...dropped, ...REVERSED, media_delisted: true, decided_at: 1 },
+          case_id: "8".repeat(32),
+        }),
       ],
     });
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
@@ -560,7 +566,10 @@ describe("the page", () => {
     expect(says(/content of the messages breaks .+ on hate\.$/)).toEqual([1, 0, 0]);
     expect(says(/^On .+ reversed this warning\. It no longer applies\.$/)).toEqual([0, 0, 1]);
     expect(says(en["statements.startedByReport"])).toEqual([1, 1, 1]);
-    expect(says(/removal|removed|photo|media/i)).toEqual([0, 0, 0]);
+    expect(says(en["statements.messagePhoto"])).toEqual([1, 1, 0]);
+    expect(says(en["statements.messagePhotosDelisted"])).toEqual([0, 1, 1]);
+    expect(says(en["statements.messagePhotosStayOff"])).toEqual([0, 0, 1]);
+    expect(says(/removal|removed|media/i)).toEqual([0, 0, 0]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0, 0]);
     expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
   });

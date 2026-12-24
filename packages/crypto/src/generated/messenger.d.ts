@@ -35,6 +35,11 @@ export class Messenger {
      */
     answered(conversation: string, refusal: string | null | undefined, now: bigint): string;
     /**
+     * Encrypts the reference to a photo that is at a provider, as
+     * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+     */
+    attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string;
+    /**
      * The new bytes of a row of [`changes`](Self::changes), or `None` to
      * delete it.
      */
@@ -68,6 +73,17 @@ export class Messenger {
      * The ids of the device keys in a conversation.
      */
     devices(conversation: string): string[];
+    /**
+     * Seals a photo for one conversation: the key, 32 bytes, and then what to
+     * upload. The photo was prepared as one of a post is.
+     *
+     * # Errors
+     *
+     * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+     * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+     * every receiver loads and shows it.
+     */
+    enclose(media_type: string, photo: Uint8Array | number[]): Uint8Array;
     /**
      * Encrypts the name of a group under the id `message`, as
      * [`encrypt`](Self::encrypt) does a text.
@@ -163,6 +179,18 @@ export class Messenger {
      */
     request(conversation: string): string;
     /**
+     * The photo in `sealed`, as a provider served it for the reference `photo`
+     * of a message.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * message names. [`Malformed`](ErrorCode::Malformed) and
+     * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+     * key or size.
+     */
+    reveal(photo: string, sealed: Uint8Array | number[]): Uint8Array;
+    /**
      * Says that the changes are on disk, and gives the result of the operation
      * in JSON.
      */
@@ -188,12 +216,14 @@ export interface InitOutput {
     readonly __wbg_messenger_free: (a: number, b: number) => void;
     readonly messenger_accounts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_answered: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_attach: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: bigint) => [number, number, number, number];
     readonly messenger_change: (a: number, b: number, c: number) => [number, number];
     readonly messenger_changes: (a: number) => [number, number];
     readonly messenger_check: (a: number, b: number, c: number) => [number, number];
     readonly messenger_checkName: (a: number, b: number, c: number) => [number, number];
     readonly messenger_create: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_devices: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_enclose: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: bigint) => [number, number, number, number];
     readonly messenger_encryptName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: bigint) => [number, number, number, number];
     readonly messenger_expel: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
@@ -210,6 +240,7 @@ export interface InitOutput {
     readonly messenger_refresh: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_replaced: (a: number, b: bigint) => [number, number, number, number];
     readonly messenger_request: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_reveal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_saved: (a: number) => [number, number, number, number];
     readonly messenger_seal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_unseal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];

@@ -734,7 +734,7 @@ export function RemovalFields({
             <View style={{ gap: theme.space.xs }}>
               <Checkbox
                 label={t("decide.delist", { kind })}
-                hint={t("decide.delist_facts")}
+                hint={t("decide.delist_facts", { kind })}
                 checked={draft.delist}
                 onChange={(delist) => change({ delist }, "delist_media")}
                 disabled={locked}
