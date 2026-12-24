@@ -371,7 +371,6 @@ async fn a_directory_keeps_its_instance_id() {
     // It is never replaced, and no intent or temporary file stays.
     assert!(backend.create_instance_id().await.is_err());
     assert!(backend.write_instance_id(id(5)).await.is_err());
-    assert!(backend.write_binding_intent(id(5)).await.is_err());
     let mut names: Vec<String> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

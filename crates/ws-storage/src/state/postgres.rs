@@ -3456,35 +3456,35 @@ pub struct Inventory {
 /// The side of a backend that [`PgStateStore::claim`] binds to the state:
 /// its instance id, its binding intent and what it holds.
 pub trait BackendBinding: Send + Sync {
-    /// The instance id of the directory, or `None` if it has none.
+    /// The instance id of the backend, or `None` if it has none.
     fn instance_id(&self) -> impl Future<Output = Result<Option<BackendId>, StorageError>> + Send;
 
-    /// The binding intent of the directory, or `None` if it has none.
+    /// The binding intent of the backend, or `None` if it has none.
     fn binding_intent(
         &self,
     ) -> impl Future<Output = Result<Option<BackendId>, StorageError>> + Send;
 
-    /// Writes `id` as the directory's binding intent, durably, replacing
-    /// an earlier intent. Fails if the directory has an instance id.
+    /// Writes `id` as the backend's binding intent, durably, replacing
+    /// an earlier intent. Fails if the backend has an instance id.
     fn write_binding_intent(
         &self,
         id: BackendId,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// Makes `id` the directory's instance id, durably: from the intent
-    /// `id` if the directory has no instance id, or by syncing an instance
+    /// Makes `id` the backend's instance id, durably: from the intent
+    /// `id` if the backend has no instance id, or by confirming an instance
     /// id `id` that is already there. Returns only once the instance id is
-    /// durable. Fails if the directory has another instance id, or neither
+    /// durable. Fails if the backend has another instance id, or neither
     /// the instance id nor the intent `id`.
     fn install_instance_id(
         &self,
         id: BackendId,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// The generations the directory holds, by name.
+    /// The generations the backend holds, by name.
     fn inventory(&self) -> impl Future<Output = Result<Inventory, StorageError>> + Send;
 
-    /// The length of the published regular file of `generation`, or
+    /// The length of the published bytes of `generation`, or
     /// `None` if there is none.
     fn published_len(
         &self,

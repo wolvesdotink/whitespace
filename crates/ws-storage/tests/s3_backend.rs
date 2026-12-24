@@ -1,18 +1,49 @@
-//! The bucket backend on its own: multipart uploads, outages and memory.
+//! The bucket backend on its own: multipart uploads, outages, memory and the
+//! claim on the bucket.
 //! What every backend does is in `backends.rs`.
+
+use std::time::Duration;
 
 use ws_s3::MIN_PART_LEN;
 use ws_s3::Operation::{
-    AbortMultipartUpload, CompleteMultipartUpload, DeleteObject, GetObject, ListMultipartUploads,
-    ListObjectsV2, PutObject, UploadPart,
+    AbortMultipartUpload, CompleteMultipartUpload, DeleteObject, GetBucketVersioning, GetObject,
+    ListMultipartUploads, ListObjectsV2, PutObject, UploadPart,
 };
-use ws_s3::testing::{Double, Fault};
-use ws_storage::{GenerationId, S3Backend, S3Writer, StagedWriter, StorageBackend, StorageError};
+use ws_s3::testing::{Behaviour, Double, Fault};
+use ws_storage::{
+    BackendBinding, BackendId, ClaimTimings, GenerationId, S3Backend, S3Writer, StagedWriter,
+    StorageBackend, StorageError,
+};
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// The holder renews nothing during a test, and the next process does not
+/// wait.
+const STILL: ClaimTimings = ClaimTimings {
+    renew: HOUR,
+    hold: HOUR,
+    take_over: Duration::ZERO,
+};
+
+/// Upper bound for any wait. Tests that pass never wait this long.
+const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 async fn start() -> (Double, S3Backend) {
     let double = Double::start().await.unwrap();
-    let backend = S3Backend::new(double.bucket().unwrap());
+    let backend = open(&double, STILL).await.unwrap();
     (double, backend)
+}
+
+async fn open(double: &Double, timings: ClaimTimings) -> Result<S3Backend, StorageError> {
+    let opened = S3Backend::open(double.bucket().unwrap(), timings);
+    tokio::time::timeout(WAIT_LIMIT, opened).await.unwrap()
+}
+
+async fn store(backend: &S3Backend) -> Result<GenerationId, StorageError> {
+    let (generation, mut writer) = create(backend).await?;
+    writer.append(b"some bytes").await?;
+    writer.make_durable().await?;
+    Ok(generation)
 }
 
 async fn create(backend: &S3Backend) -> Result<(GenerationId, S3Writer), StorageError> {
@@ -73,8 +104,10 @@ async fn what_a_stop_leaves_is_listed_and_deleted() {
     drop(writer);
     double.insert("generations/README", "foreign".into());
 
-    let backend = S3Backend::new(double.bucket().unwrap());
+    let backend = open(&double, STILL).await.unwrap();
     assert_eq!(backend.list().await.unwrap(), [generation]);
+    let found = backend.inventory().await.unwrap();
+    assert_eq!((found.published, found.staged), (vec![], vec![generation]));
     delete(&backend, generation).await.unwrap();
     assert!(backend.list().await.unwrap().is_empty());
     assert!(double.uploads().is_empty());
@@ -98,7 +131,7 @@ async fn a_deletion_ends_a_running_multipart_upload() {
     assert!(missing(writers.pop().unwrap().append(&long).await));
     // The writers asked the bucket for nothing more.
     assert_eq!(double.requests().len(), asked);
-    assert!(double.objects().is_empty());
+    assert!(backend.list().await.unwrap().is_empty());
 }
 
 /// The provider detaches a generation that is missing. So only the bucket's
@@ -106,9 +139,7 @@ async fn a_deletion_ends_a_running_multipart_upload() {
 #[tokio::test]
 async fn an_outage_makes_nothing_missing() {
     let (double, backend) = start().await;
-    let (generation, mut writer) = create(&backend).await.unwrap();
-    writer.append(b"some bytes").await.unwrap();
-    writer.make_durable().await.unwrap();
+    let generation = store(&backend).await.unwrap();
     for fault in [
         Fault::Error(404, "NoSuchBucket"),
         Fault::Error(403, "AccessDenied"),
@@ -156,4 +187,181 @@ async fn a_writer_too_many_is_refused_until_another_ends() {
     assert!(is_unavailable(&create(&backend).await));
     writers.pop();
     assert!(create(&backend).await.is_ok());
+}
+
+/// The claims in the bucket.
+fn claims(double: &Double) -> Vec<String> {
+    let keys = double.objects().into_keys();
+    keys.filter(|key| key.starts_with("claims/")).collect()
+}
+
+const FIRST: &str = "claims/00000000000000000001";
+const SECOND: &str = "claims/00000000000000000002";
+
+fn is_claimed<T>(result: &Result<T, StorageError>) -> bool {
+    matches!(result, Err(StorageError::BackendClaimed))
+}
+
+/// Whether the claim refused it, and not the bucket.
+fn is_unrenewed<T>(result: &Result<T, StorageError>) -> bool {
+    matches!(result, Err(StorageError::Unavailable(text)) if text.contains("claim"))
+}
+
+/// Only a release lets the next process in without the hour of
+/// `take_over`.
+#[tokio::test]
+async fn a_bucket_takes_the_next_process_after_a_release() {
+    let double = Double::start().await.unwrap();
+    let timings = ClaimTimings {
+        renew: Duration::from_millis(200),
+        hold: HOUR,
+        take_over: HOUR,
+    };
+    let first = open(&double, timings).await.unwrap();
+    assert!(is_claimed(&open(&double, timings).await));
+    let generation = store(&first).await.unwrap();
+
+    first.release().await.unwrap();
+    first.lost().await;
+    assert!(is_claimed(&store(&first).await));
+    assert!(is_claimed(&delete(&first, generation).await));
+    let second = open(&double, timings).await.unwrap();
+    assert_eq!(second.list().await.unwrap(), [generation]);
+    assert_eq!(claims(&double), [SECOND]);
+}
+
+/// A write that a release drops could still take effect at the service,
+/// after the next process has read the bucket.
+#[tokio::test]
+async fn a_release_waits_for_the_writes_under_way() {
+    let (double, backend) = start().await;
+    let generation = store(&backend).await.unwrap();
+    // The second try comes after a pause, in which the release asks.
+    double.fail(DeleteObject, Fault::Dropped, 1);
+    let (deleted, released) = tokio::join!(delete(&backend, generation), backend.release());
+    deleted.unwrap();
+    released.unwrap();
+    assert_eq!(double.objects()[FIRST], "released");
+}
+
+/// A write that ended with the time to hold may still take effect, so the
+/// next process must wait.
+#[tokio::test]
+async fn a_claim_that_ran_out_is_not_called_released() {
+    let double = Double::start().await.unwrap();
+    let timings = ClaimTimings {
+        renew: Duration::from_millis(500),
+        hold: Duration::from_secs(1),
+        take_over: HOUR,
+    };
+    let backend = open(&double, timings).await.unwrap();
+    double.fail(ListObjectsV2, Fault::Error(503, "SlowDown"), 999);
+    let ran_out = async { while !is_unrenewed(&store(&backend).await) {} };
+    tokio::time::timeout(WAIT_LIMIT, ran_out).await.unwrap();
+    backend.release().await.unwrap();
+    assert_ne!(double.objects()[FIRST], "released");
+}
+
+#[tokio::test]
+async fn a_claim_without_a_release_is_taken_over_after_a_wait() {
+    let (double, first) = start().await;
+    drop(first);
+    let asked = double.requests().len();
+    let timings = ClaimTimings {
+        renew: Duration::from_millis(200),
+        hold: HOUR,
+        take_over: Duration::from_millis(500),
+    };
+    let second = open(&double, timings).await.unwrap();
+    // It read the claim more than once before it wrote its own.
+    let requests = double.requests().split_off(asked);
+    let before = requests.iter().take_while(|asked| **asked != PutObject);
+    let reads = before.filter(|asked| **asked == GetObject).count();
+    assert!(reads > 1, "{requests:?}");
+    store(&second).await.unwrap();
+}
+
+/// Whoever cannot renew stops before another process may take over. A
+/// deletion under way ends too.
+#[tokio::test]
+async fn who_cannot_renew_the_claim_changes_nothing_until_it_can() {
+    let double = Double::start().await.unwrap();
+    let timings = ClaimTimings {
+        renew: Duration::from_millis(500),
+        hold: Duration::from_secs(2),
+        take_over: HOUR,
+    };
+    let backend = open(&double, timings).await.unwrap();
+    let generation = store(&backend).await.unwrap();
+    // The second half of each renewal fails.
+    double.fail(ListObjectsV2, Fault::Error(503, "SlowDown"), 999);
+    double.fail(DeleteObject, Fault::Silent, 1);
+    assert!(is_unrenewed(&delete(&backend, generation).await));
+    assert!(is_unrenewed(&store(&backend).await));
+    assert!(is_unrenewed(&delete(&backend, generation).await));
+    let id = BackendId::from_bytes([1; 16]);
+    assert!(is_unrenewed(&backend.write_binding_intent(id).await));
+    assert_eq!(backend.size(generation).await.unwrap(), 10);
+
+    double.heal();
+    let renewed = async { while is_unrenewed(&delete(&backend, generation).await) {} };
+    tokio::time::timeout(WAIT_LIMIT, renewed).await.unwrap();
+    assert!(backend.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_claim_that_another_process_took_is_lost_for_good() {
+    let double = Double::start().await.unwrap();
+    let timings = ClaimTimings {
+        renew: Duration::from_millis(200),
+        hold: HOUR,
+        take_over: HOUR,
+    };
+    let backend = open(&double, timings).await.unwrap();
+    double.insert(SECOND, "held by another".into());
+    let lost = tokio::time::timeout(WAIT_LIMIT, backend.lost());
+    lost.await.unwrap();
+    assert!(is_claimed(&store(&backend).await));
+}
+
+/// The holder writes its claim just when another process creates the next.
+#[tokio::test]
+async fn a_holder_that_comes_back_at_the_last_moment_keeps_the_bucket() {
+    let double = Double::start().await.unwrap();
+    double.insert(FIRST, "held 1".into());
+    double.fail(PutObject, Fault::Meanwhile(FIRST, "held 2"), 1);
+    assert!(is_claimed(&open(&double, STILL).await));
+    assert_eq!(claims(&double), [FIRST]);
+}
+
+/// The text tells the operator what is wrong, and the bucket stays as it
+/// was.
+#[tokio::test]
+async fn a_bucket_that_cannot_keep_the_promises_is_refused() {
+    let double = Double::start().await.unwrap();
+    let versioning = |status| Behaviour {
+        versioning: Some(status),
+        ..Behaviour::default()
+    };
+    let unconditional = Behaviour {
+        conditions: false,
+        ..Behaviour::default()
+    };
+    let unknown = Some(Fault::Error(501, "NotImplemented"));
+    for (behaviour, fault, reason) in [
+        (versioning("Enabled"), None, "keeps old versions"),
+        (versioning("Suspended"), None, "keeps old versions"),
+        (Behaviour::default(), unknown, "does not say"),
+        (unconditional, None, "If-None-Match"),
+    ] {
+        double.behave(behaviour);
+        if let Some(fault) = fault {
+            double.fail(GetBucketVersioning, fault, 1);
+        }
+        match open(&double, STILL).await {
+            Err(StorageError::Unfit(text)) => assert!(text.contains(reason), "{text}"),
+            other => panic!("{reason}: {other:?}"),
+        }
+        assert!(double.objects().is_empty(), "{reason}");
+    }
 }

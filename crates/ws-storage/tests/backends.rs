@@ -7,7 +7,10 @@ mod common;
 
 use common::TempDir;
 use ws_s3::testing::Double;
-use ws_storage::{FsBackend, GenerationId, S3Backend, StagedWriter, StorageBackend, StorageError};
+use ws_storage::{
+    BackendBinding, BackendId, ClaimTimings, FsBackend, GenerationId, S3Backend, StagedWriter,
+    StorageBackend, StorageError,
+};
 
 /// Runs each test with two backends of either kind.
 macro_rules! on_every_backend {
@@ -27,8 +30,11 @@ macro_rules! on_every_backend {
             $(#[tokio::test]
             async fn $test() {
                 let (a, b) = (Double::start().await.unwrap(), Double::start().await.unwrap());
-                let backend = |double: &Double| S3Backend::new(double.bucket().unwrap());
-                super::$test(&backend(&a), &backend(&b)).await;
+                let open = async |double: &Double| {
+                    let bucket = double.bucket().unwrap();
+                    S3Backend::open(bucket, ClaimTimings::default()).await.unwrap()
+                };
+                super::$test(&open(&a).await, &open(&b).await).await;
             })*
         }
     };
@@ -43,6 +49,7 @@ on_every_backend!(
     a_fence_excludes_every_other_holder_of_its_generation,
     a_fence_works_only_on_the_backend_that_issued_it,
     one_provider_at_a_time_holds_the_claim,
+    an_instance_id_needs_its_intent_and_stays,
 );
 
 fn random() -> GenerationId {
@@ -176,4 +183,32 @@ async fn one_provider_at_a_time_holds_the_claim<B: StorageBackend>(backend: &B, 
     drop(claim);
     released.wait().await;
     assert!(backend.claim().is_ok());
+}
+
+async fn an_instance_id_needs_its_intent_and_stays<B: StorageBackend + BackendBinding>(
+    backend: &B,
+    _: &B,
+) {
+    let [stale, id, other] = [1, 2, 3].map(|n| BackendId::from_bytes([n; 16]));
+    assert_eq!(backend.instance_id().await.unwrap(), None);
+    assert!(backend.install_instance_id(id).await.is_err());
+    backend.write_binding_intent(stale).await.unwrap();
+    backend.write_binding_intent(id).await.unwrap();
+    assert_eq!(backend.binding_intent().await.unwrap(), Some(id));
+    assert!(backend.install_instance_id(stale).await.is_err());
+    // The second call finds the id, as after a crash.
+    for _ in 0..2 {
+        backend.install_instance_id(id).await.unwrap();
+        assert_eq!(backend.instance_id().await.unwrap(), Some(id));
+        assert_eq!(backend.binding_intent().await.unwrap(), None);
+    }
+    assert!(backend.write_binding_intent(other).await.is_err());
+    assert!(backend.install_instance_id(other).await.is_err());
+
+    let generation = store(backend, b"bytes").await;
+    let found = backend.inventory().await.unwrap();
+    assert_eq!((found.published, found.staged), (vec![generation], vec![]));
+    let len = backend.published_len(generation).await.unwrap();
+    assert_eq!(len, Some(5));
+    assert_eq!(backend.published_len(random()).await.unwrap(), None);
 }
