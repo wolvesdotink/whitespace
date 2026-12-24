@@ -2037,6 +2037,7 @@
   "money.give.unnamedMeans": "{name} sieht den Betrag{goal, select, yes {, die Zeit und ob es für das Ziel zählt} other { und die Zeit}}, aber nicht deinen Namen. Das kannst du später nicht ändern.",
   "money.give.public": "Ja, und alle dürfen es wissen",
   "money.give.publicMeans": "{name} erfährt, dass du es warst. In dem Monat, nachdem das Geld weitergegeben wurde, erscheint dein Name auch in der Liste, wer {name} unterstützt, solange {name} diese Liste zeigt. Alle können sie lesen, auch ohne Konto. Darin steht kein Betrag und kein Datum. Sie kann anderen etwas über dich verraten, etwa woran du glaubst oder wo du politisch stehst. Du kannst deinen Namen jederzeit unter „Unterstützung von dir“ herausnehmen.",
+  "money.give.operator": "Die wenigen, die das Konto von Whitespace beim Zahlungsdienst verwalten, können dort den Namen sehen, mit dem du zahlst.",
   "money.give.missing": "Gib einen Betrag ein und bestätige dein Alter, um weiterzumachen.",
   "money.give.provider": "Du zahlst auf der Seite des Zahlungsdienstes. Er weiß, wer wem Geld gibt. Whitespace sieht deine Kartendaten nie.",
   "money.give.terms": "Wenn du weitergehst, stimmst du den <terms>Bedingungen für Unterstützung</terms> zu.",

@@ -95,6 +95,7 @@ it("takes an amount within the limits, says who keeps what, and leaves for the p
   // 8.25 percent of 10.50 euros are 86.6 cents; the hub rounds down too.
   expect(screen.getByTestId("shares")).toHaveTextContent(/keeps €0\.86.*8\.25%.*€9\.64/);
   await press(en["money.give.unnamed"]);
+  expect(screen.getByText(en["money.give.operator"])).toBeOnTheScreen();
   memory.queue("pay", answer(PAGE));
   memory.queue("readPayment", view("open"));
   await press(en["money.toProvider"]);

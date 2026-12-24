@@ -2037,6 +2037,7 @@
   "money.give.unnamedMeans": "{name} sees the amount{goal, select, yes {, the time and whether it counts towards the goal} other { and the time}}, but not your name. You cannot change this later.",
   "money.give.public": "Yes, and everybody may know",
   "money.give.publicMeans": "{name} learns that it was you. In the month after the money was passed on, your name also appears in the list of who supports {name}, for as long as {name} shows that list. Everybody can read it, also without an account. It says no amount and no date. It can tell others something about you, like what you believe in or which political side you are on. You can take your name off at any time under “Support you gave”.",
+  "money.give.operator": "The few people who manage the account of Whitespace at the payment provider can see there the name you pay with.",
   "money.give.missing": "Enter an amount and confirm your age to go on.",
   "money.give.provider": "You pay on the payment provider's page. It knows who pays whom. Whitespace never sees your card details.",
   "money.give.terms": "By going on, you agree to the <terms>terms for supporters</terms>.",
