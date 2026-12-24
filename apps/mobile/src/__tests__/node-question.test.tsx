@@ -42,7 +42,11 @@ it("asks below the photo once pressed, keeps the blur after a no, and shows ever
   expect(screen.queryByTestId("confirm")).toBeNull();
 
   await press(en["node.show"]);
-  expect(screen.getByTestId("confirm-question")).toHaveTextContent(/network address/);
+  const question = screen.getByTestId("confirm-question");
+  expect(question).toHaveTextContent(/network address/);
+  // It can be an organisation.
+  expect(question).toHaveTextContent(/account that published this/);
+  expect(question).not.toHaveTextContent(/person/);
   // The question takes the place of the words on its photo.
   expect(screen.getAllByText(en["node.kept"])).toHaveLength(1);
   await press(en["node.notNow"]);
