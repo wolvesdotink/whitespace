@@ -18,11 +18,12 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { useLatest } from "../page/LikeControl";
+import { nameOf } from "../people/PeopleList";
 import { reportStoryHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { storesFor } from "../state/accountStores";
+import { readByline, storesFor } from "../state/accountStores";
 import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
 import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./advance";
@@ -100,12 +101,12 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       return;
     }
     const stop = new AbortController();
-    void Promise.all([api.readProfileOf(account), api.readStories(account, stop.signal)]).then(
-      ([profile, stories]) => {
-        if (!profile.ok) setRead({ kind: "error", problem: profile.problem });
+    void Promise.all([readByline(api, account), api.readStories(account, stop.signal)]).then(
+      ([author, stories]) => {
+        if (!author.ok) setRead({ kind: "error", problem: author.problem });
         else if (!stories.ok) setRead({ kind: "error", problem: stories.problem });
-        else if (profile.value === null) setRead({ kind: "missing" });
-        else setRead({ kind: "ready", name: profile.value.display_name, ...stories.value });
+        else if (author.value.kind === "none") setRead({ kind: "missing" });
+        else setRead({ kind: "ready", name: nameOf(author.value, intl), ...stories.value });
       },
     );
     return () => stop.abort();

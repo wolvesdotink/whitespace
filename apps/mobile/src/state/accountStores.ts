@@ -7,6 +7,7 @@ import { type RequestEntry, requestsOf } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import type { SeenUntil } from "../feed/rules";
+import { VOICES_OFFERED } from "../members/offered";
 import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
@@ -14,7 +15,15 @@ import type { OrganisationEntry } from "../organisations/api";
 import type { ProjectEntry } from "../projects/api";
 import { PushStore } from "../push/push";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
-import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
+import type {
+  AccountApi,
+  Outcome,
+  Post,
+  PostsPage,
+  PublicProfile,
+  VisitorApi,
+} from "../session/controller";
+import { pageRefusal } from "../session/problems";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
@@ -33,7 +42,9 @@ import { StoryRowStore } from "./storyRow";
 /** Who wrote a post of the feed, as far as the app could tell. */
 export type Byline =
   | { readonly kind: "profile"; readonly profile: PublicProfile }
-  /** The hub serves no profile for the account. */
+  /** An organisation, by its public page. */
+  | { readonly kind: "organisation"; readonly id: string; readonly name: string }
+  /** The hub serves neither a profile nor a public page for the account. */
   | { readonly kind: "none" }
   /** The lookup failed, or the post did not verify, so its author is not known. */
   | { readonly kind: "unknown" };
@@ -336,27 +347,43 @@ export function useLeaveOut<T extends { readonly id: string }, M>(
   );
 }
 
+/** Who reads what names an account. */
+export type NameReader =
+  | Pick<AccountApi, "account" | "readProfileOf" | "organisations">
+  | Pick<VisitorApi, "account" | "readProfileOf">;
+
+/**
+ * Reads what names `account`: its profile, or the public page of an
+ * organisation, which the hub shows only to people who are signed in.
+ */
+export async function readByline(api: NameReader, account: string): Promise<Outcome<Byline>> {
+  const profile = await api.readProfileOf(account);
+  if (!profile.ok) return profile;
+  if (profile.value !== null) {
+    return { ok: true, value: { kind: "profile", profile: profile.value } };
+  }
+  if (!VOICES_OFFERED || api.account === null) return { ok: true, value: { kind: "none" } };
+  const page = await api.organisations.readPublicPage(account);
+  if (page.ok) {
+    return { ok: true, value: { kind: "organisation", id: account, name: page.value.name } };
+  }
+  return pageRefusal(page.problem) === "not_found" ? { ok: true, value: { kind: "none" } } : page;
+}
+
 /**
  * The line that names each of `accounts`: as `known` has it, unless that
- * is `unknown`, or from its profile, a few read at once.
+ * is `unknown`, or as `readByline` answers, a few read at once.
  */
 export async function bylinesOf(
-  api: Pick<AccountApi, "readProfileOf">,
+  api: NameReader,
   accounts: readonly string[],
   known: ReadonlyMap<string, Byline> = new Map(),
 ): Promise<Map<string, Byline>> {
   const bylines = new Map([...known].filter(([, byline]) => byline.kind !== "unknown"));
   const missing = new Set(accounts.filter((account) => !bylines.has(account)));
   await inBatches([...missing], LOOKUPS_AT_ONCE, async (account) => {
-    const read = await api.readProfileOf(account);
-    bylines.set(
-      account,
-      !read.ok
-        ? { kind: "unknown" }
-        : read.value === null
-          ? { kind: "none" }
-          : { kind: "profile", profile: read.value },
-    );
+    const read = await readByline(api, account);
+    bylines.set(account, read.ok ? read.value : { kind: "unknown" });
   });
   return bylines;
 }

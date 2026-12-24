@@ -316,15 +316,24 @@ export async function withBylines(
 
 /** The name an account shows under: its display name, or a stand-in when it has none. */
 export function nameOf(byline: Byline, intl: IntlShape): string {
-  const name = byline.kind === "profile" ? byline.profile.display_name.trim() : "";
+  const name =
+    byline.kind === "profile"
+      ? byline.profile.display_name.trim()
+      : byline.kind === "organisation"
+        ? byline.name
+        : "";
   return name || intl.formatMessage({ id: "feed.unnamed" });
 }
 
-/** The line that names an account of a list, leading to its page when it has a handle. */
+/**
+ * The line that names an account of a list, leading to its page when it has a
+ * handle, or with `openPage` when it is an organisation.
+ */
 export function bylineOf(
   byline: Byline,
   intl: IntlShape,
   open: (handle: string) => LinkTarget,
+  openPage?: (organisation: string) => LinkTarget,
 ): TimelineByline {
   switch (byline.kind) {
     case "profile": {
@@ -342,6 +351,10 @@ export function bylineOf(
         },
       };
     }
+    case "organisation":
+      return openPage === undefined
+        ? { name: byline.name }
+        : pageByline(byline, intl, openPage(byline.id));
     case "none":
       return { name: intl.formatMessage({ id: "people.noProfile" }) };
     case "unknown":

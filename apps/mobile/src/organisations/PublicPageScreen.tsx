@@ -1,4 +1,4 @@
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -16,6 +16,7 @@ import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { bylinesOf } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { StoriesLink } from "../stories/StoriesLink";
 import { reportOrganisationHref } from "./routes";
 import { NoticeText, WebsiteMark } from "./WebsiteMark";
 
@@ -24,6 +25,7 @@ const WORDS = { loading: "organisation.loading", missing: "organisationPage.miss
 /** The public page of an organisation: the same for a member and for anyone else who is signed in. */
 export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
+  const theme = useTheme();
   return (
     <PublicPage
       api={api}
@@ -43,7 +45,8 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
             <NoticeText notice={legalNotice} />
           </Panel>
           <Members api={api} id={id} />
-          <View style={{ flexDirection: "row" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+            {VOICES_OFFERED && <StoriesLink api={api} account={id} />}
             <ReportPageLink
               href={reportOrganisationHref(id)}
               labels="reportOrganisation"

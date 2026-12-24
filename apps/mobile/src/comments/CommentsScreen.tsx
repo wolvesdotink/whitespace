@@ -31,6 +31,7 @@ import {
   type Byline,
   bylinesOf,
   type FeedEntry,
+  type NameReader,
   storesFor,
   useLeaveOut,
   useSnapshot,
@@ -90,7 +91,7 @@ type CommentsMeta = { readonly from: CommentsFrom; readonly above?: FeedEntry | 
  * With `blocks` it leaves out what blocked accounts wrote, that post included.
  */
 export function commentList(
-  api: Pick<AccountApi, "readPost" | "readProfileOf">,
+  api: Pick<AccountApi, "readPost"> & NameReader,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
   post?: { readonly id: string; readonly signal: AbortSignal },
   blocks?: BlockStore,
