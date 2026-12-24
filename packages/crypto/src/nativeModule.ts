@@ -65,6 +65,11 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         owned(run(() => key.revokeDevice(account, id, BigInt(at)))),
       deleteAccount: (account: Uint8Array, hub: Uint8Array, at: number) =>
         owned(run(() => key.deleteAccount(account, hub, BigInt(at)))),
+      backupKey: () => run(() => key.backupKey()),
+      signBackupKey: (account: Uint8Array, number: number, at: number) =>
+        owned(run(() => key.signBackupKey(account, number, BigInt(at)))),
+      openBackup: (sealed: Uint8Array, device: Uint8Array, account: Uint8Array, at: number) =>
+        run(() => key.openBackup(sealed, device, account, BigInt(at))),
       change: (...given: Given<Parameters<wasm.RootKey["change"]>>) => {
         const [account, hub, next, previous, keep, end, at] = given;
         const newKey = nativeKeys.get(next);
@@ -250,6 +255,8 @@ function session(key: native.Session): wasm.Session {
       receivingKey: (at: number) => run(() => key.receivingKey(BigInt(at))),
       openShare: (organisation: Uint8Array, expected: Uint8Array, share: Uint8Array) =>
         organisationKey(run(() => key.openShare(organisation, expected, share))),
+      sealBackup: (index: Uint8Array, backupKey: Uint8Array) =>
+        run(() => key.sealBackup(index, backupKey)),
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
       messengerKeys: missing,
     },
@@ -407,6 +414,17 @@ class ViewerState extends Owned implements wasm.ViewerState {
 
   pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {
     run(() => this.#state.pinOwnRootKey(account, key));
+  }
+
+  backupKey(
+    account: Uint8Array,
+    statement: Uint8Array,
+    held: Uint8Array | null | undefined,
+    at: number,
+  ): wasm.HeldBackupKey {
+    return owned(
+      run(() => this.#state.backupKey(account, statement, held ?? undefined, BigInt(at))),
+    );
   }
 
   pinnedRootKey(account: Uint8Array): Uint8Array | undefined {

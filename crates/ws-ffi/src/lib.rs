@@ -81,6 +81,7 @@
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
+mod backup;
 mod clean;
 mod encoding;
 mod error;
@@ -108,6 +109,7 @@ mod viewer;
 ))]
 mod wasm;
 
+pub use backup::HeldBackupKey;
 pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video};
 pub use error::{ClientError, ErrorCode, Result};
 pub use export::ExportRequest;

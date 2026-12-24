@@ -30,6 +30,25 @@ impl SignedStatement {
     }
 }
 
+/// The backup key of an account.
+#[wasm_bindgen]
+pub struct HeldBackupKey(pub(super) crate::HeldBackupKey);
+
+#[wasm_bindgen]
+impl HeldBackupKey {
+    /// The encoded key.
+    #[wasm_bindgen(getter)]
+    pub fn key(&self) -> Vec<u8> {
+        self.0.key.clone()
+    }
+
+    /// The number of its statement.
+    #[wasm_bindgen(getter)]
+    pub fn number(&self) -> u32 {
+        self.0.number
+    }
+}
+
 /// A signed media manifest.
 #[wasm_bindgen]
 pub struct SignedManifest(pub(super) crate::SignedManifest);

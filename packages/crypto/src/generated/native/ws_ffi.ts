@@ -1235,6 +1235,60 @@ const FfiConverterTypeDraftVideo = (() => {
 })();
 
 /**
+ * The key that the devices of an account seal their backups to, from the
+ * statement that holds.
+ */
+export type HeldBackupKey = {
+    /**
+     * The encoded ML-KEM-1024 key, for
+     * [`Session::seal_backup`](crate::Session::seal_backup).
+     */
+    key: Uint8Array,
+    /**
+     * The place of the statement among those of the same root key.
+     */
+    number: number
+}
+
+/**
+ * Generated factory for {@link HeldBackupKey} record objects.
+ */
+export const HeldBackupKey = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<HeldBackupKey, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<HeldBackupKey>,
+    });
+})();
+
+const FfiConverterTypeHeldBackupKey = (() => {
+    type TypeName = HeldBackupKey;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                key: FfiConverterUint8Array.readFromCursor(c), 
+                number: FfiConverterUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.key, c);
+            FfiConverterUInt32.writeIntoCursor(value.number, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.key) +
+             FfiConverterUInt32.allocationSize(value.number);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * A smaller version of an image of a post (storage section 9.4), from a
  * derivation that passed its checks.
  */
@@ -4058,8 +4112,8 @@ export type RootKeyLike = RootKey;
  * An account's root key: ML-DSA-87 (identity section 6).
  *
  * The root key is the account. It signs device certificates, device
- * revocations, the change to another root key and the deletion of the
- * account, and nothing else: it has no method that signs a request, a post
+ * revocations, the change to another root key, the deletion of the account
+ * and the key that its devices seal backups to, and nothing else: it has no method that signs a request, a post
  * or a sign-out, so it cannot be used for one by mistake.
  *
  * The secret stays inside this handle. Two methods give it out:
@@ -4101,6 +4155,31 @@ private constructor(pointer: UniffiHandle) {
     }
     
 
+    
+/**
+ * The public half of the backup key pair that the recovery phrase of
+ * this root key gives, encoded.
+ *
+ * # Errors
+ *
+ * None for a root key that this crate made.
+ */
+    backupKey(): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_backup_key(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
     
 /**
  * Signs a device certificate (identity section 8): this root key
@@ -4253,6 +4332,41 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Opens the index of a backup that a device of `account` wrote, as the
+ * hub served it, and returns its payload for `Messenger::read_index`.
+ *
+ * `device_key` is the encoded key of that device, which the directory
+ * says acts or acted for the account
+ * ([`ViewerState::key_standings`](crate::ViewerState::key_standings)).
+ *
+ * # Errors
+ *
+ * [`BadSignature`](ErrorCode::BadSignature) for an index sealed to the
+ * key of another phrase, [`InvalidInput`](ErrorCode::InvalidInput), and
+ * the errors of messaging section 11.3.
+ */
+    openBackup(sealed: Uint8Array, deviceKey: Uint8Array, account: Uint8Array, now: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_open_backup(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Signs a root key replacement (identity section 20.6): this root key
  * states alone that it takes over the organisation `account`, whose
  * root key `old_root_key` is lost. Returns the envelope. The other
@@ -4334,6 +4448,40 @@ private constructor(pointer: UniffiHandle) {
                 uniffiTypeRootKeyObjectFactory.clonePointer(this),
         FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(deviceKeyId, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedStatement.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs which key the devices of `account` seal their backups to: the
+ * one of [`backup_key`](Self::backup_key). Returns the envelope and the
+ * JSON body of `PUT /identity/backup-key`.
+ *
+ * `number` is 1 for the first statement of this root key, and one more
+ * than that of the last one after it. `signed_at` is the device's clock.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes, [`Malformed`](ErrorCode::Malformed) for the number 0, and
+ * the signing errors.
+ */
+    signBackupKey(account: Uint8Array, number: number, signedAt: bigint): SignedStatement /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_sign_backup_key(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt32.lower(number, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -4458,7 +4606,8 @@ export type SessionLike = Session;
  * exists only inside a session: [`generate`](Self::generate) makes it
  * together with the session, after the account id is known.
  *
- * The session signs requests, posts and its own sign-out. It cannot sign
+ * The session signs requests, posts, the index of its backup and its own
+ * sign-out. It cannot sign
  * a certificate or a revocation: that needs the [`RootKey`](crate::RootKey).
  *
  * The secret stays inside the handle. Only
@@ -4744,6 +4893,39 @@ private constructor(pointer: UniffiHandle) {
                 return nativeModule().uniffi_ws_ffi_fn_method_session_receiving_key(
                 uniffiTypeSessionObjectFactory.clonePointer(this),
         FfiConverterUInt64.lower(issuedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs the index of a backup, a payload of `Messenger::write_index`,
+ * and seals it to `backup_key`, from
+ * [`ViewerState::backup_key`](crate::ViewerState::backup_key).
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut), the payload errors for bytes that
+ * are no index, [`WrongAccount`](ErrorCode::WrongAccount) for an index
+ * of another account, [`InvalidInput`](ErrorCode::InvalidInput) for a
+ * key that does not decode,
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for one that
+ * is not ML-KEM-1024, and the signing errors.
+ */
+    sealBackup(payload: Uint8Array, backupKey: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_seal_backup(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(payload, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(backupKey, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -5346,6 +5528,44 @@ export class ViewerState extends UniffiAbstractObject {
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    }
+    
+/**
+ * Verifies a backup key statement of `account` with its pinned root key.
+ * The own account's root key comes from
+ * [`pin_own_root_key`](Self::pin_own_root_key), or from the directory
+ * under that pin.
+ *
+ * `held` is the statement that the device held until now, if any. One
+ * that the pinned root key did not sign no longer counts.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or has no pin. [`WrongSigner`](ErrorCode::WrongSigner) for a
+ * statement of a replaced root key, [`BrokenChain`](ErrorCode::BrokenChain)
+ * for one older than the held one, and the other errors of messaging
+ * section 11.2.
+ */
+    backupKey(account: Uint8Array, statement: Uint8Array, held: Uint8Array | undefined, systemTime: bigint): HeldBackupKey /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_backup_key(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(statement, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(held, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeHeldBackupKey.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
     }
     
 /**
@@ -6743,6 +6963,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_rootkey_generate() !== 10541) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_rootkey_generate");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_backup_key() !== 41742) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_backup_key");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_certify_device() !== 25825) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_certify_device");
     }
@@ -6755,6 +6978,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_key_id() !== 28104) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_key_id");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_open_backup() !== 35548) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_open_backup");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_replace_lost() !== 45374) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_replace_lost");
     }
@@ -6763,6 +6989,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_revoke_device() !== 56729) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_revoke_device");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_sign_backup_key() !== 43427) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_sign_backup_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_verifying_key() !== 30100) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_verifying_key");
@@ -6799,6 +7028,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_receiving_key() !== 23600) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_receiving_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_seal_backup() !== 23646) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_seal_backup");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_comment() !== 30838) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_comment");
@@ -6838,6 +7070,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_add_hub_key_certificate() !== 11430) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_add_hub_key_certificate");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_backup_key() !== 65146) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_backup_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_clock_floor() !== 17279) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_clock_floor");
@@ -6929,6 +7164,7 @@ export default Object.freeze({
     FfiConverterTypeDraftVideo,
     FfiConverterTypeErrorCode,
     FfiConverterTypeExportRequest,
+    FfiConverterTypeHeldBackupKey,
     FfiConverterTypeImageVersion,
     FfiConverterTypeMessenger,
     FfiConverterTypeObjectCheck,

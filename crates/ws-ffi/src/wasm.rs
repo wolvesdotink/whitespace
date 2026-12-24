@@ -34,9 +34,9 @@ use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
 
 use self::results::{
-    CleanFile, CleanVideo, CollaborationTerms, DerivedObject, ImageVersion, SignedComment,
-    SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment, VerifiedPost,
-    VerifiedStory, VerifiedTermsSignature,
+    CleanFile, CleanVideo, CollaborationTerms, DerivedObject, HeldBackupKey, ImageVersion,
+    SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment,
+    VerifiedPost, VerifiedStory, VerifiedTermsSignature,
 };
 use crate::{ClientError, ErrorCode};
 
@@ -615,6 +615,35 @@ impl RootKey {
         )
         .map(SignedStatement::from)
     }
+
+    /// The public half of the backup key pair.
+    #[wasm_bindgen(js_name = backupKey)]
+    pub fn backup_key(&self) -> JsResult<Vec<u8>> {
+        wrap(self.0.backup_key())
+    }
+
+    /// Signs the backup key statement.
+    #[wasm_bindgen(js_name = signBackupKey)]
+    pub fn sign_backup_key(
+        &self,
+        account: &[u8],
+        number: u32,
+        signed_at: f64,
+    ) -> JsResult<SignedStatement> {
+        wrap(self.0.sign_backup_key(account, number, time(signed_at)?)).map(SignedStatement::from)
+    }
+
+    /// Opens the index of a backup.
+    #[wasm_bindgen(js_name = openBackup)]
+    pub fn open_backup(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        account: &[u8],
+        now: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.open_backup(sealed, device_key, account, time(now)?))
+    }
 }
 
 /// The root key or the voice key of an organisation.
@@ -1009,6 +1038,12 @@ impl Session {
         wrap(self.0.sign_terms(terms, side, time(signed_at)?))
     }
 
+    /// Signs the index of a backup and seals it.
+    #[wasm_bindgen(js_name = sealBackup)]
+    pub fn seal_backup(&self, payload: &[u8], backup_key: &[u8]) -> JsResult<Vec<u8>> {
+        wrap(self.0.seal_backup(payload, backup_key))
+    }
+
     /// Signs out and drops the device key.
     #[wasm_bindgen(js_name = signOut)]
     pub fn sign_out(&self, device_time: f64) -> JsResult<SignedStatement> {
@@ -1178,6 +1213,19 @@ impl ViewerState {
         wrap(self.0.lost_key_replaced_at(account))?
             .map(number)
             .transpose()
+    }
+
+    /// Verifies a backup key statement.
+    #[wasm_bindgen(js_name = backupKey)]
+    pub fn backup_key(
+        &self,
+        account: &[u8],
+        statement: &[u8],
+        held: Option<Vec<u8>>,
+        system_time: f64,
+    ) -> JsResult<HeldBackupKey> {
+        let now = time(system_time)?;
+        wrap(self.0.backup_key(account, statement, held, now)).map(HeldBackupKey)
     }
 
     /// Pins the account's own root key.

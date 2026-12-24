@@ -25,6 +25,7 @@ export type NewRevocationBody = Schemas["NewRevocation"];
 export type NewSignOutBody = Schemas["NewSignOut"];
 export type NewAccountDeletionBody = Schemas["NewAccountDeletion"];
 export type NewExportBody = Schemas["NewExport"];
+export type NewBackupKeyBody = Schemas["NewBackupKey"];
 
 /** The conversations of a device, for `Messages` alone. crates/ws-ffi/src/messenger.rs says what each call does. */
 export type { Messenger };
@@ -204,6 +205,13 @@ function parse<T>(json: string, keys: readonly (keyof T & string)[]): T {
 export interface SignedStatement<B> {
   readonly envelope: Uint8Array;
   readonly body: B;
+}
+
+/** The key that the devices of an account seal their backups to. */
+export interface HeldBackupKey {
+  readonly key: Uint8Array;
+  /** The place of its statement among those of the same root key. */
+  readonly number: number;
 }
 
 /** A signed post and the body of `PUT /posts/{post_id}`. */
@@ -1121,6 +1129,46 @@ export class RootKey {
     return statement<NewAccountDeletionBody>(made, ["deletion"]);
   }
 
+  /**
+   * The public half of the key pair that opens the account's backups, which
+   * the recovery phrase gives (messaging protocol section 11.2).
+   */
+  get backupKey(): Uint8Array {
+    return call(() => this.#key.backupKey());
+  }
+
+  /**
+   * Signs that the devices of `account` seal their backups to `backupKey`.
+   * `number` is 1 for the first statement of this root key, and one more than
+   * that of the last one after it. The result is the body of
+   * `PUT /identity/backup-key`.
+   */
+  signBackupKey(
+    account: Uint8Array,
+    number: number,
+    signedAt: UnixSeconds,
+  ): SignedStatement<NewBackupKeyBody> {
+    const time = unixSeconds(signedAt);
+    const made = call(() => this.#key.signBackupKey(account, number, time));
+    return statement<NewBackupKeyBody>(made, ["statement"]);
+  }
+
+  /**
+   * @internal Opens the index of a backup and checks that `deviceKey`, a key
+   * that acts or acted for `account`, signed it. The result is for
+   * `Messenger.readIndex`. An index sealed to the key of another phrase fails
+   * with `bad_signature`.
+   */
+  openBackup(
+    sealed: Uint8Array,
+    deviceKey: Uint8Array,
+    account: Uint8Array,
+    now: UnixSeconds,
+  ): Uint8Array {
+    const time = unixSeconds(now);
+    return call(() => this.#key.openBackup(sealed, deviceKey, account, time));
+  }
+
   /** Disposal frees the underlying handle, after which operations that require it fail. */
   dispose(): void {
     this.#key.free();
@@ -1565,6 +1613,14 @@ export class Session {
   }
 
   /**
+   * @internal Signs an index that `Messenger.writeIndex` made, and seals it to
+   * the key of `ViewerState.backupKey`.
+   */
+  sealBackup(index: Uint8Array, backupKey: Uint8Array): Uint8Array {
+    return call(() => this.#session.sealBackup(index, backupKey));
+  }
+
+  /**
    * Signs the sign-out statement. The result is the body of
    * `POST /identity/accounts/{account}/sign-outs`.
    *
@@ -1800,6 +1856,23 @@ export class ViewerState {
   /** Pins the viewer's own root key, which it knows first hand. */
   pinOwnRootKey(account: Uint8Array, rootKey: Uint8Array): void {
     call(() => this.#state.pinOwnRootKey(account, rootKey));
+  }
+
+  /**
+   * The key that the devices of `account` seal their backups to, from a
+   * statement that its pinned root key signed (messaging protocol section
+   * 11.2). `held` is the one this device kept, which counts as none once the
+   * root key was replaced. Fails with `wrong_signer` for a statement of a
+   * replaced root key, and with `broken_chain` for one older than `held`.
+   */
+  backupKey(account: Uint8Array, statement: Uint8Array, held: Uint8Array | null): HeldBackupKey {
+    const now = this.#now();
+    const made = call(() => this.#state.backupKey(account, statement, held, now));
+    try {
+      return Object.freeze({ key: made.key, number: made.number });
+    } finally {
+      made.free();
+    }
   }
 
   pinnedRootKey(account: Uint8Array): Uint8Array | null {
