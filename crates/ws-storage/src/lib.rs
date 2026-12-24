@@ -154,9 +154,12 @@ mod provider;
 pub mod rules;
 mod state;
 
-pub use backend::{CHUNK_LEN, ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
+pub use backend::{
+    CHUNK_LEN, ClaimReleased, ClaimSignal, Fence, S3Backend, S3Claim, S3Writer, StagedWriter,
+    StorageBackend,
+};
 #[cfg(unix)]
-pub use backend::{FsBackend, FsClaim, FsFence};
+pub use backend::{FsBackend, FsClaim};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{MeteringPart, ProviderError, Refusal, StorageError};
 pub use ids::{BackendId, GenerationId, UploadId};

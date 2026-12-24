@@ -5353,6 +5353,7 @@ name = "ws-storage"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bytes",
  "proptest",
  "rustix",
  "sqlx",
@@ -5363,6 +5364,7 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
+ "ws-s3",
 ]
 
 [[package]]
