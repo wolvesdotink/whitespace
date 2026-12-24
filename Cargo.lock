@@ -5415,6 +5415,7 @@ dependencies = [
 name = "ws-stripe"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "serde",
  "serde_json",

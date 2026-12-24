@@ -8,6 +8,8 @@ Build a `SecretKey` and a `Stripe` from it, once, before the hub takes requests:
 
 `ws_core::PaymentProvider` says what each call means. The methods here name the page of Stripe's reference they follow, as of `API_VERSION`.
 
+`Stripe::verify_webhook` takes the raw body of a delivery and its `Stripe-Signature` header. It says only which object to read: the body's own account of its state is not used. The caller bounds the body before it calls. Stripe sends the platform's own events and those of connected accounts to an endpoint each, with a secret each, and signs with two secrets while one replaces another. The client takes all that are in use.
+
 ## What a failure means
 
 | Stripe's answer | `ProviderError` | Why |
@@ -32,3 +34,6 @@ Stripe's pages were read on 2026-12-23.
 | One version of the interface in the code (`API_VERSION`) | The account's own, which somebody can change in Stripe's dashboard: the answers would change under a hub that runs |
 | An amount in a currency the hub does not know makes the whole answer unusable | Leaving that object out: a list that lacks a movement of money looks complete |
 | A kind of balance transaction the hub does not know goes to staff in Stripe's word | An error: one new kind would hide every other movement |
+| The time of a signature may lie five minutes to either side of the hub's clock | Only an old one refused: Stripe's page asks for a clock that is right, and a signature from the future shows one that is not |
+| An event of the other mode is answered and does nothing | Refusing it: Stripe repeats a refused event for three days, and in live mode the endpoint for connected accounts gets test events too |
+| A transfer without a charge or a group is left out | An error: the owner can make one by hand in Stripe's dashboard, and the balance transactions show it to staff |

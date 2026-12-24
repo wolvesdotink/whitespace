@@ -41,7 +41,7 @@ impl Stub {
             }
             asked
         });
-        let stripe = Stripe::with_base(&base, SecretKey::new(SECRET).unwrap()).unwrap();
+        let stripe = Stripe::with_base(&base, SecretKey::new(SECRET).unwrap(), Vec::new()).unwrap();
         Self { stripe, served }
     }
 

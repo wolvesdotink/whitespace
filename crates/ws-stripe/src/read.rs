@@ -1,13 +1,53 @@
 //! The calls that read. Each names its page under `docs.stripe.com/api/`.
 
-use ws_core::{BalanceTransaction, ProviderError, Refund, RefundId};
+use ws_core::{
+    BalanceTransaction, Charge, ChargeId, Dispute, DisputeId, ProviderError, Refund, RefundId,
+    Transfer,
+};
 
-use crate::model::{SentMovement, SentRefund};
+use crate::model::{SentCharge, SentDispute, SentMovement, SentRefund, SentReversal, SentTransfer};
 use crate::{Stripe, in_time, same, word};
 
 /// Every call fails with a [`ProviderError`], as
 /// [`PaymentProvider`](ws_core::PaymentProvider) says.
 impl Stripe {
+    /// Reads a charge (`charges/retrieve`).
+    pub async fn read_charge(&self, id: &ChargeId) -> Result<Charge, ProviderError> {
+        let path = format!(
+            "/v1/charges/{}?expand[]=balance_transaction",
+            word(id.as_str())?
+        );
+        let charge: SentCharge = self.get(&path, in_time()).await?;
+        let charge = charge.read()?;
+        same(charge.id == *id, charge)
+    }
+
+    /// Lists the transfers of `transfer_group` (`transfers/list`), each with
+    /// all its reversals (`transfer_reversals/list`): a transfer names only
+    /// the ten newest.
+    pub async fn list_transfers(
+        &self,
+        transfer_group: &str,
+    ) -> Result<Vec<Transfer>, ProviderError> {
+        let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        // The hub's groups are its payments' ids. An empty one would list the
+        // transfers of every payment.
+        if transfer_group.is_empty() || !transfer_group.bytes().all(is_plain) {
+            return Err(ProviderError::Refused("no group of the hub's".to_owned()));
+        }
+        let deadline = in_time();
+        let path = format!("/v1/transfers?transfer_group={transfer_group}&limit=100");
+        let mut transfers = Vec::new();
+        for mut sent in self.list::<SentTransfer>(&path, deadline).await? {
+            if sent.reversals.has_more {
+                let path = format!("/v1/transfers/{}/reversals?limit=100", word(&sent.id)?);
+                sent.reversals.data = self.list::<SentReversal>(&path, deadline).await?;
+            }
+            transfers.extend(sent.read()?);
+        }
+        Ok(transfers)
+    }
+
     /// Reads a refund (`refunds/retrieve`).
     pub async fn read_refund(&self, id: &RefundId) -> Result<Refund, ProviderError> {
         let path = format!("/v1/refunds/{}", word(id.as_str())?);
@@ -21,6 +61,22 @@ impl Stripe {
         let path = format!("/v1/refunds?created[gt]={created_after}&limit=100");
         let refunds: Vec<SentRefund> = self.list(&path, in_time()).await?;
         refunds.into_iter().map(SentRefund::read).collect()
+    }
+
+    /// Reads a dispute (`disputes/retrieve`).
+    pub async fn read_dispute(&self, id: &DisputeId) -> Result<Dispute, ProviderError> {
+        let path = format!("/v1/disputes/{}", word(id.as_str())?);
+        let dispute: SentDispute = self.get(&path, in_time()).await?;
+        let dispute = dispute.read()?;
+        same(dispute.id == *id, dispute)
+    }
+
+    /// Lists the disputes created after `created_after` (`disputes/list`), few
+    /// at a time: each can hold much evidence.
+    pub async fn list_disputes(&self, created_after: i64) -> Result<Vec<Dispute>, ProviderError> {
+        let path = format!("/v1/disputes?created[gt]={created_after}&limit=10");
+        let disputes: Vec<SentDispute> = self.list(&path, in_time()).await?;
+        disputes.into_iter().map(SentDispute::read).collect()
     }
 
     /// Lists the platform's balance transactions created after
