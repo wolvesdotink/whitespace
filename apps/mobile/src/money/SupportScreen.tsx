@@ -391,6 +391,7 @@ function GiveForm({
                 { id: `money.give.${visibility}Means` },
                 { name, goal: goal ? "yes" : "no" },
               ),
+              intl.formatMessage({ id: "money.give.operator" }),
             ]}
           >
             {VISIBILITIES.filter((choice) => choice !== "public" || terms.supporters).map(
