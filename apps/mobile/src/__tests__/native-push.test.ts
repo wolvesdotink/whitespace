@@ -32,7 +32,7 @@ it("hears of a press that started the app, once, and of each later one", () => {
   const heard: PushMessage[] = [];
   pressed = true;
   nativePush().listen((message) => heard.push(message));
-  expect(heard).toEqual(["open_devices"]);
+  expect(heard).toEqual(["pressed"]);
   events.get("pressed")?.();
   expect(heard).toHaveLength(1);
   pressed = true;
@@ -45,7 +45,7 @@ it("does not wait for ever for an address, and tells the app of a late one", asy
   const push = nativePush();
   const heard: PushMessage[] = [];
   push.listen((message) => heard.push(message));
-  const asked = push.subscribe("", { title: "", body: "" });
+  const asked = push.subscribe("", { title: "", body: "", opens: "/inbox" });
   jest.advanceTimersByTime(30_000);
   await expect(asked).rejects.toThrow("no answer");
   jest.useRealTimers();
@@ -56,13 +56,19 @@ it("does not wait for ever for an address, and tells the app of a late one", asy
 
 it.each(["en", "de"] as const)("gives a phone the texts that the hub names, in %s", (language) => {
   const hub = readFileSync(join(__dirname, "../../../../crates/ws-phone-push/src/lib.rs"), "utf8");
-  const [, title = "", body = ""] = /PushText::SignIn => \("(\w+)", "(\w+)"\)/.exec(hub) ?? [];
   const { ios, android } = appConfig({ config: {} }).locales[language];
-  for (const texts of [ios["Localizable.strings"], android]) {
-    expect(texts).toMatchObject({
-      [title]: MESSAGES[language]["push.title"],
-      [body]: MESSAGES[language]["push.body"],
-    });
+  for (const [text, title, body] of [
+    ["SignIn", "push.title", "push.body"],
+    ["News", "push.newsTitle", "push.newsBody"],
+  ] as const) {
+    const names = new RegExp(`PushText::${text} => \\("(\\w+)", "(\\w+)"\\)`).exec(hub);
+    const [, titleName = "", bodyName = ""] = names ?? [];
+    for (const texts of [ios["Localizable.strings"], android]) {
+      expect(texts).toMatchObject({
+        [titleName]: MESSAGES[language][title],
+        [bodyName]: MESSAGES[language][body],
+      });
+    }
   }
 });
 

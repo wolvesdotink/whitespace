@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { legalHref } from "../legal/routes";
 import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { PushControl, usePushWords } from "../push/PushControl";
+import { PushControl, usePushTexts } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { KeptWords } from "../state/keptWords";
@@ -49,7 +49,7 @@ export function AccountNotices({
   const { meta, first } = useSnapshot(devices);
   const { said, seen: replacements } = useSnapshot(replacement);
   const { offered } = useSnapshot(push);
-  const { title, body } = usePushWords();
+  const texts = usePushTexts();
   const storage = api.dismissedStorage();
   // Kept here too, for a storage that keeps nothing.
   const [here, setHere] = useState<readonly string[]>([]);
@@ -86,7 +86,7 @@ export function AccountNotices({
       void replacement.look();
       if (VOICES_OFFERED) void api.voice.receiveAll();
     };
-    const check = () => void push.check({ title, body });
+    const check = () => void push.check(texts);
     look();
     check();
     const front = AppState.addEventListener("change", (state) => {
@@ -101,16 +101,17 @@ export function AccountNotices({
     }, DAY_MS);
     const stop = api.push.listen((message) => {
       if (message === "subscription_changed") return check();
-      router.navigate(DEVICES_PATH);
-      // A page that is open already reads nothing by itself.
+      // A page that is open already reads nothing by itself. A sign-in that it
+      // finds shows above the page the press leads to.
       look();
+      void push.opens(texts).then((path) => router.navigate(path));
     });
     return () => {
       front.remove();
       clearInterval(daily);
       stop();
     };
-  }, [api, devices, push, replacement, router, title, body]);
+  }, [api, devices, push, replacement, router, texts]);
   // The list of devices says the same, with the way to block one.
   const reminder =
     someone !== null &&

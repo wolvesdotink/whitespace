@@ -1,11 +1,10 @@
 // The push worker of the web build (app README, "Being told of a sign-in").
-// It shows one notification for a push that carries nothing, and leads to
-// the list of devices. It has no `fetch` handler and no cache, and it holds
-// nothing of the account. The page that registers it puts the words, in the
-// person's language, into its address.
+// It shows one notification for a push that carries nothing. It has no `fetch`
+// handler and no cache, and it holds nothing of the account. The page that
+// registers it puts the words, in the person's language, and the page that a
+// press leads to into its address.
 
 const words = new URL(self.location.href).searchParams;
-const DEVICES = "/signed-in-devices";
 
 const pages = () => self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
@@ -29,9 +28,9 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const open = async () => {
     const [page] = await pages();
-    if (page === undefined) return self.clients.openWindow(DEVICES);
+    if (page === undefined) return self.clients.openWindow(words.get("opens") ?? "/");
     // The page goes there itself: loading it again would lose a draft.
-    page.postMessage("open_devices");
+    page.postMessage("pressed");
     return page.focus();
   };
   event.waitUntil(open());

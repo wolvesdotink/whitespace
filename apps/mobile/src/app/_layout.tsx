@@ -687,6 +687,7 @@ function Routes({
           name="inbox"
           options={{ title: intl.formatMessage({ id: "notifications.title" }) }}
         />
+        <Stack.Screen name="news" options={{ title: intl.formatMessage({ id: "news.title" }) }} />
         <Stack.Screen
           name="footprint"
           options={{ title: intl.formatMessage({ id: "footprint.title" }) }}

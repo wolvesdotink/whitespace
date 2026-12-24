@@ -20,6 +20,8 @@ android {
     // For a phone in neither language. The app has both (app.config.js).
     resValue "string", "push_title", words["push.title"]
     resValue "string", "push_body", words["push.body"]
+    resValue "string", "push_news_title", words["push.newsTitle"]
+    resValue "string", "push_news_body", words["push.newsBody"]
     resValue "string", "push_channel", words["push.heading"]
     if (firebase) {
       def config = new JsonSlurper().parse(firebase.decodeBase64())

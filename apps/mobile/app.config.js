@@ -5,12 +5,14 @@
 
 const catalogue = (language) => require(`../../packages/i18n/messages/phone/${language}.json`);
 
-/** The two sentences of a push, which the phone shows while the app is closed. */
+/** The sentences of a push, which the phone shows while the app is closed. The hub names two. */
 const words = (language) => {
   const text = catalogue(language);
   return {
     push_title: text["push.title"],
     push_body: text["push.body"],
+    push_news_title: text["push.newsTitle"],
+    push_news_body: text["push.newsBody"],
     push_channel: text["push.heading"],
   };
 };

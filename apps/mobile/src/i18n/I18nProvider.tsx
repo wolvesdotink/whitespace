@@ -10,7 +10,7 @@ import {
 } from "@whitespace/i18n";
 import { useLocales } from "expo-localization";
 import { LocaleProvider } from "expo-router";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { IntlProvider } from "react-intl";
 import { Platform, StyleSheet, View } from "react-native";
 
@@ -28,6 +28,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const preferred = deviceLocales.map((l) => l.languageTag);
   const locale = resolveLocale(preferred, available, DEFAULT_LOCALE);
   const direction = directionOf(locale);
+  // English fills any gap, so a missing translation never shows a raw id.
+  // One object per locale: with a new one `useIntl` answers a new object too,
+  // and every effect that names it runs again at each navigation.
+  const messages = useMemo(() => ({ ...MESSAGES[DEFAULT_LOCALE], ...MESSAGES[locale] }), [locale]);
 
   useEffect(() => {
     if (Platform.OS !== "web") return;
@@ -40,8 +44,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       // Its region writes the dates and numbers: "23 December" in British English.
       locale={regionalLocale(preferred, locale)}
       defaultLocale={DEFAULT_LOCALE}
-      // English fills any gap, so a missing translation never shows a raw id.
-      messages={{ ...MESSAGES[DEFAULT_LOCALE], ...MESSAGES[locale] }}
+      messages={messages}
     >
       <LocaleProvider direction={direction}>
         <View testID="i18n-root" style={[styles.root, { direction }]}>

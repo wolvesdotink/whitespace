@@ -40,7 +40,7 @@ export function nativePush(): PushPlatform {
     end: () => native.end(),
     listen: (onMessage) => {
       const pressed = () => {
-        if (native.takePress()) onMessage("open_devices");
+        if (native.takePress()) onMessage("pressed");
       };
       changed = () => onMessage("subscription_changed");
       const heard = [

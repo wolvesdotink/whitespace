@@ -401,7 +401,7 @@ export function fakeHub(
           headers: { "Content-Type": "application/vnd.whitespace.sealed-export" },
         });
       case "GET /notifications/push":
-        return answer(200, { kinds: [], application_server_key: "key" });
+        return answer(200, { kinds: [], application_server_key: "key", news: { when: "off" } });
       case "GET /identity/accounts/{account}/keys":
         return answer(200, {
           devices: [

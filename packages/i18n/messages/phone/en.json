@@ -3,5 +3,7 @@
   "permission.camera": "Whitespace takes no pictures. You pick photos you already have.",
   "push.heading": "Know when someone signs in",
   "push.title": "Please check your account",
-  "push.body": "Open Whitespace to see what changed."
+  "push.body": "Open Whitespace to see what changed.",
+  "push.newsTitle": "Something new in your account",
+  "push.newsBody": "Open Whitespace to see what it is."
 }

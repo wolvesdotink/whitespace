@@ -2,12 +2,21 @@
 // browser's subscription and the hub's target stay in line, whatever failed
 // or changed between two checks.
 
-import { type PushPlatform, type PushState, PushStore } from "../push/push";
+import {
+  type News,
+  type PushPlatform,
+  type PushState,
+  PushStore,
+  type PushTexts,
+} from "../push/push";
 import { webPush } from "../push/webPush";
 import type { AccountApi, Outcome } from "../session/controller";
 import { memoryApi } from "../testing/memoryApi";
 
-const WORDS = { title: "t", body: "b" };
+const TEXTS: PushTexts = {
+  signIn: { title: "sign-in", body: "b", opens: "/signed-in-devices" },
+  news: { title: "news", body: "b", opens: "/inbox" },
+};
 const LOST = { ok: false, problem: { kind: "unreachable" } } as const;
 
 type Target = Parameters<AccountApi["registerPush"]>[0];
@@ -30,6 +39,9 @@ function world(kind: Target["kind"] = "web") {
     target: null as string | null,
     taken: null as Target | null,
     takes: true,
+    /** What the account chose, and the title that this browser shows. */
+    news: { when: "off" } as News,
+    title: null as string | null,
     /** The next answer of the hub, in place of its own, though it did as asked. */
     lost: null as "readPush" | "registerPush" | "removePush" | null,
   };
@@ -46,8 +58,9 @@ function world(kind: Target["kind"] = "web") {
       if (w.permission !== "unsupported") w.permission = w.answer;
       return w.permission === "granted";
     },
-    subscribe: async () => {
+    subscribe: async (_, words) => {
       if (w.serviceDown) throw new Error("push service not available");
+      w.title = words.title;
       w.subscription ??= w.fresh.shift() ?? "";
       return w.subscription;
     },
@@ -65,7 +78,7 @@ function world(kind: Target["kind"] = "web") {
         kinds: w.kinds,
         application_server_key: w.key,
         registered: w.target === null ? null : kind,
-        news: { when: "off" },
+        news: w.news,
       }),
     registerPush: async (target) => {
       if (w.takes) [w.target, w.taken] = [w.subscription, target];
@@ -75,11 +88,15 @@ function world(kind: Target["kind"] = "web") {
       w.target = null;
       return answer("removePush", null);
     },
+    chooseNews: async (news) => {
+      w.news = news;
+      return { ok: true, value: news };
+    },
   };
   /** The next start of the app: a new store over the same browser and hub. */
   const start = async () => {
     const store = new PushStore(api);
-    await store.check(WORDS);
+    await store.check(TEXTS);
     return store;
   };
   return { w, start };
@@ -90,7 +107,7 @@ const kind = (store: PushStore): PushState["kind"] => store.getSnapshot().state.
 async function turnedOn() {
   const { w, start } = world();
   const store = await start();
-  await store.press("turn_on", WORDS);
+  await store.press("turn_on", TEXTS);
   expect([kind(store), w.target]).toEqual(["on", "https://push.example/1"]);
   return { w, start, store };
 }
@@ -100,7 +117,7 @@ it("asks for the permission only in a press, and offers the push until the perso
   const store = await start();
   expect(store.getSnapshot()).toMatchObject({ state: { kind: "off" }, offered: true });
   expect([w.asked, w.subscription]).toEqual([0, null]);
-  await store.press("turn_off", WORDS);
+  await store.press("turn_off", TEXTS);
   expect(store.getSnapshot().offered).toBe(false);
   expect((await start()).getSnapshot()).toMatchObject({ state: { kind: "off" }, offered: false });
   expect(w.asked).toBe(0);
@@ -111,7 +128,7 @@ it("leads to the home screen until the person answers, unless the hub sends no p
   w.permission = "home_screen";
   const store = await start();
   expect(store.getSnapshot()).toMatchObject({ state: { kind: "home_screen" }, offered: true });
-  await store.press("turn_off", WORDS);
+  await store.press("turn_off", TEXTS);
   expect(store.getSnapshot()).toMatchObject({ state: { kind: "home_screen" }, offered: false });
   w.key = null;
   expect(kind(await start())).toBe("no_key");
@@ -128,7 +145,7 @@ it.each<[string, (w: ReturnType<typeof world>["w"]) => void, PushState["kind"]]>
   const { w, start } = world();
   const store = await start();
   change(w);
-  await store.press("turn_on", WORDS);
+  await store.press("turn_on", TEXTS);
   expect([kind(store), w.target]).toEqual([expected, null]);
 });
 
@@ -152,7 +169,7 @@ it.each([
   // A phone needs no key of the hub.
   [w.key, w.fresh] = [null, ["00fc"]];
   const store = await start();
-  await store.press("turn_on", WORDS);
+  await store.press("turn_on", TEXTS);
   expect([kind(store), w.taken]).toEqual(["on", taken]);
   w.kinds = ["web"];
   expect(kind(await start())).toBe("no_key");
@@ -162,10 +179,21 @@ it.each([
 it("ends the target and the subscription when turned off, also after a lost answer", async () => {
   const { w, start, store } = await turnedOn();
   w.lost = "readPush";
-  await store.press("turn_off", WORDS);
+  await store.press("turn_off", TEXTS);
   expect([kind(store), w.target]).toEqual(["failed", "https://push.example/1"]);
   expect(kind(await start())).toBe("off");
   expect([w.target, w.subscription]).toEqual([null, null]);
+});
+
+it("shows the words that go with what the account chose, on this device or another", async () => {
+  const { w, start, store } = await turnedOn();
+  expect(w.title).toBe("sign-in");
+  await store.chooseNews({ when: "as_it_happens" }, TEXTS);
+  await store.check(TEXTS);
+  expect(w.title).toBe("news");
+  w.news = { when: "off" };
+  await start();
+  expect(w.title).toBe("sign-in");
 });
 
 it("ends what the browser no longer shows, and what another account left", async () => {
@@ -182,7 +210,7 @@ it("ends what the browser no longer shows, and what another account left", async
 it("ends the target also when the browser cannot end its subscription", async () => {
   const { w, store } = await turnedOn();
   w.stuck = true;
-  await store.press("turn_off", WORDS);
+  await store.press("turn_off", TEXTS);
   expect([kind(store), w.target]).toEqual(["off", null]);
 });
 

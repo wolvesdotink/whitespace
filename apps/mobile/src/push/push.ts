@@ -1,19 +1,34 @@
 // Whether this device is told of a new sign-in by push. The person's choice
 // is this device's, the target is the hub's, and the subscription is the
 // browser's or the phone's: `PushStore` brings the last two in line with the
-// first.
+// first. Whether the account is also told of news is a choice at the hub, for
+// all its devices.
 
 import type { components } from "@whitespace/api-client";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Outcome } from "../session/controller";
 import { type DeviceValue, storedValue } from "../session/deviceValue";
 import type { Problem } from "../session/problems";
 import type { KeyValue } from "../stories/opened";
 
-/** The two sentences of the notification, in the person's language. */
-export type PushWords = { readonly title: string; readonly body: string };
+/** The two sentences of the notification, in the person's language, and where a press leads. */
+export type PushWords = {
+  readonly title: string;
+  readonly body: string;
+  readonly opens: "/signed-in-devices" | "/inbox";
+};
+
+/** What an account chose about news: the hub's answer, with the hour in UTC. */
+export type News = components["schemas"]["News"];
+
+/**
+ * The words for an account that is told of sign-ins alone, and for one that is
+ * told of news too. They follow from the choice, not from the cause, which no
+ * push names.
+ */
+export type PushTexts = { readonly signIn: PushWords; readonly news: PushWords };
 
 /** What the push worker, or the phone's module, tells the app. */
-export type PushMessage = "open_devices" | "subscription_changed";
+export type PushMessage = "pressed" | "subscription_changed";
 
 type Target = components["schemas"]["NewPushTarget"];
 
@@ -85,6 +100,8 @@ export type PushSnapshot = {
   readonly busy: boolean;
   /** The app offers to turn it on, until the person answers. */
   readonly offered: boolean;
+  /** What the hub last said that the account chose. Null before it said so. */
+  readonly news: News | null;
 };
 
 function targetOf(kind: Target["kind"], address: string): Target {
@@ -98,12 +115,15 @@ function targetOf(kind: Target["kind"], address: string): Target {
   }
 }
 
+const wordsOf = (news: News | null, texts: PushTexts): PushWords =>
+  news === null || news.when === "off" ? texts.signIn : texts.news;
+
 export class PushStore {
   readonly #api: AccountApi;
   readonly #listeners = new Set<() => void>();
   /** The choice, for a storage that keeps nothing. */
   #choice: string | null = null;
-  #snapshot: PushSnapshot = { state: { kind: "reading" }, busy: false, offered: false };
+  #snapshot: PushSnapshot = { state: { kind: "reading" }, busy: false, offered: false, news: null };
   /** The last check, so that two never run at once. */
   #last: Promise<void> = Promise.resolve();
 
@@ -119,9 +139,9 @@ export class PushStore {
   };
 
   /** Brings the hub and the browser in line with the choice, and reads where they stand. */
-  check(words: PushWords): Promise<void> {
+  check(texts: PushTexts): Promise<void> {
     this.#last = this.#last.then(async () => {
-      const state = await this.#converge(words).catch(
+      const state = await this.#converge(texts).catch(
         (): PushState => ({ kind: "failed", problem: { kind: "unexpected" } }),
       );
       // The offer also shows why turning it on did not work.
@@ -133,17 +153,42 @@ export class PushStore {
   }
 
   /** What a press does. Browsers let a page ask for the permission only in the press itself. */
-  async press(what: "turn_on" | "turn_off" | "check", words: PushWords): Promise<void> {
+  async press(what: "turn_on" | "turn_off" | "check", texts: PushTexts): Promise<void> {
     if (this.#snapshot.busy) return;
     this.#set({ busy: true });
     // Without a yes nothing is chosen, and the check says why.
     if (what === "turn_on" && (await this.#api.push.ask().catch(() => false))) this.#choose("on");
     if (what === "turn_off") this.#choose("off");
-    await this.check(words);
+    await this.check(texts);
     this.#set({ busy: false });
   }
 
-  async #converge(words: PushWords): Promise<PushState> {
+  /** Where a press on the notification leads. It asks the hub if nobody knows the choice yet. */
+  async opens(texts: PushTexts): Promise<PushWords["opens"]> {
+    if (this.#snapshot.news === null) await this.check(texts);
+    return wordsOf(this.#snapshot.news, texts).opens;
+  }
+
+  /** What the account chose about news, as the hub holds it now. */
+  async readNews(): Promise<Outcome<News>> {
+    const answer = await this.#api.readPush();
+    return answer.ok ? this.#holds(answer.value.news) : answer;
+  }
+
+  /** Chooses `news` for the account. This browser then shows the words that go with it. */
+  async chooseNews(news: News, texts: PushTexts): Promise<Outcome<News>> {
+    const answer = await this.#api.chooseNews(news);
+    if (!answer.ok) return answer;
+    void this.check(texts);
+    return this.#holds(answer.value);
+  }
+
+  #holds(news: News): Outcome<News> {
+    this.#set({ news });
+    return { ok: true, value: news };
+  }
+
+  async #converge(texts: PushTexts): Promise<PushState> {
     const { push } = this.#api;
     const permission = await push.permission();
     if (permission === "unsupported") return { kind: "unsupported" };
@@ -153,6 +198,8 @@ export class PushStore {
       if (answer.problem.kind === "device_not_accepted") await push.end().catch(() => {});
       return { kind: "failed", problem: answer.problem };
     }
+    const { news } = answer.value;
+    this.#holds(news);
     // Only a browser needs the hub's key. `null`: no push of this kind comes.
     const phone = answer.value.kinds.includes(push.kind) ? "" : null;
     const key = push.kind === "web" ? (answer.value.application_server_key ?? null) : phone;
@@ -170,7 +217,7 @@ export class PushStore {
       const barred = permission === "denied" || permission === "home_screen";
       return { kind: barred ? permission : "off" };
     }
-    const endpoint = await push.subscribe(key, words).catch(() => null);
+    const endpoint = await push.subscribe(key, wordsOf(news, texts)).catch(() => null);
     if (endpoint === null) return { kind: "refused" };
     if (!registered || choice !== endpoint) {
       const taken = await this.#api.registerPush(targetOf(push.kind, endpoint));

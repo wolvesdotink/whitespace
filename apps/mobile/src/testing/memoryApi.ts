@@ -47,7 +47,7 @@ import {
 } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { edits } from "../organisations/voiceMenu";
-import { NO_PUSH, storedPushChoice } from "../push/push";
+import { type News, NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
 import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
@@ -477,6 +477,7 @@ export function memoryApi(
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
   let readers: Readers = "everybody";
+  let news: News = { when: "off" };
   let node: OwnNode | null = null;
   let signed = 0;
   let runs = 0;
@@ -1587,9 +1588,16 @@ export function memoryApi(
     },
     dismissedStorage: () => dismissed.of(OWN),
     // A hub that sends no push. The push tests bring their own.
-    readPush: async () => ({ ok: true, value: { kinds: [], news: { when: "off" } } }),
+    readPush: async () => ({ ok: true, value: { kinds: [], news } }),
     registerPush: async () => ({ ok: true, value: false }),
     removePush: async () => ({ ok: true, value: null }),
+    chooseNews: async (wanted) => {
+      requests.push(`PUT /notifications/push/news ${JSON.stringify(wanted)}`);
+      const answer = queued<News>("chooseNews");
+      if (answer !== undefined) return answer;
+      news = wanted;
+      return { ok: true, value: news };
+    },
     pushChoice: () => pushChoice.of(OWN),
     keptWords: () => options.kept ?? null,
     push: NO_PUSH,

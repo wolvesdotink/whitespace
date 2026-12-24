@@ -3,5 +3,7 @@
   "permission.camera": "Whitespace macht keine Bilder. Du wählst Fotos aus, die du schon hast.",
   "push.heading": "Erfahren, wenn sich jemand anmeldet",
   "push.title": "Bitte prüfe dein Konto",
-  "push.body": "Öffne Whitespace, um zu sehen, was sich geändert hat."
+  "push.body": "Öffne Whitespace, um zu sehen, was sich geändert hat.",
+  "push.newsTitle": "Neues in deinem Konto",
+  "push.newsBody": "Öffne Whitespace, um zu sehen, was es ist."
 }

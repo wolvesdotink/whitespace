@@ -24,7 +24,8 @@ class PushService : FirebaseMessagingService() {
 
   /** Firebase shows the notification itself, but not while the app is in front. */
   override fun onMessageReceived(message: RemoteMessage) {
-    if (message.notification != null) show(this, message.messageId ?: message.sentTime.toString())
+    val hub = message.notification ?: return
+    show(this, hub, message.messageId ?: message.sentTime.toString())
   }
 }
 
@@ -36,7 +37,8 @@ internal const val PRESS = "google.message_id"
 internal fun registration(context: Context) = File(context.noBackupFilesDir, "push-registered")
 
 /** The same notification as the one Firebase makes of the hub's push. */
-private fun show(context: Context, id: String) {
+private fun show(context: Context, hub: RemoteMessage.Notification, id: String) {
+  val isNews = hub.titleLocalizationKey == "push_news_title"
   val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
   open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(PRESS, id)
   val press = PendingIntent.getActivity(
@@ -44,8 +46,8 @@ private fun show(context: Context, id: String) {
   )
   val notification = NotificationCompat.Builder(context, CHANNEL)
     .setSmallIcon(R.drawable.push)
-    .setContentTitle(context.getString(R.string.push_title))
-    .setContentText(context.getString(R.string.push_body))
+    .setContentTitle(context.getString(if (isNews) R.string.push_news_title else R.string.push_title))
+    .setContentText(context.getString(if (isNews) R.string.push_news_body else R.string.push_body))
     .setContentIntent(press)
     .setAutoCancel(true)
     .build()

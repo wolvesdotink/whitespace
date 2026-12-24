@@ -1044,6 +1044,8 @@ export interface AccountApi extends BlocksApi {
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
   registerPush(target: components["schemas"]["NewPushTarget"]): Promise<Outcome<boolean>>;
   removePush(): Promise<Outcome<null>>;
+  /** Chooses when the account's devices are told of news. Answers what the hub holds now. */
+  chooseNews(news: components["schemas"]["News"]): Promise<Outcome<components["schemas"]["News"]>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
   /** The words not sent, where this device keeps them (`state/keptWords.ts`). */
@@ -3756,6 +3758,12 @@ export class SessionController {
         const answer = await hub.delete("/notifications/push");
         return answer.ok
           ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      chooseNews: async (news) => {
+        const answer = await hub.put("/notifications/push/news", { body: news });
+        return answer.ok
+          ? { ok: true, value: answer.data }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       pushChoice: () => whileLive(env.pushChoice.of(account)),

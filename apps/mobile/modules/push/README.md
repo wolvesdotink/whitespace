@@ -2,7 +2,7 @@
 
 The native module `WhitespacePush`, which `src/push/nativePush.ts` calls: the permission, the address at Apple or Google, and that a notification was pressed. The rules (one offer, one choice, when the hub's target starts and ends) are those of the browser, in `src/push/push.ts`; see "Being told of a sign-in" in [the app's README](../../README.md). What the hub sends stands in [ws-phone-push](../../../../crates/ws-phone-push/README.md).
 
-The phone shows the notification itself while the app is closed, with the texts `push_title` and `push_body`. `app.config.js` writes them into the generated projects from the message catalogues, in English and German. An iPhone takes the phone's language, also where the person gave the app another one; Android takes the app's. A phone in a third language shows the English ones.
+The phone shows the notification itself while the app is closed, with the two texts that the hub names: `push_title` and `push_body`, or `push_news_title` and `push_news_body` for an account that chose to be told of news. `app.config.js` writes them into the generated projects from the message catalogues, in English and German. An iPhone takes the phone's language, also where the person gave the app another one; Android takes the app's. A phone in a third language shows the English ones.
 
 ## The builds
 
