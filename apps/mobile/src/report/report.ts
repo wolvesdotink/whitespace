@@ -103,6 +103,13 @@ export const SUBJECT_WORDS: Readonly<
   },
 };
 
+/** The words for a request that an organisation reports, which reports nothing else. */
+export const VOICE_WORDS = {
+  ...SUBJECT_WORDS.request,
+  notice: "report.voice.notice",
+  repeat: "report.voice.repeat",
+} as const satisfies Record<string, MessageId>;
+
 /** The categories in the order the form offers them, the protocol's. */
 export const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
 

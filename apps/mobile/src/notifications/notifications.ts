@@ -5,7 +5,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
-import { REQUESTS_PATH, termsHref } from "../collaborations/routes";
+import { REQUESTS_PATH, requestsPath, termsHref } from "../collaborations/routes";
 import { GIVEN_PATH, MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
 import {
   ORGANISATIONS_PATH,
@@ -13,6 +13,7 @@ import {
   organisationDevicesHref,
   organisationHref,
   organisationProjectsHref,
+  organisationReportsHref,
 } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
@@ -105,8 +106,8 @@ function complaintIn(notification: Notification): string | null {
 /**
  * What was decided on each complaint, by its id, from the newest page of the
  * statements and of the reports, which own it. Leaves out a decision that
- * stood after this complaint and fell later, after somebody else's. An
- * `organisation` reports nothing, so its outcomes stand in its statements.
+ * stood after this complaint and fell later, after somebody else's. An editor
+ * of `organisation` reads no reports of it, and so not the outcome of one.
  */
 async function readComplaints(
   api: AccountApi,
@@ -130,7 +131,7 @@ async function readComplaints(
   };
   const [statements, reports] = await Promise.all([
     api.readStatements(null, organisation),
-    voice ? null : api.readReports(null),
+    api.readReports(null, organisation),
   ]);
   if (statements.ok) {
     const { nextCursor: _, ...lists } = statements.value;
@@ -138,7 +139,7 @@ async function readComplaints(
       add(complaint, reversed_at);
     }
   }
-  if (reports?.ok) {
+  if (reports.ok) {
     const { nextCursor: _, ...lists } = reports.value;
     for (const { decision } of Object.values(lists).flat()) {
       add(decision?.complaint, decision?.reversed_at);
@@ -181,6 +182,13 @@ const VOICE_DECISIONS: KindLinks = [
   },
 ];
 
+const VOICE_REPORTS: KindLinks = [
+  {
+    label: "reports.voice.title",
+    href: (_, organisation) => organisationReportsHref(organisation),
+  },
+];
+
 /** The hub tells them to owners and admins alone, who act there. */
 const VOICE_PROJECTS: KindLinks = [
   {
@@ -190,10 +198,11 @@ const VOICE_PROJECTS: KindLinks = [
 ];
 
 /** The words of a kind that leads to the terms of a request to work together. */
-const ofTerms = (sentence: MessageId): KindWords => ({
+const ofTerms = (sentence: MessageId, voice: MessageId): KindWords => ({
   members: new Set(["kind", "request"]),
   sentence,
   links: [{ label: "collaborations.terms.open", href: (request) => termsHref(request) }],
+  voice: { sentence: voice, links: [{ label: "collaborations.terms.open", href: termsHref }] },
 });
 
 /** The kinds of requests to work together, whose pages a build may leave out. */
@@ -204,11 +213,23 @@ const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
       members: new Set(["kind", "request"]),
       sentence: "notifications.collaborationRequested",
       links: [{ label: "collaborations.link", href: REQUESTS_PATH }],
+      voice: {
+        sentence: "notifications.voice.collaborationRequested",
+        links: [
+          {
+            label: "collaborations.linkFor",
+            href: (_, organisation) => requestsPath(organisation),
+          },
+        ],
+      },
     },
   ],
-  ["collaboration_accepted", ofTerms("notifications.collaborationAccepted")],
-  ["terms_written", ofTerms("notifications.termsWritten")],
-  ["terms_signed", ofTerms("notifications.termsSigned")],
+  [
+    "collaboration_accepted",
+    ofTerms("notifications.collaborationAccepted", "notifications.voice.collaborationAccepted"),
+  ],
+  ["terms_written", ofTerms("notifications.termsWritten", "notifications.voice.termsWritten")],
+  ["terms_signed", ofTerms("notifications.termsSigned", "notifications.voice.termsSigned")],
 ];
 
 /**
@@ -277,6 +298,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "case_id"]),
       sentence: "notifications.requestRemoved",
       links: [{ label: "statements.link", href: "/decisions" }],
+      voice: { sentence: "notifications.voice.requestRemoved", links: VOICE_DECISIONS },
     },
   ],
   [
@@ -309,6 +331,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "report_id"]),
       sentence: "notifications.reportDecided",
       links: [{ label: "reports.link", href: "/reports" }],
+      voice: { sentence: "notifications.voice.reportDecided", links: VOICE_REPORTS },
     },
   ],
   [
@@ -320,7 +343,10 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
         { label: "statements.link", href: "/decisions" },
         { label: "reports.link", href: "/reports" },
       ],
-      voice: { sentence: "notifications.voice.complaintDecided", links: VOICE_DECISIONS },
+      voice: {
+        sentence: "notifications.voice.complaintDecided",
+        links: [...VOICE_DECISIONS, ...VOICE_REPORTS],
+      },
     },
   ],
   [

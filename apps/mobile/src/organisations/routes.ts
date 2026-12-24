@@ -60,6 +60,11 @@ export function organisationDecisionsHref(id: string): Href {
   return { pathname: "/organisation-decisions/[organisation]", params: { organisation: id } };
 }
 
+/** What an organisation reported and what became of it, for its owners and admins, by id. */
+export function organisationReportsHref(id: string): Href {
+  return { pathname: "/organisation-reports/[organisation]", params: { organisation: id } };
+}
+
 /** One organisation as its members see it, by id. */
 export function organisationHref(id: string): Href {
   return { pathname: "/organisation/[organisation]", params: { organisation: id } };

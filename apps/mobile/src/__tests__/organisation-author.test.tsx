@@ -107,6 +107,8 @@ it("leads from a post under its name in the feed to its page, and from there to 
     .replace("{what}", en["people.organisation"]);
   await fireEvent.press(screen.getByRole("link", { name }));
   expect(await screen.findByText("Prints and paper.")).toBeOnTheScreen();
+  // A build that does not offer working together asks nothing about it either.
+  expect(requests.join()).not.toContain("/collaborations/");
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   expect(await screen.findByRole("heading", { name: "Studio North" })).toBeOnTheScreen();
   expect(screen.getByText("The ink is dry.")).toBeOnTheScreen();

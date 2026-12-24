@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -28,6 +28,7 @@ import {
   reportBody,
   SUBJECT_WORDS,
   type Subject,
+  VOICE_WORDS,
 } from "./report";
 
 /** Where focus goes once the form's state changed. */
@@ -48,6 +49,7 @@ export function ReportScreen({
   subject,
   lostWords = "report.lost",
   onLeave,
+  actsFor,
 }: {
   api: Pick<AccountApi, "reportPost">;
   subject: Subject;
@@ -55,9 +57,11 @@ export function ReportScreen({
   lostWords?: MessageId;
   /** Where "Back" and "Cancel" go, if not back to the page before. */
   onLeave?: () => void;
+  /** Says for which organisation the person reports, if they do; the words then are about that. */
+  actsFor?: ReactNode;
 }) {
   const intl = useIntl();
-  const words = SUBJECT_WORDS[subject.kind];
+  const words = actsFor === undefined ? SUBJECT_WORDS[subject.kind] : VOICE_WORDS;
   const theme = useTheme();
   const back = useLeave();
   const leave = onLeave ?? back;
@@ -128,7 +132,11 @@ export function ReportScreen({
               </View>
               <Text>{intl.formatMessage({ id: "report.next" })}</Text>
               {form.receipt.code == null ? (
-                <Text>{intl.formatMessage({ id: "report.where" })}</Text>
+                <Text>
+                  {intl.formatMessage({
+                    id: actsFor === undefined ? "report.where" : "report.voice.where",
+                  })}
+                </Text>
               ) : (
                 <>
                   <Text>{intl.formatMessage({ id: "openReport.keep" })}</Text>
@@ -204,6 +212,7 @@ export function ReportScreen({
             {intl.formatMessage({ id: words.title })}
           </Text>
         </View>
+        {actsFor}
         <Text>{intl.formatMessage({ id: words.intro })}</Text>
         {words.notice !== undefined && <Text>{intl.formatMessage({ id: words.notice })}</Text>}
         <Choices

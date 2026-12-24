@@ -19,12 +19,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import type {
-  CollaborationRequest,
-  CollaborationsApi,
-  EndedRequest,
-  RequestList,
-} from "../collaborations/api";
+import type { CollaborationsApi } from "../collaborations/api";
 import {
   type Device,
   type DeviceList,
@@ -98,7 +93,7 @@ import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
 import type { VoiceApi } from "../voice/api";
-import { memoryCollaborations } from "./memoryCollaborations";
+import { memoryCollaborations, type StoredRequests } from "./memoryCollaborations";
 import {
   memoryOrganisations,
   memoryProjects,
@@ -286,9 +281,7 @@ export type World = {
   /** Every project, in the same way. */
   projects: Map<string, StoredProject>;
   /** The requests to work together of the own account, newest first. */
-  collaborations: Record<RequestList, CollaborationRequest[]> & {
-    ended?: readonly EndedRequest[];
-  };
+  collaborations: StoredRequests;
   /** The terms of its accepted requests, by the id of the request. */
   terms: Map<string, TermsRead>;
 };
@@ -755,8 +748,8 @@ export function memoryApi(
         },
       };
     },
-    readReports: async (cursor) => {
-      requests.push("GET /moderation/reports");
+    readReports: async (cursor, organisation) => {
+      requests.push(`GET /moderation/reports${ofOrganisation(organisation)}`);
       const answer = queued<ReportsPage>("readReports");
       if (answer !== undefined) return answer;
       // As the hub: one page of all, then split by what was reported.
@@ -797,8 +790,8 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       return { ok: true, value: { complaint_id: "c".repeat(32), received_at: state.time } };
     },
-    reportPost: async () => {
-      requests.push("POST /moderation/reports");
+    reportPost: async (_, organisation) => {
+      requests.push(`POST /moderation/reports${ofOrganisation(organisation)}`);
       return {
         ok: true,
         value: { report_id: "r".repeat(32), received_at: state.time, repeat: false },

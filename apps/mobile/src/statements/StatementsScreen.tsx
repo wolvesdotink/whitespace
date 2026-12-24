@@ -114,7 +114,9 @@ function StatementPanel({
         <RemovedPage words={entry.statement.organisation} notice />
       )}
       {entry.statement.project != null && <RemovedPage words={entry.statement.project} />}
-      {entry.statement.request != null && <RemovedRequest words={entry.statement.request} />}
+      {entry.statement.request != null && (
+        <RemovedRequest words={entry.statement.request} voice={organisation !== undefined} />
+      )}
       {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
@@ -214,8 +216,14 @@ function RemovedPage({
   );
 }
 
-/** The reported words of the account in a request to work together, whatever stands there by now. */
-function RemovedRequest({ words }: { words: NonNullable<Statement["request"]> }) {
+/** The reported words of the account, or of its organisation, in a request to work together, whatever stands there by now. */
+function RemovedRequest({
+  words,
+  voice,
+}: {
+  words: NonNullable<Statement["request"]>;
+  voice: boolean;
+}) {
   const intl = useIntl();
   const terms = words.terms ?? null;
   const said = (texts: readonly string[]) => {
@@ -225,7 +233,9 @@ function RemovedRequest({ words }: { words: NonNullable<Statement["request"]> })
   return (
     <>
       <Text variant="label" level={3}>
-        {intl.formatMessage({ id: "statements.requestTitle" })}
+        {intl.formatMessage({
+          id: voice ? "statements.voice.requestTitle" : "statements.requestTitle",
+        })}
       </Text>
       {said([words.title, words.brief])}
       {terms !== null && (

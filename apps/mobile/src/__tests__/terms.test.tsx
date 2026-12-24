@@ -53,6 +53,7 @@ function version(
     bytes: new Uint8Array(),
     terms: changes && { ...TERMS, number, ...changes },
     signatures: NOBODY,
+    signers: { first: null, second: null },
     ...of,
   };
 }
@@ -78,7 +79,18 @@ function hub(versions: TermsVersion[], of: Partial<TermsRead> = {}) {
       sent: [],
     },
     terms: new Map([
-      [REQUEST, { side: "second", versions, holds: null, project: null, removed: false, ...of }],
+      [
+        REQUEST,
+        {
+          side: "second",
+          versions,
+          holds: null,
+          project: null,
+          removed: false,
+          organisations: { first: false, second: false },
+          ...of,
+        },
+      ],
     ]),
   });
 }
@@ -317,6 +329,7 @@ it("shows a newer version instead of signing it, and asks anew", async () => {
     holds: null,
     project: null,
     removed: false,
+    organisations: { first: false, second: false },
   });
   await confirm();
   expect(await screen.findByText(en["collaborations.error.termsChanged"])).toBeOnTheScreen();

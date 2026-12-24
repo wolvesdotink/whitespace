@@ -21,6 +21,7 @@ export type NewRequest = Readonly<Record<"account" | "title" | "brief" | "creati
 /** The two lists of an account. */
 export type RequestList = "received" | "sent";
 
+/** What one side does: the account, or an organisation of which it is an owner or admin. */
 export interface CollaborationsApi {
   /** Who may ask the account. */
   readRequestsFrom(): Promise<Outcome<RequestsFrom>>;
@@ -59,6 +60,23 @@ export interface CollaborationsApi {
   takeBackRequest(id: string): Promise<Outcome<null>>;
 }
 
+/** What the account does for itself. */
+export interface OwnCollaborationsApi extends CollaborationsApi {
+  /** What it does for `organisation` (hex), or with `null` for itself. */
+  of(organisation: string | null): CollaborationsApi;
+}
+
+/** Reads and signs terms with the keys the session holds. */
+type Held = {
+  readTerms(request: string, organisation: string | null): Promise<Outcome<TermsRead>>;
+  signTerms(
+    request: string,
+    side: TermsSide,
+    version: TermsVersion,
+    organisation: string | null,
+  ): Promise<Outcome<null>>;
+};
+
 type Failure = { readonly ok: false; readonly error: Parameters<typeof problemOf>[0] };
 
 const failed = ({ error }: Failure) =>
@@ -66,28 +84,38 @@ const failed = ({ error }: Failure) =>
 const done = (answer: { readonly ok: true } | Failure): Outcome<null> =>
   answer.ok ? { ok: true, value: null } : failed(answer);
 
-/** `held` reads and signs terms with the keys the session holds. */
-export function collaborationsApi(
-  hub: ApiClient,
-  held: Pick<CollaborationsApi, "readTerms" | "signTerms">,
-): CollaborationsApi {
+export function collaborationsApi(hub: ApiClient, held: Held): OwnCollaborationsApi {
+  const own = sideApi(hub, held, null);
+  return {
+    ...own,
+    of: (organisation) => (organisation === null ? own : sideApi(hub, held, organisation)),
+  };
+}
+
+function sideApi(hub: ApiClient, held: Held, organisation: string | null): CollaborationsApi {
+  // Signed with the request, so nobody can turn what was done for one side into the other's.
+  const query = organisation === null ? {} : { organisation };
+  const pageOf = (cursor: string | null) => ({ ...query, ...(cursor !== null && { cursor }) });
   return {
     readRequestsFrom: async () => {
-      const answer = await hub.get("/collaborations/requests-from");
+      const answer = await hub.get("/collaborations/requests-from", { query });
       return answer.ok ? { ok: true, value: answer.data.requests_from } : failed(answer);
     },
     setRequestsFrom: async (from) => {
       const body = { requests_from: from };
-      const answer = await hub.put("/collaborations/requests-from", { body });
+      const answer = await hub.put("/collaborations/requests-from", { query, body });
       return answer.ok ? { ok: true, value: from } : failed(answer);
     },
     readMayAsk: async (account) => {
-      const answer = await hub.get("/collaborations/reach/{account}", { path: { account } });
+      const answer = await hub.get("/collaborations/reach/{account}", {
+        path: { account },
+        query,
+      });
       return answer.ok ? { ok: true, value: answer.data.reachable } : failed(answer);
     },
     sendRequest: async ({ creationKey, ...words }) => {
       const body = { ...words, creation_key: creationKey };
-      const sent = done(await hub.post("/collaborations/requests", { body }));
+      const sent = done(await hub.post("/collaborations/requests", { query, body }));
       const refused = !sent.ok && sent.problem.kind === "collaboration" && sent.problem.code;
       // The hub says the same of terms that nobody can sign.
       return refused === "not_reachable"
@@ -96,7 +124,7 @@ export function collaborationsApi(
     },
     readRequests: async (list, cursor) => {
       const answer = await hub.get(`/collaborations/requests/${list}`, {
-        query: cursor === null ? {} : { cursor },
+        query: pageOf(cursor),
       });
       if (!answer.ok) return failed(answer);
       const { requests, next_cursor } = answer.data;
@@ -104,22 +132,22 @@ export function collaborationsApi(
     },
     readEndedRequests: async (cursor) => {
       const answer = await hub.get("/collaborations/requests/ended", {
-        query: cursor === null ? {} : { cursor },
+        query: pageOf(cursor),
       });
       if (!answer.ok) return failed(answer);
       const { requests, next_cursor } = answer.data;
       return { ok: true, value: { items: requests, nextCursor: next_cursor ?? null } };
     },
     writeTerms: async (id, body) =>
-      done(await hub.post("/collaborations/requests/{id}/terms", { path: { id }, body })),
-    signTerms: held.signTerms,
+      done(await hub.post("/collaborations/requests/{id}/terms", { path: { id }, query, body })),
+    signTerms: (request, side, version) => held.signTerms(request, side, version, organisation),
     readTerms: async (request) =>
       isPageId(request)
-        ? held.readTerms(request)
+        ? held.readTerms(request, organisation)
         : { ok: false, problem: { kind: "collaboration", code: "request_not_found" } },
     answerRequest: async (id, answer) =>
-      done(await hub.post(`/collaborations/requests/{id}/${answer}`, { path: { id } })),
+      done(await hub.post(`/collaborations/requests/{id}/${answer}`, { path: { id }, query })),
     takeBackRequest: async (id) =>
-      done(await hub.delete("/collaborations/requests/{id}", { path: { id } })),
+      done(await hub.delete("/collaborations/requests/{id}", { path: { id }, query })),
   };
 }

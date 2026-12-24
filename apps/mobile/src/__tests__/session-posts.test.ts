@@ -590,6 +590,33 @@ describe("a post by an organisation", () => {
     expect(await complain()).toEqual(lost);
   });
 
+  it("has a request reported and its reports read for the organisation, until the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const lost = { ok: false, problem: { kind: "voice", why: "reports" } };
+    const refusal = problem(404, "organisation_not_found");
+    const asked = { query: `organisation=${AUTHOR}`, signed: true };
+    const received = { report_id: B, received_at: SIGNED_AT };
+    hub.queue(
+      "POST /moderation/reports",
+      { status: 201, body: received },
+      refusal,
+      problem(403, "reports_set_aside"),
+    );
+    const named = { collaboration_request_id: B, category: "fraud", ground: "guideline" } as const;
+    const report = () => api.reportPost({ ...named, explanation: "It asks for a fee." }, AUTHOR);
+    expect(await report()).toEqual({ ok: true, value: { ...received, repeat: false } });
+    expect(hub.requests.at(-1)).toMatchObject(asked);
+    expect(await report()).toEqual(lost);
+    // Its reports are set aside, not those of the account.
+    const setAside = { kind: "voice", why: "reports_set_aside" };
+    expect(await report()).toEqual({ ok: false, problem: setAside });
+    const none = { reports: [], comment_reports: [], next_cursor: null };
+    hub.queue("GET /moderation/reports", { status: 200, body: none }, refusal);
+    expect(await api.readReports(null, AUTHOR)).toMatchObject({ value: { reports: [] } });
+    expect(hub.requests.at(-1)).toMatchObject(asked);
+    expect(await api.readReports(null, AUTHOR)).toEqual(lost);
+  });
+
   it("has its notifications read for the organisation, until the account may not", async () => {
     const { hub, api } = await signedIn();
     const read = () => api.readNotifications({ cursor: "7", newerThan: null }, AUTHOR);

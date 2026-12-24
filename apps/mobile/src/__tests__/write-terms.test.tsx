@@ -45,6 +45,7 @@ const version = (
     bytes: new Uint8Array(),
     terms,
     signatures: { first: "missing", second: "missing" },
+    signers: { first: null, second: null },
     ...of,
   };
 };
@@ -70,7 +71,18 @@ function hub(versions: TermsVersion[], of: Partial<TermsRead> = {}) {
       sent: [],
     },
     terms: new Map([
-      [REQUEST, { side: "second", versions, holds: null, project: null, removed: false, ...of }],
+      [
+        REQUEST,
+        {
+          side: "second",
+          versions,
+          holds: null,
+          project: null,
+          removed: false,
+          organisations: { first: false, second: false },
+          ...of,
+        },
+      ],
     ]),
   });
   const written: TermsInput[] = [];
@@ -201,6 +213,7 @@ it("shows a version that came meanwhile above the words, and sends the next numb
     holds: null,
     project: null,
     removed: false,
+    organisations: { first: false, second: false },
   });
   await press("Send version 2");
   const newer = await screen.findByTestId("terms-newer");
@@ -225,6 +238,7 @@ it("closes the form once the request was removed, and says why", async () => {
     holds: null,
     project: null,
     removed: true,
+    organisations: { first: false, second: false },
   });
   await press("Send version 2");
   expect(await screen.findByText(en["collaborations.error.removed"])).toBeOnTheScreen();

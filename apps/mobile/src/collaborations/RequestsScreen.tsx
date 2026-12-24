@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -14,15 +14,15 @@ import { type Change, ChangeNotice, useChange } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { BylineView } from "../page/Timeline";
-import { bylineOf, nameOf } from "../people/PeopleList";
-import { pageHref } from "../people/routes";
+import { personByline, personName } from "../people/PeopleList";
 import { useLeave } from "../people/useLeave";
 import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
+import { ActsForOne } from "./ActsFor";
 import type { RequestList, RequestsFrom } from "./api";
-import type { EndedEntry, RequestEntry } from "./requests";
+import type { EndedEntry, RequestEntry, Requests } from "./requests";
 import { reportRequestHref, termsHref } from "./routes";
 
 const wordsOf = (list: RequestList | "ended") =>
@@ -34,17 +34,20 @@ const wordsOf = (list: RequestList | "ended") =>
     loadingMore: "collaborations.loadingMore",
   }) as const;
 
-const REQUESTS_FROM: HeldSetting<RequestsFrom> = {
-  choices: (["everyone", "verified_organisations", "following", "nobody"] as const).map(
+const REQUESTS_FROM = ["everyone", "verified_organisations", "following", "nobody"] as const;
+
+/** Who may ask the account, or `organisation`, which follows nobody. */
+const requestsFrom = (organisation: string | null): HeldSetting<RequestsFrom> => ({
+  choices: REQUESTS_FROM.filter((from) => organisation === null || from !== "following").map(
     (value) => ({
       value,
       label: `collaborations.from.${value}`,
       holds: `collaborations.fromNow.${value}`,
     }),
   ),
-  read: (api) => api.collaborations.readRequestsFrom(),
-  save: (api, wanted) => api.collaborations.setRequestsFrom(wanted),
-};
+  read: (api) => api.collaborations.of(organisation).readRequestsFrom(),
+  save: (api, wanted) => api.collaborations.of(organisation).setRequestsFrom(wanted),
+});
 
 /** What a person does with an open request. Accepting binds to nothing, so it asks nothing. */
 type Act = "accept" | "decline" | "takeBack";
@@ -54,12 +57,22 @@ type Act = "accept" | "decline" | "takeBack";
  * among the ones it received, and what became of the ones it sent. Both lists
  * are read when the page opens. Who may ask, and the requests to the account
  * that ended, are read once their buttons open them. No number of any, for
- * anyone.
+ * anyone. With `organisation` all of it is that organisation's.
  */
-export function RequestsScreen({ api }: { api: AccountApi }) {
+export function RequestsScreen({
+  api,
+  organisation = null,
+}: {
+  api: AccountApi;
+  organisation?: string | null;
+}) {
   const intl = useIntl();
   const leave = useLeave("/account");
-  const { announcer, requestsReceived, requestsSent } = storesFor(api);
+  const { announcer, requests } = storesFor(api);
+  const lists = requests.of(organisation);
+  const { received: requestsReceived, sent: requestsSent } = lists;
+  const side = api.collaborations.of(organisation);
+  const setting = useMemo(() => requestsFrom(organisation), [organisation]);
   const { first } = useSnapshot(requestsReceived);
   const [choosing, setChoosing] = useState(false);
   const [showsEnded, setShowsEnded] = useState(false);
@@ -73,10 +86,7 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
   const change = useChange(read);
   const run = ({ id, title }: RequestEntry, act: Act) =>
     void change.run(
-      () =>
-        act === "takeBack"
-          ? api.collaborations.takeBackRequest(id)
-          : api.collaborations.answerRequest(id, act),
+      () => (act === "takeBack" ? side.takeBackRequest(id) : side.answerRequest(id, act)),
       () => {
         if (act === "takeBack") requestsSent.filter((item) => item.id !== id);
         else {
@@ -101,7 +111,7 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
         {(request) => (
           <RequestPanel
             key={request.id}
-            {...{ list, request, change }}
+            {...{ list, request, change, organisation }}
             run={(act) => run(request, act)}
           />
         )}
@@ -113,7 +123,7 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
             expanded={showsEnded}
             onPress={() => setShowsEnded(!showsEnded)}
           />
-          {showsEnded && <EndedRequests api={api} />}
+          {showsEnded && <EndedRequests {...{ lists, organisation }} />}
         </>
       )}
     </Section>
@@ -127,6 +137,7 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "collaborations.title" })}
       </Text>
+      {organisation !== null && <ActsForOne {...{ api, organisation }} />}
       <Text>{intl.formatMessage({ id: "collaborations.intro" })}</Text>
       <Panel gap="lg">
         <PillButton
@@ -137,7 +148,7 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
         {choosing && (
           <HeldChoice
             api={api}
-            setting={REQUESTS_FROM}
+            setting={setting}
             question="collaborations.from.question"
             description={["collaborations.from.means"]}
             testID="requests-from"
@@ -154,18 +165,20 @@ export function RequestsScreen({ api }: { api: AccountApi }) {
 function RequestPanel({
   list,
   request,
+  organisation,
   change: { busy, failed },
   run,
 }: {
   list: RequestList;
   request: RequestEntry;
+  organisation: string | null;
   change: Change;
   run: (act: Act) => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const { id, brief, state, account, other, expires_at, removed = false } = request;
+  const { id, brief, state, other, expires_at, removed = false } = request;
   const { confirming, ask, cancel, trigger } = useConfirmation(failed);
   // The words of an account go with it, and with a decision that removed them.
   const title =
@@ -183,10 +196,10 @@ function RequestPanel({
       name: intl.formatMessage({ id: name }, named),
     };
   };
-  const who = other === null ? "" : isolate(nameOf(other, intl));
+  const who = other === null ? "" : isolate(personName(other, intl));
   return (
     <Panel testID="request">
-      <Asked {...{ list, title, brief, account, other }} sentAt={request.sent_at} />
+      <Asked {...{ list, title, brief, other }} sentAt={request.sent_at} />
       <Text tone="muted">
         {intl.formatMessage({ id: STATES[state] }, { date: dateOf(expires_at) })}
       </Text>
@@ -197,7 +210,7 @@ function RequestPanel({
         <PillButton
           label={intl.formatMessage({ id: NAMED_LABELS.openTerms.label })}
           name={intl.formatMessage({ id: NAMED_LABELS.openTerms.name }, named)}
-          {...linkTo(termsHref(id))}
+          {...linkTo(termsHref(id, organisation))}
         />
       )}
       {state !== "open" ? null : confirming ? (
@@ -220,7 +233,11 @@ function RequestPanel({
       )}
       {/* A removed one, or one of a deleted account, has no words left to report. */}
       {list === "received" && request.title !== "" && (
-        <ReportPageLink href={reportRequestHref(id)} labels="reportRequest" name={title} />
+        <ReportPageLink
+          href={reportRequestHref(id, organisation)}
+          labels="reportRequest"
+          name={title}
+        />
       )}
     </Panel>
   );
@@ -231,11 +248,9 @@ function Asked({
   list,
   title,
   brief,
-  account,
   other,
   sentAt,
 }: Pick<RequestEntry, "title" | "brief" | "other"> & {
-  account: string | null | undefined;
   list: RequestList;
   sentAt: number;
 }) {
@@ -253,11 +268,7 @@ function Asked({
         {other === null ? (
           <Text>{intl.formatMessage({ id: "money.list.deleted" })}</Text>
         ) : (
-          <BylineView
-            byline={bylineOf(other, intl, (handle) =>
-              linkTo(pageHref(handle, account ?? undefined)),
-            )}
-          />
+          <BylineView byline={personByline(other, intl, linkTo)} />
         )}
       </View>
       {brief !== "" && <Text>{brief}</Text>}
@@ -270,9 +281,14 @@ function Asked({
  * open, to read and to report. The hub gives no reason for an end, and the app
  * has none to show: one that the other side ended by a block looks like any.
  */
-function EndedRequests({ api }: { api: AccountApi }) {
+function EndedRequests({
+  lists: { ended: requestsEnded },
+  organisation,
+}: {
+  lists: Requests;
+  organisation: string | null;
+}) {
   const intl = useIntl();
-  const { requestsEnded } = storesFor(api);
   useEffect(() => void requestsEnded.refresh(), [requestsEnded]);
   return (
     <>
@@ -281,7 +297,11 @@ function EndedRequests({ api }: { api: AccountApi }) {
         {({ id, title, sent_at, ...request }: EndedEntry) => (
           <Panel key={id} testID="ended-request">
             <Asked list="received" {...request} title={title} sentAt={sent_at} />
-            <ReportPageLink href={reportRequestHref(id)} labels="reportRequest" name={title} />
+            <ReportPageLink
+              href={reportRequestHref(id, organisation)}
+              labels="reportRequest"
+              name={title}
+            />
           </Panel>
         )}
       </PagedEntries>
