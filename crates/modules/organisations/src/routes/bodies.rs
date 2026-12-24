@@ -287,7 +287,8 @@ pub struct OrgInvitationPage {
     pub next_cursor: Option<String>,
 }
 
-/// One match of `GET /organisations/search`.
+/// What names an organisation: a match of `GET /organisations/search`, and
+/// the response of `GET /organisations/{id}/page`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FoundOrganisation {
     /// The organisation, 32 hex digits.

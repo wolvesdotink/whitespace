@@ -371,7 +371,7 @@ export async function readByline(api: NameReader, account: string): Promise<Outc
     return { ok: true, value: { kind: "profile", profile: profile.value } };
   }
   if (!VOICES_OFFERED || api.account === null) return { ok: true, value: { kind: "none" } };
-  const page = await api.organisations.readPublicPage(account);
+  const page = await api.organisations.readFound(account);
   if (page.ok) {
     return { ok: true, value: { kind: "organisation", id: account, name: page.value.name } };
   }

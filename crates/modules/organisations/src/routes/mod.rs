@@ -1,6 +1,6 @@
 //! The HTTP routes of the organisations module, mounted under `/organisations`.
 //!
-//! Every route but the search is signed. Someone who may not know that an organisation exists
+//! Every route but the two in `search` is signed. Someone who may not know that an organisation exists
 //! gets the answer for an id that does not exist.
 
 mod bodies;
@@ -96,6 +96,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
         .routes(limited(
             LimitClass::ProfileSearch,
             routes!(search::search_organisations),
+        ))
+        .routes(limited(
+            LimitClass::HandleLookup,
+            routes!(search::organisation_page),
         ))
         .routes(limited(
             LimitClass::OrganisationWrite,

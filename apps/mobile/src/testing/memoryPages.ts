@@ -138,6 +138,13 @@ export function memoryOrganisations(
           }
         : gone;
     },
+    readFound: async (id) => {
+      hub.requests.push(`GET /organisations/${id}/page`);
+      const { name, website, verifiedAt, pageRemoved } = pages.get(id) ?? {};
+      return name && website && verifiedAt && !pageRemoved
+        ? { ok: true, value: { id, name, website } }
+        : gone;
+    },
     search: async (query, cursor) => {
       hub.requests.push(`GET /organisations/search?q=${query}`);
       const answer = await hub.queued<Page<FoundOrganisation>>("searchOrganisations");

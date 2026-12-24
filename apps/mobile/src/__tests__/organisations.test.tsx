@@ -576,6 +576,17 @@ it("shows no match of a search whose website it cannot read", async () => {
   expect(found).toEqual({ ok: false, problem: { kind: "unexpected" } });
 });
 
+it.each([
+  ["of another organisation", { id: "0".repeat(32), website: "https://north.example" }],
+  ["whose website it cannot read", { id: ID, website: "javascript://north.example" }],
+])("names no author by an answer %s", async (_name, sent) => {
+  const hub = answering({ name: "Studio North", ...sent });
+  expect(await organisationsApi(hub).readFound(ID)).toEqual({
+    ok: false,
+    problem: { kind: "unexpected" },
+  });
+});
+
 describe("what a role is offered", () => {
   const { member, editor, admin, owner } = {
     member: en["organisations.role.member"],

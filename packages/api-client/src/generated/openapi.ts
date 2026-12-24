@@ -3032,6 +3032,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/{id}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what names an organisation.
+         * @description Returns the name and the website of an organisation whose public page
+         *     everyone who is signed in can read. For any other, and for an id that does
+         *     not exist, the same 404, also to its members.
+         *
+         *     The route is unsigned, so the hub does not learn who reads what an
+         *     organisation published, and needs a reading pass, as its page needs an
+         *     account.
+         */
+        get: operations["organisation_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/{id}/shown-members": {
         parameters: {
             query?: never;
@@ -7318,7 +7344,10 @@ export interface components {
              */
             account: string;
         };
-        /** @description One match of `GET /organisations/search`. */
+        /**
+         * @description What names an organisation: a match of `GET /organisations/search`, and
+         *     the response of `GET /organisations/{id}/page`.
+         */
         FoundOrganisation: {
             /** @description The organisation, 32 hex digits. */
             id: string;
@@ -19389,6 +19418,50 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    organisation_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FoundOrganisation"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
