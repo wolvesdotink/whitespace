@@ -156,6 +156,11 @@ function SignedInDevice({
           {...linkTo("/inbox")}
           disabled={busy}
         />
+        <PillButton
+          label={intl.formatMessage({ id: "news.link" })}
+          {...linkTo("/news")}
+          disabled={busy}
+        />
       </Panel>
       {!needsOnboarding(state) && (
         <Panel gap="lg">

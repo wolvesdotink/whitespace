@@ -299,27 +299,41 @@ it.each([
     push: { ...NO_PUSH, permission: async () => "default" },
   };
   const { push } = storesFor(api);
-  await push.check({ title: "", body: "" });
+  await push.check({
+    signIn: { title: "", body: "", opens: "/signed-in-devices" },
+    news: { title: "", body: "", opens: "/inbox" },
+  });
   await renderScreens(api, { index: () => <PushControl push={push} /> });
   const buttons = within(screen.getByTestId("push-control")).getAllByRole("button");
   expect(buttons).toHaveLength(1);
   expect(buttons[0]).toHaveTextContent(en[only]);
 });
 
-it("reads an open list again when the person presses the notification", async () => {
-  let press: (message: PushMessage) => void = () => {};
-  const memory = memoryApi({ devices: [own] });
-  const push = {
-    ...NO_PUSH,
-    listen: (onMessage: typeof press) => {
-      press = onMessage;
-      return () => {};
-    },
-  };
-  const api = { ...memory.api, push };
-  const list = () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />;
-  await renderScreens(api, { "signed-in-devices": list }, "/signed-in-devices");
-  memory.world.devices.push(device("a", AT + 1));
-  await act(async () => press("open_devices"));
-  expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
-});
+it.each([
+  ["the devices", { when: "off" }, "/signed-in-devices"],
+  ["what is new, for an account that is told of news", { when: "as_it_happens" }, "/inbox"],
+] as const)(
+  "a press on the notification leads to %s, under a new sign-in",
+  async (_, news, path) => {
+    let press: (message: PushMessage) => void = () => {};
+    const memory = memoryApi({ devices: [own] });
+    await memory.api.chooseNews(news);
+    const push = {
+      ...NO_PUSH,
+      permission: async () => "default" as const,
+      listen: (onMessage: typeof press) => {
+        press = onMessage;
+        return () => {};
+      },
+    };
+    const api = { ...memory.api, push };
+    const page = () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />;
+    await renderScreens(api, { index: page, "signed-in-devices": page, inbox: page });
+    await act(async () => press("pressed"));
+    expect(screen).toHavePathname(path);
+    // A page that is open already reads the devices again.
+    memory.world.devices.push(device("a", AT + 1));
+    await act(async () => press("pressed"));
+    expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
+  },
+);

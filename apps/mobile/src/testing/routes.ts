@@ -31,6 +31,7 @@ import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
 import NewStoryScreen from "../app/new-story";
+import NewsRoute from "../app/news";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationBlocksScreen from "../app/organisation-blocks/[organisation]";
 import OrganisationComputerScreen from "../app/organisation-computer/[organisation]";
@@ -139,6 +140,7 @@ export const ROUTES = {
   invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
+  news: NewsRoute,
   "who-can-see": WhoCanSeeScreen,
   decisions: DecisionsScreen,
   reports: ReportsScreen,

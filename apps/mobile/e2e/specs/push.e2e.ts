@@ -110,6 +110,15 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
 
   await page.getByRole("button", { name: text("common.back") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
+  await page.getByRole("link", { name: text("news.link") }).click();
+  await expect(page.getByTestId("news-choice-now")).toHaveText(text("news.offNow"));
+  await page.getByRole("button", { name: text("news.daily") }).click();
+  await expect(page.getByTestId("news-choice-now")).toHaveText(text("news.dailyNow"));
+  await page.getByRole("button", { name: text("news.changeHour") }).click();
+  await expect(page.getByTestId("news-hours").getByRole("button")).toHaveCount(24);
+  await check("news once a day, with its hours");
+  await page.getByRole("button", { name: text("common.back") }).click();
+  await expect(page.getByTestId("account")).toBeVisible();
   const removed = page.waitForResponse(
     (answer) =>
       answer.request().method() === "DELETE" && answer.url().endsWith("/notifications/push"),

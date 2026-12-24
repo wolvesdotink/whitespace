@@ -1,18 +1,31 @@
 import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text, useTheme } from "@whitespace/ui";
+import { useMemo } from "react";
 import { useIntl } from "react-intl";
 import { Linking, Platform, View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { DEVICES_PATH } from "../devices/devices";
 import { useSnapshot } from "../state/accountStores";
-import type { PushStore, PushWords } from "./push";
+import type { PushStore, PushTexts } from "./push";
 
-/** The words of the notification: true for a new sign-in and for a blocked device alike. */
-export function usePushWords(): PushWords {
+/** The words of the notification: each pair is true for everything that an account it is for is told of. */
+export function usePushTexts(): PushTexts {
   const intl = useIntl();
-  return {
-    title: intl.formatMessage({ id: "push.title" }),
-    body: intl.formatMessage({ id: "push.body" }),
-  };
+  return useMemo(
+    () => ({
+      signIn: {
+        title: intl.formatMessage({ id: "push.title" }),
+        body: intl.formatMessage({ id: "push.body" }),
+        opens: DEVICES_PATH,
+      },
+      news: {
+        title: intl.formatMessage({ id: "push.newsTitle" }),
+        body: intl.formatMessage({ id: "push.newsBody" }),
+        opens: "/inbox",
+      },
+    }),
+    [intl],
+  );
 }
 
 /** What each state says, and what a press does then: none where it could change nothing. */
@@ -32,13 +45,13 @@ const STATES = {
 export function PushControl({ push, offer = false }: { push: PushStore; offer?: boolean }) {
   const intl = useIntl();
   const theme = useTheme();
-  const words = usePushWords();
+  const texts = usePushTexts();
   const { state, busy } = useSnapshot(push);
   const { says, press } = STATES[state.kind];
   const button = (label: MessageId, what: Parameters<PushStore["press"]>[0]) => (
     <PillButton
       label={intl.formatMessage({ id: label })}
-      onPress={() => void push.press(what, words)}
+      onPress={() => void push.press(what, texts)}
       disabled={busy}
     />
   );
@@ -49,7 +62,7 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
           problem={state.problem}
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void push.press("check", words),
+            onPress: () => void push.press("check", texts),
             disabled: busy,
           }}
         />

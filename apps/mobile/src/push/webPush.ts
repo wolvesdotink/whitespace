@@ -53,7 +53,7 @@ export function webPush(): PushPlatform {
     },
     listen: (onMessage) => {
       const handler = ({ data }: MessageEvent<unknown>) => {
-        if (data === "open_devices" || data === "subscription_changed") onMessage(data);
+        if (data === "pressed" || data === "subscription_changed") onMessage(data);
       };
       navigator.serviceWorker.addEventListener("message", handler);
       return () => navigator.serviceWorker.removeEventListener("message", handler);
