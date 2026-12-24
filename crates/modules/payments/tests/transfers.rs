@@ -12,9 +12,10 @@ use common::{Paid, START, Site, eur};
 use sqlx::PgPool;
 use ws_core::payment_double::Fault;
 use ws_core::{
-    AccountStatus, BalanceOwner, ChargeId, DisputeStatus, PaymentProvider, PayoutStatus,
+    AccountStatus, BalanceOwner, ChargeId, CreateTransfer, DisputeStatus, PaymentProvider,
+    PayoutStatus,
 };
-use ws_payments::{Seen, needs_staff, refund_step, transfer_step};
+use ws_payments::{INTENT_METADATA, Seen, needs_staff, refund_step, transfer_step};
 
 const MINUTE: u64 = 60;
 const DAY: u64 = 24 * 60 * MINUTE;
@@ -163,6 +164,29 @@ async fn an_unknown_outcome_waits_before_each_new_call(pool: PgPool) {
         }
         paid_once(&site, &payment, &format!("{fault:?}")).await;
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_hub_restored_from_before_a_transfer_does_not_send_it_again(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payment = site.charged().await;
+    let intent = "SELECT id::text FROM payments.transfer_intents WHERE payment_id = $1";
+    let intent = sqlx::query_scalar(intent).bind(payment.id);
+    let intent: String = intent.fetch_one(&site.pool).await.unwrap();
+    // The hub sent it, and lost all that it stored since.
+    site.at(DUE);
+    let sent = CreateTransfer {
+        amount: eur(300),
+        destination: site.connected.clone(),
+        source_transaction: payment.charge.clone(),
+        transfer_group: payment.id.to_string(),
+        idempotency_key: format!("transfer-{intent}-1"),
+        metadata: vec![(INTENT_METADATA.to_owned(), intent)],
+    };
+    site.provider.create_transfer(&sent).await.unwrap();
+    // The provider keeps a key for a day.
+    site.work(DUE + 2 * DAY).await;
+    paid_once(&site, &payment, "a restore").await;
 }
 
 #[sqlx::test(migrations = false)]

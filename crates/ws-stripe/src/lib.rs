@@ -50,7 +50,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::time::Instant;
-use ws_core::ProviderError;
+use ws_core::{BalanceOwner, ConnectedAccountId, ProviderError};
 use ws_fetch::{Answer, FetchError, HubClient, Method};
 use zeroize::Zeroizing;
 
@@ -175,21 +175,23 @@ impl Stripe {
         })
     }
 
-    /// Reads `path`.
+    /// Reads `path`, on the account of `owner` if there is one.
     async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
+        owner: Option<&ConnectedAccountId>,
         deadline: Instant,
     ) -> Result<T, ProviderError> {
-        self.ask(Method::GET, path, Vec::new(), Bytes::new(), deadline)
+        self.ask(Method::GET, path, owner, Vec::new(), Bytes::new(), deadline)
             .await
     }
 
-    /// Sends `form` to `path`. Under a key, Stripe answers a repeat with its
+    /// Sends `form` to `path`, on the account of `owner` if there is one. Under a key, Stripe answers a repeat with its
     /// first answer.
     async fn post<T: DeserializeOwned>(
         &self,
         path: &str,
+        owner: Option<&ConnectedAccountId>,
         form: Form,
         idempotency_key: Option<&str>,
     ) -> Result<T, ProviderError> {
@@ -197,20 +199,31 @@ impl Stripe {
         if let Some(key) = idempotency_key {
             headers.push(("idempotency-key", key));
         }
-        self.ask(Method::POST, path, headers, Bytes::from(form.0), in_time())
-            .await
+        self.ask(
+            Method::POST,
+            path,
+            owner,
+            headers,
+            Bytes::from(form.0),
+            in_time(),
+        )
+        .await
     }
 
     async fn ask<T: DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
+        owner: Option<&ConnectedAccountId>,
         mut headers: Vec<(&str, &str)>,
         body: Bytes,
         deadline: Instant,
     ) -> Result<T, ProviderError> {
         headers.push(("authorization", self.key.bearer.as_str()));
         headers.push(("stripe-version", API_VERSION));
+        if let Some(owner) = owner {
+            headers.push(("stripe-account", owner.as_str()));
+        }
         let sent = self
             .client
             .send(method, path, &headers, body, MAX_ANSWER_LEN, deadline);
@@ -223,13 +236,14 @@ impl Stripe {
     async fn list<T: DeserializeOwned>(
         &self,
         path: &str,
+        owner: Option<&ConnectedAccountId>,
         deadline: Instant,
     ) -> Result<Vec<T>, ProviderError> {
         let mut found = Vec::new();
         let mut after = String::new();
         loop {
             let page = format!("{path}{after}");
-            let page: Page = self.get(&page, deadline).await?;
+            let page: Page = self.get(&page, owner, deadline).await?;
             let last = page.data.last().and_then(|last| last.get("id")?.as_str());
             let last = last.map(str::to_owned);
             for object in page.data {
@@ -248,6 +262,14 @@ impl fmt::Debug for Stripe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut shown = f.debug_struct("Stripe");
         shown.field("key", &self.key).finish_non_exhaustive()
+    }
+}
+
+/// The account a call about `owner` runs on, if it is not the platform's.
+fn on(owner: &BalanceOwner) -> Option<&ConnectedAccountId> {
+    match owner {
+        BalanceOwner::Platform => None,
+        BalanceOwner::Connected(account) => Some(account),
     }
 }
 

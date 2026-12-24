@@ -8,11 +8,14 @@ mod stub;
 use serde_json::{Value, json};
 use stub::{SECRET, Stub, body, cut_off, example, list};
 use ws_core::{
-    AccountHolder, AccountStatus, BalanceTransactionKind as Kind, ChargeId, CheckoutId,
-    CheckoutState, ConnectedAccount, ConnectedAccountId, CreateCheckout, Currency, DisputeId,
-    DisputeStatus, Money, ProviderError, RefundId, RefundStatus,
+    AccountHolder, AccountStatus, BalanceOwner, BalanceTransactionKind as Kind, ChargeId,
+    CheckoutId, CheckoutState, ConnectedAccount, ConnectedAccountId, CreateCheckout,
+    CreateTransfer, Currency, DisputeId, DisputeStatus, Money, PayoutId, PayoutStatus,
+    ProviderError, RefundId, RefundStatus, TransferId,
 };
 use ws_stripe::{MAX_ANSWER_LEN, Mode, SecretKey, SetupError, Stripe};
+
+const PLATFORM: BalanceOwner = BalanceOwner::Platform;
 
 fn refund() -> RefundId {
     RefundId::new("re_1Nispe2eZvKYlo2Cd31jOCgZ".to_owned())
@@ -553,6 +556,135 @@ async fn a_refund_is_of_the_whole_charge_that_was_asked_for() {
     assert_eq!(asked[0].line, "POST /v1/refunds");
     assert_eq!(asked[0].body, format!("charge={charge}"));
     assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
+}
+
+#[tokio::test]
+async fn a_transfer_draws_on_its_charge_and_is_the_one_that_was_asked_for() {
+    let sent = |change: fn(&mut Value)| {
+        let sent = example("transfer", |sent| {
+            sent["source_transaction"] = json!("ch_1");
+            change(sent);
+        });
+        body(200, &sent)
+    };
+    let stub = Stub::new(vec![
+        sent(|_| {}),
+        sent(|sent| sent["amount"] = json!(401)),
+        sent(|sent| sent["currency"] = json!("eur")),
+        sent(|sent| sent["destination"] = json!("acct_2")),
+        sent(|sent| sent["source_transaction"] = json!("ch_2")),
+    ])
+    .await;
+    let params = CreateTransfer {
+        amount: Money::new(400, Currency::Usd),
+        destination: ConnectedAccountId::new("acct_1MTfjCQ9PRzxEwkZ".to_owned()),
+        source_transaction: ChargeId::new("ch_1".to_owned()),
+        transfer_group: "ORDER_95".to_owned(),
+        idempotency_key: "key-1".to_owned(),
+        metadata: vec![("intent".to_owned(), "1".to_owned())],
+    };
+    let made = stub.stripe.create_transfer(&params).await.unwrap();
+    assert_eq!(made.id.as_str(), "tr_1MiN3gLkdIwHu7ixNCZvFdgA");
+    for _ in 0..4 {
+        let made = stub.stripe.create_transfer(&params).await;
+        assert!(matches!(made, Err(ProviderError::Transient(_))), "{made:?}");
+    }
+    let asked = stub.asked().await;
+    assert_eq!(asked[0].line, "POST /v1/transfers");
+    let sent = "amount=400&currency=usd&destination=acct_1MTfjCQ9PRzxEwkZ\
+        &source_transaction=ch_1&transfer_group=ORDER_95&metadata[intent]=1";
+    assert_eq!(asked[0].body, sent);
+    assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
+}
+
+#[tokio::test]
+async fn a_reversal_takes_back_what_was_asked_for() {
+    let sent = || body(200, &example("transfer_reversal", |_| {}));
+    let stub = Stub::new(vec![sent(), sent(), sent()]).await;
+    let of = |id: &str| TransferId::new(id.to_owned());
+    let transfer = of("tr_1Mio2dLkdIwHu7ixsUuCxJpu");
+    let usd = |amount| Money::new(amount, Currency::Usd);
+    let made = stub
+        .stripe
+        .reverse_transfer(&transfer, usd(400), "key-1")
+        .await;
+    assert_eq!(made.unwrap().amount, usd(400));
+    for (id, amount) in [(&transfer, 399), (&of("tr_2"), 400)] {
+        let made = stub.stripe.reverse_transfer(id, usd(amount), "key-2").await;
+        assert!(matches!(made, Err(ProviderError::Transient(_))), "{made:?}");
+    }
+    let asked = stub.asked().await;
+    assert_eq!(
+        asked[0].line,
+        format!("POST /v1/transfers/{transfer}/reversals")
+    );
+    assert_eq!(asked[0].body, "amount=400");
+    assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
+}
+
+#[tokio::test]
+async fn a_payout_leaves_the_balance_of_its_owner() {
+    let sent = || body(200, &example("payout", |_| {}));
+    let stub = Stub::new(vec![sent(), sent(), sent()]).await;
+    let owner = BalanceOwner::Connected(ConnectedAccountId::new("acct_1".to_owned()));
+    let usd = |amount| Money::new(amount, Currency::Usd);
+    let made = stub.stripe.create_payout(&owner, &usd(1100), "key-1").await;
+    assert_eq!(made.unwrap().status, PayoutStatus::InTransit);
+    let made = stub
+        .stripe
+        .create_payout(&PLATFORM, &usd(1100), "key-2")
+        .await;
+    assert!(made.is_ok());
+    let made = stub.stripe.create_payout(&owner, &usd(1099), "key-3").await;
+    assert!(matches!(made, Err(ProviderError::Transient(_))));
+    let asked = stub.asked().await;
+    assert_eq!(asked[0].line, "POST /v1/payouts");
+    assert_eq!(asked[0].body, "amount=1100&currency=usd");
+    assert!(asked[0].head.contains("\r\nstripe-account: acct_1\r\n"));
+    assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
+    assert!(!asked[1].head.contains("stripe-account"));
+}
+
+#[tokio::test]
+async fn a_payout_is_read_on_the_account_it_leaves() {
+    let id = PayoutId::new("po_1OaFDbEcg9tTZuTgNYmX0PKB".to_owned());
+    let owner = BalanceOwner::Connected(ConnectedAccountId::new("acct_1".to_owned()));
+    for (status, expected) in [
+        ("paid", PayoutStatus::Paid),
+        ("failed", PayoutStatus::Failed),
+        ("canceled", PayoutStatus::Failed),
+        ("pending", PayoutStatus::InTransit),
+        ("in_transit", PayoutStatus::InTransit),
+        ("new_state", PayoutStatus::InTransit),
+    ] {
+        let sent = example("payout", |sent| sent["status"] = json!(status));
+        let stub = Stub::new(vec![body(200, &sent)]).await;
+        let read = stub.stripe.read_payout(&owner, &id).await.unwrap();
+        let seen = (read.status, read.amount.amount(), read.created_at);
+        assert_eq!(seen, (expected, 1100, 1_680_648_691), "{status}");
+        assert!(
+            stub.asked().await[0]
+                .head
+                .contains("\r\nstripe-account: acct_1\r\n")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_balance_is_that_of_its_owner_and_only_what_is_available() {
+    let sent = || body(200, &example("balance", |_| {}));
+    let stub = Stub::new(vec![sent(), sent()]).await;
+    let of = |id: &str| BalanceOwner::Connected(ConnectedAccountId::new(id.to_owned()));
+    let connected = of("acct_1");
+    let read = stub
+        .stripe
+        .read_available_balance(&connected, Currency::Usd);
+    assert_eq!(read.await, Ok(666_670));
+    let read = stub.stripe.read_available_balance(&PLATFORM, Currency::Eur);
+    assert_eq!(read.await, Ok(0));
+    let asked = stub.asked().await;
+    assert!(asked[0].head.contains("\r\nstripe-account: acct_1\r\n"));
+    assert!(!asked[1].head.contains("stripe-account"));
 }
 
 #[tokio::test]

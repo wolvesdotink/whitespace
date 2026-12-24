@@ -35,7 +35,7 @@ use crate::{PaymentService, log_word};
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// For how many seconds a claim keeps the other workers from an intent:
-/// longer than the two calls of a step and its statements. It is also how
+/// longer than the three calls of a step and its statements. It is also how
 /// long an unknown outcome waits before the worker looks for it.
 pub(crate) const LEASE: i64 = 5 * 60;
 
@@ -132,6 +132,13 @@ struct Step<'a> {
 impl Step<'_> {
     /// Sends a scheduled intent whose payee can receive.
     async fn send(&self) -> Result<(), Error> {
+        // A hub restored from a backup does not know that it sent it, and the
+        // provider may have forgotten the key.
+        match self.made().await {
+            Ok(None) => {}
+            Ok(Some(transfer)) => return self.apply(Seen::Transfer(transfer)).await,
+            Err(error) => return self.wait(&error),
+        }
         let mut to = self.account.as_ref();
         if let Some(account) = to {
             match ask(self.service.provider.read_connected_account(account)).await {
@@ -150,13 +157,10 @@ impl Step<'_> {
 
     /// Looks for the transfer of a `sent` intent.
     async fn look(&self) -> Result<(), Error> {
-        let listed = match self.transfers().await {
-            Ok(listed) => listed,
+        match self.made().await {
+            Ok(None) => {}
+            Ok(Some(transfer)) => return self.apply(Seen::Transfer(transfer)).await,
             Err(error) => return self.wait(&error),
-        };
-        let intent = (INTENT_METADATA.to_owned(), self.intent.to_string());
-        if let Some(transfer) = listed.into_iter().find(|t| t.metadata.contains(&intent)) {
-            return self.apply(Seen::Transfer(transfer)).await;
         }
         // The step's time is before the list, so the list is not older than
         // the book takes it for.
@@ -217,6 +221,13 @@ impl Step<'_> {
             }
         }
         self.apply(Seen::Transfer(transfer)).await
+    }
+
+    /// The transfer of this intent, if the provider made one.
+    async fn made(&self) -> Result<Option<Transfer>, ProviderError> {
+        let intent = (INTENT_METADATA.to_owned(), self.intent.to_string());
+        let mut listed = self.transfers().await?.into_iter();
+        Ok(listed.find(|transfer| transfer.metadata.contains(&intent)))
     }
 
     async fn transfers(&self) -> Result<Vec<Transfer>, ProviderError> {

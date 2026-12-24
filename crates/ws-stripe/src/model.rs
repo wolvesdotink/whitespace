@@ -7,8 +7,9 @@ use serde::Deserialize;
 use ws_core::{
     AccountStatus, BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, Charge,
     ChargeId, Checkout, CheckoutId, CheckoutState, ConnectedAccount, ConnectedAccountId, Currency,
-    Dispute, DisputeId, DisputeStatus, Money, ProviderError, Refund, RefundId, RefundStatus,
-    SettledCharge, Transfer, TransferId, TransferReversal, TransferReversalId,
+    Dispute, DisputeId, DisputeStatus, Money, Payout, PayoutId, PayoutStatus, ProviderError,
+    Refund, RefundId, RefundStatus, SettledCharge, Transfer, TransferId, TransferReversal,
+    TransferReversalId,
 };
 
 use crate::{is_word, malformed};
@@ -320,6 +321,29 @@ impl SentMovement {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct SentBalance {
+    available: Vec<Available>,
+}
+
+impl SentBalance {
+    /// What is available in `currency`. Stripe leaves out a currency the
+    /// balance never held.
+    pub(crate) fn read(self, currency: Currency) -> i64 {
+        let of = |held: &Available| held.currency.eq_ignore_ascii_case(currency.code());
+        self.available
+            .into_iter()
+            .find(of)
+            .map_or(0, |held| held.amount)
+    }
+}
+
+#[derive(Deserialize)]
+struct Available {
+    amount: i64,
+    currency: String,
+}
+
+#[derive(Deserialize)]
 pub(crate) struct SentDispute {
     id: String,
     amount: u64,
@@ -351,6 +375,30 @@ impl SentDispute {
                 _ => DisputeStatus::Unknown(unknown(self.status)),
             },
             balance_transactions: moved.collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentPayout {
+    id: String,
+    amount: u64,
+    currency: String,
+    created: i64,
+    status: String,
+}
+
+impl SentPayout {
+    pub(crate) fn read(self) -> Read<Payout> {
+        Ok(Payout {
+            created_at: self.created,
+            id: PayoutId::new(self.id),
+            amount: money(self.amount, &self.currency)?,
+            status: match self.status.as_str() {
+                "paid" => PayoutStatus::Paid,
+                "failed" | "canceled" => PayoutStatus::Failed,
+                _ => PayoutStatus::InTransit,
+            },
         })
     }
 }
