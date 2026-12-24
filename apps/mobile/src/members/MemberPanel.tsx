@@ -30,6 +30,7 @@ export type HandOver<R extends string> = {
 export function MemberPanel<R extends string>({
   byline,
   role,
+  hidden,
   own,
   self,
   offered,
@@ -43,6 +44,8 @@ export function MemberPanel<R extends string>({
 }: {
   byline: TimelineByline;
   role: R;
+  /** Whether the member hides the membership. The page says it of the person's own. */
+  hidden: boolean;
   /** The person's own role. */
   own: R;
   /** Whether the member is the person themselves. */
@@ -120,6 +123,9 @@ export function MemberPanel<R extends string>({
           { role: words.name(role, intl) },
         )}
       </Text>
+      {hidden && !self && (
+        <Text tone="muted">{intl.formatMessage({ id: "organisation.memberHidden" })}</Text>
+      )}
       {open &&
         manageable &&
         (confirming ? (

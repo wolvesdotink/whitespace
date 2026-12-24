@@ -2649,6 +2649,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/of/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organisations a person shows.
+         * @description Everyone who is signed in reads which organisations with a public page a
+         *     person belongs to, in pages, by the id of the organisation. It leaves out
+         *     memberships that the person hides, whoever asks, and answers for an account
+         *     that nobody has as for one without organisations.
+         */
+        get: operations["list_organisations_of"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/search": {
         parameters: {
             query?: never;
@@ -2834,7 +2857,8 @@ export interface paths {
         };
         /**
          * The members of an organisation.
-         * @description Any member reads the members in pages, newest first.
+         * @description Any member reads the members in pages, newest first. A member below admin
+         *     is not shown those who hide their membership.
          */
         get: operations["list_members"];
         put?: never;
@@ -2870,6 +2894,53 @@ export interface paths {
          *     exists.
          */
         delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/membership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hide your membership.
+         * @description A member hides that they belong to the organisation, or shows it again. A
+         *     hidden membership shows on no page and no profile, and only the owners and
+         *     admins still see it. A post that the member attaches to the organisation
+         *     shows there under their name all the same, and whoever they invited sees who
+         *     it was. A suspended account can hide its membership, and not show it.
+         */
+        put: operations["set_membership"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/shown-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The members a public page shows.
+         * @description Everyone who is signed in reads who belongs to an organisation with a
+         *     public page, in pages, by account id. It leaves out those who hide their
+         *     membership, for a member of it too. It tells not when anybody joined, and no
+         *     role: a reader could guess from it who writes in the organisation's voice.
+         */
+        get: operations["list_shown_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6638,11 +6709,14 @@ export interface components {
             /** @description The website it verified. */
             website: string;
         };
-        /** @description The response of `GET /organisations/search`. */
+        /** @description The response of `GET /organisations/search` and `GET /organisations/of/{account}`. */
         FoundPage: {
             /** @description The cursor of the next page, or null on the last page. */
             next_cursor?: string | null;
-            /** @description The matches, the newest verification first. */
+            /**
+             * @description The matches of a search, the newest verification first, or the
+             *     organisations of a person, by id.
+             */
             organisations: components["schemas"]["FoundOrganisation"][];
         };
         GoalInput: {
@@ -7121,6 +7195,11 @@ export interface components {
             /** @description The account, 32 lowercase hex digits. */
             account: string;
             /**
+             * @description Whether the person hides their membership: then only they, the owners
+             *     and the admins read this entry.
+             */
+            hidden: boolean;
+            /**
              * Format: int64
              * @description Seconds since the Unix epoch when the person joined.
              */
@@ -7139,6 +7218,11 @@ export interface components {
             members: components["schemas"]["MemberEntry"][];
             /** @description The cursor of the next page, or null on the last page. */
             next_cursor?: string | null;
+        };
+        /** @description The body of `PUT /organisations/{id}/membership`. */
+        MembershipInput: {
+            /** @description Whether the caller hides their membership. */
+            hidden: boolean;
         };
         /** @description The body of `POST /messaging/groups/{group}/messages`. */
         MessageInput: {
@@ -8050,6 +8134,8 @@ export interface components {
         };
         /** @description One organisation in a list. */
         OrganisationEntry: {
+            /** @description Whether the caller hides their membership. */
+            hidden: boolean;
             /**
              * @description The id, 32 lowercase hex digits.
              * @example 8f14e45fceea167a5a36dedd4bea2543
@@ -8080,6 +8166,8 @@ export interface components {
             created_at?: number;
             /** @description The description. */
             description: string;
+            /** @description Whether the caller hides their membership. Only for a member. */
+            hidden?: boolean;
             /**
              * @description The id, 32 lowercase hex digits.
              * @example 8f14e45fceea167a5a36dedd4bea2543
@@ -9664,6 +9752,18 @@ export interface components {
             percent: number;
             /** @description What it is for. */
             words: string;
+        };
+        /** @description One member that a public page shows. */
+        ShownMember: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+        };
+        /** @description One page of the members that a public page shows. */
+        ShownMemberPage: {
+            /** @description The members of this page, by account id. */
+            members: components["schemas"]["ShownMember"][];
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
         };
         /** @description What everybody reads of what an account raises. */
         ShownRaising: {
@@ -17098,6 +17198,61 @@ export interface operations {
             };
         };
     };
+    list_organisations_of: {
+        parameters: {
+            query?: {
+                /** @description A cursor from the previous page. */
+                cursor?: string;
+                /** @description 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The person, 32 hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FoundPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     search_organisations: {
         parameters: {
             query: {
@@ -17914,6 +18069,127 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_membership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MembershipInput"];
+            };
+        };
+        responses: {
+            /** @description The membership after the change. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MemberEntry"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_shown_members: {
+        parameters: {
+            query?: {
+                /** @description A cursor from the previous page. */
+                cursor?: string;
+                /** @description 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ShownMemberPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: there is no public page. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

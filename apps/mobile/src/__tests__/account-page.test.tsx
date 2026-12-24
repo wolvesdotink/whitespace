@@ -100,6 +100,46 @@ describe("a found page", () => {
     expect(opened.mock.calls).toEqual([["https://example.org/moss?a=1"]]);
   });
 
+  it("leads to the organisations the person shows, and names none they hide", async () => {
+    const page = { description: "", invitations: [], website: "https://a.example", verifiedAt: 1 };
+    const member = { account: C, role: "member" as const };
+    const organisations = new Map([
+      ["1".repeat(32), { ...page, name: "Studio North", members: [member] }],
+      ["2".repeat(32), { ...page, name: "Night Shift", members: [{ ...member, hidden: true }] }],
+    ]);
+    const memory = memoryApi({ ...world(), organisations });
+    await renderScreens(
+      memory.api,
+      { _layout: () => <Stack />, "organisation-page/[organisation]": () => null },
+      "/u/noa",
+    );
+    const link = await screen.findByRole("link", { name: /Studio North/ });
+    expect(screen.queryByText(/Night Shift/)).toBeNull();
+    await fireEvent.press(link);
+    expect(screen).toHavePathname(`/organisation-page/${"1".repeat(32)}`);
+    // A second read would tell the hub how long the person was away.
+    await act(async () => router.back());
+    expect(screen).toHavePathname("/u/noa");
+    expect(memory.count("GET /organisations/of/")).toBe(1);
+  });
+
+  it("keeps what failed on screen while the organisations are read again", async () => {
+    const { api } = memoryApi(world());
+    const again = deferred<Awaited<ReturnType<typeof api.organisations.readShownBy>>>();
+    const readShownBy = jest
+      .fn(() => again.promise)
+      .mockResolvedValueOnce(refused({ kind: "server" }));
+    const organisations = { ...api.organisations, readShownBy };
+    await renderScreens({ ...api, organisations }, {}, "/u/noa");
+    const retry = await screen.findByRole("button", { name: en["common.tryAgain"] });
+    await fireEvent.press(retry);
+    expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBe(retry);
+    const found = { id: "1".repeat(32), name: "Studio North", website: "https://a.example" };
+    await act(async () => again.resolve({ ok: true, value: { items: [found], nextCursor: null } }));
+    expect(screen.getByRole("link", { name: /Studio North/ })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  });
+
   it("takes the handle with an @ and in capitals", async () => {
     await openPage(memoryApi(world()), "/u/@NOA");
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();

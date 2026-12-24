@@ -118,7 +118,7 @@ pub(crate) async fn begin_as_owner(
         let mut tx = begin_write(pool).await?;
         let role = membership(&mut tx, org, &person)
             .await?
-            .map(|(role, _)| role);
+            .map(|(role, ..)| role);
         let owner = role == Some(ROLE_OWNER);
         if owner {
             accounts.refuse_new_device(&mut tx, caller.key_id()).await?;

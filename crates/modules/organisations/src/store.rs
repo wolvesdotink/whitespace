@@ -100,14 +100,15 @@ pub(crate) fn not_a_member() -> Failure {
     )
 }
 
-/// The role of `account` in the organisation, and when it joined.
+/// The role of `account` in the organisation, when it joined, and whether it
+/// hides that.
 pub(crate) async fn membership(
     conn: &mut PgConnection,
     org: &[u8; 16],
     account: &AccountId,
-) -> Result<Option<(i16, OffsetDateTime)>, Failure> {
+) -> Result<Option<(i16, OffsetDateTime, bool)>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT role, joined_at FROM organisations.members
+        "SELECT role, joined_at, hidden FROM organisations.members
          WHERE organisation = $1 AND account = $2",
     )
     .bind(&org[..])
@@ -123,7 +124,7 @@ pub(crate) async fn require_member(
     org: &[u8; 16],
     caller: &AccountId,
 ) -> Result<i16, Failure> {
-    let (role, _) = membership(conn, org, caller)
+    let (role, ..) = membership(conn, org, caller)
         .await?
         .ok_or_else(not_a_member)?;
     Ok(role)
@@ -156,7 +157,7 @@ pub(crate) async fn lock_for_member(
         return Ok(None);
     };
     let role = membership(conn, org, caller).await?;
-    Ok(role.map(|(role, _)| (name, role)))
+    Ok(role.map(|(role, ..)| (name, role)))
 }
 
 /// One organisation as a member sees it, or anyone once it is verified.
@@ -175,6 +176,8 @@ pub(crate) struct Organisation {
     pub(crate) removed_by: Vec<Vec<u8>>,
     /// The caller's role, `None` for someone who is not a member.
     pub(crate) role: Option<i16>,
+    /// Whether the caller hides their membership.
+    pub(crate) hidden: Option<bool>,
 }
 
 impl Organisation {
@@ -276,8 +279,8 @@ pub(crate) async fn create(
 }
 
 /// The columns of [`load`]: name, description, links, creation time, website,
-/// legal notice, time of verification, the cases that withhold the page and
-/// the caller's role.
+/// legal notice, time of verification, the cases that withhold the page, and
+/// the caller's role and whether they hide it.
 type OrganisationRow = (
     String,
     String,
@@ -290,6 +293,7 @@ type OrganisationRow = (
     Option<OffsetDateTime>,
     Vec<Vec<u8>>,
     Option<i16>,
+    Option<bool>,
 );
 
 /// The organisation, if the caller is a member or everyone reads its page.
@@ -312,7 +316,7 @@ pub(crate) async fn load(
     let row: Option<OrganisationRow> = sqlx::query_as(
         "SELECT o.name, o.description, o.links, o.created_at, o.website,
                 o.legal_entity, o.legal_address, o.legal_contact, v.verified_at,
-                o.removed_by, m.role
+                o.removed_by, m.role, m.hidden
          FROM organisations.organisations o
          LEFT JOIN organisations.members m ON m.organisation = o.id AND m.account = $2
          LEFT JOIN organisations.verified_websites v ON v.organisation = o.id
@@ -325,8 +329,20 @@ pub(crate) async fn load(
     let Some(row) = row else {
         return Ok(None);
     };
-    let (name, description, links, created_at, website, entity, address, contact, at, by, role) =
-        row;
+    let (
+        name,
+        description,
+        links,
+        created_at,
+        website,
+        entity,
+        address,
+        contact,
+        at,
+        by,
+        role,
+        hidden,
+    ) = row;
     let legal_notice = match (entity, address, contact) {
         (Some(entity), Some(address), Some(contact)) => Some(LegalNotice {
             entity,
@@ -347,6 +363,7 @@ pub(crate) async fn load(
         verified_at: at,
         removed_by: by,
         role,
+        hidden,
     }))
 }
 
@@ -369,6 +386,19 @@ pub(crate) async fn with_open_owner(
     Ok(owners.iter().filter(open).map(|o| o.0).collect())
 }
 
+/// Refuses unless everyone who is signed in reads the page of the organisation.
+pub(crate) async fn require_public(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    org: &[u8; 16],
+) -> Result<(), Failure> {
+    let shown = load(conn, None, org).await?.is_some_and(|org| org.shown());
+    if shown && !with_open_owner(conn, standing, &[*org]).await?.is_empty() {
+        return Ok(());
+    }
+    Err(not_a_member())
+}
+
 /// Reads one organisation for a member, or for anyone once it is verified and
 /// while an owner's account is open.
 pub(crate) async fn get(
@@ -379,12 +409,8 @@ pub(crate) async fn get(
 ) -> Result<Organisation, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     let found = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
-    if found.role.is_none()
-        && with_open_owner(&mut tx, standing, &[*org])
-            .await?
-            .is_empty()
-    {
-        return Err(not_a_member());
+    if found.role.is_none() {
+        require_public(&mut tx, standing, org).await?;
     }
     Ok(found)
 }
@@ -489,8 +515,9 @@ pub(crate) async fn tell_owner_left(
 }
 
 /// One membership of an account: the organisation's id and name, the role,
-/// when the account joined and, for an owner, the highest role of the others.
-pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime, Option<i16>);
+/// when the account joined, for an owner the highest role of the others, and
+/// whether the account hides it.
+pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime, Option<i16>, bool);
 
 /// The organisations the caller is a member of, newest membership first.
 pub(crate) async fn list(
@@ -505,7 +532,8 @@ pub(crate) async fn list(
         "SELECT o.id, o.name, m.role, m.joined_at,
                 CASE WHEN m.role = $5 THEN (
                     SELECT coalesce(max(other.role), 0::smallint) FROM organisations.members other
-                    WHERE other.organisation = o.id AND other.account <> m.account) END
+                    WHERE other.organisation = o.id AND other.account <> m.account) END,
+                m.hidden
          FROM organisations.members m
          JOIN organisations.organisations o ON o.id = m.organisation
          WHERE m.account = $1
@@ -525,7 +553,7 @@ pub(crate) async fn list(
         rows,
         limit,
         CURSOR_MINE,
-        |&(org, _, _, at, _)| (at, org),
+        |&(org, _, _, at, ..)| (at, org),
     ))
 }
 
@@ -651,9 +679,9 @@ pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
     after: Option<[u8; 16]>,
-) -> Result<Vec<([u8; 16], String, i16)>, Failure> {
+) -> Result<Vec<([u8; 16], String, i16, bool)>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT o.id, o.name, m.role
+        "SELECT o.id, o.name, m.role, m.hidden
          FROM organisations.members m
          JOIN organisations.organisations o ON o.id = m.organisation
          WHERE m.account = $1 AND o.id > $2

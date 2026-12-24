@@ -291,7 +291,7 @@ pub(crate) async fn accept(
     }
 
     // The membership this accept made, or an earlier one.
-    let (role, joined_at) = membership(&mut tx, org, caller)
+    let (role, joined_at, _) = membership(&mut tx, org, caller)
         .await?
         .ok_or_else(invitation_not_found)?;
     tx.commit().await?;
@@ -319,7 +319,7 @@ pub(crate) async fn remove(
     let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let member = membership(&mut tx, org, caller).await?;
-    if member.is_some_and(|(role, _)| role < ROLE_ADMIN) {
+    if member.is_some_and(|(role, ..)| role < ROLE_ADMIN) {
         return Err(below_admin(
             "Only an admin or an owner may withdraw an invitation.",
         ));

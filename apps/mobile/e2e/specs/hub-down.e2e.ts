@@ -39,24 +39,25 @@ test("the profile tab says the hub did not answer, and Try again works once it i
   await page.reload();
   await appReady(page);
   await page.getByRole("tab", { name: new RegExp(`^${text("tabs.profile")}`) }).click();
-  // The header and the timeline each say it, each with its own way to try
-  // again. The home tab says it too, but it is `inert` behind this one, which
-  // Playwright's roles do not leave out.
+  // The header, the organisations and the timeline each say it, each with its
+  // own way to try again. The home tab says it too, but it is `inert` behind
+  // this one, which Playwright's roles do not leave out.
   const screen = page.getByTestId("own-timeline");
   const notices = screen.getByRole("alert").filter({ hasText: text("problem.unreachable") });
-  await expect(notices).toHaveCount(2);
+  await expect(notices).toHaveCount(3);
   // The gear stays, so the device can still sign out.
   await expect(page.getByRole("button", { name: text("ownProfile.account") })).toBeVisible();
   await shoot(page, "profile hub did not answer");
   await walkScreen(page, "profile, hub did not answer");
 
   await back();
-  await screen
-    .getByRole("button", { name: text("common.tryAgain") })
-    .first()
-    .click();
+  const again = screen.getByRole("button", { name: text("common.tryAgain") });
+  await again.first().click();
   await expectProfileHeader(page, profile);
-  await screen.getByRole("button", { name: text("common.tryAgain") }).click();
+  await expect(notices).toHaveCount(2);
+  await again.first().click();
+  await expect(notices).toHaveCount(1);
+  await again.click();
   await expect(notices).toHaveCount(0);
   await expect(page.getByTestId("own-timeline")).toBeVisible();
 });

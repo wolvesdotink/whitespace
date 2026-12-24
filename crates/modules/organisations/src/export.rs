@@ -39,7 +39,7 @@ async fn write_organisation(
         after = Some(last.0);
         let accounts: Vec<_> = rows.iter().map(|m| AccountId::from_bytes(m.0)).collect();
         let gone = standing.deleted(conn, &accounts).await?;
-        for (account, role, joined_at) in &rows {
+        for (account, role, joined_at, hidden) in &rows {
             if gone.contains(&AccountId::from_bytes(*account)) {
                 continue;
             }
@@ -47,6 +47,7 @@ async fn write_organisation(
                 "account": hex(account),
                 "role": store::role_name(*role),
                 "joined_at": joined_at.unix_timestamp(),
+                "hidden": hidden,
             });
             sink.record("member", &data).await?;
         }
@@ -80,7 +81,7 @@ async fn write(
         let rows = store::export_page(conn, account, after).await?;
         let Some(last) = rows.last() else { break };
         after = Some(last.0);
-        for (organisation, name, role) in &rows {
+        for (organisation, name, role, hidden) in &rows {
             // An owner answers for the website and the legal notice.
             let own = match *role {
                 store::ROLE_OWNER => store::read(conn, account, organisation).await?,
@@ -90,6 +91,7 @@ async fn write(
                 "organisation": hex(organisation),
                 "name": name,
                 "role": store::role_name(*role),
+                "hidden": hidden,
                 "website": own.as_ref().map(|own| &own.website),
                 "legal_notice": own.as_ref().map(|own| &own.legal_notice),
             });

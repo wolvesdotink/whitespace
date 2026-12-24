@@ -22,7 +22,12 @@ export type ReceivedInvitation<R extends string> = Entry<R> & {
   /** When the project goes or went public, in seconds since the Unix epoch, if its owner announced it. */
   readonly publicAt?: number | null;
 };
-export type Membership<R extends string> = { readonly account: string; readonly role: R };
+export type Membership<R extends string> = {
+  readonly account: string;
+  readonly role: R;
+  /** Whether the member of an organisation hides that. Members below admin are sent none who do. */
+  readonly hidden?: boolean;
+};
 /** An open invitation as those who may withdraw it see it. */
 export type SentInvitation<R extends string> = Membership<R> & { readonly id: string };
 
@@ -77,7 +82,10 @@ export type SentEntry = {
   readonly role: string;
   readonly archived_at?: number | null;
   readonly on_account_deletion?: OnAccountDeletion | null;
+  /** Of an organisation: whether the account hides its membership. */
+  readonly hidden?: boolean;
 };
+type SentMember = Membership<string>;
 export type SentPage = Omit<SentEntry, "role"> & {
   readonly description: string;
   /** Missing when there are none. */
@@ -220,8 +228,8 @@ export function pagesApi<R extends string, E, P>(
     readMembers: async (id, cursor) =>
       many(
         await hub.get(`${root}/{id}/members`, { path: { id }, query: query(cursor) }),
-        (data) => data.members,
-        ({ account }, role) => ({ account, role }),
+        (data): readonly SentMember[] => data.members,
+        ({ account, hidden = false }, role) => ({ account, role, hidden }),
       ),
     readSentInvitations: async (id, cursor) =>
       many(

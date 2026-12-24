@@ -97,6 +97,18 @@ it("puts a post on the page of an organisation, after saying who sees it and who
   expect(storesFor(world.memory.api).ownPosts.getSnapshot().items[0]).toMatchObject({ places });
 });
 
+it("warns that a post on the page of an organisation tells a membership the person hides", async () => {
+  const world = hub();
+  world.memory.world.organisations.set(STUDIO, {
+    ...world.studio,
+    members: [{ account: OWN, role: "member", hidden: true }],
+  });
+  await open(world);
+  await press(en["places.changeOrganisation"]);
+  await press("Studio North");
+  expect(await meaning("organisation")).toHaveTextContent(new RegExp(en["places.hiddenMember"]));
+});
+
 it("says of a private project that nobody else sees the post, and from which day everyone does", async () => {
   await open(hub());
   await press(en["places.changeProject"]);

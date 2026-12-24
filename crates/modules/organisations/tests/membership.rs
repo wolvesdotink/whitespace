@@ -4,6 +4,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{Site, TestStanding, account, hex, member};
+use serde_json::json;
 use sqlx::PgPool;
 
 /// An organisation with an owner 1, an admin 2, an editor 3, a member 4 and
@@ -175,6 +176,130 @@ async fn an_invite_counts_the_role_after_the_wait(pool: PgPool) {
         });
         assert_eq!(reply.body["code"], code, "{:#}", reply.body);
     }
+}
+
+/// Verifies the website of every organisation.
+const VERIFY: &str = "INSERT INTO organisations.verified_websites
+     SELECT 'https://' || encode(id, 'hex') || '.example', id, now()
+     FROM organisations.organisations";
+
+#[sqlx::test]
+async fn a_hidden_membership_is_shown_to_the_member_the_owners_and_the_admins(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let org = org_with_every_role(&site).await;
+    site.run(&[VERIFY]).await;
+    let editor = hex(account(3).as_bytes());
+    // Whether `who` finds the editor among the members, on the page, and the
+    // organisation on the editor's profile.
+    let finds = async |who: u8| {
+        let names = async |path: &str, list: &str| {
+            let reply = site.ask("GET", account(who), path).await;
+            let entries = reply.body[list].as_array().cloned().unwrap_or_default();
+            entries
+                .iter()
+                .any(|entry| entry["account"] == *editor || entry["id"] == *org)
+        };
+        [
+            names(&format!("/{org}/members"), "members").await,
+            names(&format!("/{org}/shown-members"), "members").await,
+            names(&format!("/of/{editor}"), "organisations").await,
+        ]
+    };
+    let hide = async |who: u8, hidden: bool| {
+        let path = format!("/{org}/membership");
+        site.tell("PUT", account(who), &path, json!({"hidden": hidden}))
+            .await
+    };
+    for who in [1, 2, 3, 4] {
+        assert_eq!(finds(who).await, [true; 3], "{who}");
+    }
+    assert_eq!(finds(9).await, [false, true, true]);
+
+    let hidden = hide(3, true).await;
+    assert_eq!(hidden.assert_status(StatusCode::OK)["hidden"], true);
+    for who in [1, 2, 3] {
+        assert_eq!(finds(who).await, [true, false, false], "{who}");
+    }
+    for who in [4, 9] {
+        assert_eq!(finds(who).await, [false; 3], "{who}");
+    }
+    // The member alone decides, and a change of the role changes nothing.
+    let lowered = site.set_role(1, &org, 3, "member").await;
+    assert_eq!(lowered.body["hidden"], true);
+    let own = site.ask("GET", account(3), &format!("/{org}")).await;
+    assert_eq!(own.body["hidden"], true);
+
+    hide(3, false).await.assert_status(StatusCode::OK);
+    assert_eq!(finds(4).await, [true; 3]);
+    hide(9, true)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "not_found");
+}
+
+#[sqlx::test]
+async fn only_a_page_that_everyone_reads_shows_its_members(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let org = site.org_of(1).await;
+    for member in [3, 2] {
+        site.join(&org, member, 0).await;
+    }
+    let reader = site.person(9).await;
+    let nowhere = hex(&[0xaa; 16]);
+    let none = site
+        .ask("GET", reader, &format!("/{nowhere}/shown-members"))
+        .await;
+    none.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    let list = async |who, path: &str, key: &str, field: &str| {
+        let reply = site.ask("GET", who, path).await;
+        let found = reply.column(key, field).into_iter();
+        found.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let path = format!("/{org}/shown-members");
+    let profile = async |seed: u8| {
+        let path = format!("/of/{}", hex(account(seed).as_bytes()));
+        list(reader, &path, "organisations", "name").await
+    };
+    let shows = async |state: &str, members: &[u8]| {
+        for who in [reader, account(1)] {
+            if members.is_empty() {
+                assert_eq!(site.ask("GET", who, &path).await, none, "{state}");
+            } else {
+                let accounts: Vec<_> = members
+                    .iter()
+                    .map(|m| hex(account(*m).as_bytes()))
+                    .collect();
+                assert_eq!(
+                    list(who, &path, "members", "account").await,
+                    accounts,
+                    "{state}"
+                );
+            }
+        }
+        for seed in [1, 2] {
+            let organisations = usize::from(members.contains(&seed));
+            assert_eq!(profile(seed).await, vec!["Acme"; organisations], "{state}");
+        }
+    };
+    shows("not verified", &[]).await;
+    site.run(&[VERIFY]).await;
+    shows("verified", &[1, 2, 3]).await;
+    site.run(&["UPDATE organisations.organisations SET removed_by = ARRAY['\\x01'::bytea]"])
+        .await;
+    shows("removed by a moderator", &[]).await;
+    site.run(&["UPDATE organisations.organisations SET removed_by = '{}'"])
+        .await;
+    TestStanding::close(&site.pool, account(2)).await;
+    shows("a member's account is closed", &[1, 3]).await;
+    // Neither the closed account nor when anybody joined.
+    let first = site.ask("GET", reader, &format!("{path}?limit=1")).await;
+    let last = hex(account(1).as_bytes());
+    assert_eq!(first.body["next_cursor"], format!("p0:{last}"));
+    let pages = site.follow(reader, &path, "members", "account").await;
+    assert_eq!(pages.len(), 2);
+    TestStanding::reopen(&site.pool).await;
+    TestStanding::close(&site.pool, account(1)).await;
+    assert_eq!(site.ask("GET", reader, &path).await, none);
+    assert!(profile(2).await.is_empty());
 }
 
 /// A stranger gets one answer from each route for a real organisation and

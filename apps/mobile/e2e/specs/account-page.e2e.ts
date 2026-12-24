@@ -81,6 +81,8 @@ test("following an account found on the Explore tab brings its posts into the fe
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether the header offers the account's stories.
       `GET /stories/by-account/${account} unsigned`,
+      // The organisations the account shows.
+      `GET /organisations/of/${account} signed`,
       // Whether this account follows or blocks that one is the viewer's own state.
       `GET /social/following/${account} signed`,
       `GET /social/blocks/${account} signed`,

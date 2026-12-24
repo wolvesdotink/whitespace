@@ -11,8 +11,8 @@ use crate::text::refused_search;
 /// The cursor prefix of the matches of a search.
 pub(crate) const CURSOR: char = 's';
 
-/// One match: the organisation's id and name, its website and when that was
-/// verified.
+/// One organisation that everyone who is signed in can open: its id and name,
+/// its website and, for its place in the list, when that was verified.
 pub(crate) type Match = ([u8; 16], String, String, OffsetDateTime);
 
 /// The public pages whose name has every word of `text` as the start of a

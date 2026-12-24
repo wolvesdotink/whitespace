@@ -712,6 +712,7 @@ async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
             ("POST", joined("33").await + "/leave", 204),
         ]);
     }
+    let membership = post(author, "/organisations", new("55")).await + "/membership";
     let own = post(author, "/projects", new("44")).await + "/publication";
     removals.extend([("PUT", own.clone(), 403), ("DELETE", own, 200)]);
     site.suspend(&pool, Some(DAY)).await;
@@ -719,6 +720,11 @@ async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
         let reply = setup.call(author, method, &path).await;
         assert_eq!(reply.status, status, "{path}: {:?}", reply.body);
         assert!(status != 403 || reply.json()["code"] == "account_suspended");
+    }
+    for (hidden, status) in [(true, 200), (false, 403)] {
+        let body = json!({"hidden": hidden});
+        let reply = site.send(author, "PUT", &membership, &body).await;
+        assert_eq!(reply.status, status, "{hidden}: {:?}", reply.body);
     }
 }
 

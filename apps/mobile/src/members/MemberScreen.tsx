@@ -46,9 +46,9 @@ export async function withNames<R extends string>(
     api,
     items.map(({ account }) => account),
   );
-  const named = items.map(({ id, account, role }): Named<R> => {
+  const named = items.map(({ id, account, ...member }): Named<R> => {
     const byline = bylines.get(account) ?? { kind: "unknown" };
-    return { id: id ?? account, account, role, byline };
+    return { ...member, id: id ?? account, account, byline };
   });
   return { ok: true, value: { items: named, nextCursor } };
 }
@@ -83,6 +83,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   words,
   roles,
   invites,
+  inviteNote,
   offers,
   handOver,
   note,
@@ -105,6 +106,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
    * not see the invitations. The same function while the screen is open.
    */
   invites: (page: P) => readonly R[];
+  /** What an invitation tells of whoever sends it, or null where that is nothing new. */
+  inviteNote?: (page: P) => MessageId | null;
   /** What the person may do to a member with a role, or to themselves. */
   offers: (page: P, member: R, self: boolean) => Offers<R>;
   handOver?: HandOver<R>;
@@ -300,6 +303,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
           kind={kind}
           id={id}
           offered={offered}
+          note={inviteNote?.(shown) ?? null}
           words={roles}
           invitations={invitations}
           change={change}
@@ -315,6 +319,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
                 key={member.id}
                 byline={byline(member)}
                 role={member.role}
+                hidden={member.hidden === true}
                 own={shown.role}
                 self={self}
                 offered={offers(shown, member.role, self)}

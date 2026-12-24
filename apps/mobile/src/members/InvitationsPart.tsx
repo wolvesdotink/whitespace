@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
@@ -39,6 +40,7 @@ export function InvitationsPart<R extends string>({
   kind,
   id,
   offered,
+  note,
   words,
   invitations,
   change,
@@ -51,6 +53,8 @@ export function InvitationsPart<R extends string>({
   id: string;
   /** The roles the person may invite with, lowest first. */
   offered: readonly R[];
+  /** What an invitation tells of whoever sends it, if anything. */
+  note: MessageId | null;
   words: RoleWords<R>;
   invitations: PagedList<Named<R>>;
   change: Change;
@@ -97,6 +101,7 @@ export function InvitationsPart<R extends string>({
       {inviting ? (
         <InviteForm
           offered={offered}
+          note={note}
           words={words}
           change={change}
           send={(handle, role) => void invite(handle, role)}
@@ -148,12 +153,14 @@ export function InvitationsPart<R extends string>({
 
 function InviteForm<R extends string>({
   offered,
+  note,
   words,
   change,
   send,
   cancel,
 }: {
   offered: readonly R[];
+  note: MessageId | null;
   words: RoleWords<R>;
   change: Change;
   send: (handle: string, role: R) => void;
@@ -201,6 +208,7 @@ function InviteForm<R extends string>({
           />
         ))}
       </Choices>
+      {note !== null && <Text>{intl.formatMessage({ id: note })}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         <PillButton
           label={intl.formatMessage({ id: "common.cancel" })}

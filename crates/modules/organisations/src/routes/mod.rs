@@ -64,6 +64,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             LimitClass::OrganisationWrite,
             routes!(voice::revoke_voice_key),
         ))
+        .routes(open_to_suspended(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::set_membership),
+        )))
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
@@ -108,6 +112,14 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
         .routes(limited(
             LimitClass::AccountRead,
             routes!(members::list_members),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(members::list_shown_members),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(members::list_organisations_of),
         ))
         .routes(limited(
             LimitClass::AccountRead,
@@ -174,6 +186,7 @@ fn view(org: store::Organisation) -> OrganisationView {
             None => Vec::new(),
         },
         role: org.role.map(|role| store::role_name(role).to_owned()),
+        hidden: org.hidden,
     }
 }
 
@@ -397,7 +410,7 @@ async fn list_my_organisations(
         organisations: page
             .items
             .into_iter()
-            .map(|(id, name, role, _, others)| OrganisationEntry {
+            .map(|(id, name, role, _, others, hidden)| OrganisationEntry {
                 id: hex(&id),
                 name,
                 role: store::role_name(role).to_owned(),
@@ -407,6 +420,7 @@ async fn list_my_organisations(
                     Some(store::ROLE_ADMIN) => Some(OnAccountDeletion::PassesToAdmin),
                     Some(_) => Some(OnAccountDeletion::Closes),
                 },
+                hidden,
             })
             .collect(),
         next_cursor: page.next,

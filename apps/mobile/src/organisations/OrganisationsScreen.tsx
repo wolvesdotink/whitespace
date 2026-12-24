@@ -13,6 +13,7 @@ const WORDS = {
   loadingMore: "organisations.loadingMore",
   open: "organisations.open",
   create: "newOrganisation.title",
+  joining: "organisations.joining",
 } as const;
 
 /** The organisations the account is a member of, and the invitations to others. */

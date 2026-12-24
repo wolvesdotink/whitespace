@@ -10,6 +10,7 @@ import { MESSAGES_OFFERED } from "../messages/offered";
 import { MESSAGES_PATH } from "../messages/routes";
 import { RECEIVE_PATH } from "../money/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { ShownOrganisations } from "../organisations/FoundOrganisations";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
@@ -327,6 +328,7 @@ export function OwnProfileScreen({
           )}
           {reminder}
           {header}
+          <ShownOrganisations api={api} account={api.account} />
         </View>
       }
       items={items}
