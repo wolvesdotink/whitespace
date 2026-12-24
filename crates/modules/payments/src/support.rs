@@ -182,8 +182,8 @@ impl SupportView {
         (status = 422, description = "`amount_too_small`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`payments_off`: the hub has no payment provider or no \
-            terms for supporters, or is not open for monthly support or for support to the \
-            platform. \
+            terms for supporters, or is not open for monthly support, for support to the \
+            platform or for public support. \
             `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
@@ -220,6 +220,9 @@ async fn give(
     }
     if input.platform {
         opened(&state, SupportKind::Platform)?;
+    }
+    if input.visibility == Visibility::Public {
+        opened(&state, SupportKind::Supporters)?;
     }
     if input.words != WORDS {
         return refuse(Code::WordsOutdated, "Show the current words first.");

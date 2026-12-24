@@ -22,6 +22,7 @@ use crate::onboarding::{Refusals, opened, service, standing};
 use crate::recipients::takes;
 use crate::split::{NOT_A_PROJECT, SupportSplit, for_supporters};
 use crate::support::MINIMUM;
+use crate::supporters;
 use crate::{PaymentService, Recipient, SupportKind};
 
 /// The operator's texts for people who give money, by their version, which is
@@ -86,6 +87,9 @@ struct RecipientView {
     commission_basis_points: u16,
     /// Whether the hub lets the caller give the same amount each month.
     monthly: bool,
+    /// Whether everybody reads who supports this recipient, of those who
+    /// choose `public`. Without it a client does not offer that choice.
+    supporters_shown: bool,
 }
 
 /// The same for a project, and who gets the money.
@@ -215,6 +219,7 @@ async fn terms(
         maximum: service.giver_cap,
         commission_basis_points: service.rates.rate(&mut tx).await?.value(),
         monthly: service.opens(SupportKind::Monthly),
+        supporters_shown: supporters::is_shown(&mut tx, service, recipient).await? == Some(true),
     };
     Ok((tx, terms))
 }

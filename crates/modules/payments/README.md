@@ -23,6 +23,9 @@ Without a provider in its settings (`WS_STRIPE_KEY`) a hub takes no payments, an
 | `PUT /payments/goal` | Sets, changes or ends the caller's goal, and says what others see | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `GET /payments/goal` | The caller's goal and total, to the cent, and what others read of them | 200, 400, 401, 409, 410, 413, 429, 503 |
 | `GET /payments/goals/{account}` | The goal, its bar and the total raised of an account, for everybody | 200, 400, 401, 404, 429, 503 |
+| `GET /payments/supporters/{recipient}` | Who supports an account or a project, for everybody, in pages | 200, 400, 401, 404, 429, 503 |
+| `PUT /payments/supporters/{recipient}` | Says whether everybody reads that, for its owner | 200, 400, 401, 403, 409, 410, 413, 429, 503 |
+| `DELETE /payments/supporters/{recipient}` | Takes the caller's name off | 204, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/projects/{id}/split` | The split of a project's money, for its members | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
@@ -99,13 +102,13 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **The terms** are the operator's text, which `GET /legal/support/{language}` serves. `terms` is the SHA-256 of that whole answer, as for the terms of an account ([docs/legal-texts.md](../../../docs/legal-texts.md)). The hub refuses a version it does not serve now with `terms_not_current`, but takes a repeat under the terms of its first request. It keeps the version with the payment and the text itself once, in `payments.terms_texts`, for good.
 
-**The visibility** is stored with the payment and cannot change. The request has to name one; a screen proposes `recipient`. The recipient's list keeps to it. No list for others exists yet.
+**The visibility** is stored with the payment. The request has to name one; a screen proposes `recipient`. The recipient's list keeps to it. It changes in one way: who takes their name off the public list makes each `public` payment to that recipient one for the `recipient`. A hub that is not open for `supporters` refuses `public`.
 
 | Choice | Who learns that this person gave |
 |---|---|
 | `recipient` | The recipient, with the amount. Of a project, everybody who is or becomes a member |
 | `unnamed` | Nobody. The recipient sees the amount and the time |
-| `public` | Everybody, without the amount. The recipient sees that too |
+| `public` | Everybody, without the amount, once the recipient shows the list ("Who supports somebody"). The recipient sees that too |
 
 **One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, or `support_closed` once nobody can pay in it. It is refused with `cannot_receive` if the recipient takes no new money at all by then: the account was closed, the organisation or the project is no longer public or has no owner whose account is open, the project was archived, or the giver became an owner of the organisation or a member of the project. Whatever else changed meanwhile does not count. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
 
@@ -198,6 +201,16 @@ Rejected: going on in spite of a block with a member who joined later, since all
 **When nothing stands there.** `GET /payments/goals/{account}` answers `nothing_shown` alike for an account that hides both, does not exist, is closed or deleted, or cannot receive money now, also because staff hold back its transfers. All of it shows again once the account can receive again. An account that shows its content only to people who are signed in asks for the reading pass here too.
 
 **Monthly support towards a goal** goes on when the goal is reached and still counts for it. After the goal ended it goes on as support without one, and does not count for the next. Its giver reads `goal`: `ended`.
+
+## Who supports somebody
+
+Section 9 of the decision says when a name is on the list and why. `GET /payments/supporters/{recipient}` takes the id of an account or of a project and answers account ids alone, so a client asks for the profiles and shows only who has one. Its order is that of the ids and says nothing.
+
+**The recipient's side** is a row in `payments.supporter_lists`, which holds until they take it out or their account is deleted. `supporters_shown` in `GET /payments/onboarding`, for a person or an organisation, and in the split of a project says what it is, and the terms for a supporter say whether to offer `public`. Without a row, the answer is `nothing_shown`, as for an unknown id and for a recipient who can receive nothing now. A recipient who does not want one name on the list blocks that account.
+
+**The supporter's side** is the visibility of each payment. Of a monthly support, the choice of the first payment holds for every month: the worker copies it into each new one, and a copy made while the giver takes their name off must not bring it back. A public gift made after that puts the name on the list again.
+
+**Blocks, closed accounts and readers** are asked at each read, so a name comes back when a block is lifted. Rejected: taking it off for good on a block, which would need a copy of each block in this module. Who shows what they publish only to people who are signed in is left out without a reading pass, and so is the whole list of such a recipient.
 
 ## The split of a project's money
 
@@ -419,7 +432,7 @@ A total is held back unless nothing moved, or at least ten parts make it up and 
 
 `payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. The row of an organisation also names the owner who made its statement. No other row names an account: `payments.support` names a giver by that id.
 
-**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. One of kind `organisation_statement` follows for each organisation for which the person made the statement: `organisation`, `stated_at`, `words` and `country`. One of kind `project_share` follows for each project in whose newest split the person has a share: `project`, `share`, the sum `of` all shares, `accepted_at` and `since`. Then come the support payments, amounts in cents:
+**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public`, `supporters_shown` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. One of kind `organisation_statement` follows for each organisation for which the person made the statement: `organisation`, `stated_at`, `words` and `country`. One of kind `project_share` follows for each project in whose newest split the person has a share: `project`, `share`, the sum `of` all shares, `accepted_at` and `since`. Then come the support payments, amounts in cents:
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.

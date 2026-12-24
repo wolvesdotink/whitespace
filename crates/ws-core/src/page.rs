@@ -135,6 +135,18 @@ pub fn ordered_search_query<C: RefusalCode>(
     Ok((text.to_owned(), order, after, limit))
 }
 
+/// The position and the page size of an unsigned request for a page of `list`.
+/// Refuses any parameter but one `cursor` and one `limit`.
+pub fn unsigned_page_query<C: RefusalCode>(
+    raw_query: Option<&str>,
+    list: char,
+) -> Result<(Option<Position>, usize), Failure<C>> {
+    let parsed = CanonicalQuery::parse(raw_query.unwrap_or_default())
+        .map_err(|_| Failure::refuse(C::MALFORMED, "The query does not parse."))?;
+    let [cursor, limit] = query(parsed.pairs(), [b"cursor", b"limit"])?;
+    position_and_limit(list, cursor, limit)
+}
+
 fn position_and_limit<C: RefusalCode>(
     list: char,
     cursor: Option<&[u8]>,

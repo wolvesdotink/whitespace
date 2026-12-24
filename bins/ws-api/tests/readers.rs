@@ -74,7 +74,10 @@ fn take_payments(setup: &mut Setup) {
         recipient_cap: 0,
         platform_reserve: 0,
         payout_from: 2500,
-        also: vec![ws_payments::SupportKind::Goals],
+        also: vec![
+            ws_payments::SupportKind::Goals,
+            ws_payments::SupportKind::Supporters,
+        ],
     };
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     let state = setup.state.clone().with_extension(service);
@@ -117,7 +120,27 @@ impl Site {
             let goal = json!({"goal": goal, "total_public": true}).to_string();
             let set = setup.signed(&device, "PUT", "/payments/goal", &goal);
             assert_eq!(setup.send(set).await.status, StatusCode::OK);
+            let list = format!("/payments/supporters/{account}");
+            let shown = setup.signed(&device, "PUT", &list, r#"{"shown":true}"#);
+            assert_eq!(setup.send(shown).await.status, StatusCode::OK);
             people.push(device);
+            // Everybody supports the first one publicly, who is on the list
+            // for once themself: the hub would take no such gift.
+            let first = hex(people[0].account.as_bytes());
+            let gives = format!(
+                "WITH paid AS (INSERT INTO payments.payments (id, payee, amount, currency, opened_at) \
+                     SELECT gen_random_uuid(), payee, 1000, 'EUR', 1 FROM payments.payees \
+                     WHERE account = '\\x{first}' RETURNING id), \
+                 text AS (INSERT INTO payments.terms_texts VALUES ('none', '') ON CONFLICT DO NOTHING), \
+                 sent AS (INSERT INTO payments.entries (id, kind, object_id, debit_account, \
+                         credit_account, amount, currency, payment_id, entered_at) \
+                     SELECT gen_random_uuid(), 'transfer', id::text, 'payable', \
+                         'provider_balance', 1000, 'EUR', id, 1 FROM paid) \
+                 INSERT INTO payments.support (payment, giver, visibility, words, expires_at, terms) \
+                 SELECT id, payee, 'public', 1, 1, 'none' FROM paid, payments.payees \
+                 WHERE account = '\\x{account}'"
+            );
+            run(pool, &gives).await;
         }
         Self {
             setup,
@@ -161,7 +184,7 @@ impl Site {
 
     /// Each unsigned read of what one account published, as its route and
     /// what its parameter names, here for the account of `person`.
-    fn direct(&self, person: usize) -> [(&'static str, String); 7] {
+    fn direct(&self, person: usize) -> [(&'static str, String); 8] {
         let account = hex(self.people[person].account.as_bytes());
         let post = &self.posts[person];
         let handle = ["fern.a", "fern.b", "fern.c"][person];
@@ -172,18 +195,21 @@ impl Site {
             ("GET /stories/by-account/{account}", account.clone()),
             ("GET /profiles/{handle}", handle.to_owned()),
             ("GET /profiles/by-account/{account}", account.clone()),
-            ("GET /payments/goals/{account}", account),
+            ("GET /payments/goals/{account}", account.clone()),
+            ("GET /payments/supporters/{recipient}", account),
         ]
     }
 
     /// Each unsigned list of what several accounts published, as its route,
     /// what its parameter names and the member with the items.
-    fn lists(&self) -> [(&'static str, String, &'static str); 3] {
+    fn lists(&self) -> [(&'static str, String, &'static str); 4] {
         let post = self.posts[0].clone();
+        let account = hex(self.people[0].account.as_bytes());
         [
             ("GET /comments/by-post/{post_id}", post, "comments"),
             ("GET /posts/explore", String::new(), "posts"),
             ("GET /profiles/search", String::new(), "profiles"),
+            ("GET /payments/supporters/{recipient}", account, "accounts"),
         ]
     }
 

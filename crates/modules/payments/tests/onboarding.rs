@@ -58,7 +58,7 @@ impl Hub {
         let reply = self.site.ask("GET", who, "/onboarding").await;
         assert_eq!(reply.header("cache-control"), Some("no-store"));
         let view = reply.assert_status(axum::http::StatusCode::OK);
-        assert_eq!(view.as_object().unwrap().len(), 2, "{view}");
+        assert_eq!(view.as_object().unwrap().len(), 3, "{view}");
         assert!(view["countries"].as_array().unwrap().contains(&json!("DE")));
         view["state"].clone()
     }
@@ -273,7 +273,7 @@ async fn a_deletion_takes_the_name_and_leaves_the_account_at_the_provider(pool: 
     let data = json!({
         "stated_at": before["stated_at"], "words": 1, "country": "DE",
         "connected_account": id.as_str(), "state": "pending",
-        "total_public": null, "goals": [],
+        "total_public": null, "goals": [], "supporters_shown": false,
     });
     assert_eq!(export[0]["data"], data);
 

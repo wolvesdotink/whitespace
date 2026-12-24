@@ -38,7 +38,7 @@ use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PaymentService, SupportKind, closing_step, monthly_step, payout_step, refund_step,
+    PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, payout_step, refund_step,
     transfer_step,
 };
 use ws_protocol::http::LeaseResult;
@@ -5297,4 +5297,63 @@ async fn an_owner_takes_an_organisation_along_without_the_names_of_its_readers(p
         // The request of a publication is the member's own.
         assert!(!names(line, key_id(&editor).as_bytes()), "{line}");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_and_a_project_show_who_supports_them_by_their_owners_word(pool: PgPool) {
+    let (mut till, members, project) = Till::film(pool.clone()).await;
+    let set_up = till
+        .set_up(&till.site.owner, &till.of_org(ONBOARDING), true)
+        .await;
+    assert_eq!(set_up.status, StatusCode::OK, "{:?}", set_up.body);
+    till.enable().await;
+    let (month, now) = (40 * ONE_DAY, till.now);
+    let of_org = ("recipient", id(&till.org));
+    for (to, payment) in [(till.to.clone(), "0a"), (of_org, "0b")] {
+        till.to = to;
+        till.provider.set_time(now);
+        let of = till.to.1.clone();
+        let list = format!("/payments/supporters/{of}");
+        let (owner, reporter) = (&till.site.owner, &till.site.reporter);
+        let session = till.session(payment).await;
+        run(&pool, "UPDATE payments.support SET visibility = 'public'").await;
+        let charge = till.provider.complete_checkout(&session).unwrap();
+        let fee = Money::new(50, Currency::Eur);
+        till.provider.settle_charge(&charge, fee).unwrap();
+        let charge = till.provider.read_charge(&charge).await.unwrap();
+        let paid_at = UnixTime::from_secs((now - month - 10 * ONE_DAY).unsigned_abs());
+        let seen = Seen::Charge(charge);
+        apply(&pool, &till.service, None, &seen, paid_at)
+            .await
+            .unwrap();
+        till.work(-month).await;
+
+        let shown = json!({"shown": true});
+        for (by, status) in [
+            (&members[0], StatusCode::FORBIDDEN),
+            (reporter, StatusCode::FORBIDDEN),
+            (owner, StatusCode::OK),
+        ] {
+            let set = till.site.send(by, "PUT", &list, &shown).await;
+            assert_eq!(set.status, status, "{of}: {:?}", set.body);
+        }
+        let read = async || till.site.setup.send(get(&list)).await.json();
+        let expected = json!({"accounts": [id(reporter)], "next_cursor": null});
+        assert_eq!(read().await, expected);
+        let left = till.site.setup.call(reporter, "DELETE", &list).await;
+        assert_eq!(left.status, StatusCode::NO_CONTENT);
+        assert_eq!(read().await["accounts"], json!([]));
+        run(&pool, "UPDATE payments.support SET visibility = 'public'").await;
+    }
+
+    // Each member of the project reads who gave, so a block with any counts.
+    let list = format!("/payments/supporters/{project}");
+    let read = async || till.site.setup.send(get(&list)).await.json();
+    assert_eq!(read().await["accounts"], json!([id(&till.site.reporter)]));
+    let block = format!("/social/blocks/{}", id(&till.site.reporter));
+    let blocked = till.site.setup.call(&members[1], "PUT", &block).await;
+    assert!(blocked.status.is_success(), "{:?}", blocked.body);
+    assert_eq!(read().await["accounts"], json!([]));
+    run(&pool, "UPDATE projects.projects SET public_at = NULL").await;
+    assert_eq!(read().await["code"], "nothing_shown");
 }

@@ -182,8 +182,8 @@ fn also(vars: &Vars<'_>) -> Result<Vec<SupportKind>, ConfigError> {
             .into_iter()
             .find(|kind| kind.name() == name)
     };
-    let reason = "holds something else than `organisations`, `projects`, `monthly`, `goals` and \
-                  `platform` with commas";
+    let reason = "holds something else than `organisations`, `projects`, `monthly`, `goals`, \
+                  `platform` and `supporters` with commas";
     names
         .map(|name| kind(name).ok_or_else(|| refused(ALSO, reason)))
         .collect()

@@ -321,6 +321,7 @@ The plan: "a payment is final, except after fraud or a technical error. A charge
 ## 9. Privacy and counts
 
 - **Who learns of a supporter.** The supporter chooses: named to the recipient only (the default), unnamed, or public. A public listing shows the name and not the amount, and no list orders by money.
+- **The public list of supporters.** Both sides have to want it: the supporter picks "everybody" with the payment, and the recipient shows a list, which they do not until they say so. The owner of an organisation or a project says so for it. A name appears on the first day of the month after its transfer, in UTC. Rejected: at the next midnight, when the goal's bar moves too, so that both together would tell roughly how much that person gave. With one gift in a month, or one whose transfer falls on the last day of it, a reader can still guess. The name stays until the supporter takes it off, which works at once, for all they gave to that recipient and for the months to come. Rejected: twelve months after the last gift, since nobody asked for that end. It also goes when the money went back and when either account is deleted, and it is not shown while one of the two blocks the other, either account is closed or the recipient cannot receive. A block with any member of a project counts. The list holds account ids alone, in the order of these ids, without a number, an amount or a date. The platform itself has none.
 - **What the provider learns.** Stripe sees the supporter's card data, name, billing address and amount, and through `source_transaction` which connected account the money went to. The hub puts no handle, account id or visibility choice into metadata or redirect addresses. The recipient sees each transfer's time and amount in the Express Dashboard, which can hint at who gave, even for unnamed support.
 - **Totals.** The recipient can hide raised totals.
 - **Retention.** The tax adviser sets the period. A ledger entry is never deleted while the law requires it.
@@ -401,6 +402,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on. Both come in a change of their own after the screens of step 22) | Step 4 | Nothing |
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. Before it names projects, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
 | 22a | Support to the platform itself, once (built, with its screen in the web app alone, see section 11). `WS_PAYMENTS_ALSO` keeps it closed until it names `platform` | Steps 8, 16 | Tax Q6; Lawyer Q14; owner, question 18 |
+| 22b | The public list of supporters (built in the hub, see section 9; the screens are missing). `WS_PAYMENTS_ALSO` keeps it closed until it names `supporters` | Step 14 | Lawyer Q15; owner, question 19 |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |
@@ -430,6 +432,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 12. Does what a goal says bind the person to use the money for it, and can a supporter ask for it back if they do not? (Before step 20 is switched on)
 13. Staff can hold back the money of a person, an organisation or a project, and the one it is held from reads only that it is held. Is that a restriction of monetary payments for which Article 17 of the Digital Services Act asks for a statement of reasons, and when may the hub leave out the reason, such as during a check for fraud? (Before step 18)
 14. Do the terms for supporters, and the answer to question 4 that a gift is final, also hold when the operator itself receives the money? (Before step 22a is switched on)
+15. A gift to a party, a church or a trade union can show what somebody believes, and one to a self-help group their health (Article 9 GDPR). Is choosing "everybody" in the form, beside a sentence that says so, the explicit consent this needs, and does taking the name off in one step meet the right to withdraw it? (Before step 22b is switched on)
 
 ## Questions for the tax adviser
 
@@ -462,6 +465,7 @@ All before step 18, but question 6 before step 22a is switched on.
 16. **What ends a monthly support.** Confirm the answers of section 3: it ends and never pauses, a support ends when money of one of its months goes back or is disputed, staff who hold back a recipient end the supports to them that fall due, so does a project that is archived or handed to somebody who cannot receive money yet, a block with a member who joins a project later ends the support of whoever is blocked, who reads that the project cannot receive from them and not that a block ended it, a support that began goes on although a month exceeds a cap, and new terms end it unless the supporter agrees, while another commission is only told. Built this way.
 17. **What others see of a goal and the total raised.** Confirm the steps, the look at midnight, the smallest goal of 100 euros, and that a payment counts seven days after its charge, knowing that somebody who gives small sums can work out a lone gift to the cent (section 3, "A goal"). Built this way.
 18. **Who learns who supports the platform.** Confirm that the hub shows it to nobody, staff included, and that only those who may open the platform's account at Stripe can see there who paid (section 3). Alternative: a list for staff who hold `finance`. Built this way.
+19. **The public list of supporters.** Confirm that a name appears on the first day of the month after the transfer, and that it stays until the supporter takes it off (section 9). Alternatives: at the next midnight, which is simpler and lets people guess the amount beside a goal; and twelve months after the last gift. Built this way.
 
 ## What this changes in the plan
 

@@ -3612,6 +3612,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/supporters/{recipient}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who supports an account or a project.
+         * @description Those who chose `public` and whose money arrived in an earlier month in
+         *     UTC. The list says no amount, no time and not how many they are, and its
+         *     order says nothing. Whoever shows what they publish only to people who are
+         *     signed in is left out without a reading pass.
+         */
+        get: operations["read_supporters"];
+        /**
+         * Choose whether everybody reads who supports a recipient.
+         * @description The caller chooses for themself, for an organisation they own or for a
+         *     project they own.
+         */
+        put: operations["show_supporters"];
+        post?: never;
+        /**
+         * Take the caller's name off the list of a recipient.
+         * @description At once, and for everything they gave this recipient so far: each payment
+         *     becomes one of which the recipient alone learns, and so do the further
+         *     months of monthly support. A repeat changes nothing.
+         */
+        delete: operations["leave_supporters"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/webhook": {
         parameters: {
             query?: never;
@@ -8618,6 +8652,11 @@ export interface components {
             /** @description Where a person or an organisation can receive money, ISO 3166-1 alpha-2. */
             countries: string[];
             state?: components["schemas"]["AccountStatus"] | null;
+            /**
+             * @description Whether everybody reads who supports them, of those who chose it. `null`
+             *     before the statement, and on a hub that is not open for such lists.
+             */
+            supporters_shown?: boolean | null;
         };
         /** @description An order as the authority wrote it. */
         Order: {
@@ -10243,6 +10282,11 @@ export interface components {
             minimum: number;
             /** @description Whether the hub lets the caller give the same amount each month. */
             monthly: boolean;
+            /**
+             * @description Whether everybody reads who supports this recipient, of those who
+             *     choose `public`. Without it a client does not offer that choice.
+             */
+            supporters_shown: boolean;
         };
         /** @description A field of the caller's profile that a moderation decision removed. */
         RemovedFieldView: {
@@ -10651,6 +10695,11 @@ export interface components {
              */
             of: number;
             shares: components["schemas"]["ShareView"][];
+            /**
+             * @description Whether everybody reads who supports the project, of those who chose it.
+             *     `null` on a hub that is not open for such lists.
+             */
+            supporters_shown?: boolean | null;
         };
         /**
          * @description What a staff action did: the closed set of action names of the staff
@@ -11238,6 +11287,16 @@ export interface components {
             /** @description The terms the giver agreed to, see `POST /payments/support`. */
             terms: string;
             visibility: components["schemas"]["Visibility"];
+        };
+        SupporterList: {
+            /** @description The accounts, 32 lowercase hex digits each, by their id. */
+            accounts: string[];
+            /** @description The cursor of the next page, or `null` on the last one. */
+            next_cursor?: string | null;
+        };
+        /** @description Whether everybody reads who supports a recipient. */
+        SupporterListSetting: {
+            shown: boolean;
         };
         /** @description How a moderator, whom the staff log names, ended a suspension early. */
         SuspensionEnd: {
@@ -21244,7 +21303,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support or for support to the platform. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
+            /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support, for support to the platform or for public support. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21301,6 +21360,187 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_supporters: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many accounts at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The account or the project, 32 lowercase hex digits. */
+                recipient: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the supporters. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SupporterList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows what it publishes only to people who are signed in. `reading_pass_refused`. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `nothing_shown`: the list is not shown, there is no such recipient, or it can receive no money now. The hub does not say which. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider, or is not open for lists of supporters. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    show_supporters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account or the project, 32 lowercase hex digits. */
+                recipient: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupporterListSetting"];
+            };
+        };
+        responses: {
+            /** @description What it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SupporterListSetting"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_the_owner`: it is not the caller's, or there is no such recipient. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: nobody has set up how it receives money. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider, or is not open for lists of supporters. A list can be hidden all the same. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leave_supporters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account or the project, 32 lowercase hex digits. */
+                recipient: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The name is not on it. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

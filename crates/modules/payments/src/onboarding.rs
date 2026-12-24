@@ -25,8 +25,8 @@ use crate::recipients::{self, owners_if_open};
 use crate::store::clock;
 use crate::transfers::ask;
 use crate::{
-    PaymentService, SupportKind, cases, goals, lists, log_word, monthly, split, support, terms,
-    years,
+    PaymentService, SupportKind, cases, goals, lists, log_word, monthly, split, support,
+    supporters, terms, years,
 };
 
 /// The version of the words a person states now, for themself or for an
@@ -52,6 +52,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .merge(split::routes())
         .merge(monthly::routes())
         .merge(goals::routes())
+        .merge(supporters::routes())
         .merge(years::routes())
         .layer(DefaultBodyLimit::max(4096)) // For a few members and a reason, or a goal.
         .layer(map_response(no_store))
@@ -93,6 +94,9 @@ struct OnboardingView {
     state: Option<AccountStatus>,
     /// Where a person or an organisation can receive money, ISO 3166-1 alpha-2.
     countries: Vec<&'static str>,
+    /// Whether everybody reads who supports them, of those who chose it. `null`
+    /// before the statement, and on a hub that is not open for such lists.
+    supporters_shown: Option<bool>,
 }
 
 /// What every signed route can refuse.
@@ -249,7 +253,7 @@ async fn read(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<OnboardingView>, Failure> {
-    service(&state)?;
+    let service = service(&state)?;
     let is_organisation = organisation_query::<Code>(&signed)?;
     let account = recipients::reading(&state, &signed).await?;
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &account).await?;
@@ -257,9 +261,13 @@ async fn read(
     if is_organisation && found.is_none() {
         opened(&state, SupportKind::Organisations)?;
     }
-    let state = found.map(|payee| payee.state);
-    let countries = COUNTRIES.split(' ').collect();
-    Ok(Json(OnboardingView { state, countries }))
+    let state = found.as_ref().map(|payee| payee.state);
+    let listed = found.filter(|_| service.opens(SupportKind::Supporters));
+    Ok(Json(OnboardingView {
+        state,
+        countries: COUNTRIES.split(' ').collect(),
+        supporters_shown: listed.map(|payee| payee.supporters_shown),
+    }))
 }
 
 pub(crate) fn service(state: &AppState) -> Result<&PaymentService, Failure> {

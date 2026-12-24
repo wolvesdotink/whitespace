@@ -1,5 +1,5 @@
-//! `/payments/goal`, and what everybody reads of it, against the provider
-//! double.
+//! What everybody reads of the money somebody got: `/payments/goal` and
+//! `/payments/supporters`, against the provider double.
 
 #![allow(dead_code, reason = "these tests use part of the shared helpers")]
 
@@ -14,19 +14,23 @@ use axum::http::{Request, StatusCode};
 use common::eur;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use site::{Reply, Site, hex};
+use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, BalanceTransactionKind, Charge, CheckoutId, Currency, DisputeStatus,
     PaymentProvider, ReadableByAll,
 };
-use ws_payments::{PaymentService, Payments, Seen, SupportTerms, apply, transfer_step};
+use ws_payments::{
+    PaymentService, Payments, Seen, SupportKind, SupportTerms, apply, transfer_step,
+};
 use ws_protocol::{AccountId, UnixTime};
 
 /// Who gives, and who sets a goal.
 const ADA: AccountId = AccountId::from_bytes([1; 16]);
 const BEN: AccountId = AccountId::from_bytes([2; 16]);
+/// Somebody else who gives.
+const CLEO: AccountId = AccountId::from_bytes([3; 16]);
 const TERMS: &str = "Your support is a gift.";
 const DAY: i64 = 24 * 60 * 60;
 const OK: StatusCode = StatusCode::OK;
@@ -42,6 +46,27 @@ struct Hub {
 /// The goal `n` over 100.00 euros.
 fn goal(n: u8, words: &str) -> Value {
     json!({"id": hex(&[n; 16]), "amount": 10_000, "words": words, "public": true})
+}
+
+/// 10.00 euros for Ben in the payment `id`.
+fn gift(id: u8, visibility: &str) -> Value {
+    json!({
+        "id": hex(&[id; 16]), "recipient": hex(BEN.as_bytes()), "amount": 1000,
+        "visibility": visibility, "adult": true, "words": 1,
+        "terms": hex(&Sha256::digest(TERMS)),
+    })
+}
+
+fn list_of(who: AccountId) -> String {
+    format!("/supporters/{}", hex(who.as_bytes()))
+}
+
+#[track_caller]
+fn is(reply: &Reply, status: u16, code: &str) {
+    assert_eq!(
+        (reply.status.as_u16(), &reply.body["code"]),
+        (status, &json!(code))
+    );
 }
 
 fn with(mut goal: Value, member: &str, to: Value) -> Value {
@@ -116,11 +141,9 @@ impl Hub {
 
     /// Ada gives Ben `amount` in the payment `id`, towards `goal`.
     async fn give(&self, id: u8, amount: u32, goal: Option<u8>) -> Reply {
-        let gift = json!({
-            "id": hex(&[id; 16]), "recipient": hex(BEN.as_bytes()), "amount": amount,
-            "visibility": "unnamed", "adult": true, "words": 1,
-            "terms": hex(&Sha256::digest(TERMS)), "goal": goal.map(|n| hex(&[n; 16])),
-        });
+        let goal = goal.map(|n| hex(&[n; 16]));
+        let gift = with(gift(id, "unnamed"), "amount", json!(amount));
+        let gift = with(gift, "goal", json!(goal));
         self.site.tell("POST", ADA, "/support", gift).await
     }
 
@@ -128,6 +151,11 @@ impl Hub {
     /// the start.
     async fn paid(&self, id: u8, amount: u32, goal: Option<u8>, after: i64) -> Charge {
         let page = self.give(id, amount, goal).await;
+        self.pays(&page, after).await
+    }
+
+    /// The giver pays on `page`, and the hub enters the charge.
+    async fn pays(&self, page: &Reply, after: i64) -> Charge {
         let url = page.assert_status(OK)["url"].as_str().unwrap();
         let session = url.strip_prefix("https://checkout.example.com/").unwrap();
         let session = CheckoutId::new(session.to_owned());
@@ -136,6 +164,25 @@ impl Hub {
         let charge = self.provider.read_charge(&charge).await.unwrap();
         self.see(Seen::Charge(charge.clone()), after).await;
         charge
+    }
+
+    /// What everybody reads of who supports Ben, without a signature.
+    async fn supporters(&self, query: &str) -> Reply {
+        let path = format!("/payments{}{query}", list_of(BEN));
+        let request = Request::get(path).body(Body::empty());
+        self.site.send(request.unwrap()).await
+    }
+
+    /// Whether Ada and Cleo are on the list.
+    async fn listed(&self) -> [bool; 2] {
+        let list = self.supporters("").await;
+        let list = list.assert_status(OK)["accounts"].as_array().unwrap();
+        [ADA, CLEO].map(|who| list.contains(&json!(hex(who.as_bytes()))))
+    }
+
+    async fn show(&self, who: AccountId, of: AccountId, shown: bool) -> Reply {
+        let body = json!({ "shown": shown });
+        self.site.tell("PUT", who, &list_of(of), body).await
     }
 
     fn at(&self, after: i64) -> UnixTime {
@@ -334,4 +381,132 @@ async fn without_the_operators_word_nobody_sets_a_goal_and_no_page_shows_one(poo
     hub.put(BEN, Value::Null, true).await.assert_status(OK);
     let new = hub.put(BEN, goal(8, "A horse."), true).await;
     assert_eq!(new.body["code"], "payments_off");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_supporter_is_listed_from_the_next_month_while_both_sides_want_it(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    for seed in 3..=6 {
+        hub.site.person(seed).await;
+    }
+    let month = "SELECT extract(epoch FROM date_trunc('month', now(), 'UTC'))::bigint";
+    let month = hub.site.count(month).await - hub.now;
+    let mut charges = Vec::new();
+    for (giver, id, visibility, after) in [
+        (ADA, 1, "public", -50 * DAY),
+        (ADA, 2, "public", -50 * DAY),
+        (CLEO, 3, "public", -50 * DAY),
+        (account(4), 4, "recipient", -50 * DAY),
+        // It arrives as this month begins.
+        (account(5), 5, "public", month - 8 * DAY),
+        // They delete their account.
+        (account(6), 6, "public", -50 * DAY),
+    ] {
+        let page = hub
+            .site
+            .tell("POST", giver, "/support", gift(id, visibility));
+        charges.push(hub.pays(&page.await, after).await);
+    }
+    hub.transfer(-40 * DAY).await;
+    hub.transfer(month).await;
+    hub.site.erase(6).await;
+
+    is(&hub.supporters("").await, 404, "nothing_shown");
+    is(&hub.show(ADA, BEN, true).await, 403, "not_the_owner");
+    is(&hub.show(ADA, ADA, true).await, 409, "not_started");
+    hub.show(BEN, BEN, true).await.assert_status(OK);
+    let (ada, cleo) = (hex(ADA.as_bytes()), hex(CLEO.as_bytes()));
+    let all = hub.supporters("").await;
+    let expected = json!({"accounts": [ada, cleo], "next_cursor": null});
+    assert_eq!(all.assert_status(OK), &expected);
+    let first = hub.supporters("?limit=1").await;
+    assert_eq!(first.assert_status(OK)["accounts"], json!([ada]));
+    let next = first.body["next_cursor"].as_str().unwrap();
+    let next = hub.supporters(&format!("?limit=1&cursor={next}")).await;
+    assert_eq!(next.body, json!({"accounts": [cleo], "next_cursor": null}));
+
+    // Who is blocked or closed is not on it meanwhile.
+    let pool = &hub.site.pool;
+    TestBlockCheck::block(pool, CLEO, BEN).await;
+    assert_eq!(hub.listed().await, [true, false]);
+    TestBlockCheck::unblock(pool).await;
+    TestStanding::close(pool, ADA).await;
+    assert_eq!(hub.listed().await, [false, true]);
+    TestStanding::reopen(pool).await;
+    assert_eq!(hub.listed().await, [true, true]);
+
+    let left = hub.site.ask("DELETE", ADA, &list_of(BEN)).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT);
+    // The worker copies the choice of the first month while she leaves.
+    let copied = "WITH month AS (INSERT INTO payments.monthly \
+                      (id, terms, commission_basis_points) \
+                      SELECT payment, terms, 0 FROM payments.support ORDER BY payment LIMIT 1 \
+                      RETURNING id) \
+                  UPDATE payments.support SET visibility = 'public', monthly = id \
+                  FROM month WHERE payment = '02020202-0202-0202-0202-020202020202'";
+    hub.site.run(&[copied]).await;
+    assert_eq!(hub.listed().await, [false, true]);
+    let refund = hub.provider.create_refund(&charges[2].id, "refund").await;
+    hub.see(Seen::Refund(refund.unwrap()), 0).await;
+    assert_eq!(hub.listed().await, [false, false]);
+
+    let disable = "UPDATE payments.payees SET state = 'disabled' WHERE stated_at = 1";
+    hub.site.run(&[disable]).await;
+    is(&hub.supporters("").await, 404, "nothing_shown");
+    let enable = "UPDATE payments.payees SET state = 'enabled' WHERE stated_at = 1";
+    hub.site.run(&[enable]).await;
+    hub.show(BEN, BEN, false).await.assert_status(OK);
+    is(&hub.supporters("").await, 404, "nothing_shown");
+    hub.show(BEN, BEN, true).await.assert_status(OK);
+    hub.site.erase(2).await;
+    let lists = "SELECT count(*) FROM payments.supporter_lists";
+    assert_eq!(hub.site.count(lists).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_hub_that_is_not_open_for_lists_offers_none_and_still_ends_one(pool: PgPool) {
+    let mut hub = Hub::start(pool.clone()).await;
+    let onboarding = async |hub: &Hub| {
+        let read = hub.site.ask("GET", BEN, "/onboarding").await;
+        read.body["supporters_shown"].clone()
+    };
+    let terms = async |hub: &Hub| {
+        let path = format!("/recipients/{}", hex(BEN.as_bytes()));
+        hub.site.ask("GET", ADA, &path).await.body["supporters_shown"].clone()
+    };
+    assert_eq!(
+        (onboarding(&hub).await, terms(&hub).await),
+        (json!(false), json!(false))
+    );
+    hub.show(BEN, BEN, true).await.assert_status(OK);
+    assert_eq!(
+        (onboarding(&hub).await, terms(&hub).await),
+        (json!(true), json!(true))
+    );
+    let given = hub
+        .site
+        .tell("POST", ADA, "/support", gift(1, "public"))
+        .await;
+    given.assert_status(OK);
+
+    hub.service
+        .also
+        .retain(|kind| *kind != SupportKind::Supporters);
+    hub.site = site_of(pool, &hub.service).await;
+    assert_eq!(
+        (onboarding(&hub).await, terms(&hub).await),
+        (Value::Null, json!(false))
+    );
+    is(&hub.supporters("").await, 503, "payments_off");
+    is(&hub.show(BEN, BEN, true).await, 503, "payments_off");
+    let given = hub
+        .site
+        .tell("POST", ADA, "/support", gift(2, "public"))
+        .await;
+    is(&given, 503, "payments_off");
+    hub.show(BEN, BEN, false).await.assert_status(OK);
+    let left = hub.site.ask("DELETE", ADA, &list_of(BEN)).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT);
+    let gave = hub.site.ask("GET", ADA, "/support").await;
+    assert_eq!(gave.body["payments"][0]["visibility"], "recipient");
 }
