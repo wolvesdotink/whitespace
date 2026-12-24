@@ -14,7 +14,7 @@ export type ImageState =
   | { readonly kind: "waiting" }
   /** Wanted, and on its way or waiting for a free download. */
   | { readonly kind: "loading" }
-  /** Kept at the storage node `provider`, which hears nothing before the person says yes (`NodeChoices`). */
+  /** Kept at the storage node `provider`, which hears nothing before the person says yes (`NodeChoices`), at a hub without a relay. */
   | { readonly kind: "asks"; readonly provider: string }
   | {
       readonly kind: "shown";
@@ -44,6 +44,17 @@ export type ReadImage = (
   signal: AbortSignal,
   gate: ImageGate,
 ) => Promise<ImageRead>;
+
+/**
+ * Reads one image from the storage node `provider` through the hub's relay,
+ * so whoever runs the node does not see this device's address. `null` when
+ * the hub has no relay.
+ */
+export type RelayImage = (
+  image: PostImage,
+  provider: string,
+  signal: AbortSignal,
+) => Promise<ImageRead | null>;
 
 /**
  * How many downloads one provider serves at once. Most images of a feed lie
@@ -86,11 +97,13 @@ export const IMAGE_BUDGET_BYTES = 32 * 1024 * 1024;
  * Which entry an image belongs to: its author and what they signed of it,
  * not its content id alone. A post that names someone else's content id with its
  * own type, size or providers shares nothing with the post it copies,
- * neither a failure nor an image decoded under the other post's type.
+ * neither a failure nor an image decoded under the other post's type. Two
+ * posts of one author share nothing either: the hub's relay may give out
+ * the image of the one and not of the other.
  */
 function keyOf(image: PostImage): string {
-  const { account, original, mediaType, size, locations } = image;
-  return JSON.stringify([account, original, mediaType, size, locations]);
+  const { account, original, mediaType, size, locations, shownBy } = image;
+  return JSON.stringify([account, original, mediaType, size, locations, shownBy.id]);
 }
 
 type Entry = {
@@ -102,6 +115,8 @@ type Entry = {
   /** The download, while one runs. */
   stop: AbortController | undefined;
   decoded: DecodedImage | undefined;
+  /** The storage node its last download met, if any, and whether it could ask that node itself. */
+  node: { readonly provider: string; readonly direct: boolean } | undefined;
   /** When it last left the screen, by the store's own counter. */
   left: number;
 };
@@ -119,12 +134,16 @@ const AWAY: ImageState = Object.freeze({ kind: "failed", failure: "away", retry:
  * never revoked under a drawn image. `end` releases everything, for a
  * sign-out. Nothing is kept across a reload: it lives in memory only.
  *
- * It asks no storage node before `nodes` allows it for the image's author,
- * and leaves a node that fails alone for a while (`NODE_PAUSE_MS`). Then
- * the images on screen load again by themselves.
+ * It asks no storage node before `nodes` allows it for the image's author:
+ * what lies there comes through the hub's relay, or waits for the person's
+ * answer where the hub has none. It leaves a node that fails alone for a
+ * while (`NODE_PAUSE_MS`). Then the images on screen load again by
+ * themselves.
  */
 export class ImageStore {
   readonly #read: ReadImage;
+  /** Gone once the hub said that it has no relay, until a reload. */
+  #relay: RelayImage | undefined;
   readonly #budget: number;
   readonly #slots: ProviderSlots;
   /** The nodes' own slots: slow ones, however many, leave the hub's storage its `perProvider`. */
@@ -146,20 +165,32 @@ export class ImageStore {
       perProvider = DOWNLOADS_PER_PROVIDER,
       atOnce = DOWNLOADS_AT_ONCE,
       nodes = new NodeChoices(),
-    }: { budget?: number; perProvider?: number; atOnce?: number; nodes?: NodeChoices } = {},
+      relay,
+    }: {
+      budget?: number;
+      perProvider?: number;
+      atOnce?: number;
+      nodes?: NodeChoices;
+      relay?: RelayImage;
+    } = {},
   ) {
     this.#read = read;
+    this.#relay = relay;
     this.#budget = budget;
     this.#slots = new ProviderSlots(perProvider, atOnce);
     this.#nodeSlots = new ProviderSlots(perProvider, atOnce - perProvider);
     this.nodes = nodes;
     nodes.subscribe(() => {
       for (const entry of this.#entries.values()) {
-        const { image, state } = entry;
-        if (state.kind === "asks" && nodes.allows(image.account, state.provider)) {
+        const { image, state, node } = entry;
+        if (node === undefined || node.direct === nodes.allows(image.account, node.provider)) {
+          continue;
+        }
+        if (state.kind === "asks" || (state.kind === "failed" && (state.retry || state === AWAY))) {
           this.#again(entry);
         }
       }
+      this.#notify();
     });
   }
 
@@ -170,6 +201,21 @@ export class ImageStore {
 
   /** The state of `image`. The same object until it changes. */
   stateOf = (image: PostImage): ImageState => this.#entries.get(keyOf(image))?.state ?? WAITING;
+
+  /** The storage node that keeps `image`, once a download met it, or `null`. */
+  nodeOf = (image: PostImage): string | null =>
+    this.#entries.get(keyOf(image))?.node?.provider ?? null;
+
+  /**
+   * How images of `account` at the storage node `provider` load now, or
+   * `null` where nothing loads before the person answers, and for the
+   * reader's own, which always load directly.
+   */
+  wayOf(account: string, provider: string): "direct" | "relay" | null {
+    if (this.nodes.isOwn(account)) return null;
+    if (this.nodes.allows(account, provider)) return "direct";
+    return this.#relay === undefined ? null : "relay";
+  }
 
   /** The encoded bytes held for decoded images, on screen or not. */
   get heldBytes(): number {
@@ -194,6 +240,7 @@ export class ImageStore {
         watchers: 0,
         stop: undefined,
         decoded: undefined,
+        node: undefined,
         left: 0,
       };
       this.#entries.set(key, entry);
@@ -300,6 +347,23 @@ export class ImageStore {
     return failure === "unreachable" && locations.some((provider) => this.#away.has(provider));
   }
 
+  /** Reads `image` through the hub's relay, in a slot of its node, or `null` without a relay. */
+  async #relayed(
+    image: PostImage,
+    provider: string,
+    signal: AbortSignal,
+  ): Promise<ImageRead | null> {
+    if (this.#relay === undefined) return null;
+    const giveBack = await this.#nodeSlots.gate(provider, signal);
+    try {
+      const read = (await this.#relay?.(image, provider, signal)) ?? null;
+      if (read === null) this.#relay = undefined;
+      return read;
+    } finally {
+      giveBack();
+    }
+  }
+
   #unwant(entry: Entry): void {
     if (this.#ended || this.#entries.get(entry.key) !== entry) return;
     entry.watchers -= 1;
@@ -318,11 +382,25 @@ export class ImageStore {
     this.#set(entry, LOADING);
     let result: ImageRead;
     let refused: ImageState | undefined;
-    const gate = this.#gate(entry.image.account, (state) => {
+    const { image } = entry;
+    const asked = this.#gate(image.account, (state) => {
       refused = state;
     });
+    const gate: ImageGate = async (provider, node, signal) => {
+      const leave = await asked(provider, node, signal);
+      if (node) entry.node = { provider, direct: this.nodes.allows(image.account, provider) };
+      return leave;
+    };
     try {
-      result = await this.#read(entry.image, stop.signal, gate);
+      result = await this.#read(image, stop.signal, gate);
+      const { node } = entry;
+      if (result.kind === "failed" && node?.direct === false) {
+        const relayed = await this.#relayed(image, node.provider, stop.signal);
+        if (relayed !== null) {
+          result = relayed;
+          refused = undefined;
+        }
+      }
     } catch {
       result = { kind: "failed", failure: "unreachable" };
     } finally {

@@ -29,6 +29,8 @@
 //! | `POST /media/nodes` | yes | Connects the caller's storage node |
 //! | `GET /media/nodes` | yes | Reads the caller's storage node |
 //! | `DELETE /media/nodes` | yes | Disconnects the caller's storage node |
+//! | `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` | no | Brings a photo from the node that holds it |
+//! | `GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}` | yes | The same, also for a post or a story in a project the caller reads as a member |
 //! | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned |
 //! | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands |
 //! | `PUT /media/pictures/{page}` | yes | Sets the picture of a page the caller edits |
@@ -90,7 +92,9 @@
 //! A person connects a node of their own with the code it printed, see
 //! [`Nodes`]. [`check_nodes`] asks every connected node once a day whether
 //! it still answers, and [`renew_node_leases`] renews what is there. New
-//! uploads go to a node only with [`Nodes::with_uploads`].
+//! uploads go to a node only with [`Nodes::with_uploads`]. With a [`Relay`]
+//! viewers get the photos there through the hub, and [`write_relayed`] reports
+//! what that sent.
 //!
 //! # Account deletion
 //!
@@ -168,6 +172,7 @@ mod nodes;
 mod peaks;
 mod photos;
 mod records;
+mod relay;
 mod renditions;
 mod routes;
 mod scan;
@@ -200,6 +205,7 @@ pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
 pub use photos::{PHOTO_POLL_SECS, make_next_photo_versions};
 pub use records::{Delister, MediaRecords};
+pub use relay::{Relay, write_relayed};
 pub use renditions::{
     CONVERSION_POLL_SECS, CONVERSIONS_PER_SERVER, InvalidAddress, Transcoders, convert_next_video,
 };

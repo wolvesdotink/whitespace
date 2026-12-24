@@ -35,14 +35,21 @@ export type PostImage = {
   readonly versions?: readonly ImageVersion[];
   /** For a smaller version: the image it stands for, which is read if the version cannot be had. */
   readonly whole?: PostImage;
+  /**
+   * The verified post or story that shows it, by whose rules the hub's relay
+   * gives it out. `inProject` is the hub's word that a project shows the post.
+   */
+  readonly shownBy: { readonly id: string; readonly inProject: boolean };
 };
 
-/** Why an image is not shown. Only `unreachable` can change on another try by the person. */
+/** Why an image is not shown. `canRetry` says which can change on another try by the person. */
 export type ImageFailure =
   /** No provider answered with the bytes: no answer, a time limit, a status. */
   | "unreachable"
   /** A person's own computer failed so often that the image store leaves it alone for a while. */
   | "away"
+  /** The hub's relay did not bring it from the person's own computer that keeps it. */
+  | "not_relayed"
   /** Every provider that answered sent other bytes than the creator signed. */
   | "altered"
   /** No provider has an address the app may use: a directory entry that does not verify, one in clear text, or no provider named at all. */
@@ -85,7 +92,7 @@ export type ReadImageDeps = {
 
 /** Whether another try may show the image. */
 export function canRetry(failure: ImageFailure): boolean {
-  return failure === "unreachable";
+  return failure === "unreachable" || failure === "not_relayed";
 }
 
 /**

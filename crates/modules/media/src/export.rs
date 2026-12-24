@@ -16,9 +16,10 @@ fn export_error(failure: Failure) -> ExportError {
     match failure {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
-        Failure::Refused { .. } | Failure::Problem(_) | Failure::Storage(_) => {
-            ExportError::Internal("a read of the export failed")
-        }
+        Failure::Refused { .. }
+        | Failure::Problem(_)
+        | Failure::SignInRequired
+        | Failure::Storage(_) => ExportError::Internal("a read of the export failed"),
     }
 }
 

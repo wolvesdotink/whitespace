@@ -65,7 +65,8 @@ describe("generated files", () => {
     // before any device key exists, or are public reads. The directory's
     // answers are signed envelopes a verifier checks itself. The platform's
     // costs and the published transparency numbers are the same for everyone,
-    // and so are a post's published comments and an account's live stories. A
+    // and so are a post's published comments, an account's live stories and a
+    // photo that the hub relays from somebody's own computer. A
     // report without an account is sent by nobody the hub knows, and read by its
     // code. The payment provider signs its webhook itself. A new unsigned
     // operation fails here on purpose, so that someone looks at it.
@@ -87,6 +88,7 @@ describe("generated files", () => {
       "get /identity/sign-up",
       "get /legal/{document}/{language}",
       "get /media/pictures/{page}/{content_id}",
+      "get /media/relay/{post_or_story_id}/v1/objects/{object_id}",
       "get /moderation/transparency",
       "get /organisations/search",
       "get /organisations/{id}/page",

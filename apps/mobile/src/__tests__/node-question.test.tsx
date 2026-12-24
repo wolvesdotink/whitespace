@@ -64,19 +64,66 @@ it("asks below the photo once pressed, keeps the blur after a no, and shows ever
   expect(memory.api.nodeStorage().read()).toEqual([`${B}/${NODE}`]);
 });
 
-it("offers a visitor no answer that would be kept", async () => {
-  const id = `01${"a".repeat(64)}`;
-  const { api } = memoryApi({
-    ...world(),
-    posts: new Map([[B, [imagePost(id, B, [kept("c1")], 1)]]]),
-  });
-  await renderScreens(
-    api,
-    { "post-comments/[post]": () => <VisitorPost api={{ ...api, account: null }} post={id} /> },
-    `/post-comments/${id}`,
-  );
-  await screen.findByText(en["node.kept"]);
-  await press(en["node.show"]);
-  expect(screen.getByTestId("confirm-question")).toHaveTextContent(/until you leave this page/);
-  expect(screen.queryByRole("checkbox")).toBeNull();
+it.each([false, true])(
+  "offers a visitor no answer that would be kept, with a relay: %s",
+  async (relay) => {
+    const id = `01${"a".repeat(64)}`;
+    const { api } = memoryApi({
+      ...world(),
+      relay,
+      posts: new Map([[B, [imagePost(id, B, [kept("c1")], 1)]]]),
+    });
+    await renderScreens(
+      api,
+      { "post-comments/[post]": () => <VisitorPost api={{ ...api, account: null }} post={id} /> },
+      `/post-comments/${id}`,
+    );
+    await press(relay ? en["image.enlarge"] : en["node.show"]);
+    if (relay) await press(en["node.direct"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/until you leave this page/);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  },
+);
+
+it("shows a photo that came through Whitespace without a question, and says below it alone how to load directly", async () => {
+  const memory = memoryApi({ ...world(), relay: true });
+  await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> }, "/");
+  await screen.findAllByText("Walker");
+  await showRows("home-feed", 0, 1);
+  expect(await screen.findByTestId("images-p1-0-bytes", hidden)).toBeTruthy();
+  expect(screen.queryByText(en["node.kept"])).toBeNull();
+  // The feed says nothing about it.
+  expect(screen.queryByTestId("node-way")).toBeNull();
+  await press(en["image.enlarge"]);
+  expect(await screen.findByText(en["node.wayRelay"])).toBeTruthy();
+  await press(en["node.direct"]);
+  const question = screen.getByTestId("confirm-question");
+  expect(question).toHaveTextContent(/network address/);
+  expect(question).toHaveTextContent(/keep coming through Whitespace/);
+  await press(en["node.notNow"]);
+  expect(memory.api.nodeStorage().read()).toBeNull();
+  await press(en["node.direct"]);
+  await fireEvent.press(screen.getByRole("checkbox", { name: en["node.always"] }));
+  await press(en["node.yes"]);
+  expect(await screen.findByText(en["node.wayDirect"])).toBeTruthy();
+  expect(memory.api.nodeStorage().read()).toEqual([`${B}/${NODE}`]);
+  await press(en["node.askAgain"]);
+  expect(await screen.findByText(en["node.wayRelay"])).toBeTruthy();
+  expect(memory.api.nodeStorage().read()).toEqual([]);
+});
+
+it("keeps the blur under a photo the relay did not bring, with another try and the direct way", async () => {
+  const failed = { kind: "failed", failure: "not_relayed" } as const;
+  const memory = memoryApi({ ...world(), relay: true, images: new Map([["c1", failed]]) });
+  await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> }, "/");
+  await screen.findAllByText("Walker");
+  await showRows("home-feed", 0, 1);
+  expect(await screen.findByText(en["image.failed.notRelayed"])).toBeTruthy();
+  expect(screen.getByTestId("images-p1-0-placeholder", hidden)).toBeTruthy();
+  expect(screen.getByTestId("node-way")).toHaveTextContent(new RegExp(en["node.direct"]));
+  memory.world.images.delete("c1");
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByTestId("images-p1-0-bytes", hidden)).toBeTruthy();
+  expect(screen.queryByTestId("node-way")).toBeNull();
+  expect(memory.requests.filter((request) => request.startsWith("GET /v1/objects/"))).toEqual([]);
 });

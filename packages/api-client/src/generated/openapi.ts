@@ -1691,6 +1691,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load a photo of a post or a story in a private project through the hub.
+         * @description As the unsigned route, and also for what the caller reads as a member of a
+         *     project. An app asks here only after the unsigned route said `not_found`
+         *     about something in a project, since the hub learns who asks.
+         */
+        get: operations["get_relayed_for_member"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/relay/{post_or_story_id}/v1/objects/{object_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load a photo from the computer it is stored on, through the hub.
+         * @description For a photo of a post or a story that everyone reads and whose author keeps
+         *     their photos on a computer of their own. The hub fetches it there, so
+         *     whoever runs that computer does not see who looks. It checks the size and
+         *     the content id first and sends nothing else. It stores no copy, and nothing
+         *     about who asked: the request is not signed.
+         */
+        get: operations["get_relayed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/scans/{media_type}/{content_id}": {
         parameters: {
             query?: never;
@@ -16303,6 +16349,120 @@ export interface operations {
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
             503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_relayed_for_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the post or the story that shows the photo, 66 lowercase hex digits. */
+                post_or_story_id: string;
+                /** @description The content id of the photo, 66 lowercase hex digits. */
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo, with the media type its manifest names. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description `malformed`: an id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to the caller. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_relay`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unavailable`: the computer does not answer, or the hub is busy with other photos. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_relayed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the post or the story that shows the photo, 66 lowercase hex digits. */
+                post_or_story_id: string;
+                /** @description The content id of the photo, 66 lowercase hex digits. */
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo, with the media type its manifest names. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description `malformed`: an id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to this reader: there is no such post or story, or not for everyone, or it does not show this photo, or no such computer holds it. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_relay`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unavailable`: the computer does not answer, or the hub is busy with other photos. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

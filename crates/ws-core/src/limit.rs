@@ -42,6 +42,7 @@ use axum::Extension;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use utoipa::openapi::path::{Operation, PathItem};
+use utoipa::openapi::security::SecurityRequirement;
 use utoipa::openapi::{ContentBuilder, Ref, RefOr, ResponseBuilder};
 use utoipa_axum::router::UtoipaMethodRouter;
 use ws_protocol::{AccountId, KeyId};
@@ -150,6 +151,8 @@ classes! {
     MediaGrant = "media_grant",
     /// Registering and deleting media manifests.
     MediaManifest = "media_manifest",
+    /// Photos the hub brings from people's own computers to viewers.
+    MediaRelay = "media_relay",
     /// The platform's public cost numbers.
     CostRead = "cost_read",
     /// The operator's legal texts, and who can create an account.
@@ -235,6 +238,7 @@ impl LimitClass {
             | LimitClass::Feed
             | LimitClass::MediaGrant
             | LimitClass::MediaManifest
+            | LimitClass::MediaRelay
             | LimitClass::CommentWrite
             | LimitClass::CommentHide
             | LimitClass::Report
@@ -332,6 +336,7 @@ impl LimitClass {
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
             | LimitClass::PictureRead
+            | LimitClass::MediaRelay
             | LimitClass::PostRead
             | LimitClass::OpenReport
             | LimitClass::KeyDirectory
@@ -498,13 +503,13 @@ fn description(class: LimitClass, account: bool) -> String {
 }
 
 /// Whether `operation` may spend the account budget of `class`: the class
-/// has one and the operation requires a request signature.
+/// has one and the operation requires a request signature. Taking a reading
+/// pass is none.
 fn spends_account(operation: &Operation, class: LimitClass) -> bool {
     class.has_account_budget()
-        && operation
-            .security
-            .as_ref()
-            .is_some_and(|security| !security.is_empty())
+        && operation.security.as_ref().is_some_and(|security| {
+            !security.is_empty() && !security.contains(&SecurityRequirement::default())
+        })
 }
 
 /// Writes `class` into `operation` and documents its 429.

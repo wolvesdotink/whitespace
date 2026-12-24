@@ -16,8 +16,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed, text};
-use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
-use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, run_outbox, stories};
+use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, upload};
+use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, relay, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
@@ -2507,6 +2507,9 @@ const LEFT_BEHIND: &str = "WITH posts AS (UPDATE posts.posts SET author_left = t
 /// operation belongs here only if one of the reasons holds for it, and otherwise
 /// in the test below.
 const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
+    // A photo on a node: `a_photo_on_a_node_is_for_who_reads_what_shows_it`.
+    "GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
+    "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}",
     // For its author, or the members of the organisation that is.
     "DELETE /comments/by-post/{post_id}/closed",
     "DELETE /posts/{post_id}",
@@ -2610,7 +2613,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     let pages = [Some(&*id(&org)), Some(&*project)];
     place(setup, &author, &post, pages, true).await;
 
-    let naming = named_by(&["post", "post_id", "post_ids"]);
+    let naming = named_by(&["post", "post_id", "post_ids", "post_or_story_id"]);
     let report = json!({"category": "hate", "ground": "guideline", "post_id": post,
                         "explanation": "It mocks."});
     let mut about_comment = report.clone();
@@ -2767,6 +2770,64 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     assert_eq!(read().await["organisation"], json!(id(&org)));
     let list = setup.send(page(&project)).await.json();
     assert_eq!(list["posts"], json!([]));
+}
+
+/// The photos of a post and of a story in a private project come to its members
+/// alone, who sign for them. Everyone gets that of the post once the project is
+/// public.
+#[sqlx::test(migrations = false)]
+async fn a_photo_on_a_node_is_for_who_reads_what_shows_it(pool: PgPool) {
+    let (mut site, hosted, _dir) = Site::start_hosted(&pool).await;
+    let node = Arc::new(relay::PhotoNode::default());
+    site.setup.state = site.setup.state.clone().with_extension(ProjectsOpen);
+    relay::relay_from(&mut site.setup, &hosted, node.clone());
+    let project = project(&site, "02").await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let member = setup.device().await;
+    let project_path = format!("/projects/{project}");
+    join(setup, owner, &member, &project_path, "contributor").await;
+    let (photo, tall) = (
+        common::images::png(12_600, 1),
+        common::images::png(22_090, 2),
+    );
+    let post = photo_post(setup, owner, &photo).await;
+    place(setup, owner, &post, [None, Some(&project)], false).await;
+    let (grant, _) = common::storage::grant(setup, owner, &tall).await;
+    upload(setup, &grant, &tall).await;
+    let at = setup.now();
+    let expiry = Some(at.saturating_add(stories::DAY));
+    let manifest = common::storage::register(setup, owner, &[&tall], at, expiry).await;
+    let image = ImageBlock::new(ContentId::of(&tall), AspectRatio::Portrait9x16, "Moss.");
+    let image = image.unwrap();
+    let story = stories::signed(owner, at.as_secs(), StoryContent::Image { manifest, image });
+    let body = json!({"story": b64(&story), "project": project});
+    let story = stories::id(&story);
+    let sent = tell(setup, owner, "PUT", &format!("/stories/{story}"), &body).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{:?}", sent.body);
+    relay::move_photos(&pool).await;
+
+    for (content, photo) in [(&post, &photo), (&story, &tall)] {
+        node.hold(photo);
+        for sql in [PRIVATE, PUBLIC] {
+            run(&pool, sql).await;
+            let public = relay::path(content, photo);
+            let signed = public.replace("/relay/", "/relay-for-members/");
+            // What was sent while the project was private stays with its members.
+            let everyone = sql == PUBLIC && content == &post;
+            for (request, reads) in [
+                (get(&public), everyone),
+                (setup.signed(stranger, "GET", &signed, ""), everyone),
+                (setup.signed(&member, "GET", &signed, ""), true),
+            ] {
+                let reply = setup.send(request).await;
+                let found = reply.status == StatusCode::OK && reply.body == *photo;
+                assert_eq!(found, reads, "{sql} {}: {public}", reply.status);
+                // A shared copy would reach people outside the project.
+                assert_eq!(reply.header("cache-control"), "no-store");
+                assert!(reads || reply.status == StatusCode::NOT_FOUND);
+            }
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -3874,6 +3935,9 @@ async fn what_was_commented_in_a_private_project_stays_with_its_members(pool: Pg
 /// The operations that name a story and show nobody one of somebody else, as
 /// [`NO_READ_OF_ANOTHERS_POST`].
 const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
+    // A photo on a node: `a_photo_on_a_node_is_for_who_reads_what_shows_it`.
+    "GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
+    "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}",
     // For its author, the members of the organisation that is, or the owner and
     // the admins of its project.
     "GET /social/story-likes/{story_id}/likers",
@@ -4037,7 +4101,13 @@ async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
         ids
     };
     let row = "/stories/following";
-    let naming = named_by(&["story", "story_id", "story_ids", "newest_story_id"]);
+    let naming = named_by(&[
+        "story",
+        "story_id",
+        "story_ids",
+        "newest_story_id",
+        "post_or_story_id",
+    ]);
     for (by, reads) in [
         (&member, true),
         (&admin, true),

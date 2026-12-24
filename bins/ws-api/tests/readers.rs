@@ -12,10 +12,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, request};
+use common::relay::PhotoNode;
 use common::scan::base64_forms;
 use common::staff::{enrolled_owner, staff_call};
-use common::storage::{TempDir, set_picture, start_hosted};
-use common::{Reply, images, stories};
+use common::storage::{TempDir, photo_post, set_picture, start_hosted};
+use common::{Reply, images, relay, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
@@ -73,6 +74,11 @@ const ONLY_WITH_A_PASS: &[(&str, &str, StatusCode)] = &[
         StatusCode::NOT_FOUND,
     ),
 ];
+
+/// The unsigned operation that the test
+/// `a_photo_on_a_node_asks_each_viewer_of_its_post` reads: it needs hosted
+/// storage and a node.
+const RELAYED: &str = "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}";
 
 /// Turns payments on.
 fn take_payments(setup: &mut Setup) {
@@ -305,6 +311,7 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
     known.extend(ONLY_WITH_A_PASS.iter().map(|read| read.0.to_owned()));
     known.extend(site.direct(1).map(|read| read.0.to_owned()));
     known.extend(site.lists().map(|read| read.0.to_owned()));
+    known.insert(RELAYED.to_owned());
     assert_eq!(unsigned, known);
 
     let pass = site.pass(&site.setup, 0).await;
@@ -340,6 +347,48 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
             }
         }
     }
+}
+
+/// Also of one whose copy is on its way for somebody else.
+#[sqlx::test(migrations = false)]
+async fn a_photo_on_a_node_asks_each_viewer_of_its_post(pool: PgPool) {
+    let (mut setup, hosted, dir) = start_hosted(&pool, None).await;
+    let node = Arc::new(PhotoNode::default());
+    relay::relay_from(&mut setup, &hosted, node.clone());
+    let author = setup.device().await;
+    let photo = images::png(12_600, 0x5a);
+    let post = photo_post(&setup, &author, &photo).await;
+    node.hold(&photo);
+    relay::move_photos(&pool).await;
+    let body = json!({"readers": "signed_in"}).to_string();
+    let put = setup.signed(&author, "PUT", "/identity/readers", &body);
+    assert_eq!(setup.send(put).await.status, StatusCode::OK);
+    let pass = setup.call(&author, "GET", "/identity/reading-pass").await;
+    let site = Site {
+        setup,
+        people: vec![author],
+        posts: Vec::new(),
+        _storage: (hosted, dir),
+    };
+    let (path, pass) = (relay::path(&post, &photo), text(&pass.json()["pass"]));
+    let (opened, ()) = tokio::join!(
+        site.read(&path, Some(&pass)),
+        node.during(async {
+            let refused = site.read(&path, None).await;
+            let problem = refused.assert_problem(StatusCode::UNAUTHORIZED);
+            assert_eq!(problem["code"], "sign_in_required");
+        })
+    );
+    assert_eq!(opened.body, photo);
+
+    let identity = ws_identity::IdentityDirectory::new();
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let closing = identity.suspend(&mut tx, &site.people[0].account, [7; 16], None);
+    assert!(matches!(closing.await, Ok(true)));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let closed = site.read(&path, Some(&pass)).await;
+    assert_eq!(closed.status, StatusCode::NOT_FOUND, "{:?}", closed.body);
+    assert_eq!(node.asked(), 1);
 }
 
 #[sqlx::test(migrations = false)]

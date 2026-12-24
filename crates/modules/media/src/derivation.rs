@@ -66,7 +66,9 @@ impl From<Failure> for DerivationError {
         match failure {
             Failure::Refused { code, .. } => Self::Refused(code),
             Failure::Database(err) => Self::Failed(ws_core::loggable_database_error(&err)),
-            Failure::Problem(_) => Self::Failed("another module refused".to_owned()),
+            Failure::Problem(_) | Failure::SignInRequired => {
+                Self::Failed("another module refused".to_owned())
+            }
             Failure::Storage(why) => Self::Failed(why),
             Failure::Internal(why) => Self::Failed(why.to_owned()),
         }

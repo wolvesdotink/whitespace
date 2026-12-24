@@ -640,10 +640,10 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
 }
 
 /// `state` with `egress`, over which the modules fetch from addresses that
-/// strangers name, and the way to people's storage nodes over it. A system
-/// that cannot set up HTTPS keeps the hub running: it logs the error, and nobody can
-/// connect a node.
-fn with_nodes(state: AppState, hub_root: &VerifyingKey, egress: Egress) -> AppState {
+/// strangers name, and the way to people's storage nodes over it, for viewers
+/// too with `relay`. A system that cannot set up HTTPS keeps the hub running:
+/// it logs the error, and nobody can connect a node.
+fn with_nodes(state: AppState, hub_root: &VerifyingKey, egress: Egress, relay: bool) -> AppState {
     if egress == Egress::Own {
         warn!(
             "this process itself fetches from the addresses strangers name: set WS_FETCH_SOCKET \
@@ -651,9 +651,11 @@ fn with_nodes(state: AppState, hub_root: &VerifyingKey, egress: Egress) -> AppSt
         );
     }
     let nodes = ws_media::Nodes::new(hub_root, &egress);
+    let relay = relay.then(|| ws_media::Relay::new(&egress)).transpose();
     let state = state.with_extension(egress);
-    match nodes {
-        Ok(nodes) => state.with_extension(nodes),
+    match nodes.and_then(|nodes| Ok((nodes, relay?))) {
+        Ok((nodes, None)) => state.with_extension(nodes),
+        Ok((nodes, Some(relay))) => state.with_extension(nodes).with_extension(relay),
         Err(error) => {
             error!(%error, "the hub cannot reach storage nodes");
             state
@@ -1093,7 +1095,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     if let Some(hosted) = &hosted {
         state = with_hosted_media(state, hosted.media.clone());
     }
-    state = with_nodes(state, &config.root_key, config.egress);
+    state = with_nodes(state, &config.root_key, config.egress, config.media_relay);
     state = config
         .push
         .install(state)
@@ -1165,7 +1167,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         .await
         .is_err()
     {
-        warn!("the last views were not written in time");
+        warn!("the last views and relayed traffic were not written in time");
     }
     renewal.abort();
     node_renewal.abort();
@@ -1198,8 +1200,8 @@ pub async fn write_views(state: &AppState) {
     }
 }
 
-/// Calls [`write_views`] every [`VIEW_WRITE_INTERVAL`] until `stop` is
-/// cancelled, and then once more.
+/// Calls [`write_views`] and [`ws_media::write_relayed`] every
+/// [`VIEW_WRITE_INTERVAL`] until `stop` is cancelled, and then once more.
 async fn write_views_until(state: AppState, stop: CancellationToken) {
     loop {
         let last = tokio::select! {
@@ -1207,6 +1209,12 @@ async fn write_views_until(state: AppState, stop: CancellationToken) {
             () = tokio::time::sleep(VIEW_WRITE_INTERVAL) => false,
         };
         write_views(&state).await;
+        if let Err(why) = ws_media::write_relayed(&state).await {
+            warn!(
+                why,
+                "the traffic of relayed photos was not written and is lost"
+            );
+        }
         if last {
             return;
         }

@@ -395,6 +395,7 @@ macro_rules! still_needed {
 pub(crate) mod preserved;
 pub(crate) mod previews;
 pub(crate) mod publish;
+pub(crate) mod relay;
 pub(crate) mod renditions;
 mod video;
 

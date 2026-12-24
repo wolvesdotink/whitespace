@@ -108,7 +108,7 @@ The ledger's rules keep every cost with its corrections at zero or more, so no c
 
 What it does not serve, and why:
 
-- **How much media comes from storage nodes.** No node reports to the hub, and a viewer's app fetches from a node directly, so the hub has no number for it, and a share of 0 would claim a measurement. `node_share_basis_points` counts accounts instead.
+- **How much media comes from storage nodes.** No node reports to the hub, and an app can fetch from a node directly, so the hub knows only what its relay sent, and a share made of that would claim a measurement. `node_share_basis_points` counts accounts instead.
 - **What the platform stored and served.** The bytes the hub's own storage served per month, which metering totals (`ws_costs::platform_totals`): on a small hub they come close to one creator's reads in a month, which the rule "Counts only for their owner" keeps with that creator.
 - **Single entries and their notes.** See "Decisions".
 

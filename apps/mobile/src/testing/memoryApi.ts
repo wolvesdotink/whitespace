@@ -235,6 +235,8 @@ export type World = {
    * function of the download's signal. Without an entry the image arrives
    * at the size its hints state.
    */
+  /** Whether the hub has a relay. Without it `NODE` asks nobody and shows nothing. */
+  relay: boolean;
   images: Map<string, ImageRead | ((signal: AbortSignal) => Promise<ImageRead>)>;
   /**
    * The accounts that like each post, newest like first, by post id. The
@@ -357,6 +359,7 @@ export function photo(original: string, ratio = 4 / 5, altText = "A photo."): Po
       luminance: 420,
     },
     addresses: NOWHERE,
+    shownBy: { id: "p", inProject: false },
   };
 }
 
@@ -417,6 +420,7 @@ export function memoryApi(
     blockedBy: world.blockedBy ?? new Map(),
     deleted: world.deleted ?? new Set(),
     publishers: world.publishers ?? new Map(),
+    relay: world.relay ?? false,
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
     storyLikes: world.storyLikes ?? new Map(),
@@ -623,6 +627,23 @@ export function memoryApi(
       : { ...step, resumable: { ...held, story } };
   };
 
+  const imageOf = async (image: PostImage, signal: AbortSignal): Promise<ImageRead> => {
+    const answer = state.images.get(image.original);
+    if (typeof answer === "function") return answer(signal);
+    if (answer !== undefined) return answer;
+    const uri = `memory:${image.original}`;
+    return {
+      kind: "shown",
+      image: {
+        uri,
+        width: image.hints?.width ?? 1,
+        height: image.hints?.height ?? 1,
+        bytes: image.size,
+        release: () => released.push(uri),
+      },
+      hintsFit: image.hints !== null,
+    };
+  };
   const api: AccountApi = {
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     voice: NO_VOICE,
@@ -1692,21 +1713,12 @@ export function memoryApi(
         giveBack("answered");
       }
       requests.push(`GET /v1/objects/${image.original}`);
-      const answer = state.images.get(image.original);
-      if (typeof answer === "function") return answer(signal);
-      if (answer !== undefined) return answer;
-      const uri = `memory:${image.original}`;
-      return {
-        kind: "shown",
-        image: {
-          uri,
-          width: image.hints?.width ?? 1,
-          height: image.hints?.height ?? 1,
-          bytes: image.size,
-          release: () => released.push(uri),
-        },
-        hintsFit: image.hints !== null,
-      };
+      return imageOf(image, signal);
+    },
+    relayImage: async (image, _provider, signal) => {
+      if (!state.relay) return null;
+      requests.push(`GET /media/relay/${image.shownBy.id}/v1/objects/${image.original}`);
+      return imageOf(image, signal);
     },
     readPicture: async ({ page, id, member }) => {
       requests.push(`GET /media/${member ? "member-pictures" : "pictures"}/${page}/${id}`);

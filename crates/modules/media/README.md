@@ -18,6 +18,8 @@ Every answer but that with a picture of a page carries `Cache-Control: no-store`
 | `GET /media/nodes` | yes | The caller's storage node, or null | 200, 400, 401, 404, 413 |
 | `DELETE /media/nodes` | yes | Disconnects the caller's storage node | 204, 400, 401, 403, 404, 410, 413 |
 | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 404, 409, 410, 413, 422, 503 |
+| `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` | no | Brings a photo from the node that holds it, for a post or a story everyone reads (see "The relay") | 200, 400, 401, 404, 503 |
+| `GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}` | yes | The same, also for a post or a story in a project the caller reads as a member | 200, 400, 401, 404, 503 |
 | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands | 200, 400, 401, 404, 413, 422, 503 |
 | `PUT /media/pictures/{page}` | yes | Sets the picture of a page, the JPEG file as the body | 200, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `DELETE /media/pictures/{page}` | yes | Removes the picture of a page | 204, 400, 401, 404, 410, 413 |
@@ -39,7 +41,7 @@ Bodies. Envelopes are base64url without padding, content ids and manifest ids 66
 - `POST /media/nodes` takes `{"code"}`, the text `ws-node --connect` printed, and answers `{"provider_id", "base_url", "connected_at", "answered_at", "answering", "refused_until"}`. `GET /media/nodes` answers `{"node"}` with the same object or null.
 - `PUT` and `GET /media/scans/{media_type}/{content_id}` take no body and answer `{"content_id", "media_type", "state", "code"}`, see "Videos and sound".
 
-Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` the `PUT` of a scan, and `POST` and `DELETE /media/nodes` are `media_manifest`, and the three signed `GET` routes are `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` the `PUT` of a scan, and `POST` and `DELETE /media/nodes` are `media_manifest`, and the three signed `GET` routes are `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The relay is `media_relay`, limited per client, and the signed route per account too. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 ## Refusals
 
@@ -49,14 +51,14 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 |---|---|
 | 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
 | 403 | `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`, `device_too_new` for the node of an organisation, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound |
-| 404 | `organisation_not_found`, `manifest_not_found`, `scan_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have |
+| 404 | `organisation_not_found`, `manifest_not_found`, `scan_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have, and for whatever the relay does not serve. `relay_off` from a hub without the relay |
 | 409 | `picture_removed`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `scan_pending` with `Retry-After` (5, for a node 10), `node_conflict`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
 | 422 | `picture_dimensions`, `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning"), `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy` (see "Videos and sound"). For a node: `address_not_allowed`, `node_unreachable`, `node_mismatch`, `node_refused`, `node_check_failed`, `node_photos_only` (see "Storage nodes") |
 | 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. For a connect, `Retry-After` says when the next attempt may start |
 | 503 | `hosted_storage_off`, `scan_failed`, `unavailable` with `Retry-After: 5` |
 
-The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` and `not_found` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported`, `address_not_allowed`, the `node_` codes and the `image_`, `video_` and `scan_` codes are the module's own.
+The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` and `not_found` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `relay_off`, `media_type_not_supported`, `address_not_allowed`, the `node_` codes and the `image_`, `video_` and `scan_` codes are the module's own.
 
 ## Registering a manifest
 
@@ -276,6 +278,17 @@ The grant names the node, the app uploads there, and the registration checks the
 - The grant says that the storage is the person's own (`own_node`), and `packages/crypto` turns each wait into the words for it. Rejected: the app comparing the provider with the node it read from `GET /media/nodes`, a second request whose answer can be old.
 - The work for a registration runs in a task that outlives the request, one for each account. Rejected: a table of pending registrations, since the app sends the manifest again anyway and a restart costs one more fetch.
 - A lease at a node is renewed whether or not uploads go to nodes. Rejected: one switch for both, with which turning it off would delete what is there.
+
+### The relay
+
+With `WS_API_MEDIA_RELAY=on` the hub brings the photos on nodes to viewers, so whoever runs a node never sees a viewer's address. `src/relay.rs` does it, and "The relay" in [decision 0005](../../../docs/decisions/0005-connect-a-node.md) gives the rules, the limits and the alternatives. What a client relies on:
+
+- The path after the post or the story is that of a storage provider, so `/media/relay/{post_or_story_id}` is one more address of the node. There are no ranges.
+- The hub asks for each request whether its reader reads the post or the story now, also when it sends the same copy to several. It sends only what matches the content id.
+- `not_found` is the answer to everything the hub does not relay to this reader, a photo at hosted storage included. The node is then not asked, unless it no longer holds the photo.
+- `unavailable` means a node that is silent or slower than 20 seconds, or a relay without a free slot or room.
+- A body that ends early means that the viewer was too slow. The connection ends with it.
+- What the hub sent counts as `served_bytes` of the author, from the source `media_relay`, written every half minute for all authors together (`write_relayed`). A hub that crashes loses the last half minute.
 
 ### Previews of images on nodes
 

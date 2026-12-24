@@ -2,9 +2,9 @@
 //! `/media`, and the delist list of a storage provider, at the path of
 //! section 7.1 of `docs/protocol/storage-http.md`.
 //!
-//! Every route under `/media` but the read of a page's picture is signed and
-//! acts for the account that signed, or with the query `organisation` for an
-//! organisation's. The hub
+//! Every route under `/media` but the read of a page's picture and one of the
+//! relay is signed and acts for the account that signed, or with the query
+//! `organisation` for an organisation's. The hub
 //! authorizes reading a manifest only for the creating account. The request
 //! signature does not provide transport confidentiality.
 
@@ -36,6 +36,7 @@ use crate::video::{ScanState, VIDEO_TYPES};
 
 mod nodes;
 mod pictures;
+mod relay;
 
 pub use nodes::{ConnectBody, NodeView, OwnNodeView};
 pub use pictures::PictureView;
@@ -68,6 +69,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(get_manifest)))
         .merge(nodes::router())
         .merge(pictures::router())
+        .merge(relay::router())
         .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
         .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
