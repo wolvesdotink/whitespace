@@ -25,6 +25,7 @@ test("a person gives money, closes the page, and learns later what became of it,
     if (url.includes("/recipients/")) {
       return route.fulfill({ json: { can_receive: true, ...terms } });
     }
+    if (url.includes("/supporters/")) return route.fulfill({ json: { accounts: [] } });
     if (route.request().method() === "POST") {
       sent.push(route.request().postDataJSON());
       return route.fulfill({ json: { url: PROVIDER, expires_at: 4_000_000_000 } });

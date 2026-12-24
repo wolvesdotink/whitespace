@@ -61,5 +61,7 @@ export const NAMED_LABELS = {
   askAboutNode: { label: "node.askAgain", name: "node.askAgainName" },
   /** The button that stops a monthly support, with its amount and whom it is for in its name. */
   stopMonthly: { label: "money.monthly.stop", name: "money.monthly.stopName" },
+  /** The button that takes the giver's name off a list, with whose list it is in its name. */
+  takeNameOff: { label: "money.supporters.takeOff", name: "money.supporters.takeOffName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

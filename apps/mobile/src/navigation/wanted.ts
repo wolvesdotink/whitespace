@@ -4,8 +4,8 @@ import { createContext, useEffect, useRef } from "react";
 import { Linking, Platform } from "react-native";
 import { redirectSystemPath } from "../app/+native-intent";
 
-/** The routes a person without an account reads: an account's page, and a post with its comments. */
-const VISITOR_PAGES = ["u", "post-comments"];
+/** The routes a person without an account reads: an account's page, who supports it, and a post with its comments. */
+const VISITOR_PAGES = ["u", "supporters", "post-comments"];
 
 /** The routes that lead to no page: open to everybody, or steps on the way to an account. */
 const PASSED_BY = [

@@ -14,6 +14,7 @@ import { GoalPanel } from "./GoalPanel";
 import { leaveFor } from "./leaveFor";
 import { NoticePanel } from "./NoticePanel";
 import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
+import { SupportersPanel } from "./Supporters";
 import { useRead } from "./useRead";
 import { YearsPanel } from "./YearsPanel";
 
@@ -77,9 +78,9 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
   const [asking, setAsking] = useState(false);
   // What the button led to, for as long as the hub gives the same state.
   const [failed, setFailed] = useState<{ problem: Problem; at: string | null } | null>(null);
-  const { state, countries, own } = answer?.ok
+  const { state, countries, own, supporters } = answer?.ok
     ? answer.value
-    : { state: null, countries: [], own: null };
+    : { state: null, countries: [], own: null, supporters: null };
   const problem = failed?.at === state ? failed?.problem : undefined;
   const ready = country !== null && adult && notice;
 
@@ -199,6 +200,7 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
             onProvider={() => void go(api.money.continueReceiving)}
           />
           <GoalPanel api={api} able={state === "enabled"} />
+          {supporters !== null && <SupportersPanel {...{ api, again }} shown={supporters} />}
           <YearsPanel api={api} />
         </>
       )}

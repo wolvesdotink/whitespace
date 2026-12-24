@@ -2,12 +2,13 @@ import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { type ReactNode, useState } from "react";
 import { useIntl } from "react-intl";
+import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
-import { bylineOf } from "../people/PeopleList";
+import { bylineOf, nameOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
-import { type Byline, bylinesOf } from "../state/accountStores";
+import { type Byline, bylinesOf, type NameReader } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
 import { DecisionsPage } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
@@ -15,6 +16,7 @@ import { euros } from "./amount";
 import type { GivenPayment, ReceivedPayment } from "./api";
 import { Receipt } from "./Receipt";
 import { MONTHLY_PATH } from "./routes";
+import { ShownName } from "./ShownName";
 import { givenState, receivedState } from "./state";
 
 const wordsOf = (side: "received" | "given") =>
@@ -39,9 +41,9 @@ type Entry<T> = {
   readonly asOf: number;
 };
 
-/** A list of payments or monthly supports, each with the account that `otherOf` finds on its other side. */
+/** A list of payments, monthly supports or supporters, each with the account that `otherOf` finds on its other side. */
 export function useList<T extends { readonly id: string }>(
-  api: AccountApi,
+  api: NameReader,
   read: PageReader<T>,
   otherOf: (payment: T) => string | null | undefined,
 ) {
@@ -111,6 +113,13 @@ export function GivenScreen({ api }: { api: AccountApi }) {
       {...linkTo(MONTHLY_PATH)}
     />
   );
+  /** The hub names the giver no more for anything they gave to `account`. */
+  const taken = (account: string) => {
+    for (const { id, payment } of list.getSnapshot().items) {
+      if (payment.recipient !== account || payment.visibility !== "public") continue;
+      list.update(id, (entry) => ({ ...entry, payment: { ...payment, visibility: "recipient" } }));
+    }
+  };
   return (
     <DecisionsPage list={list} words={wordsOf("given")} testID="given" action={monthly}>
       {({ id, payment, other, asOf }) => (
@@ -122,6 +131,13 @@ export function GivenScreen({ api }: { api: AccountApi }) {
           <Text>{givenState(intl, payment)}</Text>
           {payment.paid_at != null && (
             <Receipt {...{ api, payment, asOf }} to={other?.byline ?? null} />
+          )}
+          {payment.paid_at != null && other !== null && (
+            <ShownName
+              {...{ api, account: other.account, name: isolate(nameOf(other.byline, intl)) }}
+              shown={payment.visibility === "public" && payment.state !== "given_back"}
+              onTaken={() => taken(other.account)}
+            />
           )}
         </PaymentPanel>
       )}

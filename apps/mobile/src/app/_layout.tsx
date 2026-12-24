@@ -501,6 +501,10 @@ function Routes({
           name="post-comments/[post]"
           options={{ title: intl.formatMessage({ id: "comments.title" }) }}
         />
+        <Stack.Screen
+          name="supporters/[account]"
+          options={{ title: intl.formatMessage({ id: "money.supporters.title" }) }}
+        />
       </Stack.Protected>
       {/* Open while the session loads, so a reload keeps the form's place;
           the cover hides it until then. */}

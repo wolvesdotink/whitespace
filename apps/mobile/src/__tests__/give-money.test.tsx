@@ -20,7 +20,10 @@ const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
 const ID = "1".repeat(32);
 const PAGE = "https://provider.example/pay/1";
-const TERMS = { minimum: 200, maximum: 25_000, commission: 825, monthly: true };
+const TERMS = {
+  ...{ minimum: 200, maximum: 25_000, commission: 825 },
+  ...{ monthly: true, supporters: false },
+};
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed", terms: "t1" } as const;

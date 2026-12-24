@@ -23,8 +23,8 @@ import { PaymentPart } from "./PaymentPart";
 import { PLATFORM_PATH } from "./routes";
 import { useRead } from "./useRead";
 
-/** What the form offers. The hub also takes `public`, for a list that no screen shows yet. */
-const VISIBILITIES = ["recipient", "unnamed"] as const;
+/** What the form offers, `public` only for an account that shows who supports it. */
+const VISIBILITIES = ["recipient", "unnamed", "public"] as const;
 const RHYTHMS = ["once", "monthly"] as const;
 
 const NOTHING = { ok: true, value: null } as const;
@@ -393,16 +393,18 @@ function GiveForm({
               ),
             ]}
           >
-            {VISIBILITIES.map((choice) => (
-              <PillButton
-                key={choice}
-                label={intl.formatMessage({ id: `money.give.${choice}` })}
-                variant={visibility === choice ? "primary" : "outline"}
-                active={visibility === choice}
-                disabled={asking}
-                onPress={() => setVisibility(choice)}
-              />
-            ))}
+            {VISIBILITIES.filter((choice) => choice !== "public" || terms.supporters).map(
+              (choice) => (
+                <PillButton
+                  key={choice}
+                  label={intl.formatMessage({ id: `money.give.${choice}` })}
+                  variant={visibility === choice ? "primary" : "outline"}
+                  active={visibility === choice}
+                  disabled={asking}
+                  onPress={() => setVisibility(choice)}
+                />
+              ),
+            )}
           </Choices>
         )}
         <Checkbox

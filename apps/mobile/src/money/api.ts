@@ -18,6 +18,8 @@ export type Receiving = {
   readonly state: components["schemas"]["AccountStatus"] | "not_begun" | "closed";
   /** Where the hub lets a person receive money, ISO 3166-1 alpha-2. */
   readonly countries: readonly string[];
+  /** Whether everybody reads who supports this account, or `null` where the hub shows no such lists. */
+  readonly supporters: boolean | null;
 };
 
 /** The terms of a payment made now, in euro cents and hundredths of a percent. */
@@ -28,6 +30,8 @@ export type Terms = {
   readonly commission: number;
   /** Whether the hub lets somebody give the same amount each month. */
   readonly monthly: boolean;
+  /** Whether everybody reads who supports the account and lets everybody know. */
+  readonly supporters: boolean;
 };
 
 /** Who learns who gave. */
@@ -65,6 +69,9 @@ export type MonthlySupport = components["schemas"]["MonthlyView"];
 /** What an account raises, as its owner reads it, and as everybody does. */
 export type Raising = components["schemas"]["Raising"];
 export type Raised = components["schemas"]["ShownRaising"];
+
+/** An account that supports another, by its id. */
+export type Supporter = { readonly id: string };
 
 /** What this device does for a payment. */
 type Device = {
@@ -118,6 +125,12 @@ export interface MoneyApi extends Device {
   raise(wish: components["schemas"]["RaisingInput"]): Promise<Outcome<Raising>>;
   /** What everybody reads of what `account` raises, or `null` if that is nothing. Unsigned. */
   readRaised(account: string): Promise<Outcome<Raised | null>>;
+  /** Who supports `account` and lets everybody know, by id. Nobody where the hub shows no list. Unsigned. */
+  readSupporters(account: string, cursor: string | null): Promise<Outcome<Page<Supporter>>>;
+  /** Lets everybody read who supports `account`, or nobody. A repeat changes nothing. */
+  showSupporters(account: string, shown: boolean): Promise<Outcome<unknown>>;
+  /** Takes this account off the list of who supports `account`. A repeat changes nothing. */
+  leaveSupporters(account: string): Promise<Outcome<unknown>>;
   /** The id of the payment made last on this device, until its end is known. */
   underWay(): string | null;
 }
@@ -154,6 +167,10 @@ function pageOfPayments<T>(
   return { ok: true, value: { items: payments, nextCursor: next_cursor } };
 }
 
+/** Whether the hub says that there is nothing here for anybody to read. */
+const showsNothing = ({ error }: ApiFailure) =>
+  error.kind === "problem" && (error.is("nothing_shown") || error.is("payments_off"));
+
 const answered = <T>(answer: ApiFailure | { ok: true; data: T }) =>
   answer.ok
     ? { ok: true as const, value: answer.data }
@@ -167,12 +184,12 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
     readReceiving: async () => {
       const answer = await hub.get("/payments/onboarding");
       if (answer.ok) {
-        const { state, countries } = answer.data;
-        return { ok: true, value: { state: state ?? "not_begun", countries } };
+        const { state, countries, supporters_shown: supporters = null } = answer.data;
+        return { ok: true, value: { state: state ?? "not_begun", countries, supporters } };
       }
       const { error } = answer;
       return error.kind === "problem" && error.is("payments_off")
-        ? { ok: true, value: { state: "closed", countries: [] } }
+        ? { ok: true, value: { state: "closed", countries: [], supporters: null } }
         : failed(problemOf(error, "payment"));
     },
     startReceiving: async (country) => {
@@ -200,12 +217,16 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
         if (Platform.OS !== "web") return { ok: true, value: null };
         const answer = await hub.get("/payments/platform");
         if (!answer.ok) return off(answer.error);
-        return { ok: true, value: { ...answer.data, commission: 0, monthly: false } };
+        return {
+          ok: true,
+          value: { ...answer.data, commission: 0, monthly: false, supporters: false },
+        };
       }
       const answer = await hub.get("/payments/recipients/{account}", { path: { account } });
       if (!answer.ok) return off(answer.error);
-      const { can_receive, minimum, maximum, commission_basis_points, monthly } = answer.data;
-      const terms = { minimum, maximum, commission: commission_basis_points, monthly };
+      const { can_receive, minimum, maximum, monthly } = answer.data;
+      const { commission_basis_points: commission, supporters_shown: supporters } = answer.data;
+      const terms = { minimum, maximum, commission, monthly, supporters };
       return { ok: true, value: can_receive ? terms : null };
     },
     pay: async ({ recipient, ...payment }) => {
@@ -270,12 +291,30 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
     },
     readRaised: async (account) => {
       const answer = await hub.get("/payments/goals/{account}", { path: { account } });
-      const none =
-        !answer.ok &&
-        answer.error.kind === "problem" &&
-        (answer.error.is("nothing_shown") || answer.error.is("payments_off"));
-      return none ? { ok: true, value: null } : answered(answer);
+      return !answer.ok && showsNothing(answer) ? { ok: true, value: null } : answered(answer);
     },
+    readSupporters: async (recipient, cursor) => {
+      const answer = await hub.get("/payments/supporters/{recipient}", {
+        path: { recipient },
+        ...after(cursor),
+      });
+      if (!answer.ok) {
+        return showsNothing(answer)
+          ? { ok: true, value: { items: [], nextCursor: null } }
+          : failed(problemOf(answer.error, "payment"));
+      }
+      const { accounts, next_cursor = null } = answer.data;
+      return {
+        ok: true,
+        value: { items: accounts.map((id) => ({ id })), nextCursor: next_cursor },
+      };
+    },
+    showSupporters: async (recipient, shown) =>
+      answered(
+        await hub.put("/payments/supporters/{recipient}", { path: { recipient }, body: { shown } }),
+      ),
+    leaveSupporters: async (recipient) =>
+      answered(await hub.delete("/payments/supporters/{recipient}", { path: { recipient } })),
     underWay: kept.read,
   };
 }

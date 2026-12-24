@@ -402,7 +402,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on. Both come in a change of their own after the screens of step 22) | Step 4 | Nothing |
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. Before it names projects, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
 | 22a | Support to the platform itself, once (built, with its screen in the web app alone, see section 11). `WS_PAYMENTS_ALSO` keeps it closed until it names `platform` | Steps 8, 16 | Tax Q6; Lawyer Q14; owner, question 18 |
-| 22b | The public list of supporters (built in the hub, see section 9; the screens are missing). `WS_PAYMENTS_ALSO` keeps it closed until it names `supporters` | Step 14 | Lawyer Q15; owner, question 19 |
+| 22b | The public list of supporters (built, see section 9; the screens for an organisation and a project are missing). `WS_PAYMENTS_ALSO` keeps it closed until it names `supporters` | Step 14 | Lawyer Q15; owner, question 19 |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |

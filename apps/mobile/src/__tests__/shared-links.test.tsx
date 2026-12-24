@@ -96,6 +96,27 @@ it.each([
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
 });
 
+it("leads a visitor to who supports an account, without a signature", async () => {
+  const hub = hubWithAuthor();
+  const other = "d".repeat(32);
+  const author = hub.profiles.get(AUTHOR);
+  if (author) hub.profiles.set(other, { ...author, account: other, display_name: "Mira" });
+  const supporters = { status: 200, body: { accounts: [other], next_cursor: null } };
+  hub.queue("GET /payments/supporters/{account}", supporters, supporters, supporters);
+  const first = await open(PAGE, hub);
+  await press("link", en["money.supporters.title"]);
+  expect(await screen.findByTestId("supporter")).toHaveTextContent(/^Mira/);
+  expect(screen).toHavePathname(`/supporters/${AUTHOR}`);
+  expect(hub.requests.filter((request) => request.signed)).toEqual([]);
+  await first.unmount();
+
+  await open(`/supporters/${AUTHOR}`, hub);
+  expect(await screen.findByTestId("supporter")).toBeOnTheScreen();
+  await press("button", en["common.back"]);
+  expect(await screen.findByRole("heading", { name: en["welcome.title"] })).toBeOnTheScreen();
+  expect(screen.queryByText(en["welcome.pageNeedsAccount"])).toBeNull();
+});
+
 it("offers no report of a profile the form could not find", async () => {
   const hub = hubWithAuthor();
   hub.queue("GET /profiles/aurelia", problem(401, "sign_in_required"));

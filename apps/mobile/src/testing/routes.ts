@@ -52,6 +52,7 @@ import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
+import SupportersScreen from "../app/supporters/[account]";
 import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
@@ -78,6 +79,7 @@ export const ROUTES = {
   "own-computers": OwnComputersScreen,
   "photo-computer": PhotoComputerRoute,
   "u/[handle]": AccountPageScreen,
+  "supporters/[account]": SupportersScreen,
   "likes/[post]": LikersScreen,
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
