@@ -31,6 +31,8 @@ import {
   type PendingKind,
   type PickRefusal,
 } from "../state/draft";
+import { TopicChoice } from "../topics/TopicChoice";
+import { TOPIC_NAMES } from "../topics/topics";
 import { AdvertisingChoice } from "./AdvertisingChoice";
 import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
@@ -199,7 +201,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
-  // "voice", "advertising", "organisation", "project" and "comments" for the
+  // "topic", "voice", "advertising", "organisation", "project" and "comments" for the
   // blocks of those choices,
   // "add", "addRecording", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
@@ -662,6 +664,19 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChoose={(choice) => draft.setLanguage(choice)}
           buttonRef={focusRef("language")}
           blockRef={focusRef("languages")}
+        />
+        <TopicChoice
+          chosen={intl.formatMessage(
+            { id: "topic.is" },
+            {
+              topic: intl.formatMessage({
+                id: state.topic === null ? "topic.none" : TOPIC_NAMES[state.topic],
+              }),
+            },
+          )}
+          editable={editable}
+          onChoose={(topic) => draft.setTopic(topic)}
+          blockRef={focusRef("topic")}
         />
         <AdvertisingChoice
           words="compose"

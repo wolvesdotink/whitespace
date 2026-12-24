@@ -13,6 +13,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use super::{Row, account_deleted, begin, in_batches, lock_post};
 use crate::error::{Code, Failure};
+use crate::ordering::Topic;
 use crate::routes::PostReaders;
 use crate::text;
 
@@ -381,6 +382,45 @@ pub(crate) async fn place(
     .await?;
     if moved.rows_affected() == 0 {
         return Err(page_not_found());
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Gives the post `post_id` of the caller of `signed` the `topic`, or none,
+/// also for an editor of an organisation that they act for
+/// ([`acting_account`]). Its place in time stays. The hub keeps no request for
+/// it. Locks the post id, the standing of the caller and of that organisation,
+/// then the post's row.
+///
+/// # Errors
+///
+/// `post_not_found` unless the account is the author of a post that is neither
+/// deleted nor removed.
+pub(crate) async fn set_topic(
+    state: &AppState,
+    signed: &SignedRequest,
+    post_id: &ContentId,
+    topic: Option<Topic>,
+) -> Result<(), Failure> {
+    let mut tx = begin(state.pool()).await?;
+    lock_post(&mut tx, post_id).await?;
+    let author = acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
+    lock_standing(state, &mut tx, &signed.caller().account()).await?;
+    let set = sqlx::query(
+        "UPDATE posts.posts SET topic = $3
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .bind(topic.map(Topic::as_str))
+    .execute(&mut *tx)
+    .await?;
+    if set.rows_affected() == 0 {
+        return Err(Failure::refuse(
+            Code::PostNotFound,
+            "No post of this account has this id.",
+        ));
     }
     tx.commit().await?;
     Ok(())

@@ -27,11 +27,13 @@
 //! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
 //! | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows |
 //! | `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins |
+//! | `PUT /posts/{post_id}/topic` | yes | Says what a post of the caller is about |
 //! | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, in pages |
 //! | `GET /posts/{post_id}/publisher` | yes | Who published a post of an organisation, for its owners and admins |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/{post_id}/in-project` | yes | A post in a project, for its members |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
+//! | `GET /posts/by-topic/{topic}` | no | The posts of one topic, newest first, in pages |
 //! | `GET /posts/search` | no | The posts with the words a person looks for, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
@@ -352,6 +354,16 @@ impl Module for Posts {
                 15,
                 "the search by the words of posts",
                 include_str!("../migrations/0015_words_indexes.sql"),
+            ),
+            Migration::new(
+                16,
+                "the topic of a post",
+                include_str!("../migrations/0016_topics.sql"),
+            ),
+            Migration::new(
+                17,
+                "the posts of a topic",
+                include_str!("../migrations/0017_topic_index.sql"),
             ),
         ]
     }

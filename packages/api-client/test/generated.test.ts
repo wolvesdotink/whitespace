@@ -96,6 +96,7 @@ describe("generated files", () => {
       "get /payments/platform",
       "get /payments/supporters/{recipient}",
       "get /posts/by-account/{account}",
+      "get /posts/by-topic/{topic}",
       "get /posts/explore",
       "get /posts/search",
       "get /posts/{post_id}",

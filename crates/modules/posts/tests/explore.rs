@@ -203,6 +203,37 @@ async fn a_cursor_of_an_earlier_hour_starts_anew(pool: PgPool) {
     assert_eq!(old.post_ids(), fresh.post_ids());
 }
 
+/// A small sample, where a topic with ten posts takes one place of the first 13.
+#[sqlx::test(migrations = false)]
+async fn a_draw_knows_the_topics_of_its_posts(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut about_music = Vec::new();
+    for i in 1..=8u8 {
+        let c = site.creator(account(i), i).await;
+        for n in 0..3u8 {
+            let post = publish_at(&site, &c, &format!("P{i}_{n}"), START).await;
+            if i <= 4 {
+                about_music.push(post);
+            }
+        }
+    }
+    sqlx::query("UPDATE posts.posts SET topic = 'music' WHERE post_id = ANY($1)")
+        .bind(
+            about_music
+                .iter()
+                .map(|id| hex_to_bytes(id))
+                .collect::<Vec<_>>(),
+        )
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    site.set_clock(EXPLORE_AT).await;
+    let first = site.call("GET", &explore_path("limit=13"), None).await;
+    let shown = first.post_ids();
+    let music = shown.iter().filter(|id| about_music.contains(id));
+    assert_eq!((shown.len(), music.count()), (13, 1));
+}
+
 #[sqlx::test(migrations = false)]
 async fn two_first_requests_at_once_draw_one_sample(pool: PgPool) {
     let site = Site::start(pool).await;

@@ -39,6 +39,7 @@ import {
   signedPage,
   TEXT,
 } from "../testing/signedPosts";
+import type { Topic } from "../topics/topics";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true }));
 
@@ -258,6 +259,28 @@ describe("posts of other accounts", () => {
     expect(req?.signed).toBe(false);
   });
 
+  it("read the posts of a topic unsigned, each with its topic unless the app does not know it", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, ...page } = signedPage();
+    const tagged = (topic: string) => ({
+      status: 200,
+      body: { ...page, posts: posts.map((post) => ({ ...post, topic })), next_cursor: "8" },
+    });
+    hub.queue("GET /posts/by-topic/music", tagged("music"), tagged("tomorrow"));
+    expect(await api.readTopic("music", "7")).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "text", topic: "music" }], nextCursor: "8" },
+    });
+    expect(hub.requests.find(({ path }) => path === "/posts/by-topic/music")).toMatchObject({
+      query: "cursor=7",
+      signed: false,
+    });
+    const unknown = await api.readTopic("music", null);
+    expect(unknown).toMatchObject({ ok: true, value: { posts: [{ kind: "text" }] } });
+    expect(unknown).not.toHaveProperty("value.posts.0.topic");
+  });
+
   it("show a post with an image as its text and its image's alt text, checked with its manifest", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -391,6 +414,7 @@ const none = {
   recording: null,
   organisation: null,
   commentsFrom: "everyone" as const,
+  topic: null,
 };
 
 describe("where an own post shows", () => {
@@ -425,19 +449,25 @@ describe("where an own post shows", () => {
     });
   });
 
-  it("goes with a new post as whose comments it takes does, and a post without either names none", async () => {
+  it("goes with a new post as whose comments it takes and its topic do, and a post without them names none", async () => {
     const { api } = await signedIn();
-    const pending = (places: PostPlaces, commentsFrom: CommentsFrom) => {
-      const prepared = api.preparePost({ ...none, text: "Dusk", places, commentsFrom }, null);
+    const pending = (places: PostPlaces, commentsFrom: CommentsFrom, topic: Topic | null) => {
+      const post = { ...none, text: "Dusk", places, commentsFrom, topic };
+      const prepared = api.preparePost(post, null);
       return prepared.ok ? prepared.pending : null;
     };
     expect(
-      pending({ organisation: null, project: B, onTimeline: false }, "followers"),
+      pending({ organisation: null, project: B, onTimeline: false }, "followers", "music"),
     ).toMatchObject({
       pages: { organisation: null, project: B, on_timeline: false },
       comments: "followers",
+      topic: "music",
     });
-    expect(pending(ON_PROFILE, "everyone")).toMatchObject({ pages: null, comments: null });
+    expect(pending(ON_PROFILE, "everyone", null)).toMatchObject({
+      pages: null,
+      comments: null,
+      topic: null,
+    });
   });
 });
 
@@ -475,6 +505,21 @@ describe("a post by an organisation", () => {
       expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
       expect(await remove(IMAGE_POST_ID, B)).toEqual(lost);
     }
+  });
+
+  it("has its topic set for the organisation, and says so once the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const done = { status: 204, body: null };
+    hub.queue("PUT /posts/{post_id}/topic", done, problem(404, "organisation_not_found"));
+    expect(await api.setTopic(IMAGE_POST_ID, null, B)).toEqual({ ok: true, value: null });
+    expect(hub.requests.at(-1)).toMatchObject({
+      query: `organisation=${B}`,
+      signed: true,
+    });
+    expect(await api.setTopic(IMAGE_POST_ID, "music", B)).toEqual({
+      ok: false,
+      problem: { kind: "voice", why: "topic" },
+    });
   });
 
   it("has its comments managed for the organisation, and says so once the account may not", async () => {

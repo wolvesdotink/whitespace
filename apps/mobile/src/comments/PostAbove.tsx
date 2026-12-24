@@ -1,4 +1,4 @@
-import { Panel, Text, useTheme } from "@whitespace/ui";
+import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -13,11 +13,13 @@ import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { type FeedEntry, storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
+import { TOPIC_NAMES, topicHref } from "../topics/topics";
 import { useSeen } from "../views/useSeen";
 
 /**
  * The post its comments stand under, under a heading of its own: whole, or
- * `null` for one whose author the reader blocks, which it says instead. With
+ * `null` for one whose author the reader blocks, which it says instead. A
+ * link leads to the other posts of its topic. With
  * the `api` of a signed-in reader, another account's post has the like and
  * the report too, as in the feed.
  */
@@ -83,6 +85,7 @@ function WholePost({
       </>
     ),
   });
+  const topic = post.kind === "text" ? (post.topic ?? null) : null;
   return item.kind === "text" || item.kind === "post" ? (
     <>
       {membersOnly && (
@@ -91,6 +94,17 @@ function WholePost({
         </Text>
       )}
       <SinglePost item={item} images={images} />
+      {topic !== null && (
+        <View style={{ flexDirection: "row" }}>
+          <PillButton
+            label={intl.formatMessage(
+              { id: "topic.is" },
+              { topic: intl.formatMessage({ id: TOPIC_NAMES[topic] }) },
+            )}
+            {...linkTo(topicHref(topic))}
+          />
+        </View>
+      )}
     </>
   ) : (
     <Panel>

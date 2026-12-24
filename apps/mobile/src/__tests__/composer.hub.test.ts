@@ -133,6 +133,7 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
       recording: null,
       places: ON_PROFILE,
       commentsFrom: "everyone",
+      topic: null,
       organisation: null,
       photos: [
         {

@@ -429,6 +429,7 @@ export type Problem =
         | "not_public"
         | "delete"
         | "comments"
+        | "topic"
         | "blocks"
         | "decisions"
         | "reports"

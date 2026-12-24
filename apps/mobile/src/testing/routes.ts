@@ -66,6 +66,7 @@ import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
 import StoryLikersScreen from "../app/story-likes/[story]";
 import SupportersScreen from "../app/supporters/[account]";
+import TopicRoute from "../app/topic/[topic]";
 import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
@@ -97,6 +98,7 @@ export const ROUTES = {
   "story-likes/[story]": StoryLikersScreen,
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
+  "topic/[topic]": TopicRoute,
   "published-by/[content]": PublishedByScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,

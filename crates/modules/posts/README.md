@@ -15,37 +15,40 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 403, 404, 410, 413 |
 | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows, or with `organisation` one in the voice of an organisation, for its owners and admins | 204, 400, 401, 404, 409, 410, 413 |
 | `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins. With `organisation`, for the owners and admins of an organisation that is owner or admin of the project | 204, 400, 401, 404, 410, 413 |
+| `PUT /posts/{post_id}/topic` | yes | Says what a post of the caller is about, or with `organisation` one in the voice of an organisation, for its editors, admins and owners | 204, 400, 401, 404, 410, 413 |
 | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, newest first, in pages | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/by-project/{project}` | yes | The posts in a project for its members, also while it is not public, newest first, in pages | 200, 400, 401, 413, 500, 503 |
 | `GET /posts/{post_id}/in-project` | yes | A post in a project for its members, also while it is not public | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
+| `GET /posts/by-topic/{topic}` | no | The posts of one topic, newest first, in pages, see "Topics" | 200, 400, 401, 500, 503 |
 | `GET /posts/search` | no | The posts with the words a person looks for, newest or oldest first, in pages, see "Search" | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
 | `POST /posts/views` | yes | Counts a view of each post the caller's device showed | 204, 400, 401, 413 |
 | `GET /posts/views` | yes | How often posts of the caller were viewed | 200, 400, 401, 404, 413 |
 
-The four unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore and the search leave the posts out.
+The five unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore, a topic and the search leave the posts out.
 
-Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion, the placing and the topic of a post are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
-- `PUT /posts/{post_id}` takes `{"post": "<envelope>", "pages": {…}, "comments": "followers"|"nobody"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`. `pages` is the body of `PUT /posts/{post_id}/pages`, or left out for a post on its author's timeline alone. `comments` says whose comments the post takes, and is left out for everyone's; the comments module stores it in the same transaction, so nobody finds the post without it. A retry changes neither.
+- `PUT /posts/{post_id}` takes `{"post": "<envelope>", "pages": {…}, "comments": "followers"|"nobody", "topic": "<topic>"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`. `pages` is the body of `PUT /posts/{post_id}/pages`, or left out for a post on its author's timeline alone. `comments` says whose comments the post takes, and is left out for everyone's; the comments module stores it in the same transaction, so nobody finds the post without it. `topic` says what the post is about, and is left out for none. A retry changes none of them.
 - `GET /posts/{post_id}`: `{"post_id", "post", "publication", "manifest", "display_hints", "delisted", "directory"}`.
 - A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints", "delisted"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
 - `POST /posts/views` takes `{"ids": ["…"]}`, 1 to 50 post ids. `GET /posts/views?ids=…,…` takes as many, and `organisation`, and answers `{"counts": [{"id", "views"}]}` for those that are posts of the caller or of the organisation. See "Views".
-- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member.
+- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
+- `PUT /posts/{post_id}/topic` takes `{"topic": "<topic>"|null}`. `GET /posts/by-topic/{topic}`: the same shape as a creator's posts.
 - `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
 - `GET /posts/search?q=<query>`, with `sort=newest` (the default) or `sort=oldest`: the same shape as a creator's posts, with `"rule": "newest_first"` or `"oldest_first"`.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
-- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list) and 8 payload bytes, big-endian. A cursor of a search has 34: 06 for the newest first or 07 for the oldest first, and 16 payload bytes. Clients pass them back unchanged.
+- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list, 08 a cursor of a topic) and 8 payload bytes, big-endian. A cursor of a search has 34: 06 for the newest first or 07 for the oldest first, and 16 payload bytes. Clients pass them back unchanged.
 
 Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`, on any page.
 
@@ -242,7 +245,7 @@ The creator's posts and the following feed use one rule, `newest_first`: newest 
 
 The cost: publications commit one after another through a section that reads the clock, runs the two checks that need it, signs the record with ML-DSA-65, writes the rows and commits. The signature check of the post and the publish rule come before it.
 
-The rule is a function in `src/ordering.rs` over an `OrderingInput`, which holds only public post attributes (post id, account, publication time, sequence number), the reader's follow graph and a random seed. It has no member for likes, comments, views or dwell time, and a compile-fail test checks that such a member cannot be added unnoticed. Every page names the rule in `rule`, and the API description of the `posts` tag says "How this is sorted".
+The rule is a function in `src/ordering.rs` over an `OrderingInput`, which holds only public post attributes (post id, account, pages, topic, publication time, sequence number), the reader's follow graph and a random seed. It has no member for likes, comments, views or dwell time, and a compile-fail test checks that such a member cannot be added unnoticed. Every page names the rule in `rule`, and the API description of the `posts` tag says "How this is sorted".
 
 A cursor is the sequence number of the last post a page served, and the next page holds the posts below it. A post published during a walk lands above the walk's place, so a walk never skips or repeats a post, whatever second the posts share.
 
@@ -342,7 +345,9 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 ## Explore
 
-A random sample of recent posts, the same for every caller at one time. The first request of an hour draws it: from the posts of the last 24 hours, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id), and of those the first 500 that everyone reads and whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
+A random sample of recent posts, the same for every caller at one time. The first request of an hour draws it: from the posts of the last 24 hours, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id) and dealt out in rounds, see below, and of those the first 500 that everyone reads and whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
+
+It draws equally from every topic. A round has 13 places, one for each topic of the list and one more. A topic with at least ten posts among the candidates takes its place in every round, until it has no more. All other places go to all other posts: those without a topic, and those of a topic with fewer than ten. So two posts about a rare topic have no better chance than any other post, and do not stand first all day. The price: once many topics are large, a post without a topic shows less often than one with, down to one place in 13 for all of them together. The app says so where it explains the order and where an author chooses. The hub asks who reads a post after it has ordered them, so a post that not everyone reads can count among the ten and is then left out.
 
 If the 24 hours give fewer than 100 posts, the sample is small. It then holds the newest 100 posts of any age that are among the three newest of their account, or all there are, in the same random order. A small sample is drawn again within the hour by the first request that finds it from an earlier minute and the publication counter moved since. So a hub that has posts always shows some, a new post appears after a minute at most, and asking more often draws nothing. Each draw takes a new seed. Somebody could publish until a draw places them well, but cannot know a place beforehand, and the next draw ends it. Once the 24 hours give 100 posts, a sample holds until the hour ends.
 
@@ -360,6 +365,15 @@ The constants of `src/ordering.rs`:
 | `EXPLORE_REDRAW_SECS` | 60 | A new post appears soon, and strangers who ask on purpose cause one draw a minute at most |
 | `EXPLORE_MAX_SAMPLE` | 500 | About 25 full pages of 20, more than a person scrolls in an hour |
 | `EXPLORE_POSTS_PER_ACCOUNT` | 3 | Prevents one prolific account from crowding the sample |
+| `EXPLORE_TOPIC_ENOUGH` | 10 | Each of ten posts stands on the first page of 20 in 15 of 100 draws, less often than one of 100 without any topics. At least four accounts |
+
+## Topics
+
+A post has at most one topic of a fixed list, `Topic` in `src/ordering.rs`, or none. Its author says it with the publication or later, and an editor, an admin or an owner of an organisation for a post in its voice. The post keeps its record and its place in every list. The words that the list does not have are refused. A stored word that left the list reads as no topic, and so does one that an app does not know.
+
+No signature of the post covers the topic, so a reader takes the hub's word for it. The hub could name another one, or none. It keeps the first choice with the publication request, and no request for a later one.
+
+`GET /posts/by-topic/{topic}` lists the posts of a topic, `newest_first`, for the same readers as explore: a post in a private project is in no topic's list until the project is public. No answer says how many posts a topic has.
 
 ## Search
 
@@ -440,6 +454,11 @@ These are the choices of the first version. The project owner may change any of 
 | The author's view of a withheld post | `GET /posts/withheld/{post_id}`, signed, answering only the post's author and only for a post a moderation decision withholds, with the case id | The public read answering the author with the post: a cache or a proxy between hub and client could then hold a withheld post under the address everyone asks, and one route would answer two ways by who signed. A list of the caller's withheld posts: the statements of reasons already list them by post id |
 | Counts | None in any answer. `new_posts` counts posts of the page only | A creator's list is public and can be walked, so the number of public posts is not secret |
 | Explore: per-account limit | At most the 3 newest posts of an account | Exactly 1: too restrictive for an account with varied content in the window |
+| Topics (owner decision) | One of twelve, in the code | Free words: nobody finds them again, and each is a text to moderate. Several for a post: it would take several places |
+| Who says the topic (owner decision) | The author, beside the post, at any time. The hub vouches for it | A field of the signed post: a new version of the format in every client, and whoever mistook the topic would have to post again |
+| The topic of an organisation's post (owner decision) | Its editors change it, who also publish and delete there | Owners and admins alone, who say where a post shows: a topic puts it on nobody's page |
+| Explore: posts without a topic (owner decision) | They share the places that the large topics leave, one in 13 at least | Places by their number: topics would no longer be drawn equally |
+| Explore: a topic with few posts | No place of its own below ten posts | A place for every topic: its two posts would stand first in every sample of the day. Remembering what earlier samples showed: more state for the same end |
 | Explore: drawn once per period | The hub draws the sample once per period, an hour or less, with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
 | Explore: a hub with few posts | Below 100 posts in the window, the newest 100 of any age, drawn again after a minute if something was published | A longer window for every hub: a quiet hub still runs empty, and a busy one reads more. Putting new posts into a drawn sample: a walk would miss or repeat posts. Keeping the seed for the hour, so that the order stays: whoever reads it knows where a post will land |
 | Explore: end of the window | The moment of the draw | The start of the hour: a young hub would show its first posts after up to an hour |
@@ -490,7 +509,7 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `views`. For an organisation `published_by`, the member who published it, in place of `request` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `views`. For an organisation `published_by`, the member who published it, in place of `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 
@@ -521,14 +540,16 @@ A post's envelope names its manifest. The manifest itself is in the media module
 - `bins/ws-api/tests/clock.rs`: the media key at its last second, at valid until, after the system time goes back, and at a restart, with the real identity clock; a deployment with another media key stops an older running one from publishing and serving; a retry of a post whose media key a later deployment revoked gets 503 and leaves the record as it was, and a retry while the key is usable gets the record; a device key that a later start certifies as a hub key: its earlier post is withheld from the read and the list, a new post and a retry get `wrong_signer`, and another account's post is still served.
 - `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
-- `src/ordering.rs` (unit tests): the explore order depends on the seed and the post ids only.
+- `src/ordering.rs` (unit tests): without topics, the explore order depends on the seed and the post ids only; with them, each round takes equally from every large topic.
+- `tests/topics.rs`: who changes a topic and what stays, words that are no topic, and a walk through a topic.
 - `tests/explore.rs` and `src/tests/deletion.rs`: one sample for an hour, also with two first requests at once; a full sample with posts of its window only; a small one that reaches back and is drawn again; three posts per account; walks past deleted, withheld and revoked posts and a new draw; an account erased during the draw.
 
 The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.
 
 ## Not here yet
 
-- Topics and places in explore. When posts carry topics, "draws equally from every topic" replaces the per-account limit.
+- Places in explore, and a filter by topic in the search.
+- A moderator who takes a wrong topic off a post: it needs a route for staff, an entry in the staff log and a statement to the author. Until then they can only remove the post, which a wrong topic alone does not justify.
 - Editorial collections in explore.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.

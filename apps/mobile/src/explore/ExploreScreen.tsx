@@ -1,4 +1,4 @@
-import { IconButton, Text, useTheme } from "@whitespace/ui";
+import { IconButton, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -6,6 +6,7 @@ import { View } from "react-native";
 import type { FocusTarget } from "../components/focus";
 import { OrderButtons } from "../components/OrderButtons";
 import { useEntryItems } from "../feed/useEntryItems";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { useDropGone } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
 import { Timeline } from "../page/Timeline";
@@ -19,6 +20,7 @@ import {
   useSnapshot,
 } from "../state/accountStores";
 import type { SearchText } from "../state/useFoundList";
+import { TOPIC_NAMES, TOPICS, topicHref } from "../topics/topics";
 import { useFoundPosts } from "./useFoundPosts";
 
 const EXPLORE_LABELS = {
@@ -34,8 +36,8 @@ const ORDERS = [
 ] as const;
 
 /**
- * The Explore tab: the search at the top, and under it a sample of recent
- * posts. While a search shows, the posts it found stand in place of the
+ * The Explore tab: the search at the top, under it the topics, and then a
+ * sample of recent posts. While a search shows, the posts it found stand in place of the
  * sample, so the screen does not jump under a person who is reading results.
  * One tree: the search form stays mounted when a search starts or ends.
  *
@@ -45,6 +47,7 @@ const ORDERS = [
 export function ExploreScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const theme = useTheme();
+  const linkTo = useLinkTo();
   const focused = useIsFocused();
   const { images, likes, seen, blockStore } = storesFor(api);
   const start = useRef<FocusTarget>(null);
@@ -69,17 +72,34 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const foundItems = useEntryItems(api, foundSnapshot.items, undefined, undefined, true);
 
   const sampleHeading = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "explore.heading" })}
-        </Text>
+    <View style={{ gap: theme.space.lg }}>
+      <Text variant="title" role="heading">
+        {intl.formatMessage({ id: "explore.topics" })}
+      </Text>
+      <View
+        testID="explore-topics"
+        style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+      >
+        {TOPICS.map((topic) => (
+          <PillButton
+            key={topic}
+            label={intl.formatMessage({ id: TOPIC_NAMES[topic] })}
+            {...linkTo(topicHref(topic))}
+          />
+        ))}
       </View>
-      <IconButton
-        icon="refresh"
-        label={intl.formatMessage({ id: "explore.refresh" })}
-        onPress={() => void list.refresh()}
-      />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "explore.heading" })}
+          </Text>
+        </View>
+        <IconButton
+          icon="refresh"
+          label={intl.formatMessage({ id: "explore.refresh" })}
+          onPress={() => void list.refresh()}
+        />
+      </View>
     </View>
   );
 

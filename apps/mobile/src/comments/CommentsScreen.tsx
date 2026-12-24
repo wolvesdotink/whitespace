@@ -38,6 +38,8 @@ import {
 } from "../state/accountStores";
 import type { BlockStore } from "../state/blocks";
 import { PagedList, type PageReader } from "../state/pagedList";
+import { PostTopic } from "../topics/PostTopic";
+import type { Topic } from "../topics/topics";
 import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
@@ -286,7 +288,7 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * marked as published, until the pages read so far hold it. For the post's
  * `author`, when it is this account, each comment of another account
  * offers "Hide" beside "Report", every one "Pin" or "Unpin", and
- * `AuthorControls` stands above. The same on a post by `organisation`, of
+ * `AuthorControls` stands above, and `PostTopic` under the post. The same on a post by `organisation`, of
  * which this account is an editor or above. After
  * an action that takes a comment or its control off the screen, focus goes
  * to the start of the list and the announcements say what happened.
@@ -429,6 +431,12 @@ export function CommentsScreen({
     (next: CommentsFrom) => list.setMeta({ ...list.getSnapshot().meta, from: next }),
     [list],
   );
+  const setTopic = (topic: Topic | null) => {
+    const { meta } = list.getSnapshot();
+    if (meta?.above?.post.kind !== "text") return;
+    list.setMeta({ ...meta, above: { ...meta.above, post: { ...meta.above.post, topic } } });
+  };
+  const refresh = useCallback(() => void list.refresh(), [list]);
   const hideComment = useCallback(
     async (id: string) => {
       const answer = await api.setCommentHidden(id, true, voice);
@@ -535,6 +543,16 @@ export function CommentsScreen({
         header={
           <View style={{ gap: theme.space.lg }}>
             {above !== undefined && !gone && <PostAbove above={above} images={images} api={api} />}
+            {authored && above?.post.kind === "text" && !gone && (
+              <PostTopic
+                api={api}
+                post={post}
+                topic={above.post.topic ?? null}
+                organisation={voice}
+                onChanged={setTopic}
+                onFailed={refresh}
+              />
+            )}
             <Text variant="title" role="heading">
               {title}
             </Text>

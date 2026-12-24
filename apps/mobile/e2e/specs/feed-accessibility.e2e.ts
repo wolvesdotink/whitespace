@@ -54,12 +54,18 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
   await page.getByRole("button", { name: text("search.go"), exact: true }).click();
   await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
   await check(page, "explore with a short query");
+  await page.getByRole("link", { name: text("topic.music"), exact: true }).click();
+  await expect(page.getByText(text("topic.empty"))).toBeVisible();
+  await check(page, "topic");
+  await page.goBack();
   await openComposer(page);
   await check(page, "composer");
   await page.getByTestId("compose-text").fill("x".repeat(5001));
   await check(page, "composer over the limit");
   await page.getByRole("button", { name: text("compose.changeLanguage") }).click();
   await check(page, "composer languages");
+  await page.getByRole("button", { name: text("topic.change") }).click();
+  await check(page, "composer topics");
   await page.getByTestId("compose-text").fill("An own post.");
   await page
     .getByTestId("compose")

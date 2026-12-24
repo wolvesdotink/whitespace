@@ -46,6 +46,7 @@ export async function publishText(api: AccountApi, text: string, language = "en"
     recording: null,
     places: ON_PROFILE,
     commentsFrom: "everyone",
+    topic: null,
     organisation: null,
   });
   if (result.kind !== "published") throw new Error(`not published: ${result.kind}`);

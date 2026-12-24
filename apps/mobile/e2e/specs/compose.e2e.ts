@@ -444,3 +444,35 @@ test("a text post by keyboard keeps focus on the status while it is sent or chec
   expect(more).toEqual([]);
   expect(await hubPostIds(stack.hubUrl, account)).toEqual([postIdOf(first)]);
 });
+
+test("a post written about a topic stands on the page of the topic until its author changes it", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  const change = page.getByRole("button", { name: text("topic.change"), exact: true });
+  const choose = async (topic: "topic.music" | "topic.film") => {
+    await change.click();
+    await page
+      .getByTestId("topics")
+      .getByRole("button", { name: text(topic), exact: true })
+      .click();
+  };
+  const linkTo = (topic: "topic.music" | "topic.film") =>
+    page.getByRole("link", { name: text("topic.is", { topic: text(topic) }), exact: true });
+  await choose("topic.music");
+  const words = "Three chords and a melody.";
+  await writePost(page, words);
+  await page
+    .getByTestId("own-timeline")
+    .getByRole("link", { name: text("comments.open"), exact: true })
+    .click();
+  await linkTo("topic.music").click();
+  const listed = page.getByTestId("topic-timeline").getByText(words);
+  await expect(listed).toBeVisible();
+  await page.goBack();
+  await choose("topic.film");
+  await expect(linkTo("topic.film")).toBeVisible();
+  await page.goto("/topic/music");
+  await expect(page.getByText(text("topic.empty"))).toBeVisible();
+});

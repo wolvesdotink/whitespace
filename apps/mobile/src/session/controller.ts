@@ -96,6 +96,7 @@ import type { ImageGate, ReadImage, RelayImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { PagePicture } from "../state/pictures";
 import type { OpenedStorage } from "../stories/opened";
+import { isTopic, type Topic } from "../topics/topics";
 import { type VoiceApi, voiceApi } from "../voice/api";
 import {
   checkBundle,
@@ -173,6 +174,8 @@ export type Post =
       readonly language: string | null;
       /** Whether its author signed it as advertising (posts protocol section 13). */
       readonly paidPartnership: boolean;
+      /** What it is about, by the hub's word, which no signature covers. Left out or null for no topic the app knows. */
+      readonly topic?: Topic | null;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
       /** Only of an own post, from the hub's list of those, which says it also of a page nobody reads now. */
@@ -514,6 +517,8 @@ export type ComposedPost = {
   readonly places: PostPlaces;
   /** Whose comments it takes from its publication on. */
   readonly commentsFrom: CommentsFrom;
+  /** What it is about from its publication on, or `null` for no topic. */
+  readonly topic: Topic | null;
   /** The organisation it is by, or `null` for the person. */
   readonly organisation: string | null;
 };
@@ -725,6 +730,8 @@ export interface AccountApi extends BlocksApi {
   readPost(postId: string, signal: AbortSignal): Promise<Outcome<Post>>;
   /** One page of the explore sample, the same for everyone. Unsigned. */
   readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** One page of everybody's posts with the topic, newest first. Unsigned. */
+  readTopic(topic: Topic, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
   readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
   /**
@@ -1067,6 +1074,11 @@ export interface AccountApi extends BlocksApi {
   readonly recordings?: RecordingKit;
   /** Says where one of the account's posts shows from now on, and nowhere else. Doing it twice is safe. */
   placePost(postId: string, places: PostPlaces): Promise<Outcome<null>>;
+  /**
+   * Says what one of the account's posts is about, or with `organisation` one
+   * in its voice. Doing it twice is safe.
+   */
+  setTopic(postId: string, topic: Topic | null, organisation?: string): Promise<Outcome<null>>;
   /** Takes somebody's post off a page the account owns or administers. Doing it twice is safe. */
   takeOffPage(postId: string, page: string): Promise<Outcome<null>>;
   /**
@@ -3071,6 +3083,14 @@ export class SessionController {
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         return verifyOthers(answer.data, null);
       },
+      readTopic: async (topic, cursor) => {
+        const answer = await hub.get("/posts/by-topic/{topic}", {
+          path: { topic },
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        return verifyOthers(answer.data, null);
+      },
       readFeed: async (cursor) => {
         const answer = await hub.get("/posts/feed", {
           query: cursor === null ? {} : { cursor },
@@ -3633,6 +3653,7 @@ export class SessionController {
           ...(post.language !== null && { language: post.language }),
           pages: pagesOf(post.places),
           comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
+          topic: post.topic,
           organisation: post.organisation,
         };
         try {
@@ -3820,6 +3841,19 @@ export class SessionController {
         return answer.ok
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "place") };
+      },
+      setTopic: async (postId, topic, organisation) => {
+        const answer = await hub.put("/posts/{post_id}/topic", {
+          path: { post_id: postId },
+          body: { topic },
+          ...(organisation !== undefined && { query: { organisation } }),
+        });
+        if (answer.ok) return { ok: true, value: null };
+        const { error } = answer;
+        const problem: Problem = lostRole(error)
+          ? { kind: "voice", why: "topic" }
+          : problemOf(error, "signed");
+        return { ok: false, problem };
       },
       takeOffPage: async (postId, page) => {
         const answer = await hub.delete("/posts/{post_id}/pages/{page}", {
@@ -4763,6 +4797,7 @@ function verifyPage(
         language: post.language,
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
+        ...(isTopic(view.topic) && { topic: view.topic }),
         ...(typeof view.on_timeline === "boolean" && {
           places: {
             organisation: view.organisation ?? null,

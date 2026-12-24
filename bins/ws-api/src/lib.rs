@@ -252,7 +252,8 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                            following feed and the explore sample. See docs/protocol/posts.md. \
                            How this is sorted: a creator's posts and the feed are newest first by \
                            publication time, as `newest_first`; the explore sample is a random \
-                           order the hub draws once per period, as `explore_sample`. Each page \
+                           order the hub draws once per period, equally from every topic, as \
+                           `explore_sample`. Each page \
                            names its rule in `rule`. A post with images is served with the \
                            manifest it names and the display hints of its originals.",
         ),

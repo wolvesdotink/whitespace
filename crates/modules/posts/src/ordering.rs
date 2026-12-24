@@ -76,6 +76,7 @@
 //! it over, it belongs here, as a function of an [`OrderingInput`].
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -115,9 +116,89 @@ pub const EXPLORE_MAX_SAMPLE: u32 = 500;
 /// posted once. Three lets varied content through without crowding.
 pub const EXPLORE_POSTS_PER_ACCOUNT: u32 = 3;
 
+/// A topic needs this many candidates for a place of its own in each round of
+/// the sample. With fewer, the same few posts would stand at the top of every
+/// sample of the day. Ten are at least four accounts, see
+/// [`EXPLORE_POSTS_PER_ACCOUNT`].
+pub const EXPLORE_TOPIC_ENOUGH: usize = 10;
+
+/// What a post is about, as its author says: at most one of this fixed list.
+/// No signature covers it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    /// Art and design.
+    Art,
+    /// Photography.
+    Photography,
+    /// Music.
+    Music,
+    /// Film and series.
+    Film,
+    /// Books and writing.
+    Books,
+    /// Games.
+    Games,
+    /// Science and technology.
+    Science,
+    /// Nature and animals.
+    Nature,
+    /// Food.
+    Food,
+    /// Sport.
+    Sport,
+    /// Travel.
+    Travel,
+    /// Politics and society.
+    Society,
+}
+
+impl Topic {
+    /// Every topic.
+    pub const ALL: [Self; 12] = [
+        Self::Art,
+        Self::Photography,
+        Self::Music,
+        Self::Film,
+        Self::Books,
+        Self::Games,
+        Self::Science,
+        Self::Nature,
+        Self::Food,
+        Self::Sport,
+        Self::Travel,
+        Self::Society,
+    ];
+
+    /// The word for the topic in paths, answers and the database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Art => "art",
+            Self::Photography => "photography",
+            Self::Music => "music",
+            Self::Film => "film",
+            Self::Books => "books",
+            Self::Games => "games",
+            Self::Science => "science",
+            Self::Nature => "nature",
+            Self::Food => "food",
+            Self::Sport => "sport",
+            Self::Travel => "travel",
+            Self::Society => "society",
+        }
+    }
+
+    /// The topic that `word` stands for, if there is one.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|topic| topic.as_str() == word)
+    }
+}
+
 /// The public attributes of one post that ordering may use: what its
-/// publication record states, which anyone can verify, and the hub's
-/// publication order.
+/// publication record states, which anyone can verify, the hub's
+/// publication order, and the topic and the pages its author chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PostAttributes {
     /// The post id.
@@ -127,6 +208,8 @@ pub struct PostAttributes {
     /// The organisation and the project whose pages the post shows on, for a
     /// list built from the follow graph.
     pub pages: [Option<AccountId>; 2],
+    /// The topic its author gave the post.
+    pub topic: Option<Topic>,
     /// When the hub published the post.
     pub published_at: UnixTime,
     /// The hub's publication sequence number: the post's place in the
@@ -165,7 +248,9 @@ pub enum Rule {
     /// A random sample of recent posts, the same for everyone who asks in
     /// the same period: an hour, or less while the hub has few posts. The
     /// hub draws the order once per period at random,
-    /// and nobody can know it before the period is drawn. Nothing about
+    /// and nobody can know it before the period is drawn. Of each 13 posts,
+    /// one is from each topic with enough recent posts, and the other places
+    /// go to all other posts, also those without a topic. Nothing about
     /// the caller, and no count of likes, comments or follows, decides
     /// the order.
     ExploreSample,
@@ -209,7 +294,8 @@ impl Rule {
     /// built from the follow graph, only posts of followed accounts and on
     /// followed pages stay.
     /// For [`Rule::ExploreSample`], the order is a deterministic shuffle
-    /// by the seed: BLAKE3(seed || post_id), lowest hash first.
+    /// by the seed, BLAKE3(seed || post_id), lowest hash first, dealt out in
+    /// rounds that take equally from every topic.
     pub fn order(self, input: OrderingInput) -> Vec<PostAttributes> {
         let OrderingInput {
             mut posts,
@@ -229,10 +315,38 @@ impl Rule {
             Self::OldestFirst => posts.sort_by_key(|a| a.seq),
             Self::ExploreSample => {
                 posts.sort_by_cached_key(|a| explore_key(&seed, &a.post_id));
+                posts = in_rounds(posts);
             }
         }
         posts
     }
+}
+
+/// `shuffled` in rounds with one place for each topic and one more. A topic
+/// with at least [`EXPLORE_TOPIC_ENOUGH`] posts takes its place in every round
+/// until it has no more. All other posts, with a topic or without, share the
+/// other places. Within a round, and among the posts for the same places, the
+/// order stays.
+fn in_rounds(shuffled: Vec<PostAttributes>) -> Vec<PostAttributes> {
+    let mut large: BTreeMap<Topic, usize> = BTreeMap::new();
+    for topic in shuffled.iter().filter_map(|post| post.topic) {
+        *large.entry(topic).or_default() += 1;
+    }
+    large.retain(|_, posts| *posts >= EXPLORE_TOPIC_ENOUGH);
+    let others = Topic::ALL.len() + 1 - large.len();
+    let mut dealt: BTreeMap<Option<Topic>, usize> = BTreeMap::new();
+    let mut rounds: Vec<(usize, PostAttributes)> = shuffled
+        .into_iter()
+        .map(|post| {
+            let topic = post.topic.filter(|topic| large.contains_key(topic));
+            let before = dealt.entry(topic).or_default();
+            let round = *before / if topic.is_some() { 1 } else { others };
+            *before += 1;
+            (round, post)
+        })
+        .collect();
+    rounds.sort_by_key(|(round, _)| *round);
+    rounds.into_iter().map(|(_, post)| post).collect()
 }
 
 /// The sort key of a post in the explore sample: BLAKE3(seed || post_id).
@@ -264,6 +378,7 @@ mod tests {
             post_id: ContentId::of(&seq.to_be_bytes()),
             account: AccountId::from_bytes([account; 16]),
             pages: [None, None],
+            topic: None,
             published_at: UnixTime::from_secs(at),
             seq,
         }
@@ -347,6 +462,52 @@ mod tests {
         }
         assert_eq!(Rule::NewestFirst.sql_order(), Some("seq DESC"));
         assert_eq!(Rule::ExploreSample.sql_order(), None);
+    }
+
+    #[test]
+    fn a_topic_has_one_word() {
+        for topic in Topic::ALL {
+            let word = topic.as_str();
+            assert_eq!(serde_json::to_value(topic).ok(), Some(word.into()));
+            assert_eq!(Topic::from_word(word), Some(topic));
+        }
+    }
+
+    #[test]
+    fn each_round_of_the_sample_takes_equally_from_every_large_topic() {
+        // Of 300 posts, 100 are about music and 10 about food. The 2 about
+        // travel are too few, and stand among the 188 without a topic.
+        let topic_of = |n: u64| match n {
+            1..=100 => Some(Topic::Music),
+            101..=110 => Some(Topic::Food),
+            111..=112 => Some(Topic::Travel),
+            _ => None,
+        };
+        let posts = (1..=300).map(|n| PostAttributes {
+            topic: topic_of(n),
+            ..post(n, 1, n)
+        });
+        let sample = Rule::ExploreSample.order(OrderingInput {
+            posts: posts.collect(),
+            follows: None,
+            seed: [7; 32],
+        });
+        let of = |round: &[PostAttributes], topic| {
+            round.iter().filter(|post| post.topic == topic).count()
+        };
+        let mut rounds = sample.chunks(13);
+        for round in rounds.by_ref().take(10) {
+            let topics = [Topic::Music, Topic::Food].map(|topic| of(round, Some(topic)));
+            assert_eq!(topics, [1, 1]);
+        }
+        // Without food, a round has 12 posts: the others are not its heirs.
+        let rest: Vec<PostAttributes> = rounds.flatten().copied().collect();
+        assert!(
+            rest.chunks(12)
+                .take(7)
+                .all(|round| of(round, Some(Topic::Music)) == 1)
+        );
+        assert_eq!(sample.len(), 300);
     }
 
     #[test]

@@ -321,7 +321,7 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
-use crate::ordering::{OrderingInput, PostAttributes, Rule};
+use crate::ordering::{OrderingInput, PostAttributes, Rule, Topic};
 use crate::routes::PostReaders;
 use crate::text;
 use ws_core::HubRecordSigner;
@@ -334,7 +334,7 @@ pub(crate) mod views;
 pub(crate) use explore::{draw_explore, explore_page};
 pub(crate) use places::{
     Audience, Places, author_left, closed_to, detach, leave_project, place, private_project,
-    require_open,
+    require_open, set_topic,
 };
 pub(crate) use search::{Place, index, search_page};
 
@@ -385,6 +385,7 @@ pub(crate) struct ServedPost {
     pub(crate) versions: Vec<(KeyId, Vec<u8>)>,
     /// Where it shows, for anybody but its author the public places alone.
     pub(crate) places: Places,
+    pub(crate) topic: Option<Topic>,
     /// Who reads it, in the author's own list alone.
     pub(crate) readers: Option<PostReaders>,
 }
@@ -624,6 +625,7 @@ pub(crate) async fn publish(
     signed: &SignedPost,
     wanted: Option<Places>,
     limit: Option<CommentLimit>,
+    topic: Option<Topic>,
     env: &Env,
 ) -> Result<Outcome, Failure> {
     let post_id = signed.content_id();
@@ -841,10 +843,10 @@ pub(crate) async fn publish(
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
                                   request_query, request_body_hash, request_body, manifest_id,
-                                  published_by, organisation, project, on_timeline, words)
+                                  published_by, organisation, project, on_timeline, topic, words)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                 $18, $19, $20, $21, ",
-        search::words!("$22"),
+                 $18, $19, $20, $21, $22, ",
+        search::words!("$23"),
         ")"
     ))
     .bind(&post_id.to_bytes()[..])
@@ -868,6 +870,7 @@ pub(crate) async fn publish(
     .bind(page(wanted.and_then(|wanted| wanted.organisation)))
     .bind(page(wanted.and_then(|wanted| wanted.project)))
     .bind(wanted.is_none_or(|wanted| wanted.on_timeline))
+    .bind(topic.map(Topic::as_str))
     .bind(words)
     .execute(&mut *tx)
     .await?;
@@ -1181,7 +1184,7 @@ pub(crate) async fn delete_row(
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, request_body = NULL, manifest_id = NULL, words = NULL,
              withheld_by = NULL, delete_on_lift = false, kept = false,
-             organisation = NULL, project = NULL, placed_with = NULL
+             organisation = NULL, project = NULL, placed_with = NULL, topic = NULL
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -1244,6 +1247,7 @@ pub(crate) struct Row {
     pub(crate) manifest_id: Option<ContentId>,
     pub(crate) manifest: Option<ServedManifest>,
     pub(crate) places: Places,
+    pub(crate) topic: Option<Topic>,
 }
 
 type DbRow = (
@@ -1260,6 +1264,7 @@ type DbRow = (
     Option<Vec<u8>>,
     bool,
     bool,
+    Option<String>,
 );
 
 /// The columns of a [`DbRow`], as a literal for `concat!`.
@@ -1267,7 +1272,7 @@ macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
                 signer_key_id, record, manifest_id, organisation, project, on_timeline,
-                author_left
+                author_left, topic
          FROM posts.posts"
     };
 }
@@ -1287,6 +1292,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         project,
         on_timeline,
         author_left,
+        topic,
     ) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
     Ok(Row {
@@ -1301,7 +1307,13 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         manifest_id: manifest.map(|id| text::post_id_from_db(&id)).transpose()?,
         manifest: None,
         places: Places::from_db((organisation, project, on_timeline, author_left))?,
+        topic: topic_from_db(topic),
     })
+}
+
+/// The topic of a stored word, or `None` for one that left the list.
+fn topic_from_db(word: Option<String>) -> Option<Topic> {
+    word.and_then(|word| Topic::from_word(&word))
 }
 
 /// Whether the hub may serve a post of `account` received at
@@ -1502,6 +1514,7 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                     .map(|(_, signer, envelope)| (*signer, envelope.clone()))
                     .collect(),
                 places: row.places,
+                topic: row.topic,
                 readers: None,
             })
         })
@@ -1653,7 +1666,7 @@ macro_rules! page_sql {
         concat!(
             "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
-                p.organisation, p.project, p.on_timeline, p.author_left
+                p.organisation, p.project, p.on_timeline, p.author_left, p.topic
          FROM (SELECT r.* FROM (",
             page_sql!(@read "$1", $of_account),
             " UNION ALL ",
@@ -1687,6 +1700,15 @@ pub(crate) const PAGE_SQL: &str = page_sql!("CASE WHEN q.on_timeline THEN q.acco
 /// Every post of an account, for itself.
 const OWN_SQL: &str = page_sql!("q.account = f.id");
 
+/// The posts of the topic `$1` below the number `$2`, at most `$3`, whoever
+/// published them.
+const TOPIC_SQL: &str = concat!(
+    select_posts!(),
+    " WHERE topic = $1 AND NOT deleted AND withheld_by IS NULL AND seq < $2
+      ORDER BY seq DESC
+      LIMIT $3"
+);
+
 /// Whose posts a list shows.
 #[derive(Debug, Default)]
 struct Sources {
@@ -1695,6 +1717,8 @@ struct Sources {
     /// Organisations, for what their members attached.
     organisations: Vec<AccountId>,
     projects: Vec<AccountId>,
+    /// Everybody, for what has this topic. Then the list has no other source.
+    topic: Option<Topic>,
 }
 
 impl Sources {
@@ -1766,14 +1790,15 @@ async fn page(
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
     loop {
-        let selected: Vec<DbRow> = sqlx::query_as(sql)
-            .bind(&accounts)
-            .bind(text::seq_to_db(below)?)
-            .bind(batch)
-            .bind(&organisations)
-            .bind(&projects)
-            .fetch_all(&mut *conn)
-            .await?;
+        let query = match sources.topic {
+            Some(topic) => sqlx::query_as(TOPIC_SQL).bind(topic.as_str()),
+            None => sqlx::query_as(sql).bind(&accounts),
+        };
+        let mut query = query.bind(text::seq_to_db(below)?).bind(batch);
+        if sources.topic.is_none() {
+            query = query.bind(&organisations).bind(&projects);
+        }
+        let selected: Vec<DbRow> = query.fetch_all(&mut *conn).await?;
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
         let mut selected: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
         if let Some(last) = selected.last() {
@@ -1799,6 +1824,7 @@ async fn page(
                 post_id: row.post_id,
                 account: row.account,
                 pages: [row.places.organisation, row.places.project],
+                topic: row.topic,
                 published_at: row.published_at,
                 seq: row.seq,
             })
@@ -1872,6 +1898,35 @@ pub(crate) async fn account_page(
     } else {
         sources.accounts.push(*account);
     }
+    let page = page(
+        &mut tx, directory, hub, records, audience, &sources, before, limit,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(page)
+}
+
+/// One page of the posts of everybody that have the `topic`, newest first,
+/// below the sequence number `before`: those the `audience` reads.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per collaborator: pool, records, page"
+)]
+pub(crate) async fn topic_page(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    audience: &Audience<'_>,
+    topic: Topic,
+    before: Option<u64>,
+    limit: u32,
+) -> Result<Page, Failure> {
+    let mut tx = begin_page(pool).await?;
+    let sources = Sources {
+        topic: Some(topic),
+        ..Sources::default()
+    };
     let page = page(
         &mut tx, directory, hub, records, audience, &sources, before, limit,
     )
@@ -2316,6 +2371,8 @@ pub(crate) struct ExportRow {
     /// after the publication, if a person sent one. `None` for a deleted post,
     /// and for one that was never placed and is on its author's timeline alone.
     pub(crate) places: Option<String>,
+    /// The topic it has, `None` for a deleted post.
+    pub(crate) topic: Option<Topic>,
 }
 
 /// The columns that [`export_row`] reads, as a literal for `concat!`.
@@ -2334,7 +2391,8 @@ macro_rules! select_export {
                     OR organisation IS NOT NULL OR project IS NOT NULL OR NOT on_timeline) THEN json_build_object(
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
                     'on_timeline', on_timeline, 'author_left', author_left AND project IS NOT NULL,
-                    'request', placed_with::json)::text END AS places
+                    'request', placed_with::json)::text END AS places,
+                CASE WHEN NOT kept THEN topic END AS topic
          FROM posts.posts"
     };
 }
@@ -2410,6 +2468,7 @@ fn export_row(db: &PgRow) -> Result<ExportRow, Failure> {
         published_by: db.try_get("published_by")?,
         request,
         places: db.try_get("places")?,
+        topic: topic_from_db(db.try_get("topic")?),
     })
 }
 
