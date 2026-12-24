@@ -103,7 +103,9 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   // Without the hub it is not known that there are none.
   const connect = await hubDown(other.page);
   await other.page.getByRole("link", { name: text("messages.title"), exact: true }).click();
-  await expect(other.page.getByText(text("problem.unreachable"))).toBeVisible();
+  // The profile below can say the same of its posts.
+  const conversations = other.page.getByTestId("conversations");
+  await expect(conversations.getByText(text("problem.unreachable"))).toBeVisible();
   await expect(other.page.getByText(text("messages.emptyTitle"))).toHaveCount(0);
   await connect();
   // The page can also look again by itself, and then the button is gone.
