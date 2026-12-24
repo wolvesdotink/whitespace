@@ -84,7 +84,13 @@
 //!   record only for a story its account asked to publish in a signed
 //!   request.
 
+mod mention;
+mod words;
+
 use ws_crypto::SigningKey;
+
+pub use mention::{MENTION_OPENING_LEN, MentionOpening};
+pub use words::{StoryWords, WordsPlace};
 
 use crate::{
     AccountId, ContentId, Error, UnixTime,
@@ -96,7 +102,7 @@ use crate::{
         MAX_STORY_PUBLISH_DELAY_SECS, STORY_LIFETIME_SECS,
     },
     manifest::VerifiedManifest,
-    object::{Extension, read_extensions, write_extensions},
+    object::{Extension, read_extensions_beside, write_extensions},
     post::{
         AspectRatio, Block, DirectoryAnswers, ImageBlock, LanguageTag, Publication, PublishCode,
         Receipts, SignedPublication, TextBlock, VerifiedPublication, VideoBlock,
@@ -107,6 +113,12 @@ use crate::{
 
 /// The story payload version this crate reads and writes.
 pub const STORY_VERSION: u8 = 1;
+
+/// The critical extension type of [`StoryWords`].
+const WORDS: u16 = 4;
+
+/// The optional extension type of a mention's commitment.
+const MENTION: u16 = 5;
 
 /// What a story shows: one text card, or one image or one video in the 9:16
 /// frame together with the manifest that lists it.
@@ -183,6 +195,8 @@ pub struct Story {
     language: Option<LanguageTag>,
     paid_partnership: bool,
     content: StoryContent,
+    words: Option<StoryWords>,
+    mention: Option<[u8; 32]>,
     extensions: Vec<Extension>,
 }
 
@@ -221,6 +235,8 @@ impl Story {
             language: None,
             paid_partnership: false,
             content,
+            words: None,
+            mention: None,
             extensions: Vec::new(),
         })
     }
@@ -236,6 +252,27 @@ impl Story {
     #[must_use]
     pub fn with_paid_partnership(mut self, paid_partnership: bool) -> Self {
         self.paid_partnership = paid_partnership;
+        self
+    }
+
+    /// Puts `words` on the picture.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`] for a text card, which has no picture.
+    pub fn with_words(mut self, words: Option<StoryWords>) -> Result<Self, Error> {
+        if words.is_some() && matches!(self.content, StoryContent::Text(_)) {
+            return Err(Error::Malformed);
+        }
+        self.words = words;
+        Ok(self)
+    }
+
+    /// Commits to the mention that `opening` opens. The opening goes to the
+    /// hub beside the story, which does not hold it.
+    #[must_use]
+    pub fn with_mention(mut self, opening: Option<&MentionOpening>) -> Self {
+        self.mention = opening.map(MentionOpening::commitment);
         self
     }
 
@@ -266,13 +303,34 @@ impl Story {
         &self.content
     }
 
+    /// The words on the picture, if there are any.
+    pub fn words(&self) -> Option<&StoryWords> {
+        self.words.as_ref()
+    }
+
+    /// Whether the story mentions an account. A viewer that has no opening for
+    /// it says nothing of the mention.
+    pub fn has_mention(&self) -> bool {
+        self.mention.is_some()
+    }
+
+    /// The account the story mentions, if `opening`, as the hub gave it beside
+    /// the story, opens its commitment. `None` for any other opening, which is
+    /// no error: a hub can always leave the opening out.
+    pub fn mentioned(&self, opening: &[u8]) -> Option<AccountId> {
+        let opening = MentionOpening::from_bytes(opening).ok()?;
+        // Both sides of the comparison are public to whoever can time it.
+        (self.mention == Some(opening.commitment())).then(|| opening.account())
+    }
+
     /// The manifest id of the story's media manifest, as
     /// [`StoryContent::manifest`] gives it.
     pub fn manifest(&self) -> Option<ContentId> {
         self.content.manifest()
     }
 
-    /// The extensions, sorted by type. Every one is optional: a reader
+    /// The extensions of types this version does not know, sorted by type. Every
+    /// one is optional: a reader
     /// refuses a story with a critical extension it does not know.
     pub fn extensions(&self) -> &[Extension] {
         &self.extensions
@@ -293,7 +351,8 @@ impl Story {
     /// specification (section 9.1) on the text or the alt text, then
     /// [`PublishCode::TooLong`] for a text of more than
     /// [`MAX_POST_TEXT_CLUSTERS`] or an alt text of more than
-    /// [`MAX_ALT_TEXT_CLUSTERS`] grapheme clusters (posts section 9.5).
+    /// [`MAX_ALT_TEXT_CLUSTERS`] grapheme clusters (posts section 9.5). Then
+    /// [`StoryWords::check_publishable`].
     ///
     /// A viewer never calls it: the rule depends on the Unicode version,
     /// and a viewer shows every story that verifies.
@@ -307,10 +366,14 @@ impl Story {
             StoryContent::Image { image, .. } => (image.alt_text(), MAX_ALT_TEXT_CLUSTERS),
             StoryContent::Video { video, .. } => (video.alt_text(), MAX_ALT_TEXT_CLUSTERS),
         };
-        match text.map(check_publishable).transpose()? {
-            Some(clusters) if clusters > limit => Err(PublishCode::TooLong),
-            Some(_) | None => Ok(()),
+        if text
+            .map(check_publishable)
+            .transpose()?
+            .is_some_and(|clusters| clusters > limit)
+        {
+            return Err(PublishCode::TooLong);
         }
+        self.words().map_or(Ok(()), StoryWords::check_publishable)
     }
 
     /// Signs the story with a creator device key.
@@ -340,7 +403,15 @@ impl Codec for Story {
             }
         }
         self.content.block().write(w)?;
-        write_extensions(&self.extensions, w)
+        let mut extensions = self.extensions.clone();
+        if let Some(words) = &self.words {
+            extensions.push(Extension::of_known_type(WORDS, &words.to_value()));
+        }
+        if let Some(commitment) = &self.mention {
+            extensions.push(Extension::of_known_type(MENTION, commitment));
+        }
+        extensions.sort_by_key(Extension::kind);
+        write_extensions(&extensions, w)
     }
 
     fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
@@ -373,16 +444,29 @@ impl Codec for Story {
         if !content.fits_frame() {
             return Err(Error::Malformed);
         }
-        let extensions = read_extensions(&mut r)?;
-        r.finish()?;
-        Ok(Self {
+        let mut story = Self {
             account,
             created_at,
             language,
             paid_partnership,
             content,
-            extensions,
-        })
+            words: None,
+            mention: None,
+            extensions: Vec::new(),
+        };
+        for extension in read_extensions_beside(&mut r, &[WORDS])? {
+            let value = extension.value();
+            match extension.kind() {
+                WORDS => story = story.with_words(Some(StoryWords::read(value)?))?,
+                MENTION => {
+                    let commitment = value.try_into().map_err(|_| Error::Malformed)?;
+                    story.mention = Some(commitment);
+                }
+                _ => story.extensions.push(extension),
+            }
+        }
+        r.finish()?;
+        Ok(story)
     }
 }
 

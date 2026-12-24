@@ -74,6 +74,31 @@ test("the advertising label reaches a signed story, of text and of a photo", asy
   expect(labels).toEqual([0, 0, 1, 1]);
 });
 
+test("words and a mention reach a signed story, which does not name the account", async () => {
+  const crypto = await loadCrypto();
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  const image = {
+    contentId: crypto.contentId(f.account),
+    size: 16,
+    mediaType: "image/png",
+    width: 9,
+    height: 16,
+    aspectRatio: 4 as const,
+  };
+  const manifest = session.signStoryManifest(image, new Uint8Array(32), f.now).envelope;
+  const mention = "51".repeat(16);
+  const words = { place: "bottom", text: "Off to the lake" } as const;
+  expect(crypto.storyWordsFault(words)).toBeNull();
+  expect(crypto.storyWordsFault({ ...words, text: "" })).toBe("malformed");
+  const { envelope, body } = session.signImageStory(image, manifest, {
+    ...{ words, mention, createdAt: f.now },
+  });
+  const signed = hexOf(envelope);
+  expect(signed).toContain(`03${hexOf(new TextEncoder().encode(words.text))}`);
+  expect(signed).not.toContain(mention);
+  expect(body).toHaveProperty("mention", expect.stringMatching(/^UVFRUVFRUVFRUVFRUVFRU[\w-]{43}$/));
+});
+
 test("the device store keeps a value for the next start and replaces only the one expected", async () => {
   const vault = { unlock: () => {}, forgetRootKey: () => {} };
   const { secrets, values } = deviceStore(vault);

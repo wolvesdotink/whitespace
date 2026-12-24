@@ -22,6 +22,7 @@
 //! - [`PostDraft`], what a person means to publish, and
 //!   [`check_post_draft`], which finds its faults before anything is
 //!   uploaded.
+//! - [`StoryDraft`], what a person adds to a story beside its content.
 //! - `Messenger`: the conversations of a device, with the feature `messenger`.
 //! - [`ExportRequest`]: the key pair of one account export, which opens
 //!   the hub's sealed answer once.
@@ -123,7 +124,7 @@ pub use messenger::Messenger;
 pub use organisation::OrganisationKey;
 pub use phrase::PhraseFault;
 pub use root::RootKey;
-pub use session::Session;
+pub use session::{Session, StoryDraft, story_words_fault};
 pub use staff::StaffKey;
 pub use terms::{CollaborationTerms, TermsPart, VerifiedTermsSignature, read_terms};
 pub use viewer::ViewerState;
@@ -201,7 +202,8 @@ pub struct SignedStory {
     pub story_id: Vec<u8>,
     /// The story id as the hub's paths write it: 66 lowercase hex digits.
     pub story_id_text: String,
-    /// The JSON body: `{"story":"<base64url>"}`.
+    /// The JSON body: `{"story":"<base64url>"}`, with a mention also its
+    /// opening in `mention`.
     pub body: String,
 }
 
@@ -236,6 +238,25 @@ pub struct VerifiedStory {
     pub paid_partnership: bool,
     /// What the story shows.
     pub content: VerifiedStoryContent,
+    /// The words on its picture, if there are any.
+    pub words: Option<StoryWords>,
+    /// The account the story mentions, 32 hex digits, if the opening given
+    /// with the story opens its commitment.
+    pub mentioned_text: Option<String>,
+    /// Whether the story was signed with a mention. With it and without
+    /// `mentioned_text` the name is gone, which a moderator is told and a
+    /// viewer is not.
+    pub has_mention: bool,
+}
+
+/// The words on the picture of a story (stories section 7.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct StoryWords {
+    /// Where they stand: 1 at the top, 2 in the middle, 3 at the bottom.
+    pub place: u8,
+    /// The words, plain text.
+    pub text: String,
 }
 
 /// What a verified story shows: a text card, one image or one video.

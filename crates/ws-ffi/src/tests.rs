@@ -20,7 +20,10 @@ use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost as Pro
 use ws_protocol::{AccountId, ENVELOPE_HEADER_LEN, KeyId, UnixTime};
 
 use crate::stored::{self, Kind};
-use crate::{DraftImage, ErrorCode, PostDraft, RootKey, Session, StaffKey};
+use crate::{
+    DraftImage, ErrorCode, PostDraft, RootKey, Session, StaffKey, StoryDraft, StoryWords,
+    story_words_fault,
+};
 
 const IDENTITY: &str = include_str!("../../ws-protocol/tests/vectors/identity-v1.json");
 const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json");

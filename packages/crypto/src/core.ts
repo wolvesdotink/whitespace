@@ -62,6 +62,7 @@ export type Module = Calls<
     | "readTerms"
     | "hubAudience"
     | "checkPostDraft"
+    | "storyWordsFault"
     | "mediaTypeCode"
     | "mediaTypeMime"
     | "hubImageTypes"
@@ -89,6 +90,10 @@ export type Module = Calls<
     language: string | null | undefined,
     paidPartnership: boolean,
   ) => wasm.PostDraft;
+  readonly StoryDraft: new (
+    language: string | null | undefined,
+    paidPartnership: boolean,
+  ) => wasm.StoryDraft;
 };
 
 declare const unixSecondsBrand: unique symbol;
@@ -349,6 +354,29 @@ export interface VerifiedTermsSignature {
   readonly forItself: boolean;
 }
 
+/** Where the words of a story stand on its picture, by their code (stories protocol section 7.5). */
+const wordsPlaces = { top: 1, middle: 2, bottom: 3 } as const;
+
+/** Words on the picture of a story. */
+export interface StoryWords {
+  readonly place: keyof typeof wordsPlaces;
+  /** Plain text, 1 to 120 grapheme clusters. */
+  readonly text: string;
+}
+
+/** What a person adds to a story beside its content. */
+export interface StoryDraft {
+  readonly language?: string;
+  readonly paidPartnership?: boolean;
+  /** A text story takes none. */
+  readonly words?: StoryWords;
+  /**
+   * The account it mentions, hex. The signed story does not name it: the body
+   * for the hub holds the name beside the story, so the hub can forget it.
+   */
+  readonly mention?: string;
+}
+
 /** A signed story and the body of `PUT /stories/{story_id}`. */
 export interface SignedStory {
   readonly envelope: Uint8Array;
@@ -422,6 +450,15 @@ export interface VerifiedStory {
   readonly paidPartnership: boolean;
   /** What the story shows. */
   readonly content: VerifiedStoryContent;
+  /** The words on its picture. */
+  readonly words: StoryWords | null;
+  /** The account it mentions, hex, if the hub gave the name with it. */
+  readonly mentioned: string | null;
+  /**
+   * Whether it was signed with a mention. When `mentioned` is null all the
+   * same, the name is gone: tell a moderator, and nobody else.
+   */
+  readonly hasMention: boolean;
 }
 
 /** What `ViewerState.verifyStory` checks. */
@@ -436,6 +473,8 @@ export interface StoryToVerify {
   readonly standings: readonly Uint8Array[];
   /** The account whose stories the viewer asked for, 16 bytes. */
   readonly requestedAccount: Uint8Array;
+  /** What the hub served to name the account it mentions, decoded. */
+  readonly mention?: Uint8Array;
 }
 
 /** A signed media manifest and the body of `PUT /media/manifests/{manifest_id}`. */
@@ -749,6 +788,14 @@ function derivedObjects(made: readonly wasm.DerivedObject[]): readonly DerivedOb
   );
 }
 
+function storyWords(code: number | undefined, text: string | undefined): StoryWords | null {
+  if (code === undefined || text === undefined) return null;
+  for (const place of ["top", "middle", "bottom"] as const) {
+    if (wordsPlaces[place] === code) return Object.freeze({ place, text });
+  }
+  throw new CryptoError("unexpected");
+}
+
 function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory {
   try {
     let content: VerifiedStoryContent;
@@ -792,6 +839,9 @@ function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory 
       language: made.language ?? null,
       paidPartnership: made.paidPartnership,
       content,
+      words: storyWords(made.wordsPlace, made.wordsText),
+      mentioned: made.mentionedText ?? null,
+      hasMention: made.hasMention,
     });
   } finally {
     made.free();
@@ -908,6 +958,24 @@ function imageArgs(module: Module, image: DraftImage) {
 function withDraft<T>(module: Module, draft: PostDraft, use: (made: wasm.PostDraft) => T): T {
   const made = moduleDraft(module, draft);
   try {
+    return use(made);
+  } finally {
+    made.free();
+  }
+}
+
+/** Runs `use` with the module's draft of `draft`, then frees it. */
+function withStoryDraft<T>(
+  module: Module,
+  draft: StoryDraft,
+  use: (made: wasm.StoryDraft) => T,
+): T {
+  const { language, words, mention } = draft;
+  const tag = language === undefined ? undefined : wellFormed(language);
+  const made = new module.StoryDraft(tag, draft.paidPartnership ?? false);
+  try {
+    if (words !== undefined) made.setWords(wordsPlaces[words.place], wellFormed(words.text));
+    if (mention !== undefined) made.setMention(fromHex(mention));
     return use(made);
   } finally {
     made.free();
@@ -1526,31 +1594,26 @@ export class Session {
   signImageStory(
     image: DraftImage,
     manifest: Uint8Array,
-    options: {
-      readonly language?: string;
-      readonly paidPartnership?: boolean;
-      readonly createdAt: UnixSeconds;
-    },
+    options: StoryDraft & { readonly createdAt: UnixSeconds },
   ): SignedStory {
     const time = unixSeconds(options.createdAt);
     const bytes = plainCopy(manifest);
-    const language = options.language === undefined ? undefined : wellFormed(options.language);
-    const paid = options.paidPartnership ?? false;
     const args = imageArgs(this.#module, image);
-    return signedStory(
-      call(() =>
-        this.#session.signImageStory(
-          args.contentId,
-          args.size,
-          args.mediaTypeCode,
-          args.width,
-          args.height,
-          args.ratio,
-          args.altText,
-          bytes,
-          language,
-          paid,
-          time,
+    return withStoryDraft(this.#module, options, (draft) =>
+      signedStory(
+        call(() =>
+          this.#session.signImageStory(
+            args.contentId,
+            args.size,
+            args.mediaTypeCode,
+            args.width,
+            args.height,
+            args.ratio,
+            args.altText,
+            bytes,
+            draft,
+            time,
+          ),
         ),
       ),
     );
@@ -1582,11 +1645,12 @@ export class Session {
     manifest: Uint8Array,
     options: Parameters<Session["signImageStory"]>[2],
   ): SignedStory {
-    const { createdAt, ...words } = options;
-    const time = unixSeconds(createdAt);
+    const time = unixSeconds(options.createdAt);
     const bytes = plainCopy(manifest);
-    return withDraft(this.#module, { blocks: [{ kind: "video", video }], ...words }, (draft) =>
-      signedStory(call(() => this.#session.signVideoStory(draft, bytes, time))),
+    return withDraft(this.#module, { blocks: [{ kind: "video", video }] }, (content) =>
+      withStoryDraft(this.#module, options, (draft) =>
+        signedStory(call(() => this.#session.signVideoStory(content, bytes, draft, time))),
+      ),
     );
   }
 
@@ -1597,19 +1661,12 @@ export class Session {
    * and sign anew after an `expired` refusal. Text with a lone surrogate
    * fails with `invalid_input`.
    */
-  signStory(
-    text: string,
-    options: {
-      readonly language?: string;
-      readonly paidPartnership?: boolean;
-      readonly createdAt: UnixSeconds;
-    },
-  ): SignedStory {
+  signStory(text: string, options: StoryDraft & { readonly createdAt: UnixSeconds }): SignedStory {
     const time = unixSeconds(options.createdAt);
     const words = wellFormed(text);
-    const language = options.language === undefined ? undefined : wellFormed(options.language);
-    const paid = options.paidPartnership ?? false;
-    return signedStory(call(() => this.#session.signStory(words, language, paid, time)));
+    return withStoryDraft(this.#module, options, (draft) =>
+      signedStory(call(() => this.#session.signStory(words, draft, time))),
+    );
   }
 
   /**
@@ -2076,6 +2133,7 @@ export class ViewerState {
         manifest,
         [...input.standings],
         input.requestedAccount,
+        input.mention === undefined ? undefined : plainCopy(input.mention),
         now,
       ),
     );
@@ -2102,6 +2160,7 @@ export class ViewerState {
         [...input.standings],
         input.requestedStory,
         input.requestedAccount,
+        input.mention === undefined ? undefined : plainCopy(input.mention),
         now,
       ),
     );
@@ -2114,7 +2173,7 @@ export class ViewerState {
    * the story as `verifyStoryForCase` does, for its moderator alone.
    */
   verifyStoryDerivation(
-    input: Required<StoryToVerify> & { readonly requestedStory: Uint8Array },
+    input: Required<Omit<StoryToVerify, "mention">> & { readonly requestedStory: Uint8Array },
     derivation: Uint8Array,
     forCase: boolean,
   ): readonly DerivedObject[] {
@@ -2499,6 +2558,17 @@ export class WhitespaceCrypto {
         return mime === undefined ? [] : [mime];
       }),
     );
+  }
+
+  /**
+   * Why no story can carry `words`, or null if one can, for before anything is
+   * uploaded: the hub's rule for them, and no lone surrogate.
+   */
+  storyWordsFault(words: StoryWords): ErrorCode | null {
+    const text = wellFormed(words.text);
+    const code = this.#module.storyWordsFault(wordsPlaces[words.place], text);
+    if (code === undefined) return null;
+    return isErrorCode(code) ? code : "unexpected";
   }
 
   /**

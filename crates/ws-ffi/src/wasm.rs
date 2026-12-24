@@ -317,6 +317,43 @@ impl PostDraft {
     }
 }
 
+/// The code of what is wrong with the words of a story, or `undefined`.
+#[wasm_bindgen(js_name = storyWordsFault)]
+pub fn story_words_fault(place: u8, text: String) -> Option<String> {
+    let fault = crate::story_words_fault(&crate::StoryWords { place, text });
+    fault.map(|code| code.as_str().to_owned())
+}
+
+/// What a person adds to a story beside its content.
+#[wasm_bindgen]
+pub struct StoryDraft(crate::StoryDraft);
+
+#[wasm_bindgen]
+impl StoryDraft {
+    /// A draft with the language `language`, and the paid-partnership label if
+    /// `paid_partnership`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(language: Option<String>, paid_partnership: bool) -> StoryDraft {
+        Self(crate::StoryDraft {
+            language,
+            paid_partnership,
+            ..crate::StoryDraft::default()
+        })
+    }
+
+    /// Puts words on the picture.
+    #[wasm_bindgen(js_name = setWords)]
+    pub fn set_words(&mut self, place: u8, text: String) {
+        self.0.words = Some(crate::StoryWords { place, text });
+    }
+
+    /// Mentions an account, 16 bytes.
+    #[wasm_bindgen(js_name = setMention)]
+    pub fn set_mention(&mut self, account: Vec<u8>) {
+        self.0.mention = Some(account);
+    }
+}
+
 /// Why a draft cannot be published.
 #[wasm_bindgen]
 pub struct DraftFault(crate::DraftFault);
@@ -957,8 +994,7 @@ impl Session {
         aspect_ratio: u8,
         alt_text: String,
         manifest: &[u8],
-        language: Option<String>,
-        paid_partnership: bool,
+        draft: &StoryDraft,
         created_at: f64,
     ) -> JsResult<SignedStory> {
         let image = draft_image(
@@ -970,13 +1006,10 @@ impl Session {
             aspect_ratio,
             alt_text,
         )?;
-        wrap(self.0.sign_image_story(
-            &image,
-            manifest,
-            language,
-            paid_partnership,
-            time(created_at)?,
-        ))
+        wrap(
+            self.0
+                .sign_image_story(&image, manifest, &draft.0, time(created_at)?),
+        )
         .map(SignedStory)
     }
 
@@ -997,22 +1030,20 @@ impl Session {
         .map(SignedManifest)
     }
 
-    /// Signs a video story that names the manifest. The draft holds the video
+    /// Signs a video story that names the manifest. `content` holds the video
     /// alone.
     #[wasm_bindgen(js_name = signVideoStory)]
     pub fn sign_video_story(
         &self,
-        draft: &PostDraft,
+        content: &PostDraft,
         manifest: &[u8],
+        draft: &StoryDraft,
         created_at: f64,
     ) -> JsResult<SignedStory> {
-        wrap(self.0.sign_video_story(
-            draft.one_video()?,
-            manifest,
-            draft.0.language.clone(),
-            draft.0.paid_partnership,
-            time(created_at)?,
-        ))
+        wrap(
+            self.0
+                .sign_video_story(content.one_video()?, manifest, &draft.0, time(created_at)?),
+        )
         .map(SignedStory)
     }
 
@@ -1021,15 +1052,10 @@ impl Session {
     pub fn sign_story(
         &self,
         text: &str,
-        language: Option<String>,
-        paid_partnership: bool,
+        draft: &StoryDraft,
         created_at: f64,
     ) -> JsResult<SignedStory> {
-        wrap(
-            self.0
-                .sign_story(text, language, paid_partnership, time(created_at)?),
-        )
-        .map(SignedStory)
+        wrap(self.0.sign_story(text, &draft.0, time(created_at)?)).map(SignedStory)
     }
 
     /// Signs the terms of a collaboration for a side, 1 or 2.
@@ -1455,6 +1481,10 @@ impl ViewerState {
     }
 
     /// Verifies one story of an account's list.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9, one by one"
+    )]
     #[wasm_bindgen(js_name = verifyStory)]
     pub fn verify_story(
         &self,
@@ -1463,6 +1493,7 @@ impl ViewerState {
         manifest: Option<Vec<u8>>,
         standings: Vec<Uint8Array>,
         requested_account: &[u8],
+        mention: Option<Vec<u8>>,
         system_time: f64,
     ) -> JsResult<VerifiedStory> {
         let standings = standings.iter().map(Uint8Array::to_vec).collect();
@@ -1472,6 +1503,7 @@ impl ViewerState {
             manifest,
             standings,
             requested_account,
+            mention,
             time(system_time)?,
         ))?)
     }
@@ -1490,6 +1522,7 @@ impl ViewerState {
         standings: Vec<Uint8Array>,
         requested_story: &[u8],
         requested_account: &[u8],
+        mention: Option<Vec<u8>>,
         system_time: f64,
     ) -> JsResult<VerifiedStory> {
         let standings = standings.iter().map(Uint8Array::to_vec).collect();
@@ -1500,6 +1533,7 @@ impl ViewerState {
             standings,
             requested_story,
             requested_account,
+            mention,
             time(system_time)?,
         ))?)
     }

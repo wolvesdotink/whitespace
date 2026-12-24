@@ -23,8 +23,8 @@ use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
 use crate::{
-    BlockKind, DerivedObject, ImageVersion, PostBlock, StoryImage, VerifiedComment, VerifiedPost,
-    VerifiedStory, VerifiedStoryContent,
+    BlockKind, DerivedObject, ImageVersion, PostBlock, StoryImage, StoryWords, VerifiedComment,
+    VerifiedPost, VerifiedStory, VerifiedStoryContent,
 };
 
 /// The key directory state of one viewer of one hub: the hub key
@@ -957,7 +957,9 @@ impl ViewerState {
     /// publication record, the story envelope, the manifest envelope for
     /// an image story, and the key standing answers the hub serves beside
     /// the list. `requested_account` is the account whose stories the
-    /// viewer asked for, 16 bytes.
+    /// viewer asked for, 16 bytes, and `mention` the opening the hub served
+    /// beside the story. An opening that does not open the story's commitment
+    /// names nobody and is no error (stories section 7.6).
     ///
     /// The story must not have ended by this call's reading of the floor:
     /// it ends at the record's publication time plus 86400 seconds, and the
@@ -981,6 +983,10 @@ impl ViewerState {
     /// [`UnsupportedBlock`](ErrorCode::UnsupportedBlock) for a story with
     /// a block this version cannot show, and the envelope and signature
     /// errors of the record, the story and the manifest.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9, one by one"
+    )]
     pub fn verify_story(
         &self,
         record: &[u8],
@@ -988,6 +994,7 @@ impl ViewerState {
         manifest: Option<Vec<u8>>,
         standings: Vec<Vec<u8>>,
         requested_account: &[u8],
+        mention: Option<Vec<u8>>,
         system_time: u64,
     ) -> Result<VerifiedStory> {
         let requested_account = encoding::account(requested_account)?;
@@ -1002,7 +1009,7 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        story_view(&published)
+        story_view(&published, mention.as_deref())
     }
 
     /// Verifies the story `requested_story`, 33 bytes, that a moderation
@@ -1031,6 +1038,7 @@ impl ViewerState {
         standings: Vec<Vec<u8>>,
         requested_story: &[u8],
         requested_account: &[u8],
+        mention: Option<Vec<u8>>,
         system_time: u64,
     ) -> Result<VerifiedStory> {
         let requested_story =
@@ -1047,7 +1055,7 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        story_view(&published)
+        story_view(&published, mention.as_deref())
     }
 
     /// Verifies the provider entry `envelope` the hub's directory served
@@ -1083,7 +1091,7 @@ impl ViewerState {
 }
 
 /// What a client shows of a verified story.
-fn story_view(published: &PublishedStory) -> Result<VerifiedStory> {
+fn story_view(published: &PublishedStory, mention: Option<&[u8]>) -> Result<VerifiedStory> {
     let record = published.publication().contents();
     let contents = published.story();
     let manifest = published.manifest().map(|m| m.contents());
@@ -1127,6 +1135,14 @@ fn story_view(published: &PublishedStory) -> Result<VerifiedStory> {
         language: contents.language().map(|l| l.as_str().to_owned()),
         paid_partnership: contents.paid_partnership(),
         content,
+        words: contents.words().map(|words| StoryWords {
+            place: words.place().code(),
+            text: words.text().to_owned(),
+        }),
+        mentioned_text: mention
+            .and_then(|opening| contents.mentioned(opening))
+            .map(|account| hex(account.as_bytes())),
+        has_mention: contents.has_mention(),
     })
 }
 

@@ -137,6 +137,11 @@ pub const MAX_POST_TEXT_CLUSTERS: usize = 5000;
 /// [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_ALT_TEXT_CLUSTERS: usize = 1500;
 
+/// Most grapheme clusters in the words on the picture of a story. Not a parser
+/// limit, like [`MAX_POST_TEXT_CLUSTERS`]: section 10 of
+/// `docs/protocol/stories.md`.
+pub const MAX_STORY_WORDS_CLUSTERS: usize = 120;
+
 /// Most grapheme clusters in the title of a recording. Not a parser limit,
 /// like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_AUDIO_TITLE_CLUSTERS: usize = 200;

@@ -158,6 +158,29 @@ class PostDraft extends Owned implements wasm.PostDraft {
   }
 }
 
+class StoryDraft extends Owned implements wasm.StoryDraft {
+  readonly draft: native.StoryDraft;
+
+  constructor(language: string | null | undefined, paidPartnership: boolean) {
+    super();
+    this.draft = { paidPartnership, ...(language != null && { language }) };
+  }
+
+  setWords(place: number, text: string): void {
+    this.draft.words = { place, text };
+  }
+
+  setMention(account: Uint8Array): void {
+    this.draft.mention = account;
+  }
+}
+
+/** The native draft of one that this module made. */
+function storyDraftOf(made: wasm.StoryDraft): native.StoryDraft {
+  if (!(made instanceof StoryDraft)) throw new TypeError("a draft of another module");
+  return made.draft;
+}
+
 function draftImage(
   contentId: Uint8Array,
   size: number,
@@ -237,18 +260,18 @@ function session(key: native.Session): wasm.Session {
       ) => owned(run(() => key.signComment(post, text, language ?? undefined, BigInt(at)))),
       signTerms: (terms: Uint8Array, side: number, at: number) =>
         run(() => key.signTerms(terms, side, BigInt(at))),
-      signStory: (text: string, language: string | null | undefined, paid: boolean, at: number) =>
-        owned(run(() => key.signStory(text, language ?? undefined, paid, BigInt(at)))),
+      signStory: (text: string, draft: wasm.StoryDraft, at: number) =>
+        owned(run(() => key.signStory(text, storyDraftOf(draft), BigInt(at)))),
       signStoryManifest: (...given: Given<Parameters<wasm.Session["signStoryManifest"]>>) => {
         const [id, size, type, width, height, ratio, alt, provider, at] = given;
         const image = draftImage(id, size, type, width, height, ratio, alt);
         return owned(run(() => key.signStoryManifest(image, provider, BigInt(at))));
       },
       signImageStory: (...given: Given<Parameters<wasm.Session["signImageStory"]>>) => {
-        const [id, size, type, width, height, ratio, alt, manifest, language, paid, at] = given;
+        const [id, size, type, width, height, ratio, alt, manifest, made, at] = given;
         const image = draftImage(id, size, type, width, height, ratio, alt);
-        const tag = language ?? undefined;
-        return owned(run(() => key.signImageStory(image, manifest, tag, paid, BigInt(at))));
+        const draft = storyDraftOf(made);
+        return owned(run(() => key.signImageStory(image, manifest, draft, BigInt(at))));
       },
       signVideoStoryManifest: missing,
       signVideoStory: missing,
@@ -348,6 +371,10 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     imageMediaType: image?.imageMediaType,
     imageLocations: image?.imageLocations ?? [],
     video: undefined,
+    wordsPlace: made.words?.place,
+    wordsText: made.words?.text,
+    mentionedText: made.mentionedText,
+    hasMention: made.hasMention,
   });
 }
 
@@ -530,10 +557,11 @@ class ViewerState extends Owned implements wasm.ViewerState {
   }
 
   verifyStory(...given: Given<Parameters<wasm.ViewerState["verifyStory"]>>): wasm.VerifiedStory {
-    const [record, envelope, manifest, standings, account, at] = given;
+    const [record, envelope, manifest, standings, account, mention, at] = given;
     const media = manifest ?? undefined;
+    const name = mention ?? undefined;
     const verify = () =>
-      this.#state.verifyStory(record, envelope, media, standings, account, BigInt(at));
+      this.#state.verifyStory(record, envelope, media, standings, account, name, BigInt(at));
     return story(run(verify));
   }
 
@@ -602,6 +630,7 @@ export const nativeModule: Module = {
   ViewerState,
   ObjectCheck,
   PostDraft,
+  StoryDraft,
   contentId: native.contentId,
   contentIdText: native.contentIdText,
   sha256Text: native.sha256Text,
@@ -621,5 +650,9 @@ export const nativeModule: Module = {
     if (fault === undefined) return undefined;
     // The enum counts the codes in the order that `errorCodes` lists them.
     return owned({ code: errorCodes[fault.code] ?? "unexpected", block: fault.block });
+  },
+  storyWordsFault: (place, text) => {
+    const fault = native.storyWordsFault({ place, text });
+    return fault === undefined ? undefined : (errorCodes[fault] ?? "unexpected");
   },
 };

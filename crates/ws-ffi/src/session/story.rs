@@ -1,14 +1,38 @@
 //! Signing stories (stories protocol, section 7).
 
+use ws_crypto::SymmetricKey;
 use ws_protocol::post::{AspectRatio, ImageBlock, LanguageTag, TextBlock};
-use ws_protocol::story::{Story, StoryContent};
+use ws_protocol::story::{self, MentionOpening, Story, StoryContent, WordsPlace};
 use ws_protocol::{ContentId, Manifest, ObjectEntry, ProviderId, UnixTime};
 
 use super::Session;
 use crate::encoding::{self, base64url};
 use crate::error::{ErrorCode, Result};
 use crate::media::{self, DraftImage, DraftVideo};
-use crate::{SignedManifest, SignedStory};
+use crate::{SignedManifest, SignedStory, StoryWords};
+
+/// What a person adds to a story beside its content.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct StoryDraft {
+    /// A BCP 47 tag in lowercase, or `None`.
+    pub language: Option<String>,
+    /// Whether the story carries the paid-partnership label.
+    pub paid_partnership: bool,
+    /// Words on the picture. A text story takes none.
+    pub words: Option<StoryWords>,
+    /// The id of the account it mentions, 16 bytes.
+    pub mention: Option<Vec<u8>>,
+}
+
+/// Why no story can carry `words`, or `None` if one can: what
+/// [`Session::sign_image_story`] would refuse about them, for before anything
+/// is uploaded.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn story_words_fault(words: &StoryWords) -> Option<ErrorCode> {
+    let check = || -> Result<()> { Ok(protocol_words(words)?.check_publishable()?) };
+    check().err().map(|error| error.code())
+}
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 impl Session {
@@ -26,23 +50,20 @@ impl Session {
     ///
     /// [`SignedOut`](ErrorCode::SignedOut),
     /// [`Malformed`](ErrorCode::Malformed) for an empty text, a text that
-    /// breaks the format rule or a language tag that is not well-formed,
+    /// breaks the format rule, a language tag that is not well-formed or a
+    /// draft with words, [`InvalidInput`](ErrorCode::InvalidInput) for a
+    /// mentioned account of the wrong length,
     /// [`OverLimit`](ErrorCode::OverLimit), the publish codes
     /// ([`TooLong`](ErrorCode::TooLong) for more than 5000 grapheme
     /// clusters), and the signing errors.
     pub fn sign_story(
         &self,
         text: &str,
-        language: Option<String>,
-        paid_partnership: bool,
+        draft: &StoryDraft,
         created_at: u64,
     ) -> Result<SignedStory> {
-        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
         let content = StoryContent::Text(TextBlock::new(text)?);
-        let story = Story::new(self.account, UnixTime::from_secs(created_at), content)?
-            .with_language(language)
-            .with_paid_partnership(paid_partnership);
-        self.signed_story(&story)
+        self.signed_story(content, draft, UnixTime::from_secs(created_at))
     }
 
     /// Signs the media manifest of one original for an image story at the
@@ -116,26 +137,19 @@ impl Session {
     /// [`Expired`](ErrorCode::Expired) for a manifest too old at
     /// `created_at`,
     /// [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
-    /// 9:16, and the signing errors.
+    /// 9:16, what [`story_words_fault`] finds, `InvalidInput` for a mentioned
+    /// account of the wrong length, and the signing errors.
     pub fn sign_image_story(
         &self,
         image: &DraftImage,
         manifest: &[u8],
-        language: Option<String>,
-        paid_partnership: bool,
+        draft: &StoryDraft,
         created_at: u64,
     ) -> Result<SignedStory> {
         let (entry, image) = media::image_entry(image)?;
         require_story_ratio(&image)?;
         let of = |manifest| StoryContent::Image { manifest, image };
-        self.media_story(
-            &[entry],
-            of,
-            manifest,
-            language,
-            paid_partnership,
-            created_at,
-        )
+        self.media_story(&[entry], of, manifest, draft, created_at)
     }
 
     /// Builds and signs a video story (stories protocol, section 7.4), as
@@ -153,20 +167,12 @@ impl Session {
         &self,
         video: &DraftVideo,
         manifest: &[u8],
-        language: Option<String>,
-        paid_partnership: bool,
+        draft: &StoryDraft,
         created_at: u64,
     ) -> Result<SignedStory> {
         let (entries, video) = media::video_entries(video)?;
         let of = |manifest| StoryContent::Video { manifest, video };
-        self.media_story(
-            &entries,
-            of,
-            manifest,
-            language,
-            paid_partnership,
-            created_at,
-        )
+        self.media_story(&entries, of, manifest, draft, created_at)
     }
 }
 
@@ -200,8 +206,7 @@ impl Session {
         originals: &[ObjectEntry],
         content: impl FnOnce(ContentId) -> StoryContent,
         manifest: &[u8],
-        language: Option<String>,
-        paid_partnership: bool,
+        draft: &StoryDraft,
         created_at: u64,
     ) -> Result<SignedStory> {
         let created_at = UnixTime::from_secs(created_at);
@@ -213,26 +218,50 @@ impl Session {
             return Err(ErrorCode::ManifestMismatch.into());
         }
         verified.contents().check_publishable(created_at)?;
-        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
-        let story = Story::new(self.account, created_at, content(verified.id()))?
-            .with_language(language)
-            .with_paid_partnership(paid_partnership);
-        self.signed_story(&story)
+        self.signed_story(content(verified.id()), draft, created_at)
     }
 
-    /// Signs `story` once it passes the hub's publish rule.
-    fn signed_story(&self, story: &Story) -> Result<SignedStory> {
+    /// Signs the story of `content` and `draft` once it passes the hub's
+    /// publish rule. A mention takes a fresh opening key.
+    fn signed_story(
+        &self,
+        content: StoryContent,
+        draft: &StoryDraft,
+        created_at: UnixTime,
+    ) -> Result<SignedStory> {
+        let language = draft.language.as_deref().map(LanguageTag::parse);
+        let words = draft.words.as_ref().map(protocol_words).transpose()?;
+        let mention = match &draft.mention {
+            Some(account) => {
+                let account = encoding::account(account)?;
+                Some(MentionOpening::new(account, SymmetricKey::generate()?))
+            }
+            None => None,
+        };
+        let story = Story::new(self.account, created_at, content)?
+            .with_language(language.transpose()?)
+            .with_paid_partnership(draft.paid_partnership)
+            .with_words(words)?
+            .with_mention(mention.as_ref());
         story.check_publishable()?;
         let signed = self.with_key(|key| Ok(story.sign(key)?))?;
         let envelope = signed.as_bytes().to_vec();
         let id = signed.content_id();
+        let opening = mention.map_or_else(String::new, |opening| {
+            format!(",\"mention\":\"{}\"", base64url(&opening.to_bytes()))
+        });
         Ok(SignedStory {
             story_id: id.to_bytes().to_vec(),
             story_id_text: id.to_text(),
-            body: format!("{{\"story\":\"{}\"}}", base64url(&envelope)),
+            body: format!("{{\"story\":\"{}\"{opening}}}", base64url(&envelope)),
             envelope,
         })
     }
+}
+
+fn protocol_words(words: &StoryWords) -> Result<story::StoryWords> {
+    let place = WordsPlace::from_code(words.place)?;
+    Ok(story::StoryWords::new(place, &words.text)?)
 }
 
 /// Stories require a 9:16 image (stories section 7.2).

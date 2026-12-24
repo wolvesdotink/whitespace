@@ -114,6 +114,7 @@ test("a draft the hub would refuse is refused before any request", async () => {
       "aspect_mismatch",
     ],
     ["bytes of no image", { image: draft(text), bytes: async () => text }, "image_malformed"],
+    ["words of 121 characters", { words: { place: "top", text: "a".repeat(121) } }, "too_long"],
     ["an alt text of a space", { image: { ...draft(), altText: " " } }, "invalid_format"],
   ];
   for (const [label, over, code] of cases) {
