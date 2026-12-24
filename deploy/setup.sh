@@ -264,8 +264,9 @@ if [ ${#services[@]} -gt 0 ]; then
   for service in "${services[@]}"; do systemctl enable -q "ws@$service"; systemctl restart "ws@$service"; done
 fi
 if has hub; then
-  # A start with hosted storage can take 3.5 minutes (README, "Hosted storage").
-  for _ in $(seq 240); do
+  # A start with hosted storage can take 3.5 minutes (README, "Hosted storage"),
+  # and a database server set up beside this one first fetches its packages.
+  for _ in $(seq 600); do
     ! curl -sf http://127.0.0.1:8080/readyz >/dev/null || break
     sleep 1
   done
