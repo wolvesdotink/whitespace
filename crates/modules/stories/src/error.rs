@@ -43,6 +43,7 @@ pub(crate) enum Code {
     StoryDeleted,
     PageNotPublic,
     StoryNotFound,
+    PageNotFound,
     AccountDeleted,
 }
 
@@ -81,6 +82,7 @@ impl Code {
             Self::StoryDeleted => "story_deleted",
             Self::PageNotPublic => "page_not_public",
             Self::StoryNotFound => "story_not_found",
+            Self::PageNotFound => "page_not_found",
             Self::AccountDeleted => "account_deleted",
         }
     }
@@ -89,7 +91,7 @@ impl Code {
     /// that do not parse are 400, a signer, signature or account that does
     /// not hold up 403, a story that verifies but breaks a rule of
     /// publishing or of time 422, a deleted story id 409, an unknown story
-    /// 404 and a deleted account 410.
+    /// or project 404 and a deleted account 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -120,7 +122,7 @@ impl Code {
             | Self::MediaNotScanned
             | Self::StoryDeleted
             | Self::PageNotPublic => StatusCode::CONFLICT,
-            Self::StoryNotFound => StatusCode::NOT_FOUND,
+            Self::StoryNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

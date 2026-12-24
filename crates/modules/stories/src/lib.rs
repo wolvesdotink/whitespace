@@ -188,6 +188,11 @@ impl Module for Stories {
                 "stories in the voice of an organisation",
                 include_str!("../migrations/0005_voice.sql"),
             ),
+            Migration::new(
+                7,
+                "stories in a project",
+                include_str!("../migrations/0007_project.sql"),
+            ),
         ]
     }
 

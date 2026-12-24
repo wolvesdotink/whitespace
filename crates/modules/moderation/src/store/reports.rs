@@ -1,6 +1,6 @@
 //! Reports of posts, comments, stories, profiles and organisations.
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, Pages, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
     read_as_member,
@@ -141,10 +141,13 @@ pub(super) async fn shown(
             }
         }
         Reported::Story(story_id) => {
-            let Some(author) = with.stories.lock_live(tx, &story_id).await? else {
+            let Some(story) = with.stories.lock_live(tx, &story_id).await? else {
                 return Err(story_not_found());
             };
-            if lock_active(tx, with.standing, reporter, &[author]).await? {
+            let author = story.author;
+            if lock_active(tx, with.standing, reporter, &[author]).await?
+                || !reads(with, tx, reporter, story.project).await?
+            {
                 return Err(story_not_found());
             }
             Content {
@@ -203,9 +206,7 @@ pub(super) async fn shown(
                 .await?
                 .ok_or_else(comment_not_visible)?
                 .project;
-            let projects: Vec<AccountId> = project.into_iter().collect();
-            let read = read_as_member(&with.read, tx, reporter, &projects).await?;
-            if read.len() < projects.len() {
+            if !reads(with, tx, reporter, project).await? {
                 return Err(comment_not_visible());
             }
             Content {
@@ -257,6 +258,19 @@ fn page_not_found(of: PageOf) -> Failure {
             "No project with this id has a public page.",
         ),
     }
+}
+
+/// Whether `reporter` reads what is for the members of `project` alone, or for
+/// everyone without one.
+async fn reads(
+    with: &Reporting<'_>,
+    conn: &mut PgConnection,
+    reporter: Option<&AccountId>,
+    project: Option<AccountId>,
+) -> Result<bool, Failure> {
+    let projects: Vec<AccountId> = project.into_iter().collect();
+    let read = read_as_member(&with.read, conn, reporter, &projects).await?;
+    Ok(read.len() == projects.len())
 }
 
 fn comment_not_visible() -> Failure {

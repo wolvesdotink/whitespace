@@ -1738,6 +1738,14 @@ export const operationTable = {
       }
     }
   },
+  "/stories/by-project/{project}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/stories/following": {
     "get": {
       "signed": true,
@@ -1754,6 +1762,14 @@ export const operationTable = {
         "201": "json"
       }
     },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/stories/{story_id}/pages/{project}": {
     "delete": {
       "signed": true,
       "success": {

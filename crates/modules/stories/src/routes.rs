@@ -37,11 +37,11 @@ use crate::store::{self, Outcome, Served};
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// member name.
+/// project and the member names.
 pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN
     .div_ceil(3)
     .saturating_mul(4)
-    .saturating_add(64);
+    .saturating_add(128);
 
 /// The routes, with their rate limit classes: a publication and a deletion
 /// spend the budget of posts, `post_write`, since each verifies a signature
@@ -55,8 +55,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::PostWrite,
             routes!(put_story, delete_story),
         ))
+        .routes(limited(LimitClass::PostWrite, routes!(delete_story_page)))
         .routes(limited(LimitClass::PostRead, routes!(account_stories)))
         .routes(limited(LimitClass::Feed, routes!(following_stories)))
+        .routes(limited(LimitClass::AccountRead, routes!(project_stories)))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(get_story_publisher),
@@ -179,6 +181,11 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// binds the story id in its path. A story can name an organisation as its
 /// account, signed with its voice key: then the request is signed by a device
 /// key of an editor, an admin or an owner of it, whom no public read names.
+/// With `project` the story is in that project and not on its account's page:
+/// of a member of it, or of an organisation that is one, for which its owners
+/// and admins ask. One sent while the project is private is for its members
+/// alone, also once the project is public. A retry that names another project,
+/// or none, changes nothing: the story stays where its first publication put it.
 /// For a text story, the hub checks the
 /// publish rule of the text. For an image or a video story, the manifest
 /// must already be published (`PUT /media/manifests/{id}`), must have an
@@ -229,6 +236,21 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            the story names another account than the request, which is no \
                            organisation the caller may publish for, or the manifest \
                            names another account than the story.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`page_not_found`: the caller, or the organisation the story names, is \
+                           in no open project with this id, or the caller is no admin or owner of \
+                           the organisation.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account, asked for a \
+                           story in a project.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -293,7 +315,11 @@ async fn put_story(
     let story_id = path_story_id(story_id)?;
     nothing_else(!signed.query_pairs().is_empty(), &[])?;
     let body: NewStory = serde_json::from_slice(signed.body())
-        .map_err(|_| malformed("The body is not a JSON object with only a story member."))?;
+        .map_err(|_| malformed("The body is not a JSON object with only a story and a project."))?;
+    let project = body
+        .project
+        .map(|id| path_account(Ok(Path(id))))
+        .transpose()?;
     let envelope = URL_SAFE_NO_PAD
         .decode(&body.story)
         .map_err(|_| malformed("story is not base64url without padding."))?;
@@ -315,6 +341,7 @@ async fn put_story(
         },
         &signed,
         &story,
+        project,
     )
     .await?;
     let (status, record) = match outcome {
@@ -411,6 +438,49 @@ async fn delete_story(
         &story_id,
     )
     .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Take a story off a project.
+///
+/// The owner or an admin of the project takes a story off it, which its author
+/// alone reads from then on, until it ends, and nobody if it is in the voice of
+/// an organisation. Idempotent: 204 also when the story is not in the project,
+/// or no story has this id.
+#[utoipa::path(
+    delete,
+    path = "/{story_id}/pages/{project}",
+    tag = "stories",
+    params(
+        ("story_id" = String, Path, description = "The story id, 66 lowercase hex digits."),
+        ("project" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The story does not show in the project."),
+        (status = 400, description = "`malformed`: the path does not parse, or the request has a body or another query than `organisation`. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`account_suspended`: a suspended person takes nothing off for an organisation.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`page_not_found`: the caller is neither owner nor admin of a project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn delete_story_page(
+    State(state): State<AppState>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let Ok(Path((story, project))) = path else {
+        return Err(malformed(
+            "The path names a story id and a project id, in hex.",
+        ));
+    };
+    let story_id = path_story_id(Ok(Path(story)))?;
+    let project = path_account(Ok(Path(project)))?;
+    for_organisation(&signed)?;
+    store::take_off(&state, standing(&state)?, &signed, &story_id, &project).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -583,30 +653,72 @@ async fn account_stories(
 ) -> Result<Json<StoryPage>, Failure> {
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
-    let records = manifest_records(&state)?;
+    Ok(Json(live_page(&state, (&reader, None), account).await?))
+}
+
+/// The live stories of a project, for its members.
+///
+/// As `GET /stories/by-account/{account}`, also while the project is not
+/// public, and with those sent while it was not. The caller is a member of it,
+/// or an owner or admin of an organisation that is one. Everybody else reads
+/// what everyone does. The caller's own story that was taken off the project is
+/// there too, with `taken_off`.
+#[utoipa::path(
+    get,
+    path = "/by-project/{project}",
+    tag = "stories",
+    params(("project" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The live stories, newest first.", body = StoryPage),
+        (status = 400, description = "`malformed`: the project id does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hub_key_unusable` or `busy`, as for `GET /stories/by-account/{account}`.", body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
+    ),
+)]
+async fn project_stories(
+    State(state): State<AppState>,
+    project: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<StoryPage>, Failure> {
+    let project = path_account(project)?;
+    nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
+    let member = signed.caller().account();
+    let reader = (&Reader::signed_in(), Some(&member));
+    Ok(Json(live_page(&state, reader, project).await?))
+}
+
+async fn live_page(
+    state: &AppState,
+    reader: (&Reader, Option<&AccountId>),
+    account: AccountId,
+) -> Result<StoryPage, Failure> {
+    let records = manifest_records(state)?;
     for _ in 0..READ_ATTEMPTS {
         let stories = store::live(
-            &state,
-            directory(&state)?,
-            hub(&state)?,
+            state,
+            directory(state)?,
+            hub(state)?,
             records,
-            standing(&state)?,
-            &reader,
+            standing(state)?,
+            reader,
             account,
         )
         .await?;
-        if let Some(directory) = directory_answers(&state, &stories).await? {
+        if let Some(directory) = directory_answers(state, &stories).await? {
             let mut views: Vec<_> = stories.iter().map(story_view).collect();
             for (view, served) in views.iter_mut().zip(&stories) {
                 if let Some(manifest) = served.video_manifest() {
-                    view.derivations = records.derivations(&state, manifest).await?;
+                    view.derivations = records.derivations(state, manifest).await?;
                 }
             }
-            return Ok(Json(StoryPage {
+            return Ok(StoryPage {
                 stories: views,
                 directory,
                 rule: StoryOrder::NewestFirst,
-            }));
+            });
         }
     }
     Err(Failure::Busy)
@@ -617,6 +729,8 @@ fn story_view(served: &Served) -> StoryView {
         story_id: served.story.story_id.to_text(),
         story: b64(&served.envelope),
         publication: b64(&served.record),
+        project: served.story.project.map(|id| hex(id.as_bytes())),
+        taken_off: served.story.taken_off,
         manifest: served.story.manifest.as_ref().map(|m| b64(&m.envelope)),
         display_hints: served
             .hints
@@ -639,14 +753,15 @@ fn story_view(served: &Served) -> StoryView {
     }
 }
 
-/// The accounts you follow that have a live story.
+/// The accounts and projects you follow that have a live story.
 ///
-/// Each account the caller follows of which `GET
+/// Each account or project the caller follows of which `GET
 /// /stories/by-account/{account}` would serve at least one story by the
 /// same reading of the hub clock, with the story id of the newest of them,
 /// newest first by that story's publication time, and among stories of
 /// the same second by story id, highest first. At most 500. The caller's
-/// own stories are not in it. The answer holds no story: the app reads and
+/// own stories are not in it, and in a project those of an account that one of
+/// the two blocks do not count either. The answer holds no story: the app reads and
 /// verifies an account's stories by account when the person opens them,
 /// so this answer is a hint. The hub stores nothing about the call.
 #[utoipa::path(
@@ -713,8 +828,9 @@ async fn following_stories(
     Ok(Json(FollowedStories {
         accounts: found
             .iter()
-            .map(|story| FollowedStory {
-                account: hex(story.account.as_bytes()),
+            .map(|(story, kind)| FollowedStory {
+                account: hex(story.page().as_bytes()),
+                kind: *kind,
                 newest_story_id: story.story_id.to_text(),
             })
             .collect(),

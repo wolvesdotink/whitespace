@@ -1013,6 +1013,16 @@ pub struct CommentOf {
     pub project: Option<AccountId>,
 }
 
+/// A live story, as [`PublishedStories::lock_live`] finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveStory {
+    /// The account the story names.
+    pub author: AccountId,
+    /// The project whose members ([`read_as_member`](crate::read_as_member))
+    /// alone read it.
+    pub project: Option<AccountId>,
+}
+
 /// Who a comment a moderator can read is served to now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentStanding {
@@ -1350,7 +1360,7 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// The account of `story_id`, if it is live, or `None`, with the story's
+    /// The story `story_id`, if it is live, or `None`, with the story's
     /// row locked shared until the caller's transaction ends, so its
     /// deletion, its withholding and its removal after its end wait, and the
     /// last sees what the caller wrote. Take it before
@@ -1361,7 +1371,7 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         &'a self,
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
-    ) -> LookupFuture<'a, Option<AccountId>>;
+    ) -> LookupFuture<'a, Option<LiveStory>>;
 
     /// `story_id` as the hub holds it now, for a moderator who reads the
     /// case that names it. `None` when the hub holds no bytes of it: its

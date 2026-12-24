@@ -10,21 +10,23 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `PUT /stories/{story_id}` | yes | Publishes a story of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
+| `PUT /stories/{story_id}` | yes | Publishes a story of the caller, also in a project | 201 published, 200 published before, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `DELETE /stories/{story_id}` | yes | Deletes a story of the caller | 204, 400, 401, 403, 404, 410, 413 |
+| `DELETE /stories/{story_id}/pages/{project}` | yes | The owner or an admin takes a story off their project | 204, 400, 401, 403, 404, 410, 413 |
 | `GET /stories/{story_id}/publisher` | yes | Which member published a story of an organisation | 200, 400, 401, 404, 413 |
-| `GET /stories/by-account/{account}` | no | The account's live stories, newest first | 200, 400, 401, 500, 503 |
-| `GET /stories/following` | yes | The accounts the caller follows that have a live story, by their newest story | 200, 400, 401, 410, 413, 500, 503 |
+| `GET /stories/by-account/{account}` | no | The live stories of an account or of a public project, newest first | 200, 400, 401, 500, 503 |
+| `GET /stories/by-project/{project}` | yes | The live stories of a project, for its members also while it is not public | 200, 400, 401, 413, 500, 503 |
+| `GET /stories/following` | yes | The accounts and projects the caller follows that have a live story, by their newest story | 200, 400, 401, 410, 413, 500, 503 |
 
 The read by account takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it then answers 401 `sign_in_required`, whether the account has a live story or not.
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}` are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher` is `account_read`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
+Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}`, and `DELETE /stories/{story_id}/pages/{project}`, are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher` and `GET /stories/by-project/{project}` are `account_read`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
 Bodies. Envelopes are base64url without padding, story ids 66 lowercase hex digits, account ids 32:
 
-- `PUT /stories/{story_id}` takes `{"story": "<envelope>"}` and answers `{"story_id": "…", "publication": "<record>"}`.
-- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
-- `GET /stories/following` takes no query and no body and answers `{"accounts": [{"account", "newest_story_id"}], "rule": "newest_first"}`.
+- `PUT /stories/{story_id}` takes `{"story": "<envelope>"}`, for one in a project also `"project": "<32 hex digits>"`, and answers `{"story_id": "…", "publication": "<record>"}`.
+- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A story in a project also has `project`, and the caller's own that was taken off it `"taken_off": true`. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
+- `GET /stories/following` takes no query and no body and answers `{"accounts": [{"account", "kind", "newest_story_id"}], "rule": "newest_first"}`.
 
 An example: a creator publishes a story, and a viewer reads the account's stories.
 
@@ -43,7 +45,7 @@ The app of a person who follows that account learns that it has a live story, an
 
 ```
 GET /stories/following   (signed)
-200 {"accounts": [{"account": "5f0c...21", "newest_story_id": "01a4...9e"}], "rule": "newest_first"}
+200 {"accounts": [{"account": "5f0c...21", "kind": "person", "newest_story_id": "01a4...9e"}], "rule": "newest_first"}
 ```
 
 A viewer verifies each story with `DirectoryState::verify_published_story`, from the answer alone, once it holds the hub root key and has pinned the account's root key, and shows it until 300 seconds before its end by its own clock (section 8).
@@ -77,6 +79,7 @@ Every refusal is a problem detail with a `code`.
 | `unused_media` | 422 | The manifest lists an original the story does not show |
 | `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The text or alt text breaks the publish rule of posts section 9.1, or exceeds its limit (section 9.5, as section 14 of the stories protocol says until stories get their own limit) |
 | `story_not_found` | 404 | No story of the caller, or of the organisation, has this id, also a story of another account |
+| `page_not_found` | 404 | The story names a project that its account is not in or that is archived, the caller is only an editor of the organisation, or somebody else than the owner or an admin takes a story off it |
 | `organisation_not_found` | 404 | The query names an organisation for which the caller lacks the role |
 | `account_suspended` | 403 | A suspended person publishes nothing, and deletes nothing for an organisation |
 | `account_deleted` | 410 | The hub deleted the caller's account |
@@ -103,6 +106,12 @@ While the page of an organisation is not public, neither read serves its stories
 `published_by` keeps the member until the story's bytes go, with its deletion or its end. `GET /stories/{story_id}/publisher` gives it to owners and admins, and `PublishedStories::published_by` lets the moderation module show members the statements about what they published themselves. No event, log line or other answer names them.
 
 The hub counts no view of any story, so nobody reads one for an organisation either.
+
+## A story in a project
+
+A story names at most one project, in the request and not in its envelope, and is on that project's page in place of its account's. Who may publish there, which decisions this rests on and the alternatives: [decision 0007](../../../docs/decisions/0007-organisation-voice.md#3-attaching-a-members-post), "A story in a project". One sent while the project is private is `for_members`: only who is in the project now reads it, until it ends. Everybody else meets no trace of it, also not by a report. The project is that of the first publication: a retry that names another gets 200 and moves nothing. A story taken off the project is read by its author alone, and one in the voice of an organisation by nobody.
+
+A project's page leaves out a story whose author a moderator closed, whose organisation has no public page or whose author keeps it from the reader. They count for the 50 newest that one answer reads, so a page can hold fewer, or none, while older stories live: which authors are closed only other modules know, one page at a time. When the project is deleted its stories show nowhere from that moment, and end as others do.
 
 ## Expiry of the media
 
@@ -132,7 +141,7 @@ Before the worker removes ended stories it asks `ContentCases`, which the modera
 
 `GET /stories/following` answers each account the caller follows of which `GET /stories/by-account/{account}` would serve at least one story at the same reading of the hub clock, with the id of the first story that read would serve, which is its newest live story. Accounts come newest story first, and in one second by story id, highest first (section 15 of the protocol). The caller's own stories are in it only if the caller follows itself, which the social module refuses (`cannot_follow_self`). The answer holds at most 500 accounts (`MAX_FOLLOWED_WITH_STORIES`) and no story: the app reads an account's stories by account when the person opens them, and verifies each.
 
-Live is one rule in `src/store/read.rs`, shared by both reads: `shown` leaves out an account that a moderator closed and an organisation while its page is not public, `unended` selects the stories that are not deleted and not ended at the reading, and `servable` keeps those whose signing key acts for the account, has no revocation recorded at or before P, and is named by no hub key certificate, and for an image story whose manifest is live at the reading by the same rule. An account deletion removes its keys, so its stories fail that check from the deletion's commit on. The row reads the follow set through `FollowGraph`, the hub clock and the key standings in one snapshot, then the newest unended story of each followed account; for an account whose newest story the key check withholds, it reads the account's 50 newest as the read by account does, and takes the first that passes. So the two reads agree at one reading of the clock.
+Live is one rule in `src/store/read.rs`, shared by both reads: `shown` leaves out an account that a moderator closed and an organisation while its page is not public, `unended` selects the stories that are not deleted and not ended at the reading, and `servable` keeps those whose signing key acts for the account, has no revocation recorded at or before P, and is named by no hub key certificate, and for an image story whose manifest is live at the reading by the same rule. An account deletion removes its keys, so its stories fail that check from the deletion's commit on. The row reads the follow set through `FollowGraph`, the hub clock and the key standings in one snapshot, then the newest unended story of each followed account; for an account whose newest story the key check withholds, it reads the account's 50 newest as the read by account does, and takes the first that passes. So the two reads agree at one reading of the clock, but for a project: its row leaves out the caller's own stories and those of an account that one of the two blocks.
 
 Where they can still differ, the row shows an account whose viewer finds no story, or the read answers an error, and the row is a hint the viewer checks anyway:
 
@@ -150,7 +159,7 @@ The module adds the section `stories` to the account export (bundle format in `c
 
 | Kind | Data |
 |---|---|
-| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), for an organisation `published_by`, the member who published it, until they delete their account |
+| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, and `taken_off`, whether it was taken off it; for an organisation also `published_by`, the member who published it, until they delete their account |
 | `deleted_story` | `story_id`, `published_at` |
 | `voice_story` | `story_id`, `organisation`, `published_at`: a story the account published in the name of an organisation, until its end. It says nothing about what became of it, and leaves out one that was deleted or that only a case keeps |
 
@@ -175,7 +184,7 @@ These are the choices of the first version. The project owner may change any of 
 | Signer and verification | `Signed<Story>::verify_for_publication` in ws-protocol, which shares steps 5 to 12 with the viewer's `verify_bytes` | Signing a record first and verifying it as a viewer: the hub would sign records it then throws away |
 | Events | `media.manifest_released` when a story with media ends, is deleted, withheld or served again, reported or not, so the media module asks who still needs its manifest | A `stories.story_published` event: nothing subscribes, and a story's end needs no event |
 | The story row's answer | Each followed account with a live story and the id of its newest one | The stories and their directory answers: the answer would grow with every followed account's stories and the hub would sign answers for stories nobody opens. Accounts alone: the app could not tell a new story from one the person opened |
-| Size of the story row | One answer of at most 500 accounts, the newest first. Its work is one bounded index read of `stories_by_account` per followed account, and the social module caps follows at 5000 | Pages with a cursor: a second parameter and a second request for a row whose end nobody scrolls to, and each page would still read every followed account, since the order needs each one's newest story. With 3000 follows, the cap is reached only when one in six posted a story within 24 hours |
+| Size of the story row | One answer of at most 500 accounts, the newest first. Its work is two bounded index reads per followed account or project, of `stories_by_account` and `stories_by_project`, and the social module caps follows at 5000 | Pages with a cursor: a second parameter and a second request for a row whose end nobody scrolls to, and each page would still read every followed account, since the order needs each one's newest story. With 3000 follows, the cap is reached only when one in six posted a story within 24 hours |
 | One rule of live | The read by account and the row share the query of unended stories and the key check | A second query for the row with its own conditions: the two could drift, and the row would show accounts whose viewer finds nothing |
 | An account whose newest story is withheld | Read again as the read by account reads it, its 50 newest, for those accounts only | Reading the 50 newest of every followed account: up to 250000 rows for a row of at most 500. Dropping such an account: the row would miss an account the read serves |
 | Directory answers in the row | Not read: the row carries no story | The read by account's retry against the directory's signed standings: it would sign key standings for every followed account on every row, to settle a race the viewer settles anyway |
@@ -196,4 +205,4 @@ These are the choices of the first version. The project owner may change any of 
 - The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story.
 - Video stories on the phones: the web app writes and plays them, and the phones count one as a story they cannot show.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
-- Stories of projects, and stories of an organisation in the app. The app writes, shows and deletes text stories (`apps/mobile/README.md`).
+- Stories of projects and of an organisation in the app. The app writes, shows and deletes text stories (`apps/mobile/README.md`).

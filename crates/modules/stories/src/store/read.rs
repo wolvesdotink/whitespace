@@ -1,12 +1,13 @@
-//! Reading live stories: an account's, and the newest of each followed
-//! account.
+//! Reading live stories: an account's or a project's, and the newest of each
+//! followed one.
 
 use std::collections::{HashMap, HashSet};
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, AppState, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory,
-    ManifestReceipt, ManifestRecords, ObjectHints, PageStanding, Reader,
+    AccountStanding, AppState, BlockCheck, DeviceKeyRecord, FollowGraph, HubDirectory,
+    KeyDirectory, ManifestReceipt, ManifestRecords, ObjectHints, PageKind, PageStanding, Reader,
+    read_as_member, without_blocked,
 };
 use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -28,11 +29,22 @@ pub const MAX_LIVE_STORIES: i64 = 50;
 pub(crate) struct Live {
     pub(crate) story_id: ContentId,
     pub(crate) account: AccountId,
+    /// The project it is in, whose page shows it in place of its account's.
+    pub(crate) project: Option<AccountId>,
+    /// Whether it was taken off that project.
+    pub(crate) taken_off: bool,
     pub(crate) published_at: UnixTime,
     pub(crate) signer_key_id: KeyId,
     manifest_id: Option<ContentId>,
     /// Set by [`servable`] for a story with media.
     pub(crate) manifest: Option<ServedManifest>,
+}
+
+impl Live {
+    /// Whose stories show it: its project's, or its account's.
+    pub(crate) fn page(&self) -> AccountId {
+        self.project.unwrap_or(self.account)
+    }
 }
 
 /// The manifest of a story the hub may serve.
@@ -76,43 +88,72 @@ async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>,
 }
 
 /// A row as [`unended`] selects it: the story id, the account, P, the
-/// signer's key id and the manifest id.
-type LiveRow = (Vec<u8>, Vec<u8>, i64, Vec<u8>, Option<Vec<u8>>);
+/// signer's key id, the manifest id, the project and whether it was taken off.
+type LiveRow = (
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    bool,
+);
 
-/// The stories of `accounts` that are not deleted, not withheld by a
+/// The stories of `accounts`, people, organisations and projects, that are not deleted, not withheld by a
 /// moderator's removal and not ended at `now`, at most `per_account` of each
 /// account, newest first: by P, and in one second by story id, highest first.
-/// One read of `stories_by_account` per account, which stops after
-/// `per_account` rows.
+/// One read of `stories_by_account` and one of `stories_by_project` per
+/// account, which stop after `per_account` rows: no id names both. What is for
+/// the members of a project alone only for one of `read_as_member`, and what was
+/// taken off a project only for its author `member`.
 async fn unended(
     conn: &mut PgConnection,
     accounts: &[AccountId],
+    (member, read_as_member): (Option<&AccountId>, &[AccountId]),
     now: UnixTime,
     per_account: i64,
 ) -> Result<Vec<Live>, Failure> {
-    let accounts: Vec<&[u8]> = accounts.iter().map(|a| &a.as_bytes()[..]).collect();
+    let ids = |ids: &[AccountId]| -> Vec<Vec<u8>> {
+        ids.iter().map(|id| id.as_bytes().to_vec()).collect()
+    };
     let rows: Vec<LiveRow> = sqlx::query_as(
-        "SELECT s.story_id, s.account, s.published_at, s.signer_key_id, s.manifest_id
+        "SELECT s.story_id, s.account, s.published_at, s.signer_key_id, s.manifest_id, s.project,
+                s.taken_off
          FROM unnest($1::bytea[]) AS f(account)
          CROSS JOIN LATERAL (
-             SELECT story_id, account, published_at, signer_key_id, manifest_id
+             (SELECT story_id, account, published_at, signer_key_id, manifest_id, project,
+                    taken_off
              FROM stories.stories
-             WHERE account = f.account AND NOT deleted AND withheld_by IS NULL
-                   AND published_at > $2
+             WHERE account = f.account AND project IS NULL AND NOT deleted
+                   AND withheld_by IS NULL AND published_at > $2
              ORDER BY published_at DESC, story_id DESC
-             LIMIT $3) AS s
+             LIMIT $3)
+             UNION ALL
+             (SELECT story_id, account, published_at, signer_key_id, manifest_id, project,
+                    taken_off
+             FROM stories.stories
+             WHERE project = f.account AND NOT deleted AND withheld_by IS NULL
+                   AND published_at > $2 AND (NOT for_members OR project = ANY($4))
+                   AND (NOT taken_off OR account = $5)
+             ORDER BY published_at DESC, story_id DESC
+             LIMIT $3)) AS s
          ORDER BY s.published_at DESC, s.story_id DESC",
     )
-    .bind(&accounts)
+    .bind(ids(accounts))
     .bind(ended_by(now)?)
     .bind(per_account)
+    .bind(ids(read_as_member))
+    .bind(member.map(|member| member.as_bytes().to_vec()))
     .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
-        .map(|(story_id, account, published_at, signer, manifest_id)| {
+        .map(|row| {
+            let (story_id, account, published_at, signer, manifest_id, project, taken_off) = row;
             Ok(Live {
                 story_id: content_id_from_db(&story_id)?,
                 account: account_from_db(&account)?,
+                project: project.as_deref().map(account_from_db).transpose()?,
+                taken_off,
                 published_at: time_from_db(published_at)?,
                 signer_key_id: key_id_from_db(&signer)?,
                 manifest_id: manifest_id.as_deref().map(content_id_from_db).transpose()?,
@@ -213,24 +254,62 @@ async fn shown(
     Ok(accounts)
 }
 
-/// The live stories of `account`, newest first, at most [`MAX_LIVE_STORIES`]:
+/// `stories` without those in a project that is gone, and those in one whose
+/// author [`shown`] leaves out or keeps their stories from `reader`, as they
+/// are not on that author's page.
+async fn by_shown_authors(
+    conn: &mut PgConnection,
+    state: &AppState,
+    standing: &dyn AccountStanding,
+    reader: &Reader,
+    mut stories: Vec<Live>,
+) -> Result<Vec<Live>, Failure> {
+    let in_projects = stories.iter().filter_map(|s| Some((s.account, s.project?)));
+    let (authors, projects): (Vec<AccountId>, Vec<AccountId>) = in_projects.unzip();
+    if authors.is_empty() {
+        return Ok(stories);
+    }
+    // A deleted project has no page, so [`shown`] takes its id for a person's.
+    let mut open: HashSet<AccountId> = HashSet::new();
+    for pages in state.pages() {
+        let known = pages.known(conn, &projects).await?;
+        open.extend(known.iter().map(|(page, _)| *page));
+    }
+    let closed = reader.closed_to(conn, &authors).await?;
+    let shown = shown(conn, state, standing, authors).await?;
+    stories.retain(|story| {
+        story.project.is_none_or(|project| {
+            open.contains(&project)
+                && shown.contains(&story.account)
+                && !closed.contains(&story.account)
+        })
+    });
+    Ok(stories)
+}
+
+/// The live stories of `account`, a person, an organisation or a project,
+/// newest first, at most [`MAX_LIVE_STORIES`]:
 /// of the newest stories that are not deleted, not withheld and not ended by
-/// the hub clock, those [`servable`] keeps. One snapshot. Fails with `sign_in_required`
+/// the hub clock, those [`servable`] and [`by_shown_authors`] keep. One
+/// snapshot. Fails with `sign_in_required`
 /// for an account that keeps its stories from `reader`, whether it has any
-/// or not. None for an account [`shown`] leaves out.
+/// or not. None for an account [`shown`] leaves out, unless it is a project
+/// that `member` reads as one of its members.
 pub(crate) async fn live(
     state: &AppState,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     manifest_records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
-    reader: &Reader,
+    (reader, member): (&Reader, Option<&AccountId>),
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
     let mut tx = begin_snapshot(state.pool()).await?;
-    if shown(&mut tx, state, standing, vec![account])
-        .await?
-        .is_empty()
+    let read = read_as_member(&state.pages(), &mut tx, member, &[account]).await?;
+    if read.is_empty()
+        && shown(&mut tx, state, standing, vec![account])
+            .await?
+            .is_empty()
     {
         return Ok(Vec::new());
     }
@@ -238,8 +317,9 @@ pub(crate) async fn live(
         return Err(Failure::SignInRequired);
     }
     let now = directory.peek_hub_clock(&mut tx).await?;
-    let stories = unended(&mut tx, &[account], now, MAX_LIVE_STORIES).await?;
+    let stories = unended(&mut tx, &[account], (member, &read), now, MAX_LIVE_STORIES).await?;
     let stories = servable(&mut tx, directory, hub, manifest_records, stories, now).await?;
+    let stories = by_shown_authors(&mut tx, state, standing, reader, stories).await?;
     let ids: Vec<Vec<u8>> = stories
         .iter()
         .map(|s| s.story_id.to_bytes().to_vec())
@@ -299,12 +379,14 @@ pub(crate) async fn live(
 /// hand.
 pub const MAX_FOLLOWED_WITH_STORIES: usize = 500;
 
-/// The newest live story of each account `reader` follows that has one,
+/// The newest live story of each account and project `reader` follows that has
+/// one, with what it is a page of,
 /// newest first by P and in one second by story id, highest first, at
 /// most [`MAX_FOLLOWED_WITH_STORIES`]. An account is in it exactly when
 /// [`live`] would serve it a story in the same snapshot, and its story is
-/// the first that [`live`] would serve. One snapshot, which writes
-/// nothing.
+/// the first that [`live`] would serve. For a project the stories of the
+/// `reader` themself do not count, nor those of an account that one of the two
+/// blocks. One snapshot, which writes nothing.
 ///
 /// # Errors
 ///
@@ -317,7 +399,7 @@ pub(crate) async fn following(
     graph: &dyn FollowGraph,
     standing: &dyn AccountStanding,
     reader: &AccountId,
-) -> Result<Vec<Live>, Failure> {
+) -> Result<Vec<(Live, PageKind)>, Failure> {
     let mut tx = begin_snapshot(state.pool()).await?;
     // The snapshot starts with this read, so it sees a deletion that
     // committed after the request's signature was checked.
@@ -331,34 +413,66 @@ pub(crate) async fn following(
     let follows = graph.following(&mut tx, reader).await?;
     let follows = shown(&mut tx, state, standing, follows).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
-    let newest = unended(&mut tx, &follows, now, 1).await?;
+    let newest = unended(&mut tx, &follows, (None, &[]), now, 1).await?;
     let mut found: Vec<Live> = Vec::new();
-    // Accounts whose newest story is withheld. One may have an older story
+    // Accounts whose newest story does not count. One may have an older story
     // that [`live`] serves: read those accounts as it reads them.
-    let mut withheld: Vec<AccountId> = Vec::new();
+    let mut others: Vec<AccountId> = Vec::new();
+    let blocks = state.block_check();
+    let blocks = blocks.ok_or(Failure::Internal("the app has no block check"))?;
+    let row = (standing, blocks, reader);
     // `newest` has the order of the answer, so once the answer is full no
     // later account can enter it, and its keys and manifest stay unread.
     let mut newest = newest.into_iter();
     while found.len() < MAX_FOLLOWED_WITH_STORIES && newest.len() > 0 {
         let batch: Vec<Live> = newest.by_ref().take(MAX_FOLLOWED_WITH_STORIES).collect();
-        let accounts: Vec<AccountId> = batch.iter().map(|s| s.account).collect();
+        let accounts: Vec<AccountId> = batch.iter().map(Live::page).collect();
         let kept = servable(&mut tx, directory, hub, manifest_records, batch, now).await?;
-        let shown: HashSet<AccountId> = kept.iter().map(|s| s.account).collect();
-        withheld.extend(accounts.into_iter().filter(|a| !shown.contains(a)));
+        let kept = for_row(&mut tx, state, row, kept).await?;
+        let shown: HashSet<AccountId> = kept.iter().map(Live::page).collect();
+        others.extend(accounts.into_iter().filter(|a| !shown.contains(a)));
         found.extend(kept);
     }
-    if !withheld.is_empty() {
-        let older = unended(&mut tx, &withheld, now, MAX_LIVE_STORIES).await?;
+    if !others.is_empty() {
+        let older = unended(&mut tx, &others, (None, &[]), now, MAX_LIVE_STORIES).await?;
         let mut shown = HashSet::new();
         let kept = servable(&mut tx, directory, hub, manifest_records, older, now).await?;
-        found.extend(kept.into_iter().filter(|s| shown.insert(s.account)));
+        let kept = for_row(&mut tx, state, row, kept).await?;
+        found.extend(kept.into_iter().filter(|s| shown.insert(s.page())));
     }
-    tx.commit().await?;
     found.sort_by(|a, b| {
         (b.published_at, b.story_id.to_bytes()).cmp(&(a.published_at, a.story_id.to_bytes()))
     });
     found.truncate(MAX_FOLLOWED_WITH_STORIES);
-    Ok(found)
+    let ids: Vec<AccountId> = found.iter().map(Live::page).collect();
+    let mut kinds: HashMap<AccountId, PageKind> = HashMap::new();
+    for pages in state.pages() {
+        let known = pages.known(&mut tx, &ids).await?;
+        kinds.extend(known.into_iter().map(|(page, _)| (page, pages.kind())));
+    }
+    tx.commit().await?;
+    let kind = |story: &Live| kinds.get(&story.page()).copied();
+    Ok(found
+        .into_iter()
+        .map(|story| {
+            let kind = kind(&story).unwrap_or(PageKind::Person);
+            (story, kind)
+        })
+        .collect())
+}
+
+/// Those of `stories` that count for the row of `reader`, see [`following`].
+async fn for_row(
+    conn: &mut PgConnection,
+    state: &AppState,
+    (standing, blocks, reader): (&dyn AccountStanding, &dyn BlockCheck, &AccountId),
+    stories: Vec<Live>,
+) -> Result<Vec<Live>, Failure> {
+    let signed_in = Reader::signed_in();
+    let mut stories = by_shown_authors(conn, state, standing, &signed_in, stories).await?;
+    stories.retain(|story| story.project.is_none() || story.account != *reader);
+    let author = |story: &Live| story.project.map(|_| story.account);
+    Ok(without_blocked(conn, blocks, reader, stories, author).await?)
 }
 
 /// Whether the hub may serve what a device key signed for `account` and
