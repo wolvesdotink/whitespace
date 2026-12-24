@@ -1,23 +1,23 @@
 # ws-collaborations
 
-The collaborations module: requests of one person to another to work together, the terms that both sides of an accepted one sign, and the project it then has, in the Postgres schema `collaborations`. It follows [decision 0011](../../../docs/decisions/0011-collaborations.md). A request holds a title and a brief, and the person who is asked accepts or declines it. Each account chooses who may send it requests. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. Through `ws-core` it asks the identity module about accounts, device keys and the hub clock, the directory module which keys are the hub's own, the organisations module who acts for an organisation and whether its page is public, the projects module for a new project, and the social module about blocks and follows.
+The collaborations module: requests to a person or an organisation to work together, the terms that both sides of an accepted one sign, and the project it then has, in the Postgres schema `collaborations`. It follows [decision 0011](../../../docs/decisions/0011-collaborations.md). A request holds a title and a brief, and whoever is asked accepts or declines it. Each account chooses who may send it requests. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. Through `ws-core` it asks the identity module about accounts, device keys and the hub clock, the directory module which keys are the hub's own, the organisations module who acts for an organisation and whether its page is public, the projects module for a new project, and the social module about blocks and follows.
 
 ## Routes
 
-Every route is signed. The account that acts or reads is the signer. On the three routes of the terms it is an organisation if the signed query parameter `organisation` names one of which the signer is an owner or admin. Every answer carries `Cache-Control: no-store`.
+Every route is signed. The account that acts or reads is the signer, or an organisation if the signed query parameter `organisation` names one of which the signer is an owner or admin. To everybody else that parameter answers 404 `organisation_not_found`. Every answer carries `Cache-Control: no-store`.
 
 | Route | Does | Answers |
 |---|---|---|
-| `GET /collaborations/requests-from` | Who may send the caller requests. `verified_organisations` for an account that never chose | 200, 400, 401, 410, 413 |
-| `PUT /collaborations/requests-from` | Sets that. Requests that are there already stay | 204, 400, 401, 403, 410, 413 |
-| `GET /collaborations/reach/{account}` | Whether the caller may send the account a request, limits and earlier requests aside, for the button on its page | 200, 400, 401, 410, 413 |
-| `POST /collaborations/requests` | The caller asks an account to work together. A retry with the same `creation_key` returns the request that is there and compares nothing of the body | 201 sent, 200 there already, 400, 401, 409, 410, 413, 422 |
-| `GET /collaborations/requests/sent` | The requests the caller sent that are open, accepted or declined, newest first, in pages | 200, 400, 401, 410, 413 |
-| `GET /collaborations/requests/received` | The same of those the caller received | 200, 400, 401, 410, 413 |
-| `GET /collaborations/requests/ended` | The requests the caller received and can answer no more, for 60 days from their sending | 200, 400, 401, 410, 413 |
+| `GET /collaborations/requests-from` | Who may send the caller requests. `verified_organisations` for an account that never chose | 200, 400, 401, 404, 410, 413 |
+| `PUT /collaborations/requests-from` | Sets that. Requests that are there already stay | 204, 400, 401, 404, 410, 413 |
+| `GET /collaborations/reach/{account}` | Whether the caller may send the account a request, limits and earlier requests aside, for the button on its page | 200, 400, 401, 404, 410, 413 |
+| `POST /collaborations/requests` | The caller asks an account to work together. A retry with the same `creation_key` returns the request that is there and compares nothing of the body | 201 sent, 200 there already, 400, 401, 404, 409, 410, 413, 422 |
+| `GET /collaborations/requests/sent` | The requests the caller sent that are open, accepted or declined, newest first, in pages | 200, 400, 401, 404, 410, 413 |
+| `GET /collaborations/requests/received` | The same of those the caller received | 200, 400, 401, 404, 410, 413 |
+| `GET /collaborations/requests/ended` | The requests the caller received and can answer no more, for 60 days from their sending | 200, 400, 401, 404, 410, 413 |
 | `POST /collaborations/requests/{id}/accept` | The caller accepts a request they received | 204, 400, 401, 404, 409, 410, 413 |
 | `POST /collaborations/requests/{id}/decline` | The caller declines one | 204, 400, 401, 404, 409, 410, 413 |
-| `DELETE /collaborations/requests/{id}` | The caller takes back a request they sent. 204 also when there is none to take back | 204, 400, 401, 409, 410, 413 |
+| `DELETE /collaborations/requests/{id}` | The caller takes back a request they sent. 204 also when there is none to take back | 204, 400, 401, 404, 409, 410, 413 |
 | `GET /collaborations/requests/{id}/terms` | The terms of an accepted request, for either side | 200, 400, 401, 404, 410, 413 |
 | `POST /collaborations/requests/{id}/terms` | A side writes a new version. A retry with the same words finds it | 201 written, 200 there already, 400, 401, 404, 409, 410, 413, 422 |
 | `POST /collaborations/requests/{id}/signatures` | A side signs the newest version. A repeat changes nothing | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
@@ -26,24 +26,24 @@ Rate limit classes of `ws-api`: setting who may ask is `block`, open to a suspen
 
 Bodies:
 
-- `GET` and `PUT /collaborations/requests-from`: `{"requests_from": "everyone"|"verified_organisations"|"following"|"nobody"}`. `following` means the accounts that the one who is asked follows.
+- `GET` and `PUT /collaborations/requests-from`: `{"requests_from": "everyone"|"verified_organisations"|"following"|"nobody"}`. `following` means the accounts that the one who is asked follows. An organisation follows nobody, so for one it is `malformed`.
 - `GET /collaborations/reach/{account}`: `{"reachable": true}`.
-- `POST /collaborations/requests`: `{"account": "<32 hex digits>", "title": "...", "brief": "...", "creation_key": "<32 hex digits>"}`. Answers a request: `{"id", "account", "title", "brief", "state", "sent_at", "expires_at", "ended_at"?}`. `account` is always the other side, and missing once its account is deleted. `ended_at` is there once it was answered. `removed` is there, and true, once a moderator removed an answered one, whose `title` and `brief` are then empty.
+- `POST /collaborations/requests`: `{"account": "<32 hex digits>", "title": "...", "brief": "...", "creation_key": "<32 hex digits>"}`. Answers a request: `{"id", "account", "title", "brief", "state", "sent_at", "expires_at", "ended_at"?}`. `account` is always the other side, and missing once its account is deleted. `is_organisation` is there, and true, if that is one. `ended_at` is there once it was answered. `removed` is there, and true, once a moderator removed an answered one, whose `title` and `brief` are then empty.
 - `GET /collaborations/requests/sent` and `/received`: `{"requests": [<a request>], "next_cursor": "..."|null}`, with a `cursor` and a `limit` of 1 to 100, 50 by default.
-- `GET /collaborations/requests/ended`: the same pages, with `{"id", "account", "title", "brief", "sent_at"}` for each request.
+- `GET /collaborations/requests/ended`: the same pages, with `{"id", "account", "title", "brief", "sent_at"}` for each request, and `is_organisation` as above.
 - `POST /collaborations/requests/{id}/terms`: `{"number": 1, "owner": "first"|"second", "answer_days": 7, "change_rounds": 2, "public_days": 90, "shares_figures": true, "title": "...", "agreed": "...", "parts": [{"kind": "post"|"story", "by": "first"|"second", "last_day": 20833, "shows": "..."}], "note": "..."}`. The first side is who sent the request. `last_day` counts days since 1970-01-01.
 - `POST /collaborations/requests/{id}/signatures`: `{"number": 1, "signature": "<envelope>"}`.
-- All three routes of the terms answer `{"side", "holds": 1|null, "project": "<32 hex digits>"|null, "versions": [{"number", "written_by", "written_at", "note", "terms", "signatures": [{"side", "account", "signature", "received_at"}]}]}`. `side` is the side that reads, `holds` the number of the version that holds, `project` the project they have, and `terms` the exact bytes that a side signs. `removed` is there, and true, once a moderator removed the request. Bytes are in base64url without padding.
+- All three routes of the terms answer `{"side", "holds": 1|null, "project": "<32 hex digits>"|null, "organisations": ["first"|"second"], "versions": [{"number", "written_by", "written_at", "note", "terms", "signatures": [{"side", "account", "signature", "received_at"}]}]}`. `side` is the side that reads, `holds` the number of the version that holds, `organisations` those of `first` and `second` that are organisations, `project` the project they have, and `terms` the exact bytes that a side signs. `removed` is there, and true, once a moderator removed the request. Bytes are in base64url without padding.
 
 A title has 1 to 100 characters by the rules of a display name, a brief 1 to 2000 with at most 60 line breaks by the rules of a bio (`ws_core::text`).
 
-The codes of these routes: `not_reachable` (422), `requests_closed` (403), `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached` and `request_answered` (409), `request_not_found` (404), `invalid_title` and `invalid_brief` (400). Those of the terms: `invalid_terms` and `invalid_note` (400), `terms_changed`, `version_limit_reached`, `page_not_public` and `request_removed` (409), `last_day_passed` and `not_reachable` (422), and for a signature that does not verify the code of section 8 of the [protocol](../../../docs/protocol/collaborations.md): 403 for a wrong key, signature or person, 422 for other terms or a time that lies ahead, 400 for bytes that do not parse. `src/error.rs` lists every code.
+The codes of these routes: `not_reachable` (422), `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `request_answered` and `page_not_public` (409), `request_not_found` (404), `invalid_title` and `invalid_brief` (400). Those of the terms: `invalid_terms` and `invalid_note` (400), `terms_changed`, `version_limit_reached`, `page_not_public` and `request_removed` (409), `last_day_passed` and `not_reachable` (422), and for a signature that does not verify the code of section 8 of the [protocol](../../../docs/protocol/collaborations.md): 403 for a wrong key, signature or person, 422 for other terms or a time that lies ahead, 400 for bytes that do not parse. `src/error.rs` lists every code.
 
 ## Who may ask whom
 
 `not_reachable` stands for every reason alike: the setting, a block in either direction, the caller's own account, and one that is closed, deleted or unknown. It comes before every other refusal of a request, so the rest tell the caller only about their own.
 
-Until step 2 of the decision is complete nobody can report a request in the app. So without `RequestsOpen` in its state, which no hub has yet, the hub refuses the settings `everyone` and `following` with `requests_closed`. No organisation sends or receives a request before that step either. An account with the setting `verified_organisations` therefore receives none, and that is the setting of everybody who chose nothing.
+An organisation is one side, whichever of its owners and admins acts: it has one setting, and the limits below count for it, not for them. It sends and is asked while its page is public, which is while it is verified and no decision withholds the page. Otherwise it gets `page_not_public`, and whoever asks it `not_reachable`. `verified_organisations`, the setting of everybody who chose nothing, therefore means every organisation that sends. No hub has accounts of organisations yet ([decision 0007](../../../docs/decisions/0007-organisation-voice.md)), so there the setting reaches nobody.
 
 One request between two accounts is open at a time, whoever asked. After a no the same account asks again in 30 days, and whoever said no may ask at once. Whoever takes a request back asks the same account again in 7 days, and whoever sent one that a moderator removed 30 days after its sending. An account has at most 20 open requests it sent and sends at most 10 in 24 hours, those it took back included.
 
@@ -110,6 +110,7 @@ The decisions of the product are in 0011. Those of this step:
 | Asking again after taking a request back | After 7 days, so that one person reads at most one text a week from the same sender this way | At once: ten texts a day could reach one person. After 30 days as after a no: whoever took one back to correct it did nothing wrong |
 | How a request expires | It has a time, and every read compares it | A task that sets the state: until it ran, a request would be open for one reader and expired by its date |
 | What becomes of an open request when a block comes | The one who is asked no longer sees it, and the sender goes on seeing it | Ending it: the sender would read that, and know. Showing it on: who blocks somebody wants to hear nothing of them |
+| An organisation whose page is not public | It sends no request and gets none. What it has goes on: it answers, takes back and reads, and it signs until a project has to be made | Ending its requests: a proof of the website that fails for a week would end them for good |
 | Limits | In the table, by counting | A rate limit class of its own: it counts tries, also refused ones, and starts at zero with each restart |
 | The number of a version | The writer gives it, and the hub takes only the next one | The hub counts: of two who write at once the second would replace words they never saw |
 | Reading the terms | One answer with the newest version, the one before and the one that holds | Every version at once: up to 3 megabytes. A list and a route for each version: no screen shows an older one, and the export has them |
@@ -127,4 +128,4 @@ The decisions of the product are in 0011. Those of this step:
 
 ## Not here yet
 
-Requests of and to organisations and the forms of the apps to report one (step 2), and figures in a request (step 22). The routes of the terms take an organisation as a side already, but no request has one before that step. The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.
+The screens of the app to work together as an organisation (step 2), and figures in a request (step 22). The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.

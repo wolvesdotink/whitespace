@@ -35,12 +35,10 @@ async fn kinds(setup: &Setup, device: &Device, id: &str) -> Vec<String> {
 async fn two_signatures_make_a_project_of_both(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let (first, second) = (setup.device().await, setup.device().await);
-    // No hub lets an account choose everyone yet, so this row stands in for it.
-    sqlx::query("INSERT INTO collaborations.sides VALUES ($1, 0)")
-        .bind(&second.account.as_bytes()[..])
-        .execute(setup.state.pool())
-        .await
-        .unwrap();
+    let setting = "/collaborations/requests-from";
+    let everyone = json!({"requests_from": "everyone"}).to_string();
+    let set = setup.send(setup.signed(&second, "PUT", setting, &everyone));
+    assert_eq!(set.await.status, StatusCode::NO_CONTENT);
     let request = json!({
         "account": hex(second.account.as_bytes()),
         "title": "A walk",

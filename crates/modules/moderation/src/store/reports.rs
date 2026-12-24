@@ -1,7 +1,7 @@
 //! Reports of posts, comments, stories, profiles, pages and requests to work
 //! together.
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountStanding, CollaborationRequests, Pages, PublishedComments, PublishedPosts,
     PublishedProfiles, PublishedStories, read_as_member,
@@ -10,8 +10,8 @@ use ws_protocol::{AccountId, ContentId};
 
 use super::unfounded::refuse_set_aside;
 use super::{
-    Content, Named, PageOf, PageSources, Person, Received, Written, begin, db_now, lock_active,
-    open_case, random_id, received,
+    Content, Named, PageOf, PageSources, Person, Received, Written, db_now, lock_active, open_case,
+    random_id, received,
 };
 use crate::error::{Code, Failure};
 use crate::{Category, Ground, StartedBy};
@@ -59,12 +59,11 @@ pub(crate) struct Report {
 /// report for good: a repeat finds it whatever became of its content. See
 /// [`refuse_set_aside`] for an account whose reports are set aside.
 pub(crate) async fn report(
-    pool: &PgPool,
+    mut tx: Transaction<'static, Postgres>,
     with: Reporting<'_>,
     reporter: &Person,
     report: &Report,
 ) -> Result<Written<Received>, Failure> {
-    let mut tx = begin(pool).await?;
     let (account, digest) = reporter.columns();
     if digest.is_some() {
         let first: Option<(Vec<u8>, i64)> = sqlx::query_as(

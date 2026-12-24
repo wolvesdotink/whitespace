@@ -387,13 +387,14 @@ impl Restrictions<'_> {
                 }
             }
             Named::Request { id, .. } => {
-                let withheld = self.requests.withhold_request(conn, id, case_id);
-                withheld.await?.into()
+                let any = self.requests.withhold_request(conn, id, case_id).await?;
+                self.published(conn, any, content.author).await?
             }
         })
     }
 
-    /// What a removal of a post or a story of `author` withheld, if `any`.
+    /// What a removal of something that `author` published or sent withheld, if
+    /// `any`.
     async fn published(
         &self,
         conn: &mut PgConnection,

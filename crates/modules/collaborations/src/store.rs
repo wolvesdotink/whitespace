@@ -11,9 +11,9 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, CollaborationChange, CollaborationChanged, FollowGraph,
-    Page, Position, RequestPlace, Standing, begin_read_as, begin_write, begin_write_as,
-    begin_write_on, hex, one_more, publish,
+    AccountStanding, ActingRole, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
+    FollowGraph, Page, Position, RequestPlace, SignedRequest, Standing, begin_acting_on,
+    begin_reading, begin_write, hex, one_more, public_organisations, publish,
 };
 use ws_protocol::AccountId;
 
@@ -159,6 +159,8 @@ pub(crate) struct Request {
     agreed: bool,
     /// Whether a decision of a moderator withholds it.
     pub(crate) removed: bool,
+    sender_is_organisation: bool,
+    recipient_is_organisation: bool,
     /// Whether the hub deleted the account of the other side.
     pub(crate) other_gone: bool,
 }
@@ -176,6 +178,8 @@ type Row = (
     Option<OffsetDateTime>,
     bool,
     bool,
+    bool,
+    bool,
 );
 
 macro_rules! columns {
@@ -184,7 +188,7 @@ macro_rules! columns {
          CASE WHEN state = 0 AND expires_at <= now() THEN 4::smallint ELSE state END,
          sent_at, expires_at, ended_at,
          EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id),
-         removed_by <> '{}'"
+         removed_by <> '{}', sender_is_organisation, recipient_is_organisation"
     };
 }
 
@@ -201,6 +205,8 @@ fn from_row(row: Row) -> Result<Request, Failure> {
         ended_at,
         agreed,
         removed,
+        sender_is_organisation,
+        recipient_is_organisation,
     ) = row;
     Ok(Request {
         id,
@@ -214,6 +220,8 @@ fn from_row(row: Row) -> Result<Request, Failure> {
         ended_at,
         agreed,
         removed,
+        sender_is_organisation,
+        recipient_is_organisation,
         other_gone: false,
     })
 }
@@ -238,29 +246,51 @@ async fn setting(
     }
 }
 
-/// The setting of `caller`.
-pub(crate) async fn read_setting(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
-) -> Result<RequestsFrom, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
-    Ok(setting(&mut tx, caller).await?.0)
+/// A transaction, and the account that acts in it.
+type Acting = (Transaction<'static, Postgres>, AccountId);
+
+/// Begins a reading transaction of the caller, or of the organisation the
+/// request names.
+pub(crate) async fn reading(state: &AppState, signed: &SignedRequest) -> Result<Acting, Failure> {
+    begin_reading(state, signed, ActingRole::Admin).await
 }
 
-/// Sets who may send `caller` a request.
+/// Begins a writing transaction of the caller, or of the organisation the
+/// request names. The role does not end before the transaction does.
+async fn writing(state: &AppState, signed: &SignedRequest) -> Result<Acting, Failure> {
+    let caller = signed.caller().account();
+    let (tx, account, _) =
+        begin_acting_on::<Code>(state, signed, ActingRole::Admin, &caller).await?;
+    Ok((tx, account))
+}
+
+/// The setting of whoever acts.
+pub(crate) async fn read_setting(
+    state: &AppState,
+    signed: &SignedRequest,
+) -> Result<RequestsFrom, Failure> {
+    let (mut tx, caller) = reading(state, signed).await?;
+    Ok(setting(&mut tx, &caller).await?.0)
+}
+
+/// Sets who may send whoever acts a request.
 pub(crate) async fn set_setting(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    state: &AppState,
+    signed: &SignedRequest,
     from: RequestsFrom,
 ) -> Result<(), Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, caller) = writing(state, signed).await?;
+    if from == RequestsFrom::Following && caller != signed.caller().account() {
+        return Err(Failure::refuse(
+            Code::Malformed,
+            "An organisation follows nobody, so it takes requests from everyone, verified_organisations or nobody.",
+        ));
+    }
     sqlx::query(
         "INSERT INTO collaborations.sides (account, requests_from) VALUES ($1, $2)
          ON CONFLICT (account) DO UPDATE SET requests_from = excluded.requests_from",
     )
-    .bind(id(caller))
+    .bind(id(&caller))
     .bind(from.stored())
     .execute(&mut *tx)
     .await?;
@@ -268,16 +298,36 @@ pub(crate) async fn set_setting(
     Ok(())
 }
 
-/// Whether `from` may send `to` a request, whose standing is `standing`.
-/// Nobody is a verified organisation here before step 2 of the decision.
+/// Whether a request can go to an account that stands so.
+const fn takes_requests(standing: Standing) -> bool {
+    matches!(standing, Standing::Active | Standing::Organisation)
+}
+
+/// Whoever wants to send a request.
+struct Sender {
+    account: AccountId,
+    /// Whether it is an organisation, for which the caller acts.
+    is_organisation: bool,
+}
+
+/// Whether `sender` may send `to` a request, whose standing is `standing`. An
+/// organisation takes part while its page is public, which is while it is
+/// verified and no decision withholds the page.
 async fn may_send(
     conn: &mut PgConnection,
-    others: Others<'_>,
-    from: &AccountId,
+    state: &AppState,
+    sender: &Sender,
     to: &AccountId,
     standing: Standing,
 ) -> Result<bool, Failure> {
-    if from == to || standing != Standing::Active {
+    let (others, from) = (Others::of(state)?, &sender.account);
+    if from == to || !takes_requests(standing) {
+        return Ok(false);
+    }
+    let public = public_organisations(state, conn, &[*from, *to]).await?;
+    if (sender.is_organisation && !public.contains(from))
+        || (standing == Standing::Organisation && !public.contains(to))
+    {
         return Ok(false);
     }
     let one = std::slice::from_ref(to);
@@ -293,19 +343,36 @@ async fn may_send(
             .followers_among(conn, from, one)
             .await?
             .is_empty()),
-        RequestsFrom::VerifiedOrganisations | RequestsFrom::Nobody => Ok(false),
+        RequestsFrom::VerifiedOrganisations => Ok(sender.is_organisation),
+        RequestsFrom::Nobody => Ok(false),
     }
 }
 
-/// Whether `caller` may send `to` a request.
+/// Begins the transaction of whoever wants to send `to` a request, whose
+/// standing it returns.
+async fn sending(
+    state: &AppState,
+    signed: &SignedRequest,
+    to: &AccountId,
+) -> Result<(Transaction<'static, Postgres>, Sender, Standing), Failure> {
+    let (tx, account, standing) =
+        begin_acting_on::<Code>(state, signed, ActingRole::Admin, to).await?;
+    let is_organisation = account != signed.caller().account();
+    let sender = Sender {
+        account,
+        is_organisation,
+    };
+    Ok((tx, sender, standing))
+}
+
+/// Whether whoever acts may send `to` a request.
 pub(crate) async fn reachable(
-    pool: &PgPool,
-    others: Others<'_>,
-    caller: &AccountId,
+    state: &AppState,
+    signed: &SignedRequest,
     to: &AccountId,
 ) -> Result<bool, Failure> {
-    let (mut tx, standing) = begin_write_on::<Code>(pool, others.standing, caller, to).await?;
-    may_send(&mut tx, others, caller, to, standing).await
+    let (mut tx, sender, standing) = sending(state, signed, to).await?;
+    may_send(&mut tx, state, &sender, to, standing).await
 }
 
 /// What a sender writes.
@@ -353,23 +420,27 @@ pub(crate) async fn tell(
     }
 }
 
-/// `caller` sends a request. Returns it, and whether it is new. The limits come
-/// after [`may_send`], so that they tell nothing about the account.
+/// Whoever acts sends a request. Returns it, and whether it is new. The limits
+/// come after [`may_send`], so that they tell nothing about the account.
 pub(crate) async fn send(
-    pool: &PgPool,
-    others: Others<'_>,
-    caller: &AccountId,
+    state: &AppState,
+    signed: &SignedRequest,
     draft: Draft,
 ) -> Result<(Request, bool), Failure> {
     let to = &draft.to;
-    let (mut tx, standing) = begin_write_on::<Code>(pool, others.standing, caller, to).await?;
-    if standing == Standing::Active {
+    let (mut tx, sender, standing) = sending(state, signed, to).await?;
+    let caller = &sender.account;
+    if takes_requests(standing) {
         lock_sides(&mut tx, [caller, to]).await?;
     }
     if let Some(request) = made_with(&mut tx, caller, &draft.client_key).await? {
         return Ok((request, false));
     }
-    if !may_send(&mut tx, others, caller, to, standing).await? {
+    if !may_send(&mut tx, state, &sender, to, standing).await? {
+        let own = [*caller];
+        if sender.is_organisation && public_organisations(state, &mut tx, &own).await?.is_empty() {
+            return Err(page_not_public());
+        }
         return Err(Failure::refuse(
             Code::NotReachable,
             "The caller cannot send a request to this account.",
@@ -425,8 +496,9 @@ pub(crate) async fn send(
     getrandom::fill(&mut new).map_err(|_| Failure::Internal("the random source failed"))?;
     sqlx::query(
         "INSERT INTO collaborations.requests
-             (id, sender, recipient, client_key, title, brief, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7))",
+             (id, sender, recipient, client_key, title, brief, expires_at,
+              sender_is_organisation, recipient_is_organisation)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7), $8, $9)",
     )
     .bind(&new[..])
     .bind(id(caller))
@@ -435,6 +507,8 @@ pub(crate) async fn send(
     .bind(&draft.title)
     .bind(&draft.brief)
     .bind(OPEN_DAYS)
+    .bind(sender.is_organisation)
+    .bind(standing == Standing::Organisation)
     .execute(&mut *tx)
     .await?;
     let request = made_with(&mut tx, caller, &draft.client_key).await?;
@@ -472,19 +546,26 @@ pub(crate) fn not_found() -> Failure {
     )
 }
 
+pub(crate) fn page_not_public() -> Failure {
+    Failure::refuse(
+        Code::PageNotPublic,
+        "An organisation sends requests, and owns and joins projects, while its page is public.",
+    )
+}
+
 fn answered() -> Failure {
     Failure::refuse(Code::RequestAnswered, "The request was answered already.")
 }
 
-/// `caller` accepts or declines a request it received. A repeat converges.
+/// Whoever acts accepts or declines a request it received. A repeat converges.
 pub(crate) async fn answer(
-    pool: &PgPool,
-    others: Others<'_>,
-    caller: &AccountId,
+    state: &AppState,
+    signed: &SignedRequest,
     request: &[u8; 16],
     accept: bool,
 ) -> Result<(), Failure> {
-    let mut tx = begin_write_as::<Code>(pool, others.standing, caller).await?;
+    let hiding = Others::of(state)?.hiding();
+    let (mut tx, ref caller) = writing(state, signed).await?;
     let row: Option<Row> = sqlx::query_as(concat!(
         "SELECT ",
         columns!(),
@@ -496,7 +577,7 @@ pub(crate) async fn answer(
     .await?;
     let found = row.map(from_row).transpose()?.into_iter().collect();
     let found = without_removed(found);
-    let found = without_hidden(&mut tx, others.hiding(), caller, List::Received, found).await?;
+    let found = without_hidden(&mut tx, hiding, caller, List::Received, found).await?;
     let found = found.first().ok_or_else(not_found)?;
     let (wanted, stored) = if accept {
         (RequestState::Accepted, ACCEPTED)
@@ -525,15 +606,14 @@ pub(crate) async fn answer(
     }
 }
 
-/// `caller` takes back a request it sent. Succeeds when there is none to take
-/// back, also for one that expired or is not the caller's.
+/// Whoever acts takes back a request it sent. Succeeds when there is none to
+/// take back, also for one that expired or is somebody else's.
 pub(crate) async fn withdraw(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    state: &AppState,
+    signed: &SignedRequest,
     request: &[u8; 16],
 ) -> Result<(), Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = writing(state, signed).await?;
     let state: Option<i16> = sqlx::query_scalar(
         "SELECT state FROM collaborations.requests WHERE id = $1 AND sender = $2 FOR UPDATE",
     )
@@ -583,6 +663,14 @@ impl List {
         match self {
             Self::Sent => request.recipient,
             Self::Received | Self::Ended => request.sender,
+        }
+    }
+
+    /// Whether [`other`](Self::other) is an organisation.
+    pub(crate) const fn other_is_organisation(self, request: &Request) -> bool {
+        match self {
+            Self::Sent => request.recipient_is_organisation,
+            Self::Received | Self::Ended => request.sender_is_organisation,
         }
     }
 }
@@ -752,23 +840,22 @@ pub(crate) async fn batch(
     Ok((shown, next))
 }
 
-/// One page of the `list` of `caller`, newest first. Reads on until it holds
+/// One page of the `list` of whoever acts, newest first. Reads on until it holds
 /// one request more than the page, or the rows end, so neither the length of
 /// a page nor its cursor tells that a request was left out.
 pub(crate) async fn page(
-    pool: &PgPool,
-    others: Others<'_>,
-    caller: &AccountId,
+    state: &AppState,
+    signed: &SignedRequest,
     list: List,
     mut after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Request>, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, others.standing, caller).await?;
+    let hiding = Others::of(state)?.hiding();
+    let (mut tx, ref caller) = reading(state, signed).await?;
     let mut size = one_more(limit);
     let mut shown = Vec::new();
     loop {
-        let (requests, next) =
-            batch(&mut tx, others.hiding(), caller, list, after, size, false).await?;
+        let (requests, next) = batch(&mut tx, hiding, caller, list, after, size, false).await?;
         shown.extend(requests);
         if shown.len() > limit || next.is_none() {
             break;

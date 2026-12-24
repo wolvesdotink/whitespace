@@ -8,7 +8,7 @@ use ws_protocol::AccountId;
 
 use crate::{AccountStanding, Failure, RefusalCode, Standing};
 
-fn deleted<C: RefusalCode>() -> Failure<C> {
+pub(crate) fn deleted<C: RefusalCode>() -> Failure<C> {
     Failure::refuse(C::ACCOUNT_DELETED, "The hub deleted this account.")
 }
 

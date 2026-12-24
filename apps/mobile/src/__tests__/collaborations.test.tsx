@@ -206,14 +206,14 @@ it("reads who may ask once somebody opens that, and saves a choice at once", asy
   expect(memory.count("PUT /collaborations/requests-from nobody")).toBe(1);
 });
 
-it("says why a hub takes no requests from everyone, and shows what still holds", async () => {
+it("says that a change of who may ask failed, and shows what still holds", async () => {
   const memory = hub();
-  memory.queue("setRequestsFrom", refused({ kind: "collaboration", code: "requests_closed" }));
+  memory.queue("setRequestsFrom", refused({ kind: "unexpected" }));
   await open(memory);
   await press(en["collaborations.from.open"]);
   await screen.findByTestId("requests-from-now");
   await press(en["collaborations.from.everyone"]);
-  expect(await screen.findByText(en["collaborations.error.requestsClosed"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["problem.unexpected"])).toBeOnTheScreen();
   expect(screen.getByTestId("requests-from-now")).toHaveTextContent(
     en["collaborations.fromNow.verified_organisations"],
   );

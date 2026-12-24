@@ -2,8 +2,8 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, ActingRole, AppState, BlockCheck, PageKind, PageStanding, SignedRequest,
-    Standing, acting_account_on, begin_read_as, begin_write, reading_account,
+    AccountStanding, ActingRole, AppState, BlockCheck, SignedRequest, Standing, begin_acting_on,
+    begin_reading, public_organisations,
 };
 use ws_protocol::AccountId;
 
@@ -44,26 +44,12 @@ impl<'a> Acting<'a> {
         &self,
         other: &AccountId,
     ) -> Result<(Tx, AccountId, Standing), Failure> {
-        let mut tx = begin_write(self.state.pool()).await?;
-        let role = ActingRole::Admin;
-        let account = acting_account_on(self.state, &mut tx, self.signed, role, &[*other]).await?;
-        let accounts = [account, *other];
-        let standings = self.standing.lock_standing(&mut tx, &accounts).await?;
-        match standings.as_slice() {
-            [Standing::Deleted, _] => Err(Failure::refuse(
-                Code::AccountDeleted,
-                "The hub deleted this account.",
-            )),
-            [_, other] => Ok((tx, account, *other)),
-            _ => Err(Failure::Internal("a standing for each account is missing")),
-        }
+        begin_acting_on(self.state, self.signed, ActingRole::Admin, other).await
     }
 
     /// Begins a reading transaction and returns the account that reads.
     pub(crate) async fn begin_read(&self) -> Result<(Tx, AccountId), Failure> {
-        let account = reading_account(self.state, self.signed, ActingRole::Admin).await?;
-        let tx = begin_read_as::<Code>(self.state.pool(), self.standing, &account).await?;
-        Ok((tx, account))
+        begin_reading(self.state, self.signed, ActingRole::Admin).await
     }
 
     /// Refuses a device of the signer that is new, for an owner's act that
@@ -126,23 +112,6 @@ impl<'a> Acting<'a> {
             "An organisation owns and joins projects while its page is public.",
         ))
     }
-}
-
-/// Those of `accounts` that are organisations with a public page.
-pub(crate) async fn public_organisations(
-    state: &AppState,
-    conn: &mut PgConnection,
-    accounts: &[AccountId],
-) -> Result<Vec<AccountId>, Failure> {
-    let mut public = Vec::new();
-    for pages in state.pages() {
-        if pages.kind() == PageKind::Organisation {
-            let known = pages.known(conn, accounts).await?;
-            let shown = known.iter().filter(|(_, s)| *s == PageStanding::Shown);
-            public.extend(shown.map(|(id, _)| *id));
-        }
-    }
-    Ok(public)
 }
 
 /// How the hub knows whether an account was deleted.

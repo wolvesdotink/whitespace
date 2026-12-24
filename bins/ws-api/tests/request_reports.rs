@@ -17,12 +17,10 @@ const STATEMENTS: &str = "/moderation/statements";
 impl Site {
     /// A request of the owner to the reporter.
     async fn requested(&self) -> String {
-        // No hub lets an account choose everyone yet, so this row stands in.
-        sqlx::query("INSERT INTO collaborations.sides VALUES ($1, 0)")
-            .bind(&self.reporter.account.as_bytes()[..])
-            .execute(self.setup.state.pool())
-            .await
-            .unwrap();
+        let everyone = json!({"requests_from": "everyone"});
+        let setting = "/collaborations/requests-from";
+        let set = self.send(&self.reporter, "PUT", setting, &everyone).await;
+        assert_eq!(set.status, StatusCode::NO_CONTENT, "{:?}", set.body);
         let body = json!({"account": id(&self.reporter), "title": "A walk",
                           "brief": "Come alone.", "creation_key": "0a".repeat(16)});
         let sent = self

@@ -1832,7 +1832,6 @@
   "collaborations.error.notReachable": "Nobody can sign these terms at the moment.",
   "collaborations.error.versionLimit": "These terms have reached the most versions they can have. To change them, begin with a new request.",
   "collaborations.error.text": "Whitespace does not take one of the texts. It may have too many line breaks, or characters that are not allowed.",
-  "collaborations.error.requestsClosed": "Whitespace does not offer this choice yet.",
   "collaborations.error.cannotAsk": "You cannot ask this account at the moment.",
   "collaborations.error.requestOpen": "There already is an open request between the two of you. You find it under \"Working together\".",
   "collaborations.error.askedRecently": "You asked this account not long ago. You can ask again 30 days after a no, and 7 days after you took a request back.",

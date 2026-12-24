@@ -1,4 +1,4 @@
-//! The collaborations module: requests of one person to another to work
+//! The collaborations module: requests to a person or an organisation to work
 //! together, the terms that both sides of an accepted one sign, and the
 //! project it then has.
 //!
@@ -55,13 +55,6 @@ pub use terms_routes::{
 /// How often the worker looks for requests that are kept no longer.
 const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
 
-/// In the [`AppState`] of a hub where an account can take requests from
-/// everyone or from accounts it follows ([`AppState::with_extension`]). No hub
-/// installs it before step 2 of `docs/decisions/0011-collaborations.md` is
-/// complete: a request can be reported, but no app has the form yet.
-#[derive(Debug, Clone, Copy)]
-pub struct RequestsOpen;
-
 /// The collaborations module.
 #[derive(Default)]
 pub struct Collaborations;
@@ -99,6 +92,11 @@ impl Module for Collaborations {
                 4,
                 "requests that a decision withholds",
                 include_str!("../migrations/0004_removed_by.sql"),
+            ),
+            Migration::new(
+                5,
+                "which sides are organisations",
+                include_str!("../migrations/0005_organisations.sql"),
             ),
         ]
     }

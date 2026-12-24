@@ -2504,7 +2504,9 @@ export interface paths {
          *     takes the report: once its owner changes them, a report opens a case of its
          *     own. The same holds for a report of a request to work together, which is
          *     about what the other side wrote in it, in whatever state it is; only its two
-         *     sides can send one. A report of illegal content is a notice of
+         *     sides can send one. If a side is an organisation, an owner or an admin
+         *     sends it with `organisation`, and it is the organisation's: it reads the
+         *     report, its outcome and its complaint. A report of illegal content is a notice of
          *     article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
          *     material, gives the reporter's name and email address. The report opens a
          *     case for the content, or joins its open case. The answer is the reporter's
@@ -6198,6 +6200,8 @@ export interface components {
             expires_at: number;
             /** @description The id, 32 lowercase hex digits. */
             id: string;
+            /** @description Whether the other side is an organisation. Absent when false. */
+            is_organisation?: boolean;
             /**
              * @description Whether a moderator removed it. Neither side writes or signs terms any
              *     more. Absent when false.
@@ -6280,6 +6284,12 @@ export interface components {
              *     signed. Null while there is none.
              */
             holds?: number | null;
+            /**
+             * @description The sides that are organisations. Somebody else signs for such a side,
+             *     and for any other one the side itself: an app refuses a signature that
+             *     breaks this (section 8 of docs/protocol/collaborations.md).
+             */
+            organisations: components["schemas"]["CollaborationSide"][];
             /**
              * @description The project that the second signature under the first version that held
              *     created, 32 lowercase hex digits. Null while there is none. It names the
@@ -7215,6 +7225,8 @@ export interface components {
             brief: string;
             /** @description The id, 32 lowercase hex digits. */
             id: string;
+            /** @description Whether that is an organisation. Absent when false. */
+            is_organisation?: boolean;
             /**
              * Format: int64
              * @description When it was sent, in seconds since the Unix epoch.
@@ -11765,7 +11777,10 @@ export type $defs = Record<string, never>;
 export interface operations {
     read_reach: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The account, 32 lowercase hex digits. */
@@ -11793,6 +11808,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `account_deleted`. */
             410: {
                 content: {
@@ -11815,7 +11836,10 @@ export interface operations {
     };
     send_collaboration_request: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11850,7 +11874,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`. */
+            /** @description `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `page_not_public`. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -11884,7 +11914,10 @@ export interface operations {
     };
     read_requests_from: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11905,6 +11938,12 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11931,7 +11970,10 @@ export interface operations {
     };
     set_requests_from: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11946,7 +11988,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`. */
+            /** @description `malformed`, also for `following` by an organisation, which follows nobody. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -11958,8 +12000,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `requests_closed`. */
-            403: {
+            /** @description `organisation_not_found`. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11987,6 +12029,8 @@ export interface operations {
     list_ended_requests: {
         parameters: {
             query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
                 /** @description The `next_cursor` of the page before. Without it, the first page. */
                 cursor?: string;
                 /** @description How many entries a page holds at most, by default 50. */
@@ -12016,6 +12060,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `account_deleted`. */
             410: {
                 content: {
@@ -12039,6 +12089,8 @@ export interface operations {
     list_received_requests: {
         parameters: {
             query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
                 /** @description The `next_cursor` of the page before. Without it, the first page. */
                 cursor?: string;
                 /** @description How many entries a page holds at most, by default 50. */
@@ -12064,6 +12116,12 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12091,6 +12149,8 @@ export interface operations {
     list_sent_requests: {
         parameters: {
             query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
                 /** @description The `next_cursor` of the page before. Without it, the first page. */
                 cursor?: string;
                 /** @description How many entries a page holds at most, by default 50. */
@@ -12120,6 +12180,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `account_deleted`. */
             410: {
                 content: {
@@ -12142,7 +12208,10 @@ export interface operations {
     };
     withdraw_collaboration_request: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The request, 32 lowercase hex digits. */
@@ -12164,6 +12233,12 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12196,7 +12271,10 @@ export interface operations {
     };
     accept_collaboration_request: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The request, 32 lowercase hex digits. */
@@ -12222,7 +12300,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `request_not_found`. */
+            /** @description `request_not_found`, `organisation_not_found`. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -12256,7 +12334,10 @@ export interface operations {
     };
     decline_collaboration_request: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The request, 32 lowercase hex digits. */
@@ -12282,7 +12363,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `request_not_found`. */
+            /** @description `request_not_found`, `organisation_not_found`. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17816,6 +17897,8 @@ export interface operations {
             query?: {
                 /** @description The `next_cursor` of the page before. */
                 cursor?: string;
+                /** @description The id of the organisation whose reports to read, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
             };
             header?: never;
             path?: never;
@@ -17823,13 +17906,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of the caller's reports, newest first. */
+            /** @description A page of the caller's reports, or of those of the organisation, newest first. */
             200: {
                 content: {
                     "application/json": components["schemas"]["OwnReportList"];
                 };
             };
-            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
+            /** @description `malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17837,6 +17920,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17851,7 +17940,10 @@ export interface operations {
     };
     post_report: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation to report a request to work together for, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17874,7 +17966,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
-            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the query holds anything but one `organisation`, or names one for a report of anything but a request to work together. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17892,7 +17984,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. The same code for the query `organisation`: the caller is no owner or admin of an organisation with this id that has a voice key. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

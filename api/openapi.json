@@ -26,6 +26,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -51,6 +60,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -106,6 +125,17 @@
         "summary": "Ask an account to work together.",
         "description": "A retry with the same `creation_key` returns the request that is there.",
         "operationId": "send_collaboration_request",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -157,8 +187,18 @@
               }
             }
           },
+          "404": {
+            "description": "`organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`.",
+            "description": "`request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `page_not_public`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -223,6 +263,17 @@
         ],
         "summary": "Who may send you requests.",
         "operationId": "read_requests_from",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The setting. An account that never chose has `verified_organisations`.",
@@ -246,6 +297,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -298,6 +359,17 @@
         ],
         "summary": "Set who may send you requests.",
         "operationId": "set_requests_from",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -313,7 +385,7 @@
             "description": "The setting holds."
           },
           "400": {
-            "description": "`malformed`.",
+            "description": "`malformed`, also for `following` by an organisation, which follows nobody.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -332,8 +404,8 @@
               }
             }
           },
-          "403": {
-            "description": "`requests_closed`.",
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -391,6 +463,15 @@
         "operationId": "list_ended_requests",
         "parameters": [
           {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "The `next_cursor` of the page before. Without it, the first page.",
@@ -435,6 +516,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -492,6 +583,15 @@
         "operationId": "list_received_requests",
         "parameters": [
           {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "The `next_cursor` of the page before. Without it, the first page.",
@@ -536,6 +636,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -593,6 +703,15 @@
         "operationId": "list_sent_requests",
         "parameters": [
           {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "The `next_cursor` of the page before. Without it, the first page.",
@@ -637,6 +756,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -700,6 +829,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -718,6 +856,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -791,6 +939,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -818,7 +975,7 @@
             }
           },
           "404": {
-            "description": "`request_not_found`.",
+            "description": "`request_not_found`, `organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -892,6 +1049,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -919,7 +1085,7 @@
             }
           },
           "404": {
-            "description": "`request_not_found`.",
+            "description": "`request_not_found`, `organisation_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10680,11 +10846,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose reports to read, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "A page of the caller's reports, newest first.",
+            "description": "A page of the caller's reports, or of those of the organisation, newest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10694,7 +10869,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.",
+            "description": "`malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10705,6 +10880,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10736,8 +10921,19 @@
           "moderation"
         ],
         "summary": "Report a post, a comment, a story, a profile, an organisation, a project or a\nrequest to work together.",
-        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, the profile of an account, or the\npublic page of an organisation or a project is illegal or breaks the guideline. A report\nof a profile or an organisation is about the words it shows when the hub\ntakes the report: once its owner changes them, a report opens a case of its\nown. The same holds for a report of a request to work together, which is\nabout what the other side wrote in it, in whatever state it is; only its two\nsides can send one. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
+        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, the profile of an account, or the\npublic page of an organisation or a project is illegal or breaks the guideline. A report\nof a profile or an organisation is about the words it shows when the hub\ntakes the report: once its owner changes them, a report opens a case of its\nown. The same holds for a report of a request to work together, which is\nabout what the other side wrote in it, in whatever state it is; only its two\nsides can send one. If a side is an organisation, an owner or an admin\nsends it with `organisation`, and it is the organisation's: it reads the\nreport, its outcome and its complaint. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
         "operationId": "post_report",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to report a request to work together for, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -10770,7 +10966,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse.",
+            "description": "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the query holds anything but one `organisation`, or names one for a report of anything but a request to work together. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10800,7 +10996,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request.",
+            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. The same code for the query `organisation`: the caller is no owner or admin of an organisation with this id that has a voice key. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27975,6 +28171,10 @@
             "type": "string",
             "description": "The id, 32 lowercase hex digits."
           },
+          "is_organisation": {
+            "type": "boolean",
+            "description": "Whether the other side is an organisation. Absent when false."
+          },
           "removed": {
             "type": "boolean",
             "description": "Whether a moderator removed it. Neither side writes or signs terms any\nmore. Absent when false."
@@ -28107,6 +28307,7 @@
         "description": "The terms of a request.",
         "required": [
           "side",
+          "organisations",
           "versions"
         ],
         "properties": {
@@ -28118,6 +28319,13 @@
             "format": "int32",
             "description": "The number of the version that holds: the newest that both sides\nsigned. Null while there is none.",
             "minimum": 0
+          },
+          "organisations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationSide"
+            },
+            "description": "The sides that are organisations. Somebody else signs for such a side,\nand for any other one the side itself: an app refuses a signature that\nbreaks this (section 8 of docs/protocol/collaborations.md)."
           },
           "project": {
             "type": [
@@ -29690,6 +29898,10 @@
           "id": {
             "type": "string",
             "description": "The id, 32 lowercase hex digits."
+          },
+          "is_organisation": {
+            "type": "boolean",
+            "description": "Whether that is an organisation. Absent when false."
           },
           "sent_at": {
             "type": "integer",

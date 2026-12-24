@@ -241,7 +241,6 @@ const COLLABORATION_MESSAGES = {
   invalid_terms: "collaborations.error.text",
   invalid_note: "collaborations.error.text",
   not_reachable: "collaborations.error.notReachable",
-  requests_closed: "collaborations.error.requestsClosed",
   invalid_brief: "collaborations.error.text",
   request_open: "collaborations.error.requestOpen",
   asked_recently: "collaborations.error.askedRecently",

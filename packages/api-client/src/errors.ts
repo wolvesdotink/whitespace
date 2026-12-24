@@ -799,7 +799,6 @@ export const collaborationProblemCodes = [
   "request_not_found",
   "request_answered",
   "request_removed",
-  "requests_closed",
   "invalid_terms",
   "invalid_note",
   "terms_changed",

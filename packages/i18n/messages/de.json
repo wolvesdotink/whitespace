@@ -1832,7 +1832,6 @@
   "collaborations.error.notReachable": "Diese Bedingungen kann gerade niemand unterschreiben.",
   "collaborations.error.versionLimit": "Diese Bedingungen haben so viele Versionen, wie es geben kann. Um sie zu ändern, fangt mit einer neuen Anfrage an.",
   "collaborations.error.text": "Whitespace nimmt einen der Texte nicht an. Er hat vielleicht zu viele Zeilenumbrüche oder Zeichen, die nicht erlaubt sind.",
-  "collaborations.error.requestsClosed": "Diese Wahl bietet Whitespace noch nicht an.",
   "collaborations.error.cannotAsk": "Du kannst dieses Konto gerade nicht fragen.",
   "collaborations.error.requestOpen": "Zwischen euch gibt es schon eine offene Anfrage. Du findest sie unter „Zusammenarbeit“.",
   "collaborations.error.askedRecently": "Du hast dieses Konto erst vor Kurzem gefragt. Nach einem Nein kannst du nach 30 Tagen wieder fragen, nach einer zurückgenommenen Anfrage nach 7 Tagen.",

@@ -12,14 +12,13 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::text::{parse_line, parse_text};
 use ws_core::{
-    AppState, LimitClass, Page, PathId, Problem, SignedRequest, hex, limited, no_query, page_query,
-    parse_hex, path_id,
+    AppState, LimitClass, Page, PathId, Problem, SignedRequest, hex, limited,
+    organisation_page_query, organisation_query, parse_hex, path_id,
 };
 use ws_protocol::AccountId;
 
-use crate::RequestsOpen;
 use crate::error::{Code, Failure};
-use crate::store::{self, Draft, List, Others, Request, RequestState, RequestsFrom};
+use crate::store::{self, Draft, List, Request, RequestState, RequestsFrom};
 use crate::terms_routes;
 
 /// The most grapheme clusters of a title.
@@ -33,6 +32,9 @@ const BRIEF_LINE_BREAKS: usize = 60;
 /// brief of 2000 grapheme clusters of 16 characters of 4 bytes, and above the
 /// longest terms and a signature under them.
 const BODY_LIMIT: usize = 140_000;
+
+/// What the signed query parameter `organisation` does on every route.
+pub(crate) const ORGANISATION: &str = "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.";
 
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
@@ -124,6 +126,9 @@ pub struct CollaborationRequest {
     /// stays if both sides signed terms.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// Whether the other side is an organisation. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_organisation: bool,
     /// The title. Empty if the account that wrote it is deleted, or if
     /// `removed`.
     pub title: String,
@@ -161,6 +166,9 @@ pub struct EndedCollaborationRequest {
     pub id: String,
     /// Who sent it, 32 lowercase hex digits.
     pub account: String,
+    /// Whether that is an organisation. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_organisation: bool,
     /// The title.
     pub title: String,
     /// What the work was about.
@@ -183,6 +191,7 @@ pub(crate) fn view(list: List, request: Request) -> CollaborationRequest {
     CollaborationRequest {
         id: hex(&request.id),
         account: (!request.other_gone).then(|| hex(list.other(&request).as_bytes())),
+        is_organisation: list.other_is_organisation(&request),
         title: request.title,
         brief: request.brief,
         state: request.state,
@@ -225,11 +234,13 @@ fn brief(input: &str) -> Result<String, Failure> {
     get,
     path = "/requests-from",
     tag = "collaborations",
+    params(("organisation" = Option<String>, Query, description = ORGANISATION)),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The setting. An account that never chose has `verified_organisations`.", body = RequestsFromSetting),
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -238,10 +249,8 @@ async fn read_requests_from(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<RequestsFromSetting>, Failure> {
-    no_query::<Code>(&signed)?;
-    let others = Others::of(&state)?;
-    let caller = signed.caller().account();
-    let requests_from = store::read_setting(state.pool(), others.standing, &caller).await?;
+    organisation_query::<Code>(&signed)?;
+    let requests_from = store::read_setting(&state, &signed).await?;
     Ok(Json(RequestsFromSetting { requests_from }))
 }
 
@@ -251,12 +260,13 @@ async fn read_requests_from(
     path = "/requests-from",
     tag = "collaborations",
     request_body = RequestsFromSetting,
+    params(("organisation" = Option<String>, Query, description = ORGANISATION)),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The setting holds."),
-        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`, also for `following` by an organisation, which follows nobody.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`requests_closed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -265,22 +275,11 @@ async fn set_requests_from(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     let input: RequestsFromSetting = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("requests_from is everyone, verified_organisations, following or nobody.")
     })?;
-    let from = input.requests_from;
-    if matches!(from, RequestsFrom::Everyone | RequestsFrom::Following)
-        && state.extension::<RequestsOpen>().is_none()
-    {
-        return Err(Failure::refuse(
-            Code::RequestsClosed,
-            "No account of this hub takes requests from everyone or from accounts it follows yet.",
-        ));
-    }
-    let others = Others::of(&state)?;
-    let caller = signed.caller().account();
-    store::set_setting(state.pool(), others.standing, &caller, from).await?;
+    store::set_setting(&state, &signed, input.requests_from).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -289,12 +288,16 @@ async fn set_requests_from(
     get,
     path = "/reach/{account}",
     tag = "collaborations",
-    params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
+    params(
+        ("account" = String, Path, description = "The account, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "Whether the caller may.", body = CollaborationReach),
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -306,9 +309,8 @@ async fn read_reach(
 ) -> Result<Json<CollaborationReach>, Failure> {
     let to = path_id(path, "An account id is 32 lowercase hex digits.")?;
     let to = AccountId::from_bytes(to);
-    no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    let reachable = store::reachable(state.pool(), Others::of(&state)?, &caller, &to).await?;
+    organisation_query::<Code>(&signed)?;
+    let reachable = store::reachable(&state, &signed, &to).await?;
     Ok(Json(CollaborationReach { reachable }))
 }
 
@@ -320,13 +322,15 @@ async fn read_reach(
     path = "/requests",
     tag = "collaborations",
     request_body = CollaborationRequestInput,
+    params(("organisation" = Option<String>, Query, description = ORGANISATION)),
     security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The request was sent.", body = CollaborationRequest),
         (status = 200, description = "The request that this creation key made before.", body = CollaborationRequest),
         (status = 400, description = "`malformed`, `invalid_title`, `invalid_brief`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `page_not_public`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`.", body = Problem, content_type = "application/problem+json"),
@@ -336,7 +340,7 @@ async fn send_collaboration_request(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<(StatusCode, Json<CollaborationRequest>), Failure> {
-    no_query::<Code>(&signed)?;
+    organisation_query::<Code>(&signed)?;
     let input: CollaborationRequestInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is a JSON object with account, title, brief and creation_key.")
     })?;
@@ -347,8 +351,7 @@ async fn send_collaboration_request(
         title: title(&input.title)?,
         brief: brief(&input.brief)?,
     };
-    let caller = signed.caller().account();
-    let (request, new) = store::send(state.pool(), Others::of(&state)?, &caller, draft).await?;
+    let (request, new) = store::send(&state, &signed, draft).await?;
     let status = if new {
         StatusCode::CREATED
     } else {
@@ -362,10 +365,8 @@ async fn page(
     signed: &SignedRequest,
     list: List,
 ) -> Result<Page<Request>, Failure> {
-    let (after, limit) = page_query::<Code>(signed, list.cursor())?;
-    let caller = signed.caller().account();
-    let others = Others::of(state)?;
-    store::page(state.pool(), others, &caller, list, after, limit).await
+    let (after, limit) = organisation_page_query::<Code>(signed, list.cursor())?;
+    store::page(state, signed, list, after, limit).await
 }
 
 async fn list(
@@ -388,6 +389,7 @@ async fn list(
     path = "/requests/sent",
     tag = "collaborations",
     params(
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
     ),
@@ -396,6 +398,7 @@ async fn list(
         (status = 200, description = "One page.", body = CollaborationRequestPage),
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, `malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -416,6 +419,7 @@ async fn list_sent_requests(
     path = "/requests/received",
     tag = "collaborations",
     params(
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
     ),
@@ -424,6 +428,7 @@ async fn list_sent_requests(
         (status = 200, description = "One page.", body = CollaborationRequestPage),
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, `malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -445,6 +450,7 @@ async fn list_received_requests(
     path = "/requests/ended",
     tag = "collaborations",
     params(
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
     ),
@@ -453,6 +459,7 @@ async fn list_received_requests(
         (status = 200, description = "One page.", body = EndedCollaborationRequestPage),
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, `malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -465,6 +472,7 @@ async fn list_ended_requests(
     let requests = page.items.into_iter().map(|r| EndedCollaborationRequest {
         id: hex(&r.id),
         account: hex(r.sender.as_bytes()),
+        is_organisation: List::Ended.other_is_organisation(&r),
         title: r.title,
         brief: r.brief,
         sent_at: r.sent_at.unix_timestamp(),
@@ -475,11 +483,11 @@ async fn list_ended_requests(
     }))
 }
 
-/// The caller and the request of a path without a query.
-fn act_on(path: PathId, signed: &SignedRequest) -> Result<(AccountId, [u8; 16]), Failure> {
+/// The request of a path, whose query names nothing but an organisation.
+fn act_on(path: PathId, signed: &SignedRequest) -> Result<[u8; 16], Failure> {
     let request = path_id(path, "A request id is 32 lowercase hex digits.")?;
-    no_query::<Code>(signed)?;
-    Ok((signed.caller().account(), request))
+    organisation_query::<Code>(signed)?;
+    Ok(request)
 }
 
 /// Accept a request you received.
@@ -487,13 +495,16 @@ fn act_on(path: PathId, signed: &SignedRequest) -> Result<(AccountId, [u8; 16]),
     post,
     path = "/requests/{id}/accept",
     tag = "collaborations",
-    params(("id" = String, Path, description = "The request, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The request is accepted."),
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`request_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`request_answered`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -504,8 +515,8 @@ async fn accept_collaboration_request(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let (caller, request) = act_on(path, &signed)?;
-    store::answer(state.pool(), Others::of(&state)?, &caller, &request, true).await?;
+    let request = act_on(path, &signed)?;
+    store::answer(&state, &signed, &request, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -514,13 +525,16 @@ async fn accept_collaboration_request(
     post,
     path = "/requests/{id}/decline",
     tag = "collaborations",
-    params(("id" = String, Path, description = "The request, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The request is declined."),
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`request_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`request_answered`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -531,8 +545,8 @@ async fn decline_collaboration_request(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let (caller, request) = act_on(path, &signed)?;
-    store::answer(state.pool(), Others::of(&state)?, &caller, &request, false).await?;
+    let request = act_on(path, &signed)?;
+    store::answer(&state, &signed, &request, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -541,12 +555,16 @@ async fn decline_collaboration_request(
     delete,
     path = "/requests/{id}",
     tag = "collaborations",
-    params(("id" = String, Path, description = "The request, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "No request of the caller with this id is open any more."),
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`request_answered`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -557,8 +575,7 @@ async fn withdraw_collaboration_request(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let (caller, request) = act_on(path, &signed)?;
-    let others = Others::of(&state)?;
-    store::withdraw(state.pool(), others.standing, &caller, &request).await?;
+    let request = act_on(path, &signed)?;
+    store::withdraw(&state, &signed, &request).await?;
     Ok(StatusCode::NO_CONTENT)
 }

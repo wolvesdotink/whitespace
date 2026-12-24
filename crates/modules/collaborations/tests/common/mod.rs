@@ -12,7 +12,7 @@ mod site;
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
-use ws_collaborations::{Collaborations, RequestsOpen};
+use ws_collaborations::Collaborations;
 use ws_core::{AppState, FollowGraph, LookupFuture, parse_hex};
 use ws_protocol::AccountId;
 
@@ -57,8 +57,7 @@ impl Site {
         add: impl FnOnce(AppState) -> AppState,
     ) -> Self {
         let site = Self::with_state(pool, Collaborations::new(), |state| {
-            let state = state.with_follow_graph(TestGraph);
-            add(state.with_extension(RequestsOpen))
+            add(state.with_follow_graph(TestGraph))
         })
         .await;
         for seed in 1..=people {

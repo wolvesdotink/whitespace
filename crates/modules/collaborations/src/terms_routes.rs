@@ -17,6 +17,7 @@ use ws_protocol::AccountId;
 use ws_protocol::terms::{Part, PartKind, Side, SignedTerms, TermsFields};
 
 use crate::error::{Code, Failure, unverified};
+use crate::routes::ORGANISATION;
 use crate::terms::{self, Version, Versions};
 
 /// The most grapheme clusters of a note.
@@ -27,8 +28,6 @@ const AGREED_MAX: usize = 2000;
 const SHOWS_MAX: usize = 500;
 /// The most line breaks of any of these texts.
 const LINE_BREAKS: usize = 60;
-
-const ORGANISATION: &str = "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.";
 
 /// The routes with a body.
 pub(crate) fn with_body() -> OpenApiRouter<AppState> {
@@ -191,6 +190,10 @@ pub struct CollaborationTerms {
     /// any more, and `versions` holds only what both signed. Absent when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// The sides that are organisations. Somebody else signs for such a side,
+    /// and for any other one the side itself: an app refuses a signature that
+    /// breaks this (section 8 of docs/protocol/collaborations.md).
+    pub organisations: Vec<CollaborationSide>,
     /// The newest version, the one before it and the one that holds, newest
     /// first, each once.
     pub versions: Vec<CollaborationVersion>,
@@ -202,6 +205,7 @@ fn view(terms: Versions) -> CollaborationTerms {
         holds: terms.holds,
         project: terms.project.map(|project| hex(&project)),
         removed: terms.removed,
+        organisations: terms.organisations.into_iter().map(Into::into).collect(),
         versions: terms.versions.into_iter().map(version_view).collect(),
     }
 }
