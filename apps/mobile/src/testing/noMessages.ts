@@ -1,7 +1,13 @@
-// The `Messages` of a device without a conversation. A test spreads it and
+// The messages of a device without a conversation. A test spreads them and
 // states what it needs.
 
 import type { AccountApi } from "../session/controller";
+
+/** A device that has no root key. It takes any phrase and opens none with it. */
+export const noRootKey: AccountApi["withRootKey"] = async (_phrase, use) => ({
+  ok: true,
+  value: await use(null),
+});
 
 export const noMessages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
   conversations: [],
@@ -20,4 +26,13 @@ export const noMessages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
   rename: async () => false,
   lines: async () => [],
   reported: () => null,
+  backup: {
+    state: { on: false, gone: false, answered: false, writtenAt: null },
+    decline: async () => {},
+    start: async () => "needs_phrase",
+    run: async () => null,
+    delete: async () => null,
+    list: async () => ({ ok: true, backups: [] }),
+    restore: async () => ({ ok: true, backups: [] }),
+  },
 };

@@ -1092,6 +1092,18 @@ export interface AccountApi extends BlocksApi {
    * arrive within the time limit. `ConversationStore` alone calls it.
    */
   openMessages(): Promise<Pick<Messages, keyof Messages>>;
+  /** Whether this device ever opened its conversations. Loads no messenger. */
+  holdsMessages(): Promise<boolean>;
+  /**
+   * Runs `use` with the root key that `phrase` opens, as the person typed it,
+   * and drops the key after. With `phrase` `null` it is the one this device
+   * still holds, or `null`. The problem says why the phrase opens none, or why
+   * `use` failed.
+   */
+  withRootKey<T>(
+    phrase: string | null,
+    use: (rootKey: RootKey | null) => Promise<T>,
+  ): Promise<Outcome<T>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
@@ -2583,6 +2595,23 @@ export class SessionController {
       if (this.#othersPins !== undefined) return this.#othersPins;
       return this.#newOthersPins(env, crypto, account, live, stored).catch(() => null);
     };
+    const withRootKey: AccountApi["withRootKey"] = async (phrase, use) => {
+      let rootKey: RootKey | null = null;
+      try {
+        if (phrase === null) rootKey = await env.core.loadRootKey(crypto, env.store);
+        else {
+          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          if (opened.ok) rootKey = opened.rootKey;
+          else if (opened.step === "not_signed_in") throw new Error("no session");
+          else return { ok: false, problem: problemOfSignIn(opened) };
+        }
+        return { ok: true, value: await use(rootKey) };
+      } catch (error: unknown) {
+        return { ok: false, problem: problemOfThrown(error) };
+      } finally {
+        rootKey?.dispose();
+      }
+    };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostsToVerify, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, mediaOf);
@@ -3825,14 +3854,8 @@ export class SessionController {
             return { kind: "ready", devices: ready.devices.map(deviceOf(own)), held };
           }),
         check: async (phrase) => {
-          try {
-            const opened = await env.core.openRootKey(crypto, env.store, phrase);
-            if (opened.ok) opened.rootKey.dispose();
-            else if (opened.step === "not_signed_in") return { kind: "unexpected" };
-            return opened.ok ? null : problemOfSignIn(opened);
-          } catch (error: unknown) {
-            return problemOfThrown(error);
-          }
+          const opened = await withRootKey(phrase, async () => null);
+          return opened.ok ? null : opened.problem;
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
         replace: ({ old, fresh, keep }) =>
@@ -3868,6 +3891,12 @@ export class SessionController {
         const options = { crypto, client: hub, fetch, session, viewer, store, clock };
         return withinTime(CORE_LOAD_LIMIT_MS, () => env.core.Messages.open(options));
       },
+      holdsMessages: async () => {
+        const session = this.#session;
+        if (!live() || session === undefined) return false;
+        return (await env.messages.load(env.core.toHex(session.deviceKeyId))).size > 0;
+      },
+      withRootKey,
       blockDevice: async (device, phrase) => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
         const options = { ...this.#options(env), device, phrase };

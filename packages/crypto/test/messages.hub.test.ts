@@ -16,13 +16,15 @@ import {
   type MessageStore,
   Messages,
   type PhotoResult,
+  type Restored,
+  type RootKey,
   StaffClient,
   systemClock,
   unixSeconds,
   type ViewerState,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { type Account, clientOf, newAccount, withSecondDevice } from "./accounts.ts";
+import { type Account, addDevice, clientOf, newAccount, withSecondDevice } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
 import { problem } from "./world.ts";
@@ -130,6 +132,30 @@ class Device {
 
   async lines(id: string): Promise<MessageLine[]> {
     return (await this.messages()).lines(id, 1, 1000);
+  }
+
+  /** Its device key id. */
+  get id(): string {
+    return Buffer.from(this.session.deviceKeyId).toString("hex");
+  }
+
+  /** Writes a backup, on at the latest from now on. */
+  async backUp(root?: RootKey): Promise<void> {
+    const { backup } = await this.messages();
+    expect(await backup.start(root)).toBeNull();
+    expect(await backup.run({ now: true })).toBeNull();
+  }
+
+  /** What became of the backups of the other devices, the newest first. */
+  async restore(root: RootKey): Promise<Restored["result"][]> {
+    const addresses = directoryAddresses(createApiClient({ baseUrl: this.#hub.url }), this.viewer);
+    const restored = await (await this.messages()).backup.restore(root, { addresses });
+    if (!restored.ok) throw restored.error;
+    return restored.backups.map(({ result }) => result);
+  }
+
+  async states(): Promise<string[]> {
+    return (await this.messages()).conversations.map(({ state }) => state);
   }
 
   /** The photo of line `number`, with what of its reference `change` says. */
@@ -976,4 +1002,213 @@ test("a name that somebody else than the founder gives a group counts for nobody
   for (const device of [bob, carol]) await device.sync();
   expect(await bob.shown(id)).toEqual(["name: Choir", "received: Hello."]);
   expect(await carol.shown(id)).toEqual(["received: Hello."]);
+});
+
+test("a new device reads what another one backed up, and writes once it is added", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Hello.");
+  const [bytes, mediaType] = [png(40, 30, 7), "image/png"];
+  await (await alice.messages()).sendPhoto(id, { bytes, mediaType }, "The garden.");
+  expect(await (await alice.messages()).uploadPhotos()).toEqual([]);
+  await alice.sync();
+  await phone.sync();
+  await phone.say(id, "Nice.", (await phone.lines(id))[0]);
+  await phone.backUp(root);
+  await phone.say(id, "After the backup.");
+
+  expect(await tablet.restore(crypto.generateRootKey())).toEqual(["other_phrase"]);
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  const before = ["received: Hello.", "received: The garden.", "sent: Nice."];
+  expect(await tablet.shown(id)).toEqual(before);
+  const [hello, garden, answer] = await tablet.lines(id);
+  expect([hello, garden]).toEqual((await phone.lines(id)).slice(0, 2));
+  expect(answer).toMatchObject({ replyTo: { account: alice.session.accountText } });
+  expect(await tablet.photo(id, 2)).toEqual({ ok: true, bytes, mediaType });
+  const messages = await tablet.messages();
+  const [conversation] = messages.conversations;
+  const chat = { with: alice.session.accountText, group: null, unread: false };
+  expect(conversation).toMatchObject({ id, ...chat, state: "restored" });
+  // This device is not in the conversation, and the hub would refuse it.
+  expect(await messages.send(id, "Am I in?")).toBeNull();
+  // What proves a message to the hub came along.
+  const theirs = hello === undefined ? [] : [hello];
+  expect(await tablet.report(id, alice.session.accountText, theirs)).toMatchObject({ ok: true });
+
+  await tablet.sync();
+  alice.ahead = DAY;
+  await alice.say(id, "For both.");
+  await tablet.sync();
+  expect(await tablet.states()).toEqual(["open"]);
+  await tablet.say(id, "Now I am in.");
+  expect(await tablet.shown(id)).toEqual([...before, "received: For both.", "sent: Now I am in."]);
+});
+
+test("a restore puts older messages in front of what a device has, and none twice", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Only for the phone.");
+  await tablet.sync();
+  alice.ahead = DAY;
+  await alice.say(id, "For both.");
+  await phone.sync();
+  await phone.backUp(root);
+  await tablet.sync();
+  await tablet.backUp();
+  await (await tablet.messages()).send(id, "On its way.");
+
+  // The storage does not have the part, and then it does.
+  tablet.storage = async () => problem(404, "not_found");
+  expect(await tablet.restore(root)).toEqual(["partly"]);
+  expect(await tablet.shown(id)).toEqual(["received: For both.", "waiting: On its way."]);
+  tablet.storage = globalThis.fetch;
+  const all = ["received: Only for the phone.", "received: For both."];
+  for (const _ of [1, 2]) {
+    expect(await tablet.restore(root)).toEqual(["whole"]);
+    expect(await tablet.shown(id)).toEqual([...all, "waiting: On its way."]);
+  }
+  expect(await tablet.states()).toEqual(["open"]);
+  await tablet.sync();
+  expect((await tablet.shown(id)).at(-1)).toBe("sent: On its way.");
+  await alice.sync();
+  expect((await alice.shown(id)).at(-1)).toBe("received: On its way.");
+
+  // The next backup of the tablet has the lines by their new numbers.
+  await tablet.backUp();
+  expect(await (await phone.messages()).backup.delete()).toBeNull();
+  const laptop = new Device(await addDevice(crypto, hub, first.session, root));
+  expect(await laptop.restore(root)).toEqual(["whole"]);
+  expect(await laptop.shown(id)).toEqual([...all, "sent: On its way."]);
+});
+
+test("the backup after a restore starts over, with what was in full parts by then", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Only for the phone.");
+  await phone.sync();
+  await phone.backUp(root);
+  await tablet.sync();
+  alice.ahead = DAY;
+  // More than one part holds.
+  const long = "\u{1f33b}".repeat(2000);
+  for (let i = 0; i < 140; i++) await (await alice.messages()).send(id, long);
+  await alice.sync();
+  await tablet.sync();
+  await tablet.backUp();
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  await tablet.backUp();
+  expect(await (await phone.messages()).backup.delete()).toBeNull();
+  const laptop = new Device(await addDevice(crypto, hub, first.session, root));
+  expect(await laptop.restore(root)).toEqual(["whole"]);
+  const shown = await laptop.shown(id);
+  expect([shown.length, shown[0]]).toEqual([141, "received: Only for the phone."]);
+});
+
+test("a restored group has its name and members, also in the backup after it", async () => {
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  await phone.sync();
+  const id = await startGroup(alice, [phone, carol], "Choir");
+  await alice.say(id, "Hello.");
+  await phone.sync();
+  await phone.backUp(root);
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  await tablet.backUp();
+  // What the laptop learns is from the backup of the tablet.
+  expect(await (await phone.messages()).backup.delete()).toBeNull();
+  const laptop = new Device(await addDevice(crypto, hub, first.session, root));
+  expect(await laptop.restore(root)).toEqual(["whole"]);
+
+  const messages = await laptop.messages();
+  const group = { founder: null, name: "Choir" };
+  expect(messages.conversations).toMatchObject([{ id, with: null, group, state: "restored" }]);
+  const others = [alice, carol].map((one) => one.session.accountText).sort();
+  expect([...messages.members(id)].sort()).toEqual(others);
+  expect(await laptop.shown(id)).toEqual(["received: Hello."]);
+  await laptop.sync();
+  alice.ahead = DAY;
+  await alice.say(id, "Welcome back.");
+  await laptop.sync();
+  const [joined] = messages.conversations;
+  expect(joined).toMatchObject({ state: "open", group: { founder: others.find(isAlice) } });
+
+  function isAlice(account: string): boolean {
+    return account === alice.session.accountText;
+  }
+});
+
+test("a backup counts only as the one of the device that wrote it", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  for (const device of [phone, tablet]) await device.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Hello.");
+  for (const device of [phone, tablet]) {
+    await device.sync();
+    await device.backUp(root);
+  }
+  // The hub hands out the index of the tablet as that of the phone.
+  const laptop = new Device(await addDevice(crypto, hub, first.session, root));
+  const path = { device_key_id: tablet.id };
+  const theirs = await second.client.get("/media/backups/{device_key_id}", { path });
+  if (!theirs.ok) throw theirs.error;
+  laptop.fetch = async (input, init) => {
+    const answer = await globalThis.fetch(input, init);
+    if (!String(input).endsWith(`/backups/${phone.id}`)) return answer;
+    return Response.json({ ...(await answer.json()), index: theirs.data.index });
+  };
+  expect((await laptop.restore(root)).sort()).toEqual(["unverified", "whole"]);
+});
+
+test("a device deletes the backups that it took over once theirs are signed out", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Hello.");
+  await phone.sync();
+  await phone.backUp(root);
+  let old = false;
+  const asked: string[] = [];
+  tablet.fetch = async (input, init) => {
+    if (init.method !== "DELETE" || !String(input).includes("/media/backups/")) {
+      return globalThis.fetch(input, init);
+    }
+    asked.push(String(input).slice(-64));
+    return old ? new Response(null, { status: 204 }) : globalThis.fetch(input, init);
+  };
+  await tablet.restore(root);
+  /** Has the tablet write another backup, and gives which ones it asked the hub to delete. */
+  const deleted = async () => {
+    const other = new Device(await newAccount(crypto, hub));
+    await other.sync();
+    await tablet.say(await tablet.start(other.session.accountText), "Something new.");
+    asked.length = 0;
+    await tablet.backUp();
+    return [...asked];
+  };
+  // The phone still writes into it.
+  expect(await deleted()).toEqual([]);
+  const signOut = phone.session.signOut(systemClock());
+  const path = { account: phone.session.accountText };
+  await first.client.post("/identity/accounts/{account}/sign-outs", { path, body: signOut.body });
+  // The hub refuses it to a device of today.
+  expect(await deleted()).toEqual([phone.id]);
+  const list = await (await tablet.messages()).backup.list();
+  expect(list.ok && list.backups).toHaveLength(2);
+  old = true;
+  expect(await deleted()).toEqual([phone.id]);
+  expect(await deleted()).toEqual([]);
 });

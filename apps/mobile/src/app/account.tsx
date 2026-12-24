@@ -1,6 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
@@ -11,6 +12,7 @@ import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
 import { MESSAGES_OFFERED } from "../messages/offered";
+import { MESSAGE_BACKUP_PATH } from "../messages/routes";
 import { MoneyPanel } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PhotoComputerPanel } from "../node/PhotoComputer";
@@ -20,6 +22,7 @@ import { useLeave } from "../people/useLeave";
 import { PROJECTS_PATH } from "../projects/routes";
 import { PushControl } from "../push/PushControl";
 import type { SessionState } from "../session/controller";
+import type { Problem } from "../session/problems";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { KeptStoriesPanel, useHoldsKept } from "../stories/KeptStories";
@@ -51,6 +54,16 @@ const WITH_OTHERS = [
     : []),
 ] as const;
 
+/** What a sign-out sees to first: the backup of the messages, and giving the composer's post up. */
+type Kept = "messages" | "post";
+
+/** What a sign-out that this stopped goes without, if the person signs out anyway, and what that means. */
+const ANYWAY: Partial<Record<Problem["kind"], readonly [Kept, MessageId | null]>> = {
+  // The problem says what is lost.
+  backup: ["messages", null],
+  post_settling: ["post", "account.signOutAnywayBody"],
+};
+
 /**
  * The account, in the order people come for something: what is new, the
  * devices and the words, who sees what, organisations, projects and
@@ -62,23 +75,20 @@ const WITH_OTHERS = [
 export default function AccountScreen() {
   const { state, actions } = useSession();
   if (state.status !== "signed_in") return null;
-  const signOut = async (withdraw: boolean) => {
-    const { draft } = storesFor(state.api);
-    // The composer's pending post is given up first, while the hub still
-    // accepts this device's deletions, unless the person chose to sign out
-    // anyway while a copy of it may still arrive.
+  const signOut = async (without: readonly Kept[]) => {
+    const { draft, conversations } = storesFor(state.api);
+    // All of it while the hub still accepts this device, and the messages
+    // first: without them the person may stay, and then with the post.
     await actions.signOut(async () => {
-      const gate = await draft.beforeSignOut(withdraw);
+      const lost = without.includes("messages") ? null : await conversations.backup.beforeSignOut();
+      if (lost !== null) return lost;
+      const gate = await draft.beforeSignOut(!without.includes("post"));
       return gate.ok ? null : gate.problem;
     });
     if (actions.getState().status === "signed_in") draft.signOutFailed();
   };
   return (
-    <SignedInDevice
-      key={state.record}
-      state={state}
-      signOut={(withdraw) => void signOut(withdraw)}
-    />
+    <SignedInDevice key={state.record} state={state} signOut={(without) => void signOut(without)} />
   );
 }
 
@@ -87,8 +97,7 @@ function SignedInDevice({
   signOut,
 }: {
   state: Extract<SessionState, { status: "signed_in" }>;
-  /** Signs out, after giving the composer's pending post up when `withdraw`. */
-  signOut: (withdraw: boolean) => void;
+  signOut: (without: readonly Kept[]) => void;
 }) {
   const intl = useIntl();
   const router = useRouter();
@@ -109,6 +118,8 @@ function SignedInDevice({
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, askAfter, further, cancel, trigger } = useConfirmation(asks.join());
   if (further !== null) asks.push(further);
+  const [without, setWithout] = useState<readonly Kept[]>([]);
+  const anyway = state.problem && ANYWAY[state.problem.kind];
   const running = state.busy;
   const busy = running !== null;
   return (
@@ -123,7 +134,8 @@ function SignedInDevice({
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
               cancel();
-              signOut(true);
+              setWithout([]);
+              signOut([]);
             }}
             onCancel={cancel}
             busy={busy}
@@ -184,15 +196,19 @@ function SignedInDevice({
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
         {state.problem !== null && <ProblemNotice problem={state.problem} />}
-        {state.problem?.kind === "post_settling" && (
-          // The sign-out stopped because a copy of the pending post may
-          // still arrive. Waiting is the default; a person is never kept
-          // signed in against their will (app README, "Decisions").
+        {anyway && (
+          // The sign-out stopped: the messages are in no backup, or a copy of
+          // the pending post may still arrive. Waiting is the default; a person
+          // is never kept signed in against their will (app README, "Decisions").
           <>
-            <Text>{intl.formatMessage({ id: "account.signOutAnywayBody" })}</Text>
+            {anyway[1] !== null && <Text>{intl.formatMessage({ id: anyway[1] })}</Text>}
             <PillButton
               label={intl.formatMessage({ id: "account.signOutAnyway" })}
-              onPress={() => signOut(false)}
+              onPress={() => {
+                const next = [...without, anyway[0]];
+                setWithout(next);
+                signOut(next);
+              }}
               disabled={busy}
             />
           </>
@@ -213,6 +229,19 @@ function SignedInDevice({
           />
         )}
       </Panel>
+      {MESSAGES_OFFERED && !needsOnboarding(state) && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "messages.backup.title" })}
+          </Text>
+          <Text>{intl.formatMessage({ id: "messages.backup.accountBody" })}</Text>
+          <PillButton
+            label={intl.formatMessage({ id: "messages.backup.link" })}
+            {...linkTo(MESSAGE_BACKUP_PATH)}
+            disabled={busy}
+          />
+        </Panel>
+      )}
       <ReadersPanel disabled={busy} />
       <KeptStoriesPanel disabled={busy} />
       <PhotoComputerPanel disabled={busy} />

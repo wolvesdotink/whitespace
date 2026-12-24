@@ -802,9 +802,14 @@ async fn a_new_device_deletes_no_backup_but_its_own(pool: PgPool) {
         let id = KeyId::of(device.key.verifying_key());
         format!("/media/backups/{}", hex(id.as_bytes()))
     };
-    let refused = setup.call(&new, "DELETE", &backup(&owner)).await;
-    let refused = refused.assert_problem(StatusCode::FORBIDDEN);
-    assert_eq!(refused["code"], "device_too_new");
+    let resealed = json!({"index": index, "written_at": setup.now().as_secs()}).to_string();
+    let requests = [("DELETE", ""), ("PUT", &resealed)];
+    for (method, body) in requests {
+        let request = setup.signed(&new, method, &backup(&owner), body);
+        let refused = setup.send(request).await;
+        let refused = refused.assert_problem(StatusCode::FORBIDDEN);
+        assert_eq!(refused["code"], "device_too_new", "{method}");
+    }
     let kept = setup.call(&owner, "GET", &backup(&owner)).await;
     assert_eq!(kept.status, StatusCode::OK);
     let own = setup.call(&new, "DELETE", &backup(&new)).await;

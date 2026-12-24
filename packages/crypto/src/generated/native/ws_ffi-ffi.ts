@@ -507,6 +507,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_open_lines": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_plaintext": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -519,6 +524,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_ffi_fn_method_messenger_process": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_messenger_read_index": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -552,8 +562,18 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_seal_lines": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_unseal": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_messenger_write_index": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -654,6 +674,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_ffi_fn_method_rootkey_replace_lost": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_rootkey_reseal_backup": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -1092,6 +1117,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_open_lines": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_plaintext": {
       args: [],
       ret: FfiType.UInt16,
@@ -1103,6 +1133,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_messenger_process": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_read_index": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1137,7 +1172,17 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_seal_lines": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_unseal": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_write_index": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1238,6 +1283,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_rootkey_replace_lost": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_rootkey_reseal_backup": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1635,16 +1685,20 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_messenger_learn(uniffiSelf: bigint, account: Uint8Array, standings: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_leave(uniffiSelf: bigint, conversation: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_listed(uniffiSelf: bigint, account: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_open_lines(uniffiSelf: bigint, part: Uint8Array, sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_plaintext(uniffiSelf: bigint, message: Uint8Array, text: Uint8Array, replyTo: Uint8Array, replyAccount: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_prepare(uniffiSelf: bigint, lastResort: number, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_process(uniffiSelf: bigint, entry: Uint8Array, tree: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_read_index(uniffiSelf: bigint, payload: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_refresh(uniffiSelf: bigint, conversation: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_replaced(uniffiSelf: bigint, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_request(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_reveal(uniffiSelf: bigint, photo: Uint8Array, sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_saved(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_seal(uniffiSelf: bigint, name: Uint8Array, text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_seal_lines(uniffiSelf: bigint, lines: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_unseal(uniffiSelf: bigint, name: Uint8Array, sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_write_index(uniffiSelf: bigint, index: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_objectcheck_new(contentId: Uint8Array, size: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_objectcheck_finish(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_objectcheck_received(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -1665,6 +1719,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_rootkey_key_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_open_backup(uniffiSelf: bigint, sealed: Uint8Array, deviceKey: Uint8Array, account: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_replace_lost(uniffiSelf: bigint, account: Uint8Array, hubRootKey: Uint8Array, oldRootKey: Uint8Array, previousChange: Uint8Array, keep: Uint8Array, end: Uint8Array, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_rootkey_reseal_backup(uniffiSelf: bigint, sealed: Uint8Array, deviceKey: Uint8Array, account: Uint8Array, now: bigint, backupKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_reservation_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_revoke_device(uniffiSelf: bigint, account: Uint8Array, deviceKeyId: Uint8Array, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_sign_backup_key(uniffiSelf: bigint, account: Uint8Array, number: number, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1752,16 +1807,20 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_messenger_learn(): number;
     uniffi_ws_ffi_checksum_method_messenger_leave(): number;
     uniffi_ws_ffi_checksum_method_messenger_listed(): number;
+    uniffi_ws_ffi_checksum_method_messenger_open_lines(): number;
     uniffi_ws_ffi_checksum_method_messenger_plaintext(): number;
     uniffi_ws_ffi_checksum_method_messenger_prepare(): number;
     uniffi_ws_ffi_checksum_method_messenger_process(): number;
+    uniffi_ws_ffi_checksum_method_messenger_read_index(): number;
     uniffi_ws_ffi_checksum_method_messenger_refresh(): number;
     uniffi_ws_ffi_checksum_method_messenger_replaced(): number;
     uniffi_ws_ffi_checksum_method_messenger_request(): number;
     uniffi_ws_ffi_checksum_method_messenger_reveal(): number;
     uniffi_ws_ffi_checksum_method_messenger_saved(): number;
     uniffi_ws_ffi_checksum_method_messenger_seal(): number;
+    uniffi_ws_ffi_checksum_method_messenger_seal_lines(): number;
     uniffi_ws_ffi_checksum_method_messenger_unseal(): number;
+    uniffi_ws_ffi_checksum_method_messenger_write_index(): number;
     uniffi_ws_ffi_checksum_constructor_objectcheck_new(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_finish(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_received(): number;
@@ -1782,6 +1841,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_rootkey_key_id(): number;
     uniffi_ws_ffi_checksum_method_rootkey_open_backup(): number;
     uniffi_ws_ffi_checksum_method_rootkey_replace_lost(): number;
+    uniffi_ws_ffi_checksum_method_rootkey_reseal_backup(): number;
     uniffi_ws_ffi_checksum_method_rootkey_reservation_body(): number;
     uniffi_ws_ffi_checksum_method_rootkey_revoke_device(): number;
     uniffi_ws_ffi_checksum_method_rootkey_sign_backup_key(): number;

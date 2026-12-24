@@ -1,9 +1,9 @@
 //! The routes of the backups of messages, `/media/backups`. An organisation
 //! has no messages, so they act for the caller alone.
 
-use ws_protocol::KeyId;
 use ws_protocol::backup::SealedBackupIndex;
 use ws_protocol::limits::MAX_SEALED_BACKUP_INDEX_LEN;
+use ws_protocol::{KeyId, UnixTime};
 
 use super::attachments::no_query;
 use super::*;
@@ -24,6 +24,16 @@ pub struct BackupBody {
     /// The content ids of the parts that the index names, 66 lowercase hex
     /// digits each. The hub keeps them as long as an index names them.
     pub parts: Vec<String>,
+}
+
+/// A backup that the hub has, sealed to another key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResealedBackup {
+    /// The same index, sealed anew, in base64url without padding.
+    pub index: String,
+    /// The `written_at` with which the hub served the index.
+    pub written_at: u64,
 }
 
 /// When the hub got a backup.
@@ -70,10 +80,17 @@ pub struct BackupIndexView {
 pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::MediaManifest, routes!(put_backup)))
+        .routes(limited(LimitClass::MediaManifest, routes!(reseal_backup)))
         .routes(limited(LimitClass::MediaManifest, routes!(delete_backup)))
         .routes(limited(LimitClass::AccountRead, routes!(list_backups)))
         .routes(limited(LimitClass::AccountRead, routes!(get_backup)))
         .layer(DefaultBodyLimit::max(BACKUP_BODY_LIMIT))
+}
+
+fn sealed_index(text: &str) -> Result<SealedBackupIndex, Failure> {
+    let index =
+        text::parse_base64(text).ok_or_else(|| malformed("index is base64url without padding."))?;
+    SealedBackupIndex::from_bytes(&index).map_err(Failure::backup)
 }
 
 fn device_key(path: PathParam) -> Result<KeyId, Failure> {
@@ -114,14 +131,12 @@ async fn put_backup(
     no_query(&signed)?;
     let body: BackupBody = serde_json::from_slice(signed.body())
         .map_err(|_| malformed("The body is not a JSON object with index and parts."))?;
-    let index = text::parse_base64(&body.index)
-        .ok_or_else(|| malformed("index is base64url without padding."))?;
     let part = |id: &String| {
         text::parse_content_id(id)
             .ok_or_else(|| malformed("A content id is 66 lowercase hex digits."))
     };
     let backup = NewBackup {
-        index: SealedBackupIndex::from_bytes(&index).map_err(Failure::backup)?,
+        index: sealed_index(&body.index)?,
         parts: body.parts.iter().map(part).collect::<Result<_, _>>()?,
     };
     let caller = signed.caller();
@@ -201,6 +216,47 @@ async fn get_backup(
             .extension::<HostedMedia>()
             .map(|hosted| text::hex(hosted.provider_id().as_bytes())),
     }))
+}
+
+/// Seal the backup of a device of the account to another key.
+///
+/// The app does so when a person replaces the recovery phrase: with both
+/// phrases it opens each index and seals it to the new one, signed as it was,
+/// also that of a device that is gone. The hub cannot tell whether the index
+/// says the same. Its parts and its time stay. A device that signed in less
+/// than 14 days ago seals its own backup alone. Idempotent.
+#[utoipa::path(
+    put,
+    path = "/backups/{device_key_id}",
+    tag = "media",
+    params(("device_key_id" = String, Path, description = "The device that wrote it, 64 lowercase hex digits.")),
+    request_body(content = ResealedBackup, description = "The index, and which one it is."),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub keeps the index as it is sealed now."),
+        (status = 400, description = "`malformed`: the device key id, the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`device_too_new`: the backup is of another device, and this one signed in less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`backup_not_found`: the account keeps no backup of this device, or one that the device wrote since.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account while the request ran.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any backup.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn reseal_backup(
+    State(state): State<AppState>,
+    device_key_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    no_query(&signed)?;
+    let device = device_key(device_key_id)?;
+    let body: ResealedBackup = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not a JSON object with index and written_at."))?;
+    let index = sealed_index(&body.index)?;
+    let caller = signed.caller();
+    let caller = (caller.account(), caller.key_id());
+    let at = UnixTime::from_secs(body.written_at);
+    records::reseal(&state, caller, &device, &index, at).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Delete the backup of a device of the account.

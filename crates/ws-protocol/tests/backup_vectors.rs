@@ -19,8 +19,8 @@ use ws_crypto::{ContentHash, DecapsulationKey, SymmetricKey};
 use ws_protocol::{
     AccountId, ContentId, Error, KeyId, StructureType, UnixTime,
     backup::{
-        BackupConversation, BackupEvidence, BackupIndex, BackupLine, BackupPart, LineState,
-        SealedBackupIndex, SignedBackupIndex, seal_backup_part,
+        BackupConversation, BackupEvidence, BackupIndex, BackupLine, BackupMembers, BackupPart,
+        LineState, SealedBackupIndex, SignedBackupIndex, seal_backup_part,
     },
     identity::backup_key_pair,
     limits::{MAX_BACKUP_PART_SIZE, MAX_SEALED_BACKUP_INDEX_LEN},
@@ -111,19 +111,21 @@ fn open_part(sealed: &[u8]) -> Result<Vec<BackupLine>, Error> {
     BackupPart::new(ContentId::of(sealed), key, size)?.open(sealed)
 }
 
-/// The payload of an index with the sealed `part`, by the table of section
-/// 11.3.
+/// The payload of an index with a direct chat, a group of which one other
+/// account is left, and the sealed `part`, by the tables of section 11.3.
 fn hand_index(part: &[u8]) -> Vec<u8> {
     let mut p = vec![1];
     p.extend([0xac; 16]);
     p.extend(NOW.to_be_bytes());
     p.extend([0, 2]);
-    for (group, other) in [(0x61, 0xbd), (0x62, 0xbe)] {
-        p.extend([group; 32]);
-        p.push(1);
-        p.extend([other; 16]);
-        p.push(0);
-    }
+    p.extend([0x61; 32]);
+    p.push(0);
+    p.extend([0xbd; 16]);
+    p.push(0);
+    p.extend([0x62; 32]);
+    p.extend(b"\x01\x00\x05Choir\x01");
+    p.extend([0xbe; 16]);
+    p.push(0);
     p.extend([0, 1]);
     p.extend(ContentId::of(part).to_bytes());
     p.extend(PART_KEY);
@@ -166,8 +168,14 @@ fn index_outcome(case: &Value) -> Result<Value, Error> {
     )?;
     let c = index.contents();
     let conversation = |c: &BackupConversation| {
-        let others: Vec<_> = c.others.iter().map(|a| hex(a.as_bytes())).collect();
-        json!({ "group_id": hex(&c.group_id), "others": others })
+        let members = match &c.members {
+            BackupMembers::Direct(with) => json!({ "direct": hex(with.as_bytes()) }),
+            BackupMembers::Group { name, others } => {
+                let others: Vec<_> = others.iter().map(|a| hex(a.as_bytes())).collect();
+                json!({ "group": { "name": name, "others": others } })
+            }
+        };
+        json!({ "group_id": hex(&c.group_id), "members": members })
     };
     let part = |p: &BackupPart| {
         json!({
@@ -241,16 +249,18 @@ fn index_cases(valid: &[u8]) -> Cases {
     };
     let plain = |name: &str, payload, intended| case(name, payload, "device", "account", intended);
     // Offsets: version 0, account 1, written at 17, count 25, the group ids
-    // 27 and 77, count of parts 127, content id 129, key 162, size 194,
-    // extension count 198.
+    // 27 and 77, the kinds 59 and 109, name 112, count of parts 135, content
+    // id 137, key 170, size 202, extension count 206.
     vec![
         plain("valid", valid.to_vec(), None),
         plain("version-2", patched(valid, 0, &[2]), Some(UnknownVersion)),
         plain("in-future", patched(valid, 17, &(NOW + 301).to_be_bytes()), Some(NotYetValid)),
         plain("conversation-named-twice", patched(valid, 77, &[0x61; 32]), Some(Malformed)),
-        plain("other-hash", patched(valid, 129, &[2]), Some(UnsupportedAlgorithm)),
-        plain("part-above-1-mib", patched(valid, 194, &0x0010_0001u32.to_be_bytes()), Some(OverLimit)),
-        plain("truncated", valid[..198].to_vec(), Some(Malformed)),
+        plain("conversation-of-kind-2", patched(valid, 59, &[2]), Some(Malformed)),
+        plain("line-break-in-a-name", patched(valid, 112, b"\n"), Some(Malformed)),
+        plain("other-hash", patched(valid, 137, &[2]), Some(UnsupportedAlgorithm)),
+        plain("part-above-1-mib", patched(valid, 202, &0x0010_0001u32.to_be_bytes()), Some(OverLimit)),
+        plain("truncated", valid[..206].to_vec(), Some(Malformed)),
         plain("with-a-trailing-byte", [valid, &[0]].concat(), Some(Malformed)),
         case("of-another-device", valid.to_vec(), "other-device", "account", Some(WrongSigner)),
         case("wrong-account", valid.to_vec(), "device", "other-account", Some(WrongAccount)),
@@ -340,9 +350,14 @@ fn signed_index(part: &[u8]) -> SignedBackupIndex {
     let key = SymmetricKey::from_random_bytes(&PART_KEY);
     let part = BackupPart::new(ContentId::of(part), key, u32::try_from(part.len()).unwrap());
     // Given out of order, which the index puts right.
-    let conversations = [(0x62, 0xbe), (0x61, 0xbd)].map(|(group, other)| BackupConversation {
-        group_id: [group; 32],
-        others: vec![AccountId::from_bytes([other; 16])],
+    let group = BackupMembers::Group {
+        name: Some("Choir".into()),
+        others: vec![AccountId::from_bytes([0xbe; 16])],
+    };
+    let direct = BackupMembers::Direct(AccountId::from_bytes([0xbd; 16]));
+    let conversations = [(0x62, group), (0x61, direct)].map(|(id, members)| BackupConversation {
+        group_id: [id; 32],
+        members,
     });
     BackupIndex::new(account(), now(), conversations.into(), vec![part.unwrap()])
         .unwrap()
@@ -432,10 +447,13 @@ fn an_index_sealed_again_to_a_new_phrase_keeps_its_writer() {
 /// Whatever a device signs, the hub and the next phone can read.
 #[test]
 fn an_index_above_its_limits_is_not_made() {
-    let index = |conversations: Vec<u8>, parts: usize| {
-        let conversations = conversations.into_iter().map(|id| BackupConversation {
-            group_id: [id; 32],
-            others: Vec::new(),
+    let index = |conversations: Vec<(u8, &str)>, parts: usize| {
+        let conversations = conversations.into_iter().map(|(id, name)| {
+            let (name, others) = (Some(name.into()), Vec::new());
+            BackupConversation {
+                group_id: [id; 32],
+                members: BackupMembers::Group { name, others },
+            }
         });
         let part = |_| {
             let key = SymmetricKey::from_random_bytes(&PART_KEY);
@@ -444,7 +462,9 @@ fn an_index_above_its_limits_is_not_made() {
         let parts = (0..parts).map(part).collect();
         BackupIndex::new(account(), now(), conversations.collect(), parts)
     };
-    assert_eq!(index(vec![2, 1, 2], 0).err(), Some(Error::Malformed));
+    let twice = index(vec![(2, "a"), (1, "a"), (2, "a")], 0);
+    assert_eq!(twice.err(), Some(Error::Malformed));
+    assert_eq!(index(vec![(1, "")], 0).err(), Some(Error::Malformed));
     // 512 KiB hold 30 bytes and 7597 parts of 69 bytes.
     let device = identity_key("device");
     let above = index(Vec::new(), 7598).unwrap().sign(&device);

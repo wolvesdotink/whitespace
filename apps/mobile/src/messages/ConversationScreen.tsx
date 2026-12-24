@@ -30,6 +30,7 @@ import type { AccountApi, Story } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { useStoriesOfBoth } from "../stories/useStories";
+import { BackupAsk } from "./BackupScreen";
 import { namesIn } from "./group";
 import { type Among, LineView, stateOf } from "./lines";
 import { useAction } from "./MessageField";
@@ -82,7 +83,7 @@ export function useThread(api: AccountApi, place: string, account: string | null
   return { page, thread, scroll, earlier };
 }
 
-/** The lines, with a button for older ones if there are any. */
+/** The lines, with a button for older ones if there are any, and the question about a backup. */
 export function ThreadLines({
   api,
   page: { store, front, uploads },
@@ -102,6 +103,8 @@ export function ThreadLines({
   const theme = useTheme();
   return (
     <>
+      {/* Above the lines, or the newest one would leave the sight of who did not answer yet. */}
+      {(thread.open !== null || thread.lines.length > 0) && <BackupAsk store={store.backup} />}
       {thread.earlier && (
         <PillButton label={intl.formatMessage({ id: "messages.earlier" })} onPress={earlier} />
       )}

@@ -70,6 +70,13 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         owned(run(() => key.signBackupKey(account, number, BigInt(at)))),
       openBackup: (sealed: Uint8Array, device: Uint8Array, account: Uint8Array, at: number) =>
         run(() => key.openBackup(sealed, device, account, BigInt(at))),
+      resealBackup: (
+        sealed: Uint8Array,
+        device: Uint8Array,
+        account: Uint8Array,
+        at: number,
+        backupKey: Uint8Array,
+      ) => run(() => key.resealBackup(sealed, device, account, BigInt(at), backupKey)),
       change: (...given: Given<Parameters<wasm.RootKey["change"]>>) => {
         const [account, hub, next, previous, keep, end, at] = given;
         const newKey = nativeKeys.get(next);

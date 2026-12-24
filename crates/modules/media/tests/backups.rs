@@ -126,6 +126,16 @@ async fn the_hub_keeps_the_last_backup_of_a_device_and_the_parts_it_names(pool: 
     let put = world.put(PHONE, 7, &[first, second]).await;
     assert_eq!(put.assert_status(StatusCode::OK)["written_at"], START);
 
+    // Sealed to another key, it is the same backup.
+    let path = format!("/media/backups/{}", PHONE.repeat(32));
+    let body = |at: u64| json!({"index": b64(&index(6)), "written_at": at});
+    let sealed = world.send(PHONE, "PUT", &path, &body(START)).await;
+    sealed.assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(world.list().await, [(PHONE.into(), START, "06".into())]);
+    // An index from before the last one does not take its place.
+    let stale = world.send(PHONE, "PUT", &path, &body(START - 1)).await;
+    stale.assert_refused(StatusCode::NOT_FOUND, "backup_not_found");
+
     // Nobody named the third, and the lease of the others goes on.
     let at = due(START);
     world.site.set_clock(at).await;
@@ -138,7 +148,7 @@ async fn the_hub_keeps_the_last_backup_of_a_device_and_the_parts_it_names(pool: 
     // A backup that names a part the hub does not keep changes nothing.
     let refused = world.put(PHONE, 8, &[second, never]).await;
     refused.assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[never]);
-    assert_eq!(world.list().await, [(PHONE.into(), START, "07".into())]);
+    assert_eq!(world.list().await, [(PHONE.into(), START, "06".into())]);
 
     let put = world.put(PHONE, 8, &[second]).await;
     put.assert_status(StatusCode::OK);
