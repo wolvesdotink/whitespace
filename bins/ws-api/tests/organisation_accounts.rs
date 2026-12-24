@@ -1886,6 +1886,45 @@ async fn members_read_how_many_like_a_post_of_the_organisation_and_nobody_who(po
 }
 
 #[sqlx::test(migrations = false)]
+async fn editors_read_how_often_content_of_the_organisation_was_viewed(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, member) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    join(setup, owner, &member, &path(&org), "member").await;
+    let block = TextBlock::new("Moss.").unwrap();
+    let story = Story::new(org.account, setup.now(), StoryContent::Text(block)).unwrap();
+    let story = story.sign(&org.key).unwrap().as_bytes().to_vec();
+    let published = stories::put(setup, &editor, &story).await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    let post = post_of(setup, &editor, &org).await;
+    for (of, content) in [("posts", post), ("stories", stories::id(&story))] {
+        // The view of who published it does not count, another member's does.
+        for by in [&editor, &member, stranger] {
+            let seen = json!({"ids": [content]});
+            let reply = tell(setup, by, "POST", &format!("/{of}/views"), &seen).await;
+            assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+        }
+        ws_api::write_views(&setup.state).await;
+        let own = format!("/{of}/views?ids={content}");
+        let of_org = format!("{own}&organisation={}", id(&org));
+        for by in [&editor, owner] {
+            let counts = json!({"counts": [{"id": content, "views": 2}]});
+            assert_eq!(site.own(by, &of_org).await, counts, "{of}");
+            assert_eq!(site.own(by, &own).await, json!({"counts": []}), "{of}");
+        }
+        not_acting(&setup.call(&member, "GET", &of_org).await);
+        not_acting(&setup.call(stranger, "GET", &of_org).await);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn admins_block_for_the_organisation(pool: PgPool) {
     let site = moderated(pool).await;
     let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);

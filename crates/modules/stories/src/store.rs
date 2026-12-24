@@ -62,6 +62,7 @@ macro_rules! author_sees {
 
 mod publish;
 mod read;
+pub(crate) mod views;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
@@ -256,6 +257,7 @@ pub(crate) async fn delete(
             "No story of this account has this id.",
         ));
     };
+    views::forget(&mut tx, &[story_id.to_bytes().to_vec()]).await?;
     match cases.needed(&mut tx, &[*story_id], true).await?.first() {
         Some((_, case_id)) => {
             sqlx::query(
@@ -396,6 +398,7 @@ pub(crate) async fn remove_ended(
         .bind(ended_by)
         .execute(&mut *tx)
         .await?;
+        views::forget(&mut tx, &unneeded).await?;
         let count = sqlx::query(
             "DELETE FROM stories.stories WHERE story_id = ANY($1) AND published_at <= $2",
         )
@@ -442,6 +445,9 @@ pub(crate) async fn manifest_of(
 /// [`BATCH`] rows. Idempotent.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
+        "DELETE FROM stories.views WHERE story_id IN (
+             SELECT v.story_id FROM stories.views v JOIN stories.stories s USING (story_id)
+             WHERE s.account = $1 ORDER BY v.story_id LIMIT $2 FOR UPDATE OF v)",
         "DELETE FROM stories.stories WHERE story_id IN (
              SELECT story_id FROM stories.stories WHERE account = $1
              ORDER BY story_id LIMIT $2 FOR UPDATE)",

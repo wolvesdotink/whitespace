@@ -2,7 +2,7 @@
 
 The stories module: publishing text, image and video stories, serving an account's live stories until each ends, telling a person which accounts they follow have a live story, and deleting stories, in the Postgres schema `stories`. A story is the signed envelope of [the stories protocol](../../../docs/protocol/stories.md). The hub publishes a story by section 10, signs the publication record of the posts protocol (section 12.4 of [posts.md](../../../docs/protocol/posts.md)) with the hub media key, and serves both exactly as stored until the story ends, 86400 seconds after the publication time in the record. For an image or a video story the manifest must already be published through the media module, and the hub serves it with the manifest envelope, display hints and delisted objects, and for a video what the hub derived from it, as the posts module does for a post with media.
 
-The module depends on no other module crate and reads no other module's tables. It reads key standings and the hub clock through `KeyDirectory`, account standings through `AccountStanding`, whom an account follows through `FollowGraph`, the signed directory answers it serves through `HubDirectory`, and the media manifests through `ManifestRecords`, all of ws-core. It signs records through `HubRecordSigner`. It publishes one event, `media.manifest_released`, when a story with media ends, is deleted, withheld or served again, and keeps nothing about who read a story. `src/store.rs` gives the locks.
+The module depends on no other module crate and reads no other module's tables. It reads key standings and the hub clock through `KeyDirectory`, account standings through `AccountStanding`, whom an account follows through `FollowGraph`, the signed directory answers it serves through `HubDirectory`, and the media manifests through `ManifestRecords`, all of ws-core. It signs records through `HubRecordSigner`. It publishes one event, `media.manifest_released`, when a story with media ends, is deleted, withheld or served again, and keeps nothing about who read a story: only how often each was viewed. `src/store.rs` gives the locks.
 
 ## Routes
 
@@ -15,17 +15,20 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 | `DELETE /stories/{story_id}/pages/{project}` | yes | The owner or an admin takes a story off their project | 204, 400, 401, 403, 404, 410, 413 |
 | `GET /stories/{story_id}/publisher` | yes | Which member published a story of an organisation | 200, 400, 401, 404, 413 |
 | `GET /stories/by-account/{account}` | no | The live stories of an account or of a public project, newest first | 200, 400, 401, 500, 503 |
+| `POST /stories/views` | yes | Counts a view of each story the caller's device showed | 204, 400, 401, 413 |
+| `GET /stories/views` | yes | How often live stories of the caller were viewed | 200, 400, 401, 404, 413 |
 | `GET /stories/by-project/{project}` | yes | The live stories of a project, for its members also while it is not public | 200, 400, 401, 413, 500, 503 |
 | `GET /stories/following` | yes | The accounts and projects the caller follows that have a live story, by their newest story | 200, 400, 401, 410, 413, 500, 503 |
 
 The read by account takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it then answers 401 `sign_in_required`, whether the account has a live story or not.
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}`, and `DELETE /stories/{story_id}/pages/{project}`, are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher` and `GET /stories/by-project/{project}` are `account_read`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
+Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}`, and `DELETE /stories/{story_id}/pages/{project}`, are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher`, `GET /stories/by-project/{project}` and `GET /stories/views` are `account_read`, and a report of views is `view`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
 Bodies. Envelopes are base64url without padding, story ids 66 lowercase hex digits, account ids 32:
 
 - `PUT /stories/{story_id}` takes `{"story": "<envelope>"}`, for one in a project also `"project": "<32 hex digits>"`, and answers `{"story_id": "…", "publication": "<record>"}`.
 - `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A story in a project also has `project`, and the caller's own that was taken off it `"taken_off": true`. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
+- `POST /stories/views` and `GET /stories/views` take and answer what [the routes for posts](../posts/README.md#views) do, with story ids.
 - `GET /stories/following` takes no query and no body and answers `{"accounts": [{"account", "kind", "newest_story_id"}], "rule": "newest_first"}`.
 
 An example: a creator publishes a story, and a viewer reads the account's stories.
@@ -131,6 +134,13 @@ The task `remove_ended` of `ws-worker` removes the row of every story that has e
 
 A story id that ended or was deleted is never published again, also after its row is gone. A publication needs P less than 300 seconds after the story's created at (section 8.3), and created at lies at most 300 seconds after the P it was first published at, so from E on every publication of the same envelope is refused: with `expired`, or with `story_deleted` while the row of a deleted story is still there. Until the worker removes it, the row of a deleted story keeps its id, its account and P.
 
+## Views
+
+An author reads how often each live story was viewed, and the editors, admins and owners of an organisation read it for its stories. Everything [the posts module says about views](../posts/README.md#views) holds here, with the table `stories.views`: also when the hub writes a view, and what the log and the row versions of the database can still narrow down on a quiet hub. What a story adds:
+
+- From the second the story ends no view counts, and the author reads no number any more. The views from before the end that still wait in memory are written within `VIEW_WRITE_INTERVAL` after it, so the number is final half a minute after the end. The row goes with the story's own, at the next round of the worker.
+- A report of an ended story answers 204 like any other. Rejected: refusing it, which `docs/PLAN.md` says, because one report holds several stories and the others would be lost with it.
+
 ## A moderation case
 
 `StoryRecords` implements `PublishedStories` of ws-core for the moderation module, on that module's transaction. `lock_live` finds a live story for a report and locks its row shared. `withhold` records the case in `withheld_by` for a story that has not ended: from the commit on no read serves it, its photo is for moderators alone, a retry gets `story_deleted`, and its author still finds it in their export and can delete it. `lift` clears the mark of that case, and the story is served again until E. `held_story` gives a moderator the story in any state.
@@ -159,7 +169,7 @@ The module adds the section `stories` to the account export (bundle format in `c
 
 | Kind | Data |
 |---|---|
-| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, and `taken_off`, whether it was taken off it; for an organisation also `published_by`, the member who published it, until they delete their account |
+| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, `taken_off`, whether it was taken off it, and `views`; for an organisation also `published_by`, the member who published it, until they delete their account |
 | `deleted_story` | `story_id`, `published_at` |
 | `voice_story` | `story_id`, `organisation`, `published_at`: a story the account published in the name of an organisation, until its end. It says nothing about what became of it, and leaves out one that was deleted or that only a case keeps |
 
@@ -204,5 +214,5 @@ These are the choices of the first version. The project owner may change any of 
 - Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
 - The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story.
 - Video stories on the phones: the web app writes and plays them, and the phones count one as a story they cannot show.
-- The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
+- The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
 - Stories of projects and of an organisation in the app. The app writes, shows and deletes text stories (`apps/mobile/README.md`).

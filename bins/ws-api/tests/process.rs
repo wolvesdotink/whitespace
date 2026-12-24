@@ -11,10 +11,13 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::database_url;
+use common::devices::Setup;
 use common::hub::{DIRECTORY_SEED, FRANKING_KEY, MEDIA_SEED, TempDir, certificate, root, seed_hex};
+use common::{database_url, stories};
 use sqlx::PgPool;
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
+use ws_protocol::post::TextBlock;
+use ws_protocol::story::StoryContent;
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
@@ -269,6 +272,48 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
     let status = server.wait_for_exit();
     assert!(status.success(), "ws-api exited with {status}");
     server.wait_for_log("stopped");
+}
+
+/// The hub holds a reported view in memory, and writes it before it exits.
+#[sqlx::test(migrations = false)]
+async fn a_view_that_waits_is_written_when_the_hub_stops(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let (author, reader) = (setup.device().await, setup.device().await);
+    let content = StoryContent::Text(TextBlock::new("Moss.").unwrap_or_else(|e| panic!("{e}")));
+    let story = stories::signed(&author, setup.now().as_secs(), content);
+    let published = stories::put(&setup, &author, &story).await;
+    assert_eq!(published.status.as_u16(), 201, "{:?}", published.body);
+
+    let mut server = Server::start(&database_url(&pool));
+    let listening = server.wait_for_log("listening");
+    let addr = listening["fields"]["addr"].as_str().unwrap_or_default();
+    let body = format!(r#"{{"ids":["{}"]}}"#, stories::id(&story));
+    let report = setup.signed(&reader, "POST", "/stories/views", &body);
+    let mut request = format!("POST /stories/views HTTP/1.1\r\nHost: {addr}\r\n");
+    for (name, value) in report.headers() {
+        let value = value.to_str().unwrap_or_else(|e| panic!("{e}"));
+        request += &format!("{name}: {value}\r\n");
+    }
+    request += &format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = TcpStream::connect(addr).unwrap_or_else(|e| panic!("{e}"));
+    let mut response = String::new();
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|()| stream.read_to_string(&mut response))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(response.starts_with("HTTP/1.1 204"), "{response}");
+
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+    let written: i64 = sqlx::query_scalar("SELECT views FROM stories.views")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(written, 1);
 }
 
 #[sqlx::test(migrations = false)]

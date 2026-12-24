@@ -29,6 +29,7 @@ use crate::records::{
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
 use crate::task::Task;
+use crate::views::{RecentViews, WaitingViews};
 use crate::{Error, dispatch};
 
 /// Shared state for route handlers and event handlers.
@@ -80,6 +81,9 @@ pub struct AppState {
     connected_nodes: Option<Arc<dyn ConnectedNodes>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
     push_providers: Arc<HashMap<PushKind, Arc<dyn PushProvider>>>,
+    recent_views: Arc<RecentViews>,
+    waiting_post_views: Arc<WaitingViews>,
+    waiting_story_views: Arc<WaitingViews>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -125,6 +129,9 @@ impl AppState {
             connected_nodes: None,
             comment_reviewer: None,
             push_providers: Arc::default(),
+            recent_views: Arc::new(RecentViews::new()),
+            waiting_post_views: Arc::default(),
+            waiting_story_views: Arc::default(),
             extensions: Arc::default(),
         }
     }
@@ -551,6 +558,21 @@ impl AppState {
     /// The provider that sends wake-ups of `kind`, if one is set.
     pub fn push_provider(&self, kind: PushKind) -> Option<&dyn PushProvider> {
         self.push_providers.get(&kind).map(AsRef::as_ref)
+    }
+
+    /// Which device saw what in the last minutes, for the counts of views.
+    pub fn recent_views(&self) -> &RecentViews {
+        &self.recent_views
+    }
+
+    /// The views of posts that this process counted and did not write yet.
+    pub fn waiting_post_views(&self) -> &WaitingViews {
+        &self.waiting_post_views
+    }
+
+    /// The views of stories that this process counted and did not write yet.
+    pub fn waiting_story_views(&self) -> &WaitingViews {
+        &self.waiting_story_views
     }
 
     /// The extension of type `T`, if one is set.

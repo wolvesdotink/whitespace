@@ -53,6 +53,8 @@
 //! with it the time of the payments module, and no worker runs the steps of
 //! that module: a control does. Without the setting the
 //! hub takes no payments, as every hub does today.
+//! The hub writes the views of posts and stories once a second, not every half
+//! minute as `ws-api` does.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it, or with `none`, the hub publishes none.
 //! The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings turn
@@ -510,6 +512,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         ..Limits::default()
     };
     let scans = tokio::spawn(ws_api::scan_videos(state.clone()));
+    let views = tokio::spawn(write_views(state.clone()));
     let app = ws_api::mount_storage(
         ws_api::app(&registry, state, limits)?,
         stored.router.clone(),
@@ -566,6 +569,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     )
     .await;
     scans.abort();
+    views.abort();
     if let Some(dispatcher) = dispatcher {
         stop(dispatcher).await;
     }
@@ -629,6 +633,15 @@ fn with_nodes(
     let state = state.with_extension(egress).with_extension(nodes);
     tokio::spawn(renew_node_leases(state.clone()));
     Ok(state)
+}
+
+/// Writes the views that wait once a second.
+async fn write_views(state: ws_core::AppState) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        interval.tick().await;
+        ws_api::write_views(&state).await;
+    }
 }
 
 /// Renews the leases at storage nodes until the process ends.

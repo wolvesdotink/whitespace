@@ -445,6 +445,18 @@ fn documents_the_posts_routes() {
             true,
             &["200", "400", "401", "404", "413", "429", "500", "503"][..],
         ),
+        (
+            "/posts/views",
+            "get",
+            true,
+            &["200", "400", "401", "404", "413", "429"][..],
+        ),
+        (
+            "/posts/views",
+            "post",
+            true,
+            &["204", "400", "401", "413", "429"][..],
+        ),
     ];
     let posts: usize = paths
         .as_object()

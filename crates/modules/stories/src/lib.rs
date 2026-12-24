@@ -193,6 +193,11 @@ impl Module for Stories {
                 "stories in a project",
                 include_str!("../migrations/0007_project.sql"),
             ),
+            Migration::new(
+                8,
+                "how often a story was viewed",
+                include_str!("../migrations/0008_views.sql"),
+            ),
         ]
     }
 
@@ -233,6 +238,18 @@ pub async fn remove_ended_now(state: &AppState) -> Result<u64, String> {
         .content_cases()
         .ok_or("the app cannot tell which stories a case needs")?;
     store::remove_ended(state.pool(), directory, cases)
+        .await
+        .map_err(|failure| error::loggable(&failure))
+}
+
+/// Writes the views of stories that wait in the memory of this process, as the
+/// posts module does for posts.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no story and no account.
+pub async fn write_views(state: &AppState) -> Result<(), String> {
+    store::views::add(state.pool(), state.waiting_story_views().take())
         .await
         .map_err(|failure| error::loggable(&failure))
 }

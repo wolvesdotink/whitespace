@@ -43,20 +43,15 @@ async fn write(
         let page = store::export_page(conn, account, after.clone())
             .await
             .map_err(export_error)?;
-        for (
-            story_id,
-            published_at,
-            envelope,
-            record,
-            published_by,
-            project,
-            for_members,
-            taken_off,
-        ) in &page
-        {
-            let id = ContentId::from_bytes(story_id)
-                .map_err(|_| ExportError::Internal("a story id that does not parse"))?
-                .to_text();
+        let ids = page.iter().map(|(id, ..)| store::content_id_from_db(id));
+        let ids: Vec<ContentId> = ids.collect::<Result<_, _>>().map_err(export_error)?;
+        let views = store::views::of(conn, account, &ids, None)
+            .await
+            .map_err(export_error)?;
+        for (story_id, row) in ids.iter().zip(&page) {
+            let (_, published_at, envelope, record, published_by, project, for_members, taken_off) =
+                row;
+            let id = story_id.to_text();
             let (kind, mut data) = match (envelope, record) {
                 (Some(envelope), Some(record)) => (
                     "story",
@@ -77,6 +72,11 @@ async fn write(
             };
             if let (Some(member), Some(fields)) = (published_by, data.as_object_mut()) {
                 fields.insert("published_by".to_owned(), crate::routes::hex(member).into());
+            }
+            if let Some((_, views)) = views.iter().find(|(id, _)| id == story_id)
+                && let Some(data) = data.as_object_mut()
+            {
+                data.insert("views".to_owned(), json!(views));
             }
             sink.record(kind, &data).await?;
         }

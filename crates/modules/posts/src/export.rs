@@ -7,7 +7,7 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, Event,
     ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ProjectDeleted, Subscription,
 };
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
 use crate::store::{self, ExportRow};
@@ -81,9 +81,16 @@ async fn write(
             let page = store::export_page(conn, account, deleted, after)
                 .await
                 .map_err(export_error)?;
+            let ids: Vec<ContentId> = page.iter().map(|row| row.post_id).collect();
+            let views = store::views::of(conn, account, &ids)
+                .await
+                .map_err(export_error)?;
             for row in &page {
-                let (kind, data) = record(row)
+                let (kind, mut data) = record(row)
                     .map_err(|_| ExportError::Internal("stored places that do not parse"))?;
+                if let Some((_, views)) = views.iter().find(|(id, _)| *id == row.post_id) {
+                    data["views"] = json!(views);
+                }
                 sink.record(kind, &data).await?;
             }
             match page.last() {

@@ -326,6 +326,7 @@ use ws_core::HubRecordSigner;
 
 mod explore;
 mod places;
+pub(crate) mod views;
 
 pub(crate) use explore::{draw_explore, explore_page};
 pub(crate) use places::{
@@ -839,6 +840,10 @@ pub(crate) async fn publish(
     .bind(wanted.is_none_or(|wanted| wanted.on_timeline))
     .execute(&mut *tx)
     .await?;
+    sqlx::query("INSERT INTO posts.views (post_id) VALUES ($1)")
+        .bind(&post_id.to_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
@@ -1056,6 +1061,7 @@ pub(crate) async fn delete(
             ));
         }
     };
+    views::forget(&mut tx, post_id).await?;
     if withheld {
         // The post stays for the decision and a complaint against it; a
         // lifting of the withholding deletes it.
@@ -2167,7 +2173,7 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 /// keys, which belong to the hub.
 ///
 /// Works in batches of at most [`ERASE_BATCH`] rows, each its own
-/// transaction, first the posts that are not deleted, through
+/// transaction, first their views, then the posts that are not deleted, through
 /// `posts_by_account_seq`, then the deleted ones, through
 /// `posts_deleted_by_account_seq`, last those of an organisation, through
 /// `posts_by_published_by`, and what was attached to `account`, an
@@ -2181,6 +2187,9 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 /// request of a deleted account again (identity section 9.5).
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
+        "DELETE FROM posts.views WHERE post_id IN (
+             SELECT v.post_id FROM posts.views v JOIN posts.posts p USING (post_id)
+             WHERE p.account = $1 ORDER BY v.post_id LIMIT $2 FOR UPDATE OF v)",
         "DELETE FROM posts.posts WHERE post_id IN (
              SELECT post_id FROM posts.posts WHERE account = $1 AND NOT deleted
              ORDER BY seq DESC LIMIT $2)",
