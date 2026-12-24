@@ -733,7 +733,7 @@ What the viewer may conclude is in sections 7 and 12.4. A post and its record ha
 
 The hub MUST require an identity section 10 signed publication request from the post's account that binds the exact post id, and MUST preserve the first publication time across retries and refuse republication of a deleted post id.
 
-A signed request binds the post id when its path, query or body carries the post id or the post envelope, since the signature of identity section 10.1 covers all three. Any device key of the account may sign it, not only the key that signed the post. A post that names an organisation as its account is signed with the organisation's voice key, which signs no request: a member asks for the publication with their own device key, and section 11 then runs with the organisation's account in place of the request's. The hub MUST check that the member is at least an editor of the organisation at the time it publishes. It answers everybody else `wrong_account`, before the checks below, so that the app of a member whose role ended does not take the answer for that of a replaced key. It publishes a new post only while the organisation's page is public, `page_not_public` otherwise. A viewer sees a post of the organisation, verifies it as any other, and is never told who published it. The hub accepts the request at the acceptance step of identity section 11, which refuses a replay and a request from a key revoked by then. For a collaboration, the creator's request may ask for publication at a later time: the hub records the post's receipt time when the envelope first arrives and the publication time when it publishes. A retry of a publication that the hub already performed gets the same record, and the hub keeps every deleted post id so that it never publishes one again. When the hub deletes the account (identity section 9.5), it may drop the account's deleted post ids with the rest of its data: it accepts no request of a deleted account, so none of these posts can be published again.
+A signed request binds the post id when its path, query or body carries the post id or the post envelope, since the signature of identity section 10.1 covers all three. Any device key of the account may sign it, not only the key that signed the post. A post that names an organisation as its account is signed with the organisation's voice key, which signs no request: a member asks for the publication with their own device key, and section 11 then runs with the organisation's account in place of the request's. The hub MUST check that the member is at least an editor of the organisation at the time it publishes. It answers everybody else `wrong_account`, before the checks below, so that the app of a member whose role ended does not take the answer for that of a replaced key. It publishes a new post only while the organisation's page is public, `page_not_public` otherwise. A viewer sees a post of the organisation, verifies it as any other, and is never told who published it. The hub accepts the request at the acceptance step of identity section 11, which refuses a replay and a request from a key revoked by then. A draft of a collaboration reaches the hub before anybody publishes it. The hub publishes it only once the other side approved it, and its receipt time stays that of the draft. A retry of a publication that the hub already performed gets the same record, and the hub keeps every deleted post id so that it never publishes one again. When the hub deletes the account (identity section 9.5), it may drop the account's deleted post ids with the rest of its data: it accepts no request of a deleted account, so none of these posts can be published again.
 
 Before it publishes a post, the hub MUST, in this order:
 
@@ -874,10 +874,10 @@ What the hub does:
 
 - For a post that a collaboration names as its deliverable, the hub refuses to publish without the label, with `missing_partnership_label`.
 - The brand's name next to the label comes from the hub's collaboration record. It is hub data. Without a record, the viewer shows the label without a brand.
-- The hub MAY mark a post that it finds to be an undisclosed advertisement, for example after a moderation decision. That mark is hub data, and the viewer shows it as the platform's, not as the creator's label.
+- The hub marks a post that a moderator found to be an undisclosed advertisement, by a decision `marked_as_ad` ([moderation](moderation.md), section 4). That mark is hub data beside the post, `"marked_as_ad": true` in every read of it, and the viewer MUST show it as the platform's, not as the creator's label. A post with the signed label never gets it. The creator cannot add the label to a published post. They publish it again with the label, under a new id, and delete the first. The same holds for a story.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
 
-A brand approves a deliverable by its post id, which covers the label with everything else. The hub then publishes exactly the envelope the brand approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
+The other side of a collaboration, such as a brand, approves a deliverable by its post id, which covers the label with everything else. Collaborations section 10 (`docs/protocol/collaborations.md`) says how it verifies the draft. The hub then publishes exactly the envelope that was approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
 
 Rejected alternatives:
 
@@ -1000,6 +1000,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 |---|---|
 | `page_not_found` | a request to show a post on a page or to take it off: no organisation or project with this id takes that from the caller |
 | `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `draft_not_approved` | the post is a draft of a collaboration ([collaborations protocol](collaborations.md), section 10) that the other side did not approve, or a newer draft or newer terms took its place |
 | `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
 | `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text, title or alt text not in NFC |
@@ -1048,7 +1049,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the format.
 
-1. How a brand approves a story, an open question of the stories protocol (its section 14).
+1. How a brand approves a story. Answered by section 10 of `docs/protocol/collaborations.md`.
 2. Whether a short video loops. The video block (section 8.6) does not say.
 3. Mentions and links as an optional extension of the text block (section 9.3): the byte ranges, how the hub checks that a mentioned account exists, and whether a mentioned account can remove itself from a post it did not sign.
 4. Edits (section 5.2). Constraints: an edit names the post id it replaces, comes from the same account, and older viewers must not show it as an unrelated post.

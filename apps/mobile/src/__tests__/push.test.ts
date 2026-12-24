@@ -39,9 +39,11 @@ function world(kind: Target["kind"] = "web") {
     target: null as string | null,
     taken: null as Target | null,
     takes: true,
-    /** What the account chose, and the title that this browser shows. */
+    /** What the account chose, and what this browser shows and opens. */
     news: { when: "off" } as News,
+    messages: false,
     title: null as string | null,
+    opens: null as string | null,
     /** The next answer of the hub, in place of its own, though it did as asked. */
     lost: null as "readPush" | "registerPush" | "removePush" | null,
   };
@@ -60,7 +62,7 @@ function world(kind: Target["kind"] = "web") {
     },
     subscribe: async (_, words) => {
       if (w.serviceDown) throw new Error("push service not available");
-      w.title = words.title;
+      [w.title, w.opens] = [words.title, words.opens];
       w.subscription ??= w.fresh.shift() ?? "";
       return w.subscription;
     },
@@ -79,6 +81,7 @@ function world(kind: Target["kind"] = "web") {
         application_server_key: w.key,
         registered: w.target === null ? null : kind,
         news: w.news,
+        messages: w.messages,
       }),
     registerPush: async (target) => {
       if (w.takes) [w.target, w.taken] = [w.subscription, target];
@@ -91,6 +94,10 @@ function world(kind: Target["kind"] = "web") {
     chooseNews: async (news) => {
       w.news = news;
       return { ok: true, value: news };
+    },
+    chooseMessages: async (on) => {
+      w.messages = on;
+      return { ok: true, value: on };
     },
   };
   /** The next start of the app: a new store over the same browser and hub. */
@@ -194,6 +201,10 @@ it("shows the words that go with what the account chose, on this device or anoth
   w.news = { when: "off" };
   await start();
   expect(w.title).toBe("sign-in");
+  // Messages have the words of news, which name no cause.
+  await store.chooseMessages(true, TEXTS);
+  await store.check(TEXTS);
+  expect([w.title, w.opens]).toEqual(["news", "/your-messages"]);
 });
 
 it("ends what the browser no longer shows, and what another account left", async () => {

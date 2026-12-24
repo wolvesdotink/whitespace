@@ -434,6 +434,9 @@ pub fn state(
         .with_project_places(ws_projects::PlaceRecords)
         .with_project_founding(ws_projects::PlaceRecords)
         .with_collaboration_requests(ws_collaborations::RequestRecords)
+        .with_post_drafts(ws_posts::DraftChecks)
+        .with_story_drafts(ws_stories::DraftChecks)
+        .with_collaboration_drafts(ws_collaborations::DraftRecords)
         .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
         .with_published_projects(ws_projects::PlaceRecords)
         .with_account_exports(registry.account_exports())
@@ -443,7 +446,7 @@ pub fn state(
         .with_connected_nodes(MediaRecords)
         .with_page_pictures(MediaRecords)
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-            ws_posts::PostsManifests,
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
             IdentityDirectory::new(),
         ))
         .with_published_posts(ws_app::published_posts())
@@ -455,7 +458,7 @@ pub fn state(
         )))
         .with_content_cases(ws_moderation::Cases)
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
-            ws_posts::PostsManifests,
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
             IdentityDirectory::new(),
         )))
         .with_derivation_signer(media_key.clone())
@@ -463,6 +466,10 @@ pub fn state(
         .with_message_checker(franking_keys.clone())
         .with_message_tagger(franking_keys)
         .with_conversations(ws_messaging::ConversationRecords)
+        .with_message_pushes(ws_notifications::MessageTargets(
+            Box::new(ws_social::SocialBlockCheck::new()),
+            Box::new(IdentityDirectory::new()),
+        ))
         .with_message_attachments(MediaRecords)
 }
 

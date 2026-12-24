@@ -61,6 +61,9 @@ fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Valu
     if let Some(topic) = row.topic {
         data["topic"] = json!(topic);
     }
+    if row.marked_as_ad {
+        data["marked_as_ad"] = json!(true);
+    }
     Ok(match &row.published {
         Some(published) => {
             data["envelope"] = json!(text::base64(&published.envelope));

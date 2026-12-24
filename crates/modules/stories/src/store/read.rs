@@ -33,6 +33,8 @@ pub(crate) struct Live {
     pub(crate) project: Option<AccountId>,
     /// Whether it was taken off that project.
     pub(crate) taken_off: bool,
+    /// Whether it has the hub's mark of an undisclosed advertisement.
+    pub(crate) marked_as_ad: bool,
     pub(crate) published_at: UnixTime,
     pub(crate) signer_key_id: KeyId,
     manifest_id: Option<ContentId>,
@@ -90,7 +92,8 @@ async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>,
 }
 
 /// A row as [`unended`] selects it: the story id, the account, P, the
-/// signer's key id, the manifest id, the project and whether it was taken off.
+/// signer's key id, the manifest id, the project, whether it was taken off and
+/// whether it has the hub's mark.
 type LiveRow = (
     Vec<u8>,
     Vec<u8>,
@@ -98,6 +101,7 @@ type LiveRow = (
     Vec<u8>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    bool,
     bool,
 );
 
@@ -120,11 +124,11 @@ async fn unended(
     };
     let rows: Vec<LiveRow> = sqlx::query_as(
         "SELECT s.story_id, s.account, s.published_at, s.signer_key_id, s.manifest_id, s.project,
-                s.taken_off
+                s.taken_off, s.marked_as_ad
          FROM unnest($1::bytea[]) AS f(account)
          CROSS JOIN LATERAL (
              (SELECT story_id, account, published_at, signer_key_id, manifest_id, project,
-                    taken_off
+                    taken_off, marked_as_ad
              FROM stories.stories
              WHERE account = f.account AND project IS NULL AND NOT deleted
                    AND withheld_by IS NULL AND published_at > $2
@@ -132,7 +136,7 @@ async fn unended(
              LIMIT $3)
              UNION ALL
              (SELECT story_id, account, published_at, signer_key_id, manifest_id, project,
-                    taken_off
+                    taken_off, marked_as_ad
              FROM stories.stories
              WHERE project = f.account AND NOT deleted AND withheld_by IS NULL
                    AND published_at > $2 AND (NOT for_members OR project = ANY($4))
@@ -150,12 +154,14 @@ async fn unended(
     .await?;
     rows.into_iter()
         .map(|row| {
-            let (story_id, account, published_at, signer, manifest_id, project, taken_off) = row;
+            let (story_id, account, published_at, signer, manifest_id, project, taken_off, marked) =
+                row;
             Ok(Live {
                 story_id: content_id_from_db(&story_id)?,
                 account: account_from_db(&account)?,
                 project: project.as_deref().map(account_from_db).transpose()?,
                 taken_off,
+                marked_as_ad: marked,
                 published_at: time_from_db(published_at)?,
                 signer_key_id: key_id_from_db(&signer)?,
                 manifest_id: manifest_id.as_deref().map(content_id_from_db).transpose()?,

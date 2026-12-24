@@ -29,7 +29,10 @@ const TERMS: CollaborationTerms = {
   sharesFigures: false,
   title: "Night Shift",
   agreed: "Mira brings the lamps.",
-  parts: [{ kind: "post", by: "first", lastDay: TODAY + 6, shows: "The loft at night." }],
+  parts: [
+    { kind: "post", by: "first", lastDay: TODAY + 6, shows: "The loft at night.", price: null },
+  ],
+  payment: null,
 };
 
 const version = (
@@ -175,7 +178,7 @@ it("writes the first version from the request, once nothing is missing", async (
 });
 
 it("removes a part, and asks for no public days when only stories are left", async () => {
-  const story = { ...TERMS.parts[0], kind: "story", shows: "A story." } as const;
+  const story = { kind: "story", shows: "A story.", price: null } as const;
   const parts = [...TERMS.parts, { ...story, by: "first", lastDay: TODAY } as const];
   const memory = hub([version({ parts })]);
   await open(memory);
@@ -188,7 +191,13 @@ it("removes a part, and asks for no public days when only stories are left", asy
 });
 
 it("keeps a part of what holds after its last day, and its owner", async () => {
-  const done = { kind: "post", by: "first", lastDay: TODAY - 1, shows: "Done." } as const;
+  const done = {
+    kind: "post",
+    by: "first",
+    lastDay: TODAY - 1,
+    shows: "Done.",
+    price: null,
+  } as const;
   const both = { first: "verified", second: "verified" } as const;
   const holding = version({ parts: [done] }, { signatures: both });
   const memory = hub([holding], { holds: 1, project: "d".repeat(32) });

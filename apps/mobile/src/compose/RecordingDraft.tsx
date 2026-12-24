@@ -53,8 +53,9 @@ export function recordingRefusalText(
 }
 
 /** Why the words of a recording keep its post back, or `null`. A sound needs a title. */
-export function wordsProblem({ copy, words }: DraftRecording): "over" | "title" | null {
+export function wordsProblem({ copy, words, cover }: DraftRecording): "over" | "title" | null {
   if (copy.kind === "making") return null;
+  if (cover !== null && altRoomOf(cover.altText).kind === "over") return "over";
   if (copy.poster !== null) return altRoomOf(words).kind === "over" ? "over" : null;
   const room = titleRoomOf(words).kind;
   return room === "over" || room === "empty" ? "title" : null;
@@ -73,6 +74,12 @@ export type RecordingDraftProps = {
   /** Takes the picture at this position, in seconds, as the video's. */
   onMoment: (seconds: number) => void;
   onRemove: () => void;
+  /** What a sound can do with a cover, on a draft that can have one. */
+  cover?: {
+    readonly onAdd: () => void;
+    readonly onAlt: (altText: string) => void;
+    readonly onRemove: () => void;
+  };
   /** The whole card, which takes focus once the file is picked. */
   cardRef: Ref<ComponentRef<typeof View>>;
 };
@@ -86,12 +93,13 @@ export function RecordingDraft({
   onWords,
   onMoment,
   onRemove,
+  cover: covering,
   cardRef,
 }: RecordingDraftProps) {
   const intl = useIntl();
   const theme = useTheme();
   const focused = useIsFocused();
-  const { name, words, copy } = recording;
+  const { name, words, copy, cover } = recording;
   const ready = copy.kind === "ready" ? copy : null;
   const poster = ready?.poster ?? null;
   const shown = useMemo(
@@ -99,14 +107,14 @@ export function RecordingDraft({
       ready && {
         medium: poster === null ? "sound" : "video",
         title: poster === null ? words : "",
-        altText: poster === null ? "" : words,
-        picture: poster?.uri ?? null,
+        altText: poster === null ? (cover?.altText ?? "") : words,
+        picture: poster?.uri ?? cover?.uri ?? null,
         ratio: poster === null ? 1 : poster.width / poster.height,
         seconds: ready.durationMillis / 1000,
         removed: false,
         open: ready.uri,
       },
-    [ready, poster, words],
+    [ready, poster, words, cover],
   );
   const room = poster === null ? titleRoomOf(words) : altRoomOf(words);
   const error =
@@ -180,6 +188,27 @@ export function RecordingDraft({
           {...(error !== undefined && { error })}
         />
       )}
+      {cover !== null && covering !== undefined && (
+        <CoverWords altText={cover.altText} editable={editable} {...covering} />
+      )}
+      {ready !== null &&
+        poster === null &&
+        cover === null &&
+        covering !== undefined &&
+        editable && (
+          <View style={{ gap: theme.space.sm }}>
+            <View style={{ flexDirection: "row" }}>
+              <PillButton
+                testID="compose-add-cover"
+                label={intl.formatMessage({ id: "compose.recording.addCover" })}
+                onPress={covering.onAdd}
+              />
+            </View>
+            <Text variant="caption" tone="muted">
+              {intl.formatMessage({ id: "compose.recording.coverPrivacy" })}
+            </Text>
+          </View>
+        )}
       {editable && (
         <View style={{ flexDirection: "row" }}>
           <PillButton
@@ -190,5 +219,45 @@ export function RecordingDraft({
         </View>
       )}
     </View>
+  );
+}
+
+/** The description of the cover, and what takes the cover away. */
+function CoverWords({
+  altText,
+  editable,
+  onAlt,
+  onRemove,
+}: {
+  altText: string;
+  editable: boolean;
+  onAlt: (altText: string) => void;
+  onRemove: () => void;
+}) {
+  const intl = useIntl();
+  const room = altRoomOf(altText);
+  return (
+    <>
+      <TextField
+        testID="compose-cover-alt"
+        label={intl.formatMessage({ id: "compose.recording.coverAlt" })}
+        hint={intl.formatMessage({ id: "compose.recording.coverAltHint" })}
+        multiline
+        value={altText}
+        onChangeText={onAlt}
+        disabled={!editable}
+        {...(room.kind === "over" && {
+          error: intl.formatMessage({ id: "compose.alt.over" }, { over: room.over }),
+        })}
+      />
+      {editable && (
+        <View style={{ flexDirection: "row" }}>
+          <PillButton
+            label={intl.formatMessage({ id: "compose.recording.removeCover" })}
+            onPress={onRemove}
+          />
+        </View>
+      )}
+    </>
   );
 }

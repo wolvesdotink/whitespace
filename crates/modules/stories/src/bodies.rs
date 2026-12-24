@@ -20,6 +20,10 @@ pub struct NewStory {
     /// and the 32 of the opening key, in base64url without padding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention: Option<String>,
+    /// For the story of a part of a collaboration, the id of its approved draft,
+    /// 66 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 /// A published story's id and its publication record.
@@ -64,6 +68,11 @@ pub struct StoryView {
     /// project, which nobody else reads. Absent for every other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub taken_off: bool,
+    /// Hub data, outside every signature: `true` if a moderator found that the
+    /// story is an advertisement without its author's label. A viewer shows it
+    /// as the platform's word, never as the author's. Absent for every other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// The opening of the story's mention, as the author's app sent it. Absent
     /// for a story without one, and once the name was taken out of it: a viewer
     /// says nothing about either.

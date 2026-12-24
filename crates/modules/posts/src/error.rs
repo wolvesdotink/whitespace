@@ -101,6 +101,9 @@ pub enum Code {
     /// public: its website is not verified, a moderator removed it, or none of
     /// its owners has an open account.
     PageNotPublic,
+    /// `draft_not_approved`: the post is a draft of a collaboration that the
+    /// other side did not approve, or whose approval counts no longer.
+    DraftNotApproved,
     /// `too_many_highlights`: the author has as many highlights as a profile
     /// shows, [`MAX_HIGHLIGHTS`](crate::MAX_HIGHLIGHTS).
     TooManyHighlights,
@@ -126,7 +129,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -158,6 +161,7 @@ impl Code {
         Self::PostIdMismatch,
         Self::PostDeleted,
         Self::PageNotPublic,
+        Self::DraftNotApproved,
         Self::TooManyHighlights,
         Self::PageNotFound,
         Self::PostNotFound,
@@ -201,6 +205,7 @@ impl Code {
             Self::PostIdMismatch => "post_id_mismatch",
             Self::PostDeleted => "post_deleted",
             Self::PageNotPublic => "page_not_public",
+            Self::DraftNotApproved => "draft_not_approved",
             Self::TooManyHighlights => "too_many_highlights",
             Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
@@ -221,10 +226,10 @@ impl Code {
     /// break a rule: the manifest's expiry, a block that names no original of
     /// it or the wrong kind, an unused original, a file that is not what its
     /// block says. A deleted post id is 409: the hub's records rule it
-    /// out. So is a topic that a moderator took off, a page that is not public, a highlight beyond the most there
-    /// can be, a manifest the hub does not hold and an original it has not
-    /// finished with: the client registers the manifest, and the same
-    /// post then passes. An unknown post or page is 404. A request for a deleted
+    /// out. So is a topic that a moderator took off, a page that is not public,
+    /// a draft that nobody approved, a highlight beyond the most there can be, a
+    /// manifest the hub does not hold and an original it has not finished with:
+    /// the client registers the manifest, and the same post then passes. An unknown post or page is 404. A request for a deleted
     /// account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -257,6 +262,7 @@ impl Code {
             | Self::PosterMissing => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostDeleted
             | Self::PageNotPublic
+            | Self::DraftNotApproved
             | Self::TooManyHighlights
             | Self::TopicRemoved
             | Self::ManifestMismatch
@@ -410,6 +416,37 @@ impl From<LookupError> for Failure {
     }
 }
 
+impl Failure {
+    /// The refusal as another module passes it on, or what that module treats
+    /// as a failed lookup.
+    pub(crate) fn answered(self) -> Result<Box<Problem>, LookupError> {
+        match self {
+            Self::Refused {
+                code,
+                detail,
+                block,
+            } => Ok(Box::new(refusal(code, detail, block))),
+            Self::Problem(problem) => Ok(Box::new(problem)),
+            Self::RateLimited(refused) => Ok(Box::new(refused.problem())),
+            Self::Database(err) => Err(LookupError::Database(err)),
+            Self::HubKeyUnusable(why) => Err(LookupError::HubKeyUnusable(why)),
+            Self::Busy => Err(LookupError::Busy),
+            Self::Internal(what) => Err(LookupError::Internal(what)),
+            Self::SignInRequired => Err(LookupError::Internal("a signed request has no caller")),
+        }
+    }
+}
+
+fn refusal(code: Code, detail: &'static str, block: Option<u32>) -> Problem {
+    let problem = Problem::new(code.status())
+        .with_code(code.as_str())
+        .with_detail(detail);
+    match block {
+        Some(block) => problem.with_block(block),
+        None => problem,
+    }
+}
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
@@ -417,15 +454,7 @@ impl IntoResponse for Failure {
                 code,
                 detail,
                 block,
-            } => {
-                let mut problem = Problem::new(code.status())
-                    .with_code(code.as_str())
-                    .with_detail(detail);
-                if let Some(block) = block {
-                    problem = problem.with_block(block);
-                }
-                problem.into_response()
-            }
+            } => refusal(code, detail, block).into_response(),
             Self::Problem(problem) => problem.into_response(),
             Self::RateLimited(refused) => refused.into_response(),
             Self::SignInRequired => ws_core::sign_in_required(),

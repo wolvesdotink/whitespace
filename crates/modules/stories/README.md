@@ -27,8 +27,8 @@ Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}`, `DELETE 
 
 Bodies. Envelopes are base64url without padding, story ids 66 lowercase hex digits, account ids 32:
 
-- `PUT /stories/{story_id}` takes `{"story": "<envelope>"}`, for one in a project also `"project": "<32 hex digits>"`, for one signed with a mention also `"mention": "<its opening>"`, and answers `{"story_id": "…", "publication": "<record>"}`.
-- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A story in a project also has `project`, and the caller's own that was taken off it `"taken_off": true`. A story with a mention also has `mention`, its opening, while the name stands. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
+- `PUT /stories/{story_id}` takes `{"story": "<envelope>"}`, for one in a project also `"project": "<32 hex digits>"`, for one signed with a mention also `"mention": "<its opening>"`, for the part of a collaboration also `"draft": "<the id of its approved draft>"`, and answers `{"story_id": "…", "publication": "<record>"}`.
+- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A story in a project also has `project`, and the caller's own that was taken off it `"taken_off": true`. One that a moderator found to be an advertisement without its author's label has `"marked_as_ad": true`, the hub's word, as [for posts](../posts/README.md#the-mark-of-an-advertisement). A story with a mention also has `mention`, its opening, while the name stands. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
 - `POST /stories/views` and `GET /stories/views` take and answer what [the routes for posts](../posts/README.md#views) do, with story ids.
 - `GET /stories/following` takes no query and no body and answers `{"accounts": [{"account", "kind", "newest_story_id"}], "rule": "newest_first"}`.
 
@@ -70,6 +70,7 @@ Every refusal is a problem detail with a `code`.
 | `media_not_scanned` | 409 | The hub holds no pixel size for the image or the poster, which was delisted or not scanned yet, or has not finished with the video |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
 | `page_not_public` | 409 | The story names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `draft_not_approved` | 409 | The other side of the collaboration did not approve `draft`, or the story shows something else than it. Or the story is a draft itself |
 | `mention_refused` | 409 | The story cannot mention this account: the story's own, no person with an open account, one that is not in the private project the story is for, or one in a block with the story's account or with the member who asks. The answer does not say which |
 | `unsupported_block` | 422 | The story's block is one this version cannot show, or a video while `WS_API_VIDEO_STORIES` is `off` |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |
@@ -79,7 +80,9 @@ Every refusal is a problem detail with a `code`.
 | `poster_missing` | 422 | The video has no poster |
 | `media_refused` | 422 | The scan refused the video, or the hub delisted it |
 | `duration_mismatch` | 422 | The video does not play for as long as the block states |
+| `video_too_long` | 422 | The video of a draft plays for more than 60 seconds. The media module says it of a story |
 | `lasting_manifest` | 422 | A story names a manifest without an expiry time |
+| `expiring_manifest` | 422 | A draft of a story, which the collaborations module asks about, names one with an expiry time |
 | `aspect_mismatch` | 422 | The image's pixel size does not match 9:16, the video is not shown at the size its block states, or the poster has another shape. A video block that is not 9:16 is `malformed` |
 | `unused_media` | 422 | The manifest lists an original the story does not show |
 | `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The text or alt text breaks the publish rule of posts section 9.1, or exceeds its limit (section 9.5, as section 14 of the stories protocol says until stories get their own limit) |
@@ -105,7 +108,7 @@ The hub clock never goes back, so P never decreases. A revocation of the signing
 
 ## A mention
 
-A story can mention one person ([section 7.6 of the protocol](../../../docs/protocol/stories.md)). The signed story holds a commitment, and the hub the opening that names the account, in the column `mention` of the story's row and nowhere else: no event, no log line and no second table holds it, and the module keeps no request. `stories.mention_changed` says that a mention began or ended, with the story id alone. The notifications module then asks `PublishedStories::lock_mentioned` whom the story mentions now, and tells that person or removes what it told them.
+A story can mention one person ([section 7.6 of the protocol](../../../docs/protocol/stories.md)). The signed story holds a commitment, and the hub the opening that names the account, in the column `mention` of the story's row: no event and no log line holds it, and the module keeps no request. The collaborations module holds the opening of a draft that two sides look at, until the story runs. `stories.mention_changed` says that a mention began or ended, with the story id alone. The notifications module then asks `PublishedStories::lock_mentioned` whom the story mentions now, and tells that person or removes what it told them.
 
 Whom a story can mention is asked once, when the story is published, under locks on the accounts and on a block between the story's account and the person, so that a deletion or a block that begins meanwhile finds the row. For a story of an organisation a block between the person and the member who asks counts too. In a private project only its members can be mentioned: a mention would tell anybody else that the story is there. The lock leaves the person the row in `social.accounts` that a like or a follow makes too, with their account id and nothing of the story or its author; it stays until their account is deleted.
 
@@ -187,7 +190,7 @@ The module adds the section `stories` to the account export (bundle format in `c
 
 | Kind | Data |
 |---|---|
-| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, `taken_off`, whether it was taken off it, `mention`, the opening of its mention, or null, and `views`; for an organisation also `published_by`, the member who published it, until they delete their account |
+| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, `taken_off`, whether it was taken off it, `marked_as_ad`, whether it has the hub's mark of an advertisement, `mention`, the opening of its mention, or null, and `views`; for an organisation also `published_by`, the member who published it, until they delete their account |
 | `deleted_story` | `story_id`, `published_at` |
 | `voice_story` | `story_id`, `organisation`, `published_at`: a story the account published in the name of an organisation, until its end. It says nothing about what became of it, and leaves out one that was deleted or that only a case keeps |
 | `story_mention` | `story_id`, `published_at`: a story of somebody else that mentions the account, while the name stands. It says nothing about whose it is, and leaves out one that only a case keeps |

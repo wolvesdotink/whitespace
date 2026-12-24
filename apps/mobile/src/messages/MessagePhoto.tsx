@@ -22,26 +22,27 @@ import type { ConversationStore, Picture, Upload } from "./store";
 /** The flattest and the tallest frame of a photo. A changed client can send a line of pixels. */
 const [TALL, FLAT] = [0.5, 2];
 
-/** The field of a message to `account`, whose words describe the photo once one is chosen. */
+/** The field of a message to `place`, a person or a group, whose words describe the photo once one is chosen. */
 export function MessageWriter({
   ref,
   api,
   store,
-  account,
+  place,
   name,
   open,
 }: {
-  ref: RefObject<FocusTarget | null>;
+  ref?: RefObject<FocusTarget | null>;
   api: AccountApi;
   store: ConversationStore;
-  account: string;
-  name: string;
+  place: string;
+  /** What the person is called, or `null` for a group. */
+  name: string | null;
   /** The conversation that takes the message. */
   open: string;
 }) {
   const intl = useIntl();
   const maxHeight = usePhotoMaxHeight();
-  const get = () => store.photoOf(account);
+  const get = () => store.photoOf(place);
   const chosen = useSyncExternalStore(store.subscribe, get, get);
   const photo = chosen?.kind === "ready" ? chosen.photo : null;
   useUnloadGuard(chosen !== null && chosen.kind !== "refused");
@@ -53,7 +54,7 @@ export function MessageWriter({
     picking.current = true;
     try {
       const [file] = (await kit?.pick(false)) ?? [];
-      if (file !== undefined) await store.choosePhoto(account, file);
+      if (file !== undefined) await store.choosePhoto(place, file);
     } finally {
       picking.current = false;
     }
@@ -62,7 +63,10 @@ export function MessageWriter({
     chosen?.kind === "making"
       ? intl.formatMessage({ id: "compose.photo.making" }, { photos: 1 })
       : photo !== null
-        ? intl.formatMessage({ id: "messages.photo.about" }, { name })
+        ? intl.formatMessage(
+            { id: name === null ? "messages.group.photo.about" : "messages.photo.about" },
+            { name },
+          )
         : null;
   return (
     <>
@@ -90,12 +94,12 @@ export function MessageWriter({
         label={intl.formatMessage({
           id: photo === null ? "messages.label" : "messages.photo.label",
         })}
-        draft={account}
+        draft={place}
         store={store}
         ready={chosen?.kind !== "making"}
         mayBeEmpty={photo !== null}
         send={(text) =>
-          photo === null ? store.send(open, text) : store.sendPhoto(open, account, text)
+          photo === null ? store.send(open, text) : store.sendPhoto(open, place, text)
         }
         beside={(busy) =>
           kit !== undefined && (
@@ -104,7 +108,7 @@ export function MessageWriter({
                 id: photo === null ? "storyWriter.addPhoto" : "storyWriter.removePhoto",
               })}
               disabled={busy}
-              onPress={() => (photo === null ? void pick() : store.dropPhoto(account))}
+              onPress={() => (photo === null ? void pick() : store.dropPhoto(place))}
             />
           )
         }

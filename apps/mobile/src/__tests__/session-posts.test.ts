@@ -271,6 +271,16 @@ describe("posts of other accounts", () => {
     expect(req?.signed).toBe(false);
   });
 
+  it("say of a post that the hub marked it as advertising, and of no other", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, ...page } = signedPage();
+    const marked = posts.map((post) => ({ ...post, marked_as_ad: true }));
+    hub.pages.set("feed", { ...page, posts: [...marked, ...posts] });
+    const feed = await api.readFeed(null);
+    expect(feed.ok && feed.value.posts.map((post) => "markedAsAd" in post)).toEqual([true, false]);
+  });
+
   it("read the posts of a topic unsigned, each with its topic unless the app does not know it", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -835,6 +845,24 @@ describe("a post by an organisation", () => {
       problem: { kind: "voice", why: "key" },
     });
   });
+});
+
+it("signs a sound with its title and its cover, and refuses a description of the cover over the limit", async () => {
+  const { api } = await signedIn();
+  const cover = { contentId: `01${"c0".repeat(32)}`, size: 9, altText: " A tower.\n" };
+  const file = { contentId: `01${"50".repeat(32)}`, size: 8, durationMillis: 900 };
+  const prepared = (altText: string) => {
+    const recording = { ...file, words: " Bells ", poster: null, cover: { ...cover, altText } };
+    const words = { text: "", language: null, paidPartnership: false, photos: [], recording };
+    const ways = { places: ON_PROFILE, commentsFrom: "everyone", topic: null } as const;
+    return api.preparePost({ ...words, ...ways, organisation: null }, null);
+  };
+  const sound = { ...file, title: "Bells", cover: { ...cover, altText: "A tower." } };
+  expect(prepared(cover.altText)).toMatchObject({
+    pending: { blocks: [{ kind: "sound", sound }] },
+  });
+  const over = { ok: false, fault: { code: "too_long", block: 0 } };
+  expect(prepared("a".repeat(70_000))).toEqual(over);
 });
 
 describe("posts that claim the own account", () => {

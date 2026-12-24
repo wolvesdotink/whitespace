@@ -33,7 +33,7 @@
 //! A manifest can carry an expiry time, which makes it a story. It stops
 //! verifying at that time plus the clock skew, and so do its derivations.
 //! [`RetainedManifest`] is the one way to read an expired story, for the
-//! creator's archive and a collaboration record.
+//! creator's archive.
 //!
 //! The [`identity`] module adds device certificates, MLS key certificates,
 //! revocations and signed API requests, which say which keys act for which

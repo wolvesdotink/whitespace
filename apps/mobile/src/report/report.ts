@@ -27,6 +27,7 @@ export const CATEGORIES: Readonly<Record<Category, MessageId>> = {
   intellectual_property: "report.category.intellectual_property",
   privacy: "report.category.privacy",
   spam: "report.category.spam",
+  unlabelled_ad: "report.category.unlabelled_ad",
   other: "report.category.other",
 };
 
@@ -38,8 +39,8 @@ export function isCategory(value: string): value is Category {
  * What a report is about: a post, a comment, which the hub names together
  * with the post it stands under, a story, a profile, an organisation, a
  * project, what the other side wrote in a request to work together, or
- * messages of one conversation that `account` sent. Their `conversation` is
- * null until the person chose some, and where nobody chooses.
+ * messages of one conversation that `account` sent. Both are null until the
+ * person chose some, and the `conversation` also where nobody chooses.
  */
 export type Subject =
   | { readonly kind: "post"; readonly post: string }
@@ -51,7 +52,7 @@ export type Subject =
   | { readonly kind: "request"; readonly request: string }
   | {
       readonly kind: "messages";
-      readonly account: string;
+      readonly account: string | null;
       readonly conversation: string | null;
     };
 
@@ -124,7 +125,13 @@ export const VOICE_WORDS = {
 } as const satisfies Record<string, MessageId>;
 
 /** The categories in the order the form offers them, the protocol's. */
-export const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
+const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
+
+/** The categories the form offers for `subject`: only a post and a story can lack their author's label. */
+export const categoriesFor = ({ kind }: Subject): readonly Category[] =>
+  kind === "post" || kind === "story"
+    ? CATEGORY_ORDER
+    : CATEGORY_ORDER.filter((category) => category !== "unlabelled_ad");
 
 /** What the person entered, as typed. It lives in the form's memory only. */
 export type ReportDraft = {

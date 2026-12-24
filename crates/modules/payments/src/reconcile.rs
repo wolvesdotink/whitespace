@@ -11,8 +11,8 @@
 use sqlx::PgPool;
 use tracing::warn;
 use ws_core::{
-    BalanceOwner, BalanceTransaction, BalanceTransactionKind, ChargeId, CheckoutId, DisputeId,
-    PayoutId, ProviderError, RefundId, WebhookEvent,
+    AppState, BalanceOwner, BalanceTransaction, BalanceTransactionKind, ChargeId, CheckoutId,
+    DisputeId, PayoutId, ProviderError, RefundId, WebhookEvent,
 };
 use ws_protocol::UnixTime;
 
@@ -33,10 +33,11 @@ const ROUND: i64 = 100 * 100;
 /// Compares the ledger with the provider if it is time to. Answers `false`
 /// if it is not. `now` is the database's time when the step begins.
 pub async fn reconcile_step(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
     now: UnixTime,
 ) -> Result<bool, Error> {
+    let pool = state.pool();
     let claimed: Option<Option<i64>> = sqlx::query_scalar(
         "UPDATE payments.reconciled SET next_try = $1 + $2 WHERE next_try <= $1 RETURNING read_at",
     )
@@ -55,12 +56,12 @@ pub async fn reconcile_step(
         write_down(pool, &moved, now).await?;
         apply_balance_transaction(pool, &moved, now).await?;
     }
-    read_again(pool, service, now).await?;
+    read_again(state, service, now).await?;
     // What moved no money yet is in no movement.
     let refunds = ask(provider.list_refunds(since)).await?.into_iter();
     let disputes = ask(provider.list_disputes(since)).await?.into_iter();
     for seen in refunds.map(Seen::Refund).chain(disputes.map(Seen::Dispute)) {
-        if let Err(error) = enter(pool, service, None, &seen, now, true).await {
+        if let Err(error) = enter(pool, Some(state), service, None, &seen, now, true).await {
             warn!(error = %error.loggable(), "payments: cannot enter an object");
         }
     }
@@ -133,7 +134,11 @@ async fn write_down(
 
 /// Reads what differs and what is open from the provider and applies it. The
 /// transfer worker looks for the transfer of a `sent` intent itself.
-async fn read_again(pool: &PgPool, service: &PaymentService, now: UnixTime) -> Result<(), Error> {
+async fn read_again(
+    state: &AppState,
+    service: &PaymentService,
+    now: UnixTime,
+) -> Result<(), Error> {
     // Charges come first: the rest of a payment waits for its charge. The
     // order of the others is random, so one without an answer does not keep
     // the same ones from being read each time.
@@ -143,17 +148,19 @@ async fn read_again(pool: &PgPool, service: &PaymentService, now: UnixTime) -> R
          UNION SELECT CASE stage WHEN 'pending' THEN 'refund' ELSE 'dispute' END, id \
              FROM payments.claims WHERE stage IN ('pending', 'inquiry', 'open') \
          UNION SELECT 'checkout', checkout_id \
-             FROM payments.support JOIN payments.payments ON id = payment \
+             FROM (SELECT payment, checkout_id, ended, expires_at FROM payments.support \
+                 UNION ALL SELECT payment, checkout_id, ended, expires_at FROM payments.parts) s \
+                 JOIN payments.payments ON id = payment \
              WHERE checkout_id IS NOT NULL AND charge_id IS NULL AND NOT ended AND expires_at <= $1) \
          ORDER BY kind <> 'charge', random()",
     )
     .bind(seconds(now))
-    .fetch_all(pool)
+    .fetch_all(state.pool())
     .await?;
     for (kind, id) in objects {
         // One that cannot be read keeps nobody from the others. A provider
         // that does not answer would keep the transfers waiting.
-        if let Err(error) = read(pool, service, &kind, id, now).await {
+        if let Err(error) = read(state, service, &kind, id, now).await {
             warn!(kind, error = %error.loggable(), "payments: cannot read an object again");
             if let Error::Provider(ProviderError::Transient(_)) = error {
                 break;
@@ -164,7 +171,7 @@ async fn read_again(pool: &PgPool, service: &PaymentService, now: UnixTime) -> R
 }
 
 async fn read(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
     kind: &str,
     id: String,
@@ -175,7 +182,7 @@ async fn read(
             // No event names a charge.
             let charge = ask(service.provider.read_charge(&ChargeId::new(id))).await?;
             let seen = Seen::Charge(charge);
-            return enter(pool, service, None, &seen, now, true)
+            return enter(state.pool(), Some(state), service, None, &seen, now, true)
                 .await
                 .map(|_| ());
         }
@@ -187,5 +194,5 @@ async fn read(
         },
         _ => WebhookEvent::RefundChanged(RefundId::new(id)),
     };
-    hear(pool, service, None, &changed, now).await.map(|_| ())
+    hear(state, service, None, &changed, now).await.map(|_| ())
 }

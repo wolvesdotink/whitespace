@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { png } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import { appDir } from "../harness/paths";
 import { openComposer, openTab, postButton, signedInAccount } from "../support/app";
@@ -112,12 +113,20 @@ test("files the hub refuses are refused before the upload, and a sound needs a t
   await expect(page.getByTestId("compose-blocked")).toHaveText(text("compose.blocked.title"));
   await expect(postButton(page)).toBeDisabled();
   await words(page).fill("A test tone");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("compose-add-cover").click();
+  await (await chooser).setFiles({
+    name: "tower.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png(320, 240, 1)),
+  });
+  await page.getByTestId("compose-cover-alt").fill("A tower.");
   expect(sent).toEqual([]);
   await postButton(page).click();
-  await expect(page.getByTestId("own-timeline").getByText("A test tone")).toBeVisible({
-    timeout: 60_000,
-  });
-  expect(sent).toHaveLength(1);
+  const timeline = page.getByTestId("own-timeline");
+  await expect(timeline.getByText("A test tone")).toBeVisible({ timeout: 60_000 });
+  await expect(timeline.getByRole("img", { name: "A tower." })).toBeVisible();
+  expect(sent).toHaveLength(2);
 });
 
 test("a broken upload and a stopped one keep the video and its words, and a reload asks first", async ({

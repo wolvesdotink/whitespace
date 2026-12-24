@@ -9,14 +9,15 @@
 use std::collections::BTreeSet;
 
 use sqlx::PgConnection;
-use ws_core::{AppState, Caller, Conversations, LookupFuture, Standing, hex};
+use ws_core::{AppState, Caller, Conversations, LookupFuture, Standing, ThreadGroup, hex};
 use ws_mls::{CheckedCommit, CommitChange, DeviceKeyAnswer, HubError, HubGroup};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
 use crate::error::{Code, Failure};
 use crate::founder::{self, Origin};
-use crate::queues::{self, EntryKind};
+use crate::queues::{self, EntryKind, Of};
 use crate::store::{self, Tx};
+use crate::threads;
 
 /// Largest `GroupInfo` and tree of epoch 0. Each holds one leaf at most, so
 /// it is smaller than a key package.
@@ -58,6 +59,15 @@ pub fn not_reachable(account: &AccountId) -> Failure {
     Failure::refuse(
         Code::NotReachable,
         format!("The account {account} cannot be reached."),
+    )
+}
+
+/// The refusal of a message in a thread, or of a new one, while its people
+/// cannot write to each other. It gives no reason.
+pub fn thread_closed() -> Failure {
+    Failure::refuse(
+        Code::ThreadClosed,
+        "Nobody writes in this thread at the moment.",
     )
 }
 
@@ -209,8 +219,9 @@ async fn lock_at(
     group: &GroupId,
     revision: i64,
 ) -> Result<Origin, Failure> {
-    let (now_at, direct, founder): (i64, _, _) = sqlx::query_as(
-        "SELECT revision, direct, founder FROM messaging.groups WHERE group_id = $1 FOR UPDATE",
+    let (now_at, direct, founder, thread): (i64, _, _, _) = sqlx::query_as(
+        "SELECT revision, direct, founder, thread FROM messaging.groups \
+         WHERE group_id = $1 FOR UPDATE",
     )
     .bind(&group[..])
     .fetch_optional(conn)
@@ -219,11 +230,16 @@ async fn lock_at(
     if revision != now_at {
         return Err(HubError::EpochConflict.into());
     }
-    Ok(Origin { direct, founder })
+    Ok(Origin {
+        direct,
+        founder,
+        thread,
+    })
 }
 
 /// Creates a group from its epoch 0 and its first commit (messaging section
-/// 7.3). Returns its id and its epoch.
+/// 7.3), for the thread of the request `thread` if one is named (section 7.9).
+/// Returns its id and its epoch.
 ///
 /// A group id it knows ends in `epoch_conflict` before any other check of the
 /// group, so a creator that got no answer learns that the first try counted.
@@ -233,41 +249,73 @@ pub async fn create(
     group_info: Vec<u8>,
     tree: Vec<u8>,
     sent: Commit,
+    thread: Option<[u8; 16]>,
     now: UnixTime,
 ) -> Result<(GroupId, i64), Failure> {
     if group_info.len().max(tree.len()) > MAX_SINGLE_LEAF_SIZE {
         return Err(HubError::OverLimit.into());
     }
-    let known = "SELECT EXISTS (SELECT 1 FROM messaging.groups WHERE group_id = $1)";
-    let known = sqlx::query_scalar(known).bind(HubGroup::id_in(&group_info)?);
-    if known.fetch_one(state.pool()).await? {
+    let id = HubGroup::id_in(&group_info)?;
+    let known = || {
+        let known = "SELECT EXISTS (SELECT 1 FROM messaging.groups WHERE group_id = $1)";
+        sqlx::query_scalar(known).bind(id.clone())
+    };
+    if known().fetch_one(state.pool()).await? {
         return Err(HubError::EpochConflict.into());
     }
     let base =
         move |sender: &DeviceKeyAnswer<'_>| HubGroup::create(sender, &group_info, &tree, now);
     let checked = check(state, caller, base, sent, now).await?;
     let mut tx = begin(state, caller, &checked.change.added).await?;
+    if let Some(thread) = &thread {
+        let people = threads::people(state, &mut tx, thread).await?;
+        if !people.accounts.contains(&caller.account()) {
+            return Err(HubError::NotAMember.into());
+        }
+        if !people.open {
+            return Err(thread_closed());
+        }
+        // Alone it would keep the others from a group of their own.
+        if checked.accounts.len() < 2 {
+            return Err(HubError::Malformed.into());
+        }
+    }
     let (direct, founder) = match checked.accounts[..] {
+        _ if thread.is_some() => (None, None),
         [a, b] => (
             Some(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()]),
             None,
         ),
         _ => (None, Some(caller.account().as_bytes().to_vec())),
     };
-    let origin = Origin { direct, founder };
+    let origin = Origin {
+        direct,
+        founder,
+        thread: thread.map(Vec::from),
+    };
     let created = sqlx::query(
-        "INSERT INTO messaging.groups (group_id, epoch, direct, founder, state) \
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+        "INSERT INTO messaging.groups (group_id, epoch, direct, founder, thread, state) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
     )
     .bind(&checked.group[..])
     .bind(checked.epoch)
     .bind(&origin.direct)
     .bind(&origin.founder)
+    .bind(&origin.thread)
     .bind(&checked.state)
     .execute(&mut *tx)
     .await?;
     if created.rows_affected() == 0 {
-        return Err(HubError::EpochConflict.into());
+        // Of two that create at once, the second waited for the first.
+        let same = known().fetch_one(&mut *tx).await?;
+        return Err(if same {
+            HubError::EpochConflict.into()
+        } else {
+            Failure::refuse(
+                Code::ThreadExists,
+                "Another device created the group of this thread. It adds the others.",
+            )
+        });
     }
     let creator = [(caller.key_id(), caller.account())];
     add_members(&mut tx, &checked.group, &creator, &BTreeSet::new()).await?;
@@ -340,8 +388,8 @@ pub async fn leave(
         statement.execute(&mut *tx).await?;
     }
     if !drop_abandoned(&mut tx, &group).await? {
-        let kind = EntryKind::Leave;
-        let to = queues::recipients(&mut tx, &group, kind, &[device.as_bytes().to_vec()]).await?;
+        let (kind, own) = (EntryKind::Leave, [device.as_bytes().to_vec()]);
+        let to = queues::recipients(&mut tx, &group, kind, &own, None).await?;
         let mut ids = Vec::with_capacity(proposals.len());
         for proposal in &proposals {
             ids.push(queues::put(&mut tx, &group, kind, proposal, None, None, &to).await?);
@@ -351,7 +399,8 @@ pub async fn leave(
     Ok(tx.commit().await?)
 }
 
-/// Makes `devices` members of `group`, also those that were and come back.
+/// Makes `devices` members of `group`, also those that were and come back. What
+/// still waits for one from an earlier membership counts from the start.
 async fn add_members(
     conn: &mut PgConnection,
     group: &GroupId,
@@ -361,8 +410,13 @@ async fn add_members(
     let (keys, accounts) = columns(devices);
     let invited = devices.iter().map(|(_, account)| first.contains(account));
     sqlx::query(
-        "INSERT INTO messaging.members (group_id, device_key_id, account, invited) \
-         SELECT DISTINCT $1::bytea, d.* FROM unnest($2::bytea[], $3::bytea[], $4::bool[]) AS d \
+        "INSERT INTO messaging.members \
+             (group_id, device_key_id, account, invited, waiting, waiting_bytes) \
+         SELECT DISTINCT $1::bytea, d.*, w.* \
+         FROM unnest($2::bytea[], $3::bytea[], $4::bool[]) AS d (device, account, invited), \
+             LATERAL (SELECT count(*), coalesce(sum(octet_length(m.data)), 0) \
+                 FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id \
+                 WHERE e.device_key_id = d.device AND m.group_id = $1) AS w \
          ON CONFLICT (group_id, device_key_id) \
          DO UPDATE SET fell_behind = FALSE, leaving = FALSE, invited = EXCLUDED.invited",
     )
@@ -433,7 +487,7 @@ async fn deliver_commit(
     let caller = [(caller.key_id(), caller.account())];
     queues::lock_all(&mut tx, group, &[&added[..], &caller].concat()).await?;
     // A device that comes back starts from its welcome.
-    let to = queues::recipients(&mut tx, group, EntryKind::Commit, &added_keys).await?;
+    let to = queues::recipients(&mut tx, group, EntryKind::Commit, &added_keys, None).await?;
     sqlx::query("DELETE FROM messaging.members WHERE group_id = $1 AND device_key_id = ANY($2)")
         .bind(&group[..])
         .bind(&checked.gone)
@@ -443,7 +497,7 @@ async fn deliver_commit(
 
     // An older welcome is of no use to a device that is gone or gets a new one.
     let overtaken = [&checked.gone[..], &added_keys[..]].concat();
-    queues::remove(&mut tx, &overtaken, i64::MAX, Some(&group[..])).await?;
+    queues::remove(&mut tx, &overtaken, i64::MAX, Of::Welcomes(&group[..])).await?;
     let commit = &checked.sent.commit;
     let mut ids =
         vec![queues::put(&mut tx, group, EntryKind::Commit, commit, None, None, &to).await?];
@@ -516,7 +570,7 @@ pub async fn end_delivery(
         };
         let ended = sqlx::query(end).bind(&group).bind(named).execute(&mut *tx);
         if ended.await?.rows_affected() > 0 && !drop_abandoned(&mut tx, &group).await? {
-            let to = queues::recipients(&mut tx, &group, kind, &[]).await?;
+            let to = queues::recipients(&mut tx, &group, kind, &[], None).await?;
             let notice = queues::put(&mut tx, &group, kind, named, None, None, &to).await?;
             queues::stamp(&mut tx, store::directory(state)?, &[notice], None).await?;
         }
@@ -527,7 +581,7 @@ pub async fn end_delivery(
 
 /// Deletes `group` if no device in it can commit any more, and tells whether
 /// it did. Then nobody can act on another entry, so the caller queues none.
-async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, sqlx::Error> {
+pub async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, sqlx::Error> {
     let dropped = sqlx::query(
         "DELETE FROM messaging.groups g WHERE group_id = $1 AND NOT EXISTS \
          (SELECT 1 FROM messaging.members m \
@@ -593,6 +647,30 @@ impl Conversations for ConversationRecords {
             .bind(&group_id[..])
             .fetch_one(conn)
             .await?)
+        })
+    }
+
+    fn thread<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<ThreadGroup>> {
+        Box::pin(async move {
+            let found: Option<(GroupId, Vec<[u8; 16]>)> = sqlx::query_as(
+                "SELECT group_id, ARRAY( \
+                     SELECT account FROM messaging.former f \
+                     WHERE f.group_id = g.group_id AND by_itself \
+                     UNION SELECT account FROM messaging.members m \
+                     WHERE m.group_id = g.group_id AND leaving) \
+                 FROM messaging.groups g WHERE thread = $1",
+            )
+            .bind(&request[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(found.map(|(group_id, left)| ThreadGroup {
+                group_id,
+                left: left.into_iter().map(AccountId::from_bytes).collect(),
+            }))
         })
     }
 }

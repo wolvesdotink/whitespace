@@ -5,8 +5,8 @@ mod common;
 use common::{Paid, Site, act, eur};
 use sqlx::PgPool;
 use ws_core::{
-    BalanceOwner, BalanceTransactionKind, Currency, DisputeStatus, PaymentProvider, Payout,
-    PayoutId, PayoutStatus, RefundStatus,
+    AppState, BalanceOwner, BalanceTransactionKind, Currency, DisputeStatus, PaymentProvider,
+    Payout, PayoutId, PayoutStatus, RefundStatus,
 };
 use ws_payments::{Recipient, Seen, apply_platform_payout, needs_staff, reconcile_step};
 use ws_protocol::UnixTime;
@@ -18,7 +18,7 @@ const PERSON: Recipient = Recipient::Account(common::PAYEE);
 /// What the worker does at `after`, and what the operator reads then.
 async fn look(site: &Site, after: u64) -> Vec<String> {
     let now = site.at(after);
-    while reconcile_step(&site.pool, &site.service, now)
+    while reconcile_step(&AppState::new(site.pool.clone()), &site.service, now)
         .await
         .unwrap()
     {}

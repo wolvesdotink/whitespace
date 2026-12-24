@@ -461,6 +461,7 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
         Verdict::NoAction => (Outcome::NoAction, None),
         Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
         Verdict::TopicRemoved(ground) => (Outcome::TopicRemoved, Some(ground)),
+        Verdict::MarkedAsAd(ground) => (Outcome::MarkedAsAd, Some(ground)),
         Verdict::Warned(ground) => (Outcome::Warned, Some(ground)),
     }
 }
@@ -473,7 +474,7 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
 /// the comment and the post it stands under, the story, the account whose
 /// profile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,
 /// and the decision of its case once a moderator decided it: when, no
-/// action, removed or only its topic taken off, for a removal whether as illegal or as against the
+/// action, removed, only its topic taken off or marked as an advertisement, for a removal whether as illegal or as against the
 /// guideline, that a person decided, and whether the platform takes a
 /// complaint about it. It never names the author of a post, a comment or a
 /// story, the words a profile or an organisation had, another report

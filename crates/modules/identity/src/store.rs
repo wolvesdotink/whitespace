@@ -2699,6 +2699,25 @@ pub(crate) async fn hidden_among(
     rows.iter().map(|b| account_id(b)).collect()
 }
 
+/// As [`hidden_among`], with those that are suspended at `clock`.
+pub(crate) async fn barred_among(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+    clock: UnixTime,
+) -> Result<Vec<AccountId>, Failure> {
+    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.deleted_accounts WHERE account = ANY($1)
+         UNION SELECT account FROM identity.suspensions
+         WHERE account = ANY($1) AND (ends_at IS NULL OR ends_at > $2)",
+    )
+    .bind(&ids)
+    .bind(to_db(clock.as_secs())?)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|b| account_id(b)).collect()
+}
+
 /// Whether `account` is an organisation's.
 pub(crate) async fn is_organisation(
     conn: &mut PgConnection,

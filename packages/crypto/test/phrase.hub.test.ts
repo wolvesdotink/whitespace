@@ -605,6 +605,11 @@ test("after a stop in between each device seals its own backup anew, and the two
   });
   // Nothing new came, and still the tablet writes its backup again.
   expect(await both[1].backup.run({ now: true })).toBeNull();
+  const list = await both[1].backup.list();
+  const marks = list.ok && list.backups.map(({ own, behind }) => ({ own, behind }));
+  expect(marks).toHaveLength(2);
+  expect(marks).toContainEqual({ own: true, behind: false });
+  expect(marks).toContainEqual({ own: false, behind: true });
   expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
   expect(await resealBackups(crypto, { ...settings(first), ...typed })).toEqual({
     ok: true,

@@ -273,17 +273,25 @@ const COLLABORATION_MESSAGES = {
   invalid_note: "collaborations.error.text",
   not_reachable: "collaborations.error.notReachable",
   invalid_brief: "collaborations.error.text",
+  post_not_found: "collaborations.error.postGone",
   request_open: "collaborations.error.requestOpen",
   asked_recently: "collaborations.error.askedRecently",
   open_request_limit_reached: "collaborations.error.openLimit",
   daily_request_limit_reached: "collaborations.error.dailyLimit",
   page_not_public: "collaborations.error.pageNotPublic",
+  not_a_member: "collaborations.error.notAMember",
+  thread_people_limit_reached: "collaborations.error.threadLimit",
   // Of every route on which an account acts for an organisation.
   organisation_not_found: "collaborations.error.organisationGone",
   // The app's own: see `sendRequest` in collaborations/api.ts.
   cannot_ask: "collaborations.error.cannotAsk",
+  // The app's own: see `readThread` there.
+  not_in_thread: "collaborations.error.notInThread",
 } as const satisfies Partial<
-  Record<CollaborationProblemCode | "organisation_not_found" | "cannot_ask", MessageId>
+  Record<
+    CollaborationProblemCode | "organisation_not_found" | "cannot_ask" | "not_in_thread",
+    MessageId
+  >
 >;
 
 export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;

@@ -169,7 +169,10 @@ test("terms are shown, signed and verified from the same bytes", () => {
     sharesFigures: true,
     title: "The harbour",
     agreed: "",
-    parts: [{ kind: "story", by: "first", lastDay: 20_900, shows: "A walk at night." }],
+    parts: [
+      { kind: "story", by: "first", lastDay: 20_900, shows: "A walk at night.", price: 50_000 },
+    ],
+    payment: { payer: "second", commissionRate: 500 },
   });
   // A session signs the bytes the fixture's device signed, up to the key.
   const session = crypto.generateSession(f.account, f.hubRootKey);
@@ -197,6 +200,32 @@ test("terms are shown, signed and verified from the same bytes", () => {
     [{ standings: [] }, "wrong_signer"],
   ] as const) {
     expect(codeOf(() => state.verifyTerms({ ...given, ...change }))).toBe(code);
+  }
+});
+
+test("a draft of a collaboration verifies without a record of the hub", () => {
+  const state = ready();
+  const { manifest } = f.image;
+  if (manifest === undefined) throw new Error("the fixture has a post without its manifest");
+  const given = {
+    post: f.image.post,
+    receivedAt: f.now,
+    manifest: { envelope: manifest, receivedAt: f.now },
+    standings: [f.image.standing],
+    requestedPost: f.image.postId,
+    account: f.account,
+  };
+  const { publishedAt, receivedAt, ...draft } = state.verifyDraft(given);
+  expect([receivedAt, publishedAt]).toEqual([f.now, f.now]);
+  const verified = state.verifyPost({ ...f.image, manifest, standings: [f.image.standing] });
+  expect(verified).toMatchObject(draft);
+  for (const [change, code] of [
+    [{ requestedPost: f.active.postId }, "publication_mismatch"],
+    [{ manifest: { envelope: f.image.post, receivedAt: f.now } }, "publication_mismatch"],
+    [{ account: new Uint8Array(16) }, "wrong_signer"],
+    [{ standings: [] }, "wrong_signer"],
+  ] as const) {
+    expect(codeOf(() => state.verifyDraft({ ...given, ...change }))).toBe(code);
   }
 });
 

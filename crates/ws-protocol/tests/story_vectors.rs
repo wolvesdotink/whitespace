@@ -83,6 +83,8 @@ struct S {
     account: [u8; 16],
     created_at: u64,
     language: Vec<u8>,
+    /// 1 for a paid partnership.
+    label: u8,
     manifest: Option<Vec<u8>>,
     block: Vec<u8>,
     extensions: Vec<u8>,
@@ -94,6 +96,7 @@ impl S {
             account: *account().as_bytes(),
             created_at: NOW,
             language: b"en".to_vec(),
+            label: 0,
             manifest: None,
             block: text_block("Off to the lake."),
             extensions: vec![0],
@@ -106,6 +109,7 @@ impl S {
             account: *account().as_bytes(),
             created_at: NOW,
             language: Vec::new(),
+            label: 0,
             manifest: Some(cid(&manifest_bytes(manifest))),
             block: image_block(ratio),
             extensions: vec![0],
@@ -126,7 +130,7 @@ impl S {
         p.extend(self.created_at.to_be_bytes());
         p.push(self.language.len() as u8);
         p.extend(&self.language);
-        p.push(0);
+        p.push(self.label);
         match &self.manifest {
             None => p.push(0),
             Some(id) => {
@@ -743,4 +747,61 @@ fn committed_story_vectors_match_the_generator_and_pass() {
         let shown = mentioned(&bytes("commitment"), &bytes("opening"));
         assert_eq!(shown, case["account"], "mention {}", case["name"]);
     }
+}
+
+/// Section 10 of the collaborations protocol, for a part that is a story.
+#[test]
+fn a_draft_of_a_story_names_a_manifest_that_lasts() {
+    let now = UnixTime::from_secs(NOW);
+    let creator = key("creator");
+    let answers = DirectoryAnswers::from_hub_records().with_device_key(
+        creator.verifying_key(),
+        account(),
+        KeyStatus::Active,
+    );
+    let verified = |manifest: &str, story: &[u8]| {
+        let manifest = manifest_bytes(manifest);
+        let receipts = Receipts::new(now, Some((ContentId::of(&manifest), now)));
+        let story = SignedStory::from_bytes(story).unwrap();
+        story.verify_draft(&answers, account(), receipts, Some(&manifest), now)
+    };
+    let expiring = verified("story", &S::image("story", 4).sign());
+    assert_eq!(expiring.unwrap_err(), Error::ExpiringManifest);
+
+    // The story that runs names another manifest, and shows the same or not.
+    let shows = |story: S, draft: S| {
+        let story = SignedStory::from_bytes(&story.sign()).unwrap();
+        let manifest = manifest_bytes("story");
+        let receipts = Receipts::new(now, Some((ContentId::of(&manifest), now)));
+        let manifest = Some(&manifest[..]);
+        let (story, _) = story
+            .verify_for_publication(&answers, account(), receipts, now, manifest, now)
+            .unwrap();
+        let (draft, _) = verified("photo", &draft.sign()).unwrap();
+        story.contents().shows_the_same(draft.contents())
+    };
+    let words = |manifest: &str, text: &[u8]| S::image(manifest, 4).with(4, text);
+    let plain = S::image("photo", 4);
+    assert!(shows(
+        words("story", b"\x01Here."),
+        words("photo", b"\x01Here.")
+    ));
+    let other_place = words("photo", b"\x02Here.");
+    assert!(!shows(words("story", b"\x01Here."), other_place));
+    assert!(!shows(words("story", b"\x01Here."), plain.clone()));
+    let labelled = S {
+        label: 1,
+        ..S::image("story", 4)
+    };
+    assert!(!shows(labelled, plain.clone()));
+    let german = S {
+        language: b"de".to_vec(),
+        ..S::image("story", 4)
+    };
+    assert!(!shows(german, plain.clone()));
+    let mention = commitment(&opening());
+    let mentions = S::image("story", 4).with(5, &mention);
+    assert!(!shows(mentions.clone(), plain));
+    // Each has a key of its own for the mention.
+    assert!(shows(mentions, S::image("photo", 4).with(5, &[7; 32])));
 }

@@ -26,6 +26,7 @@
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
 //! | `WS_API_TRUSTED_PROXY_HOPS` | 0 | How many proxies in front of the hub append to `X-Forwarded-For`, 0 to 16. See [`RateLimits::trusted_proxy_hops`] |
 //! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
+//! | `WS_API_RATE_LIMIT_MESSAGING_KIB` | 32768/86400 | The KiB an account may put into the queues of encrypted groups, or `off`. See [`RateLimits::messaging`] |
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
 //! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
@@ -231,17 +232,27 @@ pub struct RateLimits {
     /// `X-Forwarded-For`. 0, the default, ignores the header and limits
     /// by the peer address. See [`crate::rate_limit::client_key`].
     pub trusted_proxy_hops: u8,
-    /// `WS_API_RATE_LIMIT_MAX_KEYS`: the most keys each of the two tables,
-    /// clients and accounts, tracks. A key is one class for one client or
-    /// account, or one group an account sends messages to. See [`crate::rate_limit::Table`] for what happens when a
+    /// `WS_API_RATE_LIMIT_MAX_KEYS`: the most keys each of the three tables,
+    /// clients, accounts and the bytes of accounts, tracks. A key is one class
+    /// for one client or account, one group an account sends messages to, or
+    /// one account. See [`crate::rate_limit::Table`] for what happens when a
     /// table is full.
     pub max_keys: usize,
+    /// `WS_API_RATE_LIMIT_MESSAGING_KIB`: how much each account may send
+    /// into encrypted groups, in KiB of the bodies of its messages, commits
+    /// and new groups together, or `None` for `off`. It bounds what one
+    /// account makes the hub keep.
+    pub messaging: Option<Quota>,
     classes: [ClassLimits; LimitClass::COUNT],
 }
 
 impl RateLimits {
     /// Default for `WS_API_RATE_LIMIT_MAX_KEYS`.
     pub const DEFAULT_MAX_KEYS: usize = 100_000;
+
+    /// Default for `WS_API_RATE_LIMIT_MESSAGING_KIB`: 32 MiB, and as much
+    /// again over a day.
+    pub const DEFAULT_MESSAGING: Quota = Quota::of(32 * 1024, 86_400);
 
     /// The budgets of `class`.
     pub fn class(&self, class: LimitClass) -> ClassLimits {
@@ -263,6 +274,7 @@ impl RateLimits {
                 client: None,
                 account: None,
             }; LimitClass::COUNT],
+            messaging: None,
             ..Self::default()
         }
     }
@@ -274,6 +286,11 @@ impl RateLimits {
                 RATE_LIMIT_MAX_KEYS,
                 Self::DEFAULT_MAX_KEYS,
                 1000..=10_000_000,
+            )?,
+            messaging: vars.parse(
+                RATE_LIMIT_MESSAGING,
+                Some(Self::DEFAULT_MESSAGING),
+                |value| parse_budget(value, "is not off or a budget such as 32768/86400"),
             )?,
             ..Self::default()
         };
@@ -300,6 +317,7 @@ impl RateLimits {
 
 const TRUSTED_PROXY_HOPS: &str = "WS_API_TRUSTED_PROXY_HOPS";
 const RATE_LIMIT_MAX_KEYS: &str = "WS_API_RATE_LIMIT_MAX_KEYS";
+const RATE_LIMIT_MESSAGING: &str = "WS_API_RATE_LIMIT_MESSAGING_KIB";
 
 /// The setting of `class`.
 pub fn class_var(class: LimitClass) -> &'static str {
@@ -422,9 +440,22 @@ impl Default for RateLimits {
         Self {
             trusted_proxy_hops: 0,
             max_keys: Self::DEFAULT_MAX_KEYS,
+            messaging: Some(Self::DEFAULT_MESSAGING),
             classes,
         }
     }
+}
+
+/// Parses one budget, `<count>/<seconds>` or `off`. `shape` is the error for
+/// anything else.
+fn parse_budget(value: &str, shape: &str) -> Result<Option<Quota>, String> {
+    if value.trim() == "off" {
+        return Ok(None);
+    }
+    let (count, per) = value.split_once('/').ok_or(shape)?;
+    let count = count.trim().parse().map_err(|_| shape.to_owned())?;
+    let per = per.trim().parse().map_err(|_| shape.to_owned())?;
+    Quota::new(count, per).map(Some)
 }
 
 /// Parses the value of a `WS_API_RATE_LIMIT_<CLASS>` setting of `class`
@@ -450,15 +481,7 @@ fn parse_class_limits(
     let (mut client, mut account) = (false, false);
     for part in value.split(',') {
         let (scope, budget) = part.trim().split_once('=').ok_or(SHAPE)?;
-        let budget = match budget.trim() {
-            "off" => None,
-            budget => {
-                let (requests, per) = budget.split_once('/').ok_or(SHAPE)?;
-                let requests = requests.trim().parse().map_err(|_| SHAPE.to_owned())?;
-                let per = per.trim().parse().map_err(|_| SHAPE.to_owned())?;
-                Some(Quota::new(requests, per)?)
-            }
-        };
+        let budget = parse_budget(budget, SHAPE)?;
         let seen = match scope.trim() {
             "client" => {
                 limits.client = budget;
@@ -2632,9 +2655,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 18 shared and
+        // Every variable whose README default is a value: 19 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 25);
+        assert_eq!(checked, 26);
     }
 
     #[test]

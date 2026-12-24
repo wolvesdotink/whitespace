@@ -15,6 +15,7 @@ import { useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import type { BackupSnapshot, BackupStore } from "./backup";
 import { useAction } from "./MessageField";
+import { BringBack, EarlierWords, RestoreState } from "./RestoreState";
 import { OpeningState, useConversations } from "./useConversations";
 
 /**
@@ -160,7 +161,7 @@ export function BackupScreen({ api }: { api: AccountApi }) {
   const { store, phase, problem } = useConversations(api, null);
   const { backup } = store;
   const snapshot = useSnapshot(backup);
-  const { state, halt, others } = snapshot;
+  const { state, halt, others, behind, restore } = snapshot;
   const ready = state !== null;
   /** What stands there once a question is answered and gone. */
   const result = useRef<FocusTarget>(null);
@@ -169,15 +170,17 @@ export function BackupScreen({ api }: { api: AccountApi }) {
     if (refused === null) focus(result.current);
     return refused;
   };
+  const restoring = restore?.running === true;
   useEffect(() => {
-    if (ready) backup.look().catch(() => {});
-  }, [backup, ready]);
+    if (ready && !restoring) backup.look().catch(() => {});
+  }, [backup, ready, restoring]);
   return (
     <ActionScreen testID="message-backup" back={leave}>
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "messages.backup.title" })}
       </Text>
       <OpeningState store={store} phase={phase} problem={problem} />
+      <RestoreState store={backup} linked={false} />
       {ready && (
         <>
           <Panel gap="lg" testID="backup-state">
@@ -205,18 +208,27 @@ export function BackupScreen({ api }: { api: AccountApi }) {
           {others === "too_new" ? (
             <Text role="alert">{intl.formatMessage({ id: "messages.backup.tooNew" })}</Text>
           ) : (
-            !state.on &&
             others === "some" && (
               <Panel gap="lg" testID="backup-others">
                 <Text>{intl.formatMessage({ id: "messages.backup.others" })}</Text>
-                <Delete
-                  ask="messages.backup.deleteOthers"
-                  question="messages.backup.deleteOthersConfirm"
-                  run={() => then(backup.deleteOthers())}
-                />
+                {restore === null && (
+                  <BringBack
+                    store={backup}
+                    ask="messages.restore.bring"
+                    why="messages.backup.words"
+                  />
+                )}
+                {!state.on && (
+                  <Delete
+                    ask="messages.backup.deleteOthers"
+                    question="messages.backup.deleteOthersConfirm"
+                    run={() => then(backup.deleteOthers())}
+                  />
+                )}
               </Panel>
             )
           )}
+          {behind && <EarlierWords store={backup} />}
           {(!state.on || halt === "needs_phrase") && (
             <Question
               key={openOf(snapshot)}
