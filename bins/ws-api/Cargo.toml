@@ -23,6 +23,7 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
 ws-app.workspace = true
+ws-collaborations.workspace = true
 ws-comments.workspace = true
 ws-core.workspace = true
 ws-costs.workspace = true

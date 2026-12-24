@@ -69,6 +69,10 @@ The second signature under the first version that holds makes the project, in th
 
 An organisation owns and joins projects while its page is public. If the page of the side that signs second is not, the answer is `page_not_public`, and `not_reachable` if it is the page of the other side.
 
+## What the other side is told
+
+A new request, a yes, a new version and a signature each publish `collaborations.changed` (`ws_core::CollaborationChanged`) in their transaction, with the request and the side that did not cause it. A repeat publishes nothing. Neither does a no or a withdrawal. The [notifications module](../notifications/README.md) makes the notification. When the account reads its list, that module asks `RequestRecords`, the implementation of `ws_core::CollaborationRequests`, what the account is to the request now: asked, or a side of an accepted one. The answer keeps to the rules of the lists above, so a notification stays no longer than the request it leads to.
+
 ## Deleted accounts and export
 
 The deletion of an account removes its setting and every request it sent or received. From the moment the hub accepts the deletion no list shows them.
@@ -101,8 +105,9 @@ The decisions of the product are in 0011. Those of this step:
 | The role of the side that does not own the project | Admin, so it invites and changes members too | Contributor, which can post and nothing else: both sides run the work |
 | The owner in a newer version | Stays as in the version that holds | A new version hands the project over: the project may have another owner by then, or be gone, and a signature would move what a member decided there |
 | When the project is made | With the first terms that hold, and never again | Again after it was deleted: whoever deleted it wanted it gone |
+| A no | The sender is not told, and sees it in their list | A notification: it would hand somebody a rejection at a time they did not choose, and there is nothing to do |
 | How far ahead a last day lies | At most 366 days | No limit: a mistyped year holds both sides to a part that never comes due |
 
 ## Not here yet
 
-A notification of a request, which comes with the app (step 6 of the decision), since nobody can open one before; organisations, figures and reports of a request (step 2). The routes of the terms take an organisation as a side already, but no request has one before that step. The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.
+Organisations, figures and reports of a request (step 2). The routes of the terms take an organisation as a side already, but no request has one before that step. The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.

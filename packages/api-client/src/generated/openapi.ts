@@ -2538,21 +2538,23 @@ export interface paths {
          *     they are an editor, an admin or an owner. Everybody who may read it reads
          *     the same list, and the hub does not record who did.
          *
-         *     Newest first, 90 a page: what was done to the caller or decided about
+         *     Newest first, 100 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_announced`, `key_shared`, `support_received`,
-         *     `support_given_back`, `support_taken_back`,
-         *     `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
-         *     `monthly_commission_changed`. Those from `comment_not_published` to
-         *     `key_shared` are left out while the comments, the follow, the
-         *     invitation, the ownership, the announcement or the role do not stand, a follow and an
-         *     invitation also while a block stands between the caller and the other
-         *     account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
+         *     `project_owned`, `project_announced`, `key_shared`,
+         *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
+         *     `terms_signed`, `support_received`, `support_given_back`,
+         *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
+         *     `monthly_terms_changed` and `monthly_commission_changed`.
+         *     Those from `comment_not_published` to `terms_signed` are left out while the
+         *     comments, the follow, the invitation, the ownership, the announcement, the
+         *     role or the request do not stand, a follow, an invitation and a request that
+         *     waits for an answer also while a block stands between the caller and the
+         *     other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
          *     and reading writes nothing.
          */
@@ -5070,6 +5072,26 @@ export interface components {
             kind: "organisation_login_open";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "collaboration_requested";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "collaboration_accepted";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "terms_written";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "terms_signed";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
         };
         /** @description The share a member read and accepts. */
         AcceptInput: {

@@ -10823,7 +10823,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`, `support_received`,\n`support_given_back`, `support_taken_back`,\n`monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and\n`monthly_commission_changed`. Those from `comment_not_published` to\n`key_shared` are left out while the comments, the follow, the\ninvitation, the ownership, the announcement or the role do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -24490,6 +24490,86 @@
               "organisation": {
                 "type": "string",
                 "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Somebody asks the caller to work together. The request is the one with\nthis id at `GET /collaborations/requests/received`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "collaboration_requested"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side accepted a request of the caller to work together. Now\neither can write terms at `POST /collaborations/requests/{id}/terms`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "collaboration_accepted"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side of a request wrote a version of the terms: one\nnotification for the request, whose `id` and `made_at` are those of\nthe newest one. The terms are at\n`GET /collaborations/requests/{id}/terms`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "terms_written"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side of a request signed a version of the terms: one\nnotification for the request, as with `terms_written`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "terms_signed"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
               }
             }
           }

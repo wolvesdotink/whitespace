@@ -4638,6 +4638,7 @@ dependencies = [
  "utoipa-axum",
  "uuid",
  "ws-app",
+ "ws-collaborations",
  "ws-comments",
  "ws-core",
  "ws-costs",

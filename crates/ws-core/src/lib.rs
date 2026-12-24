@@ -188,9 +188,10 @@ mod transaction;
 mod usage;
 
 pub use activity::{
-    AccountInvited, CommentDecided, CommentPublished, Followed, FormerOwnerLogin, KeyShared,
-    MonthlyChange, MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed,
-    ProjectAnnounced, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, SupportReceived,
+    AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
+    CommentDecided, CommentPublished, Followed, FormerOwnerLogin, KeyShared, MonthlyChange,
+    MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed, ProjectAnnounced,
+    ProjectPlace, ProjectPlaceOffered, ProjectPlaces, RequestPlace, SupportReceived,
     SupportWentBack,
 };
 pub use auth::{

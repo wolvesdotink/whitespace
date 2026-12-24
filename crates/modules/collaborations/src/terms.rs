@@ -8,9 +8,9 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, ActingRole, AppState, HubDirectory, KeyDirectory, PageKind, PageStanding,
-    ProjectFounder, SignedRequest, Standing, acting_account_on, begin_read_as, begin_write,
-    reading_account,
+    AccountStanding, ActingRole, AppState, CollaborationChange, HubDirectory, KeyDirectory,
+    PageKind, PageStanding, ProjectFounder, SignedRequest, Standing, acting_account_on,
+    begin_read_as, begin_write, reading_account,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::post::{DirectoryAnswers, KeyStatus};
@@ -18,7 +18,7 @@ use ws_protocol::terms::{Side, SignedTerms, Terms, TermsFields};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::error::{Code, Failure, unverified};
-use crate::store::{ACCEPTED, Others, id, not_found};
+use crate::store::{ACCEPTED, Others, id, not_found, tell};
 
 /// How many versions the terms of one request have at most.
 const MAX_VERSIONS: u32 = 100;
@@ -141,6 +141,14 @@ impl<'a> Party<'a> {
             side,
             organisations,
         })
+    }
+
+    /// Tells the other side what this one did, and commits both.
+    async fn commit(mut self, change: CollaborationChange) -> Result<(), Failure> {
+        let other = other_side(&self.sides, self.side);
+        tell(&mut self.tx, &self.request, &other, change).await?;
+        self.tx.commit().await?;
+        Ok(())
     }
 
     /// The number of the newest version, or 0.
@@ -337,7 +345,7 @@ pub(crate) async fn write(
     .bind(terms.as_bytes())
     .execute(&mut *party.tx)
     .await?;
-    party.tx.commit().await?;
+    party.commit(CollaborationChange::Written).await?;
     Ok(true)
 }
 
@@ -400,8 +408,7 @@ pub(crate) async fn sign(
     party.found_project(state, &terms).await?;
     let clock = party.directory;
     clock.hub_clock_at_least(&mut party.tx, received_at).await?;
-    party.tx.commit().await?;
-    Ok(())
+    party.commit(CollaborationChange::Signed).await
 }
 
 /// Verifies `signature` of `person` for the side of `party` under the terms

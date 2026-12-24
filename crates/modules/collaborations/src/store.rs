@@ -7,12 +7,13 @@
 //! two sides. Whoever answers or withdraws holds the request alone.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, FollowGraph, Page, Position, Standing, begin_read_as,
-    begin_write, begin_write_as, begin_write_on, one_more,
+    AccountStanding, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
+    CollaborationRequests, FollowGraph, LookupError, LookupFuture, Page, Position, RequestPlace,
+    Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, hex, one_more, publish,
 };
 use ws_protocol::AccountId;
 
@@ -313,6 +314,25 @@ async fn made_with(
     row.map(from_row).transpose()
 }
 
+/// Tells `account` what the other side of `request` did, once `tx` commits.
+pub(crate) async fn tell(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &[u8; 16],
+    account: &AccountId,
+    change: CollaborationChange,
+) -> Result<(), Failure> {
+    let event = CollaborationChanged {
+        request: hex(request),
+        account: hex(account.as_bytes()),
+        change,
+    };
+    match publish(tx, &event).await {
+        Ok(_) => Ok(()),
+        Err(ws_core::Error::Database(err)) => Err(Failure::Database(err)),
+        Err(_) => Err(Failure::Internal("an event could not be published")),
+    }
+}
+
 /// `caller` sends a request. Returns it, and whether it is new. The limits come
 /// after [`may_send`], so that they tell nothing about the account.
 pub(crate) async fn send(
@@ -396,6 +416,7 @@ pub(crate) async fn send(
     .await?;
     let request = made_with(&mut tx, caller, &draft.client_key).await?;
     let request = request.ok_or(Failure::Internal("a stored request is missing"))?;
+    tell(&mut tx, &new, to, CollaborationChange::Requested).await?;
     tx.commit().await?;
     Ok((request, true))
 }
@@ -467,6 +488,10 @@ pub(crate) async fn answer(
             .bind(stored)
             .execute(&mut *tx)
             .await?;
+            if accept {
+                let change = CollaborationChange::Accepted;
+                tell(&mut tx, request, &found.sender, change).await?;
+            }
             tx.commit().await?;
             Ok(())
         }
@@ -568,6 +593,72 @@ async fn without_hidden(
         }
     }
     Ok(shown)
+}
+
+/// The module's [`CollaborationRequests`], for the app state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RequestRecords;
+
+impl CollaborationRequests for RequestRecords {
+    fn request_places<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        standing: &'a dyn AccountStanding,
+        blocks: &'a dyn BlockCheck,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], RequestPlace)>> {
+        Box::pin(async move {
+            let places = places(conn, (standing, blocks), account, ids).await;
+            places.map_err(|failure| match failure {
+                Failure::Database(err) => LookupError::Database(err),
+                Failure::Busy => LookupError::Busy,
+                Failure::Internal(what) => LookupError::Internal(what),
+                Failure::Refused { .. } | Failure::Suspended(_) | Failure::Answered(_) => {
+                    LookupError::Internal("a read of requests was refused")
+                }
+            })
+        })
+    }
+}
+
+/// What `account` is to each of the requests `ids`.
+async fn places(
+    conn: &mut PgConnection,
+    hiding: Hiding<'_>,
+    account: &AccountId,
+    ids: &[[u8; 16]],
+) -> Result<Vec<([u8; 16], RequestPlace)>, Failure> {
+    let ids: Vec<&[u8]> = ids.iter().map(|id| &id[..]).collect();
+    let rows: Vec<Row> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM collaborations.requests
+         WHERE id = ANY($1) AND (sender = $2 OR recipient = $2)"
+    ))
+    .bind(&ids)
+    .bind(id(account))
+    .fetch_all(&mut *conn)
+    .await?;
+    let requests = rows.into_iter().map(from_row);
+    let requests = requests.collect::<Result<Vec<_>, _>>()?;
+    let (sent, received): (Vec<_>, Vec<_>) =
+        requests.into_iter().partition(|r| r.sender == *account);
+    let mut places = Vec::new();
+    for (list, requests) in [(List::Sent, sent), (List::Received, received)] {
+        for request in without_hidden(conn, hiding, account, list, requests).await? {
+            let place = match request.state {
+                RequestState::Accepted => RequestPlace::Side,
+                RequestState::Open if list == List::Received => RequestPlace::Asked,
+                RequestState::Open
+                | RequestState::Declined
+                | RequestState::Withdrawn
+                | RequestState::Expired => continue,
+            };
+            places.push((request.id, place));
+        }
+    }
+    Ok(places)
 }
 
 /// Up to `batch` requests of `account` after the position `after`, newest

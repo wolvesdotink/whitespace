@@ -1,5 +1,5 @@
 //! What one account did to another, and what became of a comment, for the
-//! notifications module: the events, and whether an invitation still stands.
+//! notifications module: the events, and whether an invitation or a request still stands.
 //! That a follow or a comment does, [`FollowGraph`](crate::FollowGraph) and
 //! [`PublishedComments`](crate::PublishedComments) say.
 
@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use ws_protocol::AccountId;
 
 use crate::usage::parse_account;
-use crate::{Event, LookupFuture};
+use crate::{AccountStanding, BlockCheck, Event, LookupFuture};
 
 /// `social.followed`: `follower` began to follow `followee`. The social
 /// module publishes it in the transaction that adds the follow.
@@ -294,6 +294,43 @@ impl Event for PayoutFailed {
     }
 }
 
+/// `collaborations.changed`: the other side of the request `request` did
+/// something that `account` has to know of. The collaborations module publishes
+/// it in the transaction that stores the change, and none for a repeat, for a
+/// request that was declined or for one that was taken back. It does not name
+/// the other side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollaborationChanged {
+    /// The request's id, as 32 lowercase hex digits.
+    pub request: String,
+    /// The side that did not cause it, as 32 lowercase hex digits.
+    pub account: String,
+    /// What the other side did.
+    pub change: CollaborationChange,
+}
+
+/// What one side of a request to work together did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CollaborationChange {
+    /// It sent the request.
+    Requested,
+    /// It accepted the request.
+    Accepted,
+    /// It wrote a version of the terms.
+    Written,
+    /// It signed a version of the terms.
+    Signed,
+}
+
+impl Event for CollaborationChanged {
+    const TOPIC: &'static str = "collaborations.changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {
@@ -360,4 +397,30 @@ pub trait ProjectPlaces: Any + Send + Sync + 'static {
         person: &'a AccountId,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool>;
+}
+
+/// What an account is to a request to work together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestPlace {
+    /// Somebody asked it, and the request waits for its answer.
+    Asked,
+    /// It is one of the two sides of a request that was accepted.
+    Side,
+}
+
+/// The requests to work together of an account. The collaborations module
+/// implements it.
+pub trait CollaborationRequests: Any + Send + Sync + 'static {
+    /// The [`RequestPlace`] of `account` in each request of `ids` that its own
+    /// lists show and in which it has one. So the answer keeps to the same
+    /// rules about `blocks` and about accounts that are closed or deleted.
+    /// Runs in the caller's transaction and locks nothing.
+    fn request_places<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        standing: &'a dyn AccountStanding,
+        blocks: &'a dyn BlockCheck,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], RequestPlace)>>;
 }

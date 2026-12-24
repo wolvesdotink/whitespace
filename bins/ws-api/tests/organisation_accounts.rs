@@ -26,9 +26,10 @@ use ws_api::metering::OutboxSink;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId,
-    CheckoutId, CheckoutState, ConnectedAccountId, Currency, FixedRate, LimitClass, Money,
-    OrganisationAccounts, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId,
-    SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
+    CheckoutId, CheckoutState, CollaborationChange, CollaborationChanged, ConnectedAccountId,
+    Currency, FixedRate, LimitClass, Money, OrganisationAccounts, PaymentProvider, PayoutStatus,
+    ProjectsOpen, SubscriptionId, SubscriptionState, UsageKind, VoicesOpen, WebhookEvent,
+    begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
@@ -3267,13 +3268,35 @@ async fn an_organisation_joins_a_project_through_its_admins(pool: PgPool) {
 
     // Those who act for it there are told, and see the invitation.
     site.run_outbox().await;
-    let about = json!({"kind": "project_invited", "project": reply.json()["project"]});
-    let told_of = async |by: &Device| {
-        let told = told(&site, by, &as_org(NOTIFICATIONS, &org)).await;
-        told.contains(&about.to_string())
+    let invitation = json!({"kind": "project_invited", "project": reply.json()["project"]});
+    // So they are of a request to work together. No organisation gets one yet,
+    // so a row stands in for it.
+    let request = [13_u8; 16];
+    let row = "INSERT INTO collaborations.requests
+                   (id, sender, recipient, client_key, title, brief, expires_at)
+               VALUES ($1, $2, $3, $1, 'A walk', 'Two photos.', now() + interval '1 day')";
+    let row = sqlx::query(row).bind(&request[..]);
+    let row = row.bind(&creator.account.as_bytes()[..]);
+    let row = row.bind(&org.account.as_bytes()[..]);
+    row.execute(setup.state.pool()).await.unwrap();
+    let asked = CollaborationChanged {
+        request: hex(&request),
+        account: id(&org),
+        change: CollaborationChange::Requested,
     };
-    assert!(told_of(&admin).await);
-    assert!(!told_of(&editor).await);
+    let mut tx = begin_write(setup.state.pool()).await.unwrap();
+    ws_core::publish(&mut tx, &asked).await.unwrap();
+    tx.commit().await.unwrap();
+    site.run_outbox().await;
+    let asked = json!({"kind": "collaboration_requested", "request": asked.request});
+    for about in [invitation, asked] {
+        let told_of = async |by: &Device| {
+            let told = told(&site, by, &as_org(NOTIFICATIONS, &org)).await;
+            told.contains(&about.to_string())
+        };
+        assert!(told_of(&admin).await, "{about}");
+        assert!(!told_of(&editor).await, "{about}");
+    }
     let list = as_org("/projects/invitations", &org);
     let list = site.own(&admin, &list).await["invitations"].clone();
     assert_eq!(list[0]["id"], reply.json()["id"]);

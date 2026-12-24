@@ -454,6 +454,26 @@ async fn a_version_holds_once_both_sides_signed_it_until_they_sign_a_newer_one(p
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_other_side_is_told_once_of_a_version_and_of_a_signature(pool: PgPool) {
+    let table = Table::start(pool).await;
+    for status in [StatusCode::CREATED, StatusCode::OK] {
+        table.write(1, version(1)).await.assert_status(status);
+    }
+    for who in [2, 2, 1] {
+        table.sign(who, 1).await.assert_status(StatusCode::OK);
+    }
+    let told = [
+        (2, "requested"),
+        (1, "accepted"),
+        (2, "written"),
+        (1, "signed"),
+        (2, "signed"),
+    ];
+    let told = told.map(|(who, change)| (account(who), change.to_owned()));
+    assert_eq!(table.site.told(&table.id).await, told);
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_first_terms_that_hold_make_the_project(pool: PgPool) {
     let table = Table::start(pool).await;
     table.write(1, version(1)).await;

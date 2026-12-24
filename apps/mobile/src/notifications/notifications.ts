@@ -4,6 +4,8 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
+import { REQUESTS_PATH, termsHref } from "../collaborations/routes";
 import { GIVEN_PATH, MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
 import { ORGANISATIONS_PATH, organisationDevicesHref } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
@@ -153,12 +155,35 @@ type KindWords = {
   }>;
 };
 
+/** The words of a kind that leads to the terms of a request to work together. */
+const ofTerms = (sentence: MessageId): KindWords => ({
+  members: new Set(["kind", "request"]),
+  sentence,
+  links: [{ label: "collaborations.terms.open", href: (request) => termsHref(request) }],
+});
+
+/** The kinds of requests to work together, whose pages a build may leave out. */
+const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
+  [
+    "collaboration_requested",
+    {
+      members: new Set(["kind", "request"]),
+      sentence: "notifications.collaborationRequested",
+      links: [{ label: "collaborations.link", href: REQUESTS_PATH }],
+    },
+  ],
+  ["collaboration_accepted", ofTerms("notifications.collaborationAccepted")],
+  ["terms_written", ofTerms("notifications.termsWritten")],
+  ["terms_signed", ofTerms("notifications.termsSigned")],
+];
+
 /**
  * The kinds this version has words for. The link of a decision leads to a
  * page, not to the one statement or report: neither page has an address for
  * one, and an id in the address would stay in the browser's history.
  */
 const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
+  ...(COLLABORATIONS_OFFERED ? COLLABORATION_KINDS : []),
   [
     "post_removed",
     {

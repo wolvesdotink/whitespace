@@ -6,12 +6,27 @@ use axum::http::StatusCode;
 use common::{Site, TestBlockCheck, TestGraph, TestStanding, account, hex};
 use serde_json::json;
 use sqlx::PgPool;
-use ws_collaborations::Collaborations;
+use ws_collaborations::{Collaborations, RequestRecords};
+use ws_core::{CollaborationRequests, RequestPlace, parse_hex};
 
 const NOT_REACHABLE: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "not_reachable");
 
 fn row(id: &str, state: &str) -> (String, String) {
     (id.to_owned(), state.to_owned())
+}
+
+/// What `who` is to each of the requests `ids`.
+async fn places(site: &Site, who: u8, ids: &[&String]) -> Vec<Option<RequestPlace>> {
+    let ids: Vec<[u8; 16]> = ids
+        .iter()
+        .map(|id| parse_hex(id.as_bytes()).unwrap())
+        .collect();
+    let mut conn = site.pool.acquire().await.unwrap();
+    let (who, standing, blocks) = (account(who), TestStanding, TestBlockCheck);
+    let places = RequestRecords.request_places(&mut conn, &standing, &blocks, &who, &ids);
+    let places = places.await.unwrap();
+    let place = |id: &[u8; 16]| places.iter().find(|(of, _)| of == id).map(|(_, p)| *p);
+    ids.iter().map(place).collect()
 }
 
 #[sqlx::test(migrations = false)]
@@ -143,6 +158,65 @@ async fn both_sides_read_a_request_and_only_the_one_asked_answers(pool: PgPool) 
     for (who, list) in [(1, "sent"), (2, "received")] {
         assert_eq!(site.list(who, list).await, [row(id, "accepted")]);
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_other_side_is_told_once_of_a_request_and_of_a_yes(pool: PgPool) {
+    let site = Site::start(pool, 3).await;
+    let told = |who: u8, change: &str| (account(who), change.to_owned());
+    let accepted = site.requested(1, 2, 1).await;
+    let again = site.request(1, 2, 1).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(site.told(&accepted).await, [told(2, "requested")]);
+    for _ in 0..2 {
+        let reply = site.answer(2, &accepted, "accept").await;
+        reply.assert_status(StatusCode::NO_CONTENT);
+    }
+    let both = [told(2, "requested"), told(1, "accepted")];
+    assert_eq!(site.told(&accepted).await, both);
+
+    // Nobody is told of a no, nor of a request that was taken back.
+    let declined = site.requested(2, 3, 1).await;
+    let reply = site.answer(3, &declined, "decline").await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    let withdrawn = site.requested(1, 3, 2).await;
+    let reply = site.withdraw(1, &withdrawn).await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    for id in [&declined, &withdrawn] {
+        assert_eq!(site.told(id).await, [told(3, "requested")]);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_request_waits_for_the_one_asked_and_has_two_sides_after_a_yes(pool: PgPool) {
+    let (asked, side) = (Some(RequestPlace::Asked), Some(RequestPlace::Side));
+    let site = Site::start(pool, 6).await;
+    let mut ids = Vec::new();
+    for from in 1..=4 {
+        ids.push(site.requested(from, 5, 1).await);
+    }
+    for (id, answer) in [(&ids[1], "accept"), (&ids[2], "decline")] {
+        let reply = site.answer(5, id, answer).await;
+        reply.assert_status(StatusCode::NO_CONTENT);
+    }
+    site.withdraw(4, &ids[3]).await;
+    let all: Vec<_> = ids.iter().collect();
+    assert_eq!(places(&site, 5, &all).await, [asked, side, None, None]);
+    assert_eq!(places(&site, 1, &all).await, [None; 4]);
+    assert_eq!(places(&site, 2, &all).await, [None, side, None, None]);
+    assert_eq!(places(&site, 6, &all).await, [None; 4]);
+
+    // A block hides what it hides in the lists.
+    for from in [1, 2] {
+        TestBlockCheck::block(&site.pool, account(from), account(5)).await;
+    }
+    assert_eq!(places(&site, 5, &all).await, [None, side, None, None]);
+    TestBlockCheck::unblock(&site.pool).await;
+    site.run(&["UPDATE collaborations.requests SET expires_at = now() WHERE state = 0"])
+        .await;
+    // The other side is gone at once, before the handler ran.
+    TestStanding::delete(&site.pool, account(2)).await;
+    assert_eq!(places(&site, 5, &all).await, [None; 4]);
 }
 
 #[sqlx::test(migrations = false)]
