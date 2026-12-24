@@ -139,7 +139,7 @@ After each change here, copy `~/whitespace-keys` to the second disk again, or a 
 
 **Not for a hub with people on it yet.** [Decision 0006](decisions/0006-money.md) lists what a test account has to show first, and what the lawyer and the tax adviser have to answer before a live one. A hub without the key takes no payments and shows no way to give any. With a test key everybody on the hub sees the way to give, and no money moves.
 
-**Set no key on any hub before support for organisations, support for projects and monthly support have a setting of their own that is off.** Today one key opens all three at once, and each waits for an answer of its own.
+A key opens one gift at a time to a person, and nothing else. Support to organisations, support to projects and monthly support each wait for an answer of their own in decision 0006. `WS_PAYMENTS_ALSO` in the site file opens those it names, such as `projects,monthly`.
 
 1. Set the Stripe account up as [`crates/ws-stripe`](../crates/ws-stripe/README.md) says, with both webhook endpoints at `https://<HUB_HOST>/payments/webhook`.
 2. Write the key into `~/whitespace-keys/secrets/stripe.key` on the offline machine, and the signing secrets of both endpoints into `stripe.webhooks` beside it, one on each line. To change a secret without losing an event, add the new one as a line of its own, and take the old one out once Stripe no longer signs with it.

@@ -17,7 +17,7 @@ test("a person gives money, closes the page, and learns later what became of it,
   newContext,
   shoot,
 }) => {
-  const terms = { minimum: 200, maximum: 25_000, commission_basis_points: 1000 };
+  const terms = { minimum: 200, maximum: 25_000, commission_basis_points: 1000, monthly: true };
   const sent: Record<string, unknown>[] = [];
   let state = "open";
   await page.route("**/payments/**", (route) => {

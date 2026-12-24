@@ -13,7 +13,7 @@ use ws_protocol::AccountId;
 
 use crate::error::Failure;
 use crate::onboarding::standing;
-use crate::{PaymentService, Recipient, payees};
+use crate::{PaymentService, Recipient, SupportKind, payees};
 
 /// The account whose money the request reads: the caller's, or that of the
 /// organisation it names, if the caller owns it now.
@@ -109,12 +109,15 @@ pub(crate) async fn takes(
 ) -> Result<(bool, bool), Failure> {
     let (payee, sides) = match recipient {
         Recipient::Account(account) => {
-            if !takes_from(state, conn, giver, &account).await? {
+            if !takes_from(state, service, conn, giver, &account).await? {
                 return Ok((false, false));
             }
             (account, vec![account])
         }
         Recipient::Project(project) => {
+            if !service.opens(SupportKind::Projects) {
+                return Ok((false, false));
+            }
             let team = service.projects.members(conn, &project).await?;
             let owner = team.iter().find(|member| member.owner);
             let team: Vec<AccountId> = team.iter().map(|member| member.account).collect();
@@ -148,13 +151,19 @@ pub(crate) async fn takes(
 }
 
 /// Whether `giver` can give new money to `recipient`. Nobody can give to
-/// themself, and an owner's gift to their organisation would be one.
+/// themself, and an owner's gift to their organisation would be one. A hub can
+/// be closed for organisations.
 async fn takes_from(
     state: &AppState,
+    service: &PaymentService,
     conn: &mut PgConnection,
     giver: &AccountId,
     recipient: &AccountId,
 ) -> Result<bool, Failure> {
     let owners = owners_if_open(state, conn, recipient).await?;
-    Ok(giver != recipient && owners.is_some_and(|owners| !owners.contains(giver)))
+    let is_open = |owners: Vec<AccountId>| {
+        let is_person = owners.is_empty();
+        (is_person || service.opens(SupportKind::Organisations)) && !owners.contains(giver)
+    };
+    Ok(giver != recipient && owners.is_some_and(is_open))
 }

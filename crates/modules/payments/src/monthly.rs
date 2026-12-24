@@ -40,7 +40,7 @@ use crate::support::hide_deleted;
 use crate::terms::giving;
 use crate::transfers::{DAY, LEASE, ask};
 use crate::words::{EndReason, GoalState, MonthlyState, Visibility};
-use crate::{PaymentService, Recipient, SupportTerms};
+use crate::{PaymentService, Recipient, SupportKind, SupportTerms};
 
 /// How many seconds before the next charge the hub first asks for it. A
 /// worker that is away for longer ends the supports that fall due.
@@ -633,6 +633,9 @@ async fn why_over(
 ) -> Result<Option<EndReason>, Error> {
     if monthly.money_back {
         return Ok(Some(EndReason::MoneyBack));
+    }
+    if !service.opens(SupportKind::Monthly) {
+        return Ok(Some(EndReason::NotRenewed));
     }
     let Some(giver) = account(monthly.giver.as_ref()) else {
         return Ok(Some(EndReason::NotRenewed));

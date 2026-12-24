@@ -21,7 +21,8 @@ use ws_core::{
     UnverifiedRequest, hex,
 };
 use ws_payments::{
-    PaymentService, Payments, Recipient, Seen, apply, open_payment, refund_step, transfer_step,
+    PaymentService, Payments, Recipient, Seen, SupportKind, apply, open_payment, refund_step,
+    transfer_step,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -70,6 +71,7 @@ pub fn service(provider: Arc<InMemoryProvider>) -> PaymentService {
         recipient_cap: 1_000_000,
         platform_reserve: 0,
         payout_from: 2500,
+        also: SupportKind::ALL.to_vec(),
     }
 }
 

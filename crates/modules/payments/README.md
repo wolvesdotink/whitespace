@@ -42,7 +42,7 @@ It takes no session and no signed request, reads at most 256 KiB, and has the ra
 | none | 204 | The object is applied, was applied before, or the ledger needs nothing of it: a checkout nobody paid, a connected account the hub does not know, an event of another kind |
 | `bad_webhook_signature` | 400 | The provider did not sign these bytes. Nothing is stored |
 | `send_again` | 503 | The object's charge is not entered yet, the charge has no fee yet, or the provider or the database failed |
-| `payments_off` | 503 | The hub has no payment provider |
+| `payments_off` | 503 | The hub has no payment provider, or the operator did not open this kind of support (`PaymentService::also`) |
 
 **An event whose object says something else than the event.** The hub never acts on what an event says, only on the object it reads when the event comes. The read can be newer than the event, and then the later event finds its work done.
 
@@ -455,6 +455,7 @@ A reversal needs no step here: the next request finds the account open. A sessio
 |---|---|---|
 | What a refund or dispute did so far | Read from the ledger's entries, plus the stage of each refund and dispute | Flags on the payment, which could disagree with the entries |
 | Rules and tables | The rules work on a payment loaded whole, without a database or a clock | Rules in SQL, one statement per case, where no single place shows what a payment adds up to |
+| Which support is open | One gift to a person with the provider, and organisations, projects and monthly support each only when `PaymentService::also` names it. A closed kind does not begin: nobody sets an organisation up, reads or declares a split, or begins to give each month (`payments_off`), an organisation that is set up and a project count as recipients that cannot receive (`can_receive` is false), and the worker lets each monthly support end as `not_renewed` before its next charge. Money that came in before is paid out, given back and read as ever | The provider alone, which would open all of it on the day of the first gift, before the answers that decision 0006 waits for. A switch for each route, since a closed one could then strand money that is already here |
 | A hub without a provider | The route exists and answers `payments_off`, as the media routes do without hosted storage. The API document is the same for every hub | A route that exists only with a provider, which the document could not describe |
 | The provider in the `AppState` | A `PaymentService` extension, a type no other module can name, which holds the provider and the rate together | An accessor of `AppState` that every module can call, with a test that forbids it |
 | A charge without its fee | The provider repeats the event until the fee is there | A job of its own that reads the charge again, which the reconciliation does anyway |

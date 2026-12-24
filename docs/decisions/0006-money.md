@@ -204,7 +204,7 @@ The app reads the payment's state with a signed request. It can be "pending" for
 - **Another commission** is told within a day and before the charge it applies to, except a change in the last five minutes before it, or in the last hour while Stripe tries a failed month again. It needs no yes, since the supporter pays the same.
 - **A charge that fails.** Stripe retries up to 8 times within 2 weeks by default (docs.stripe.com/billing/revenue-recovery/smart-retries). The supporter is told once that the month was not charged, and once more that the support ended when Stripe gives up. The hub does not ask them to come back, and the recipient learns nothing of it.
 
-**Before anybody can switch it on:** step 17 has to show what it says below, and the lawyer has to answer question 11.
+**Before anybody can switch it on:** step 17 has to show what it says below, and the lawyer has to answer question 11. Until then `WS_PAYMENTS_ALSO` does not name `monthly`.
 
 **A goal.** A target amount with a description. Payments to it are tagged, and the bar shows their total less what was given back. No deadline.
 
@@ -397,7 +397,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 19 | Monthly support (built for people: `apps/admin/e2e/whole-support.e2e.ts` starts, renews and stops one against the double) | Steps 14, 16 | Lawyer Q11 |
 | 20 | Goals (built) | Step 16 | Lawyer Q12; owner, question 17 |
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on. Both come in a change of their own after the screens of step 22) | Step 4 | Nothing |
-| 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. Only the missing provider keeps support to projects closed, no switch does. Before a hub has one, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
+| 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. Before it names projects, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |

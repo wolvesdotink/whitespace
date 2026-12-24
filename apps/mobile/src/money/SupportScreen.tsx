@@ -304,18 +304,20 @@ function GiveForm({
             )}
           </Text>
         )}
-        <Choices testID="rhythm" question={intl.formatMessage({ id: "money.give.often" })}>
-          {RHYTHMS.map((choice) => (
-            <PillButton
-              key={choice}
-              label={intl.formatMessage({ id: `money.give.${choice}` })}
-              variant={monthly === (choice === "monthly") ? "primary" : "outline"}
-              active={monthly === (choice === "monthly")}
-              disabled={asking}
-              onPress={() => setMonthly(choice === "monthly")}
-            />
-          ))}
-        </Choices>
+        {terms.monthly && (
+          <Choices testID="rhythm" question={intl.formatMessage({ id: "money.give.often" })}>
+            {RHYTHMS.map((choice) => (
+              <PillButton
+                key={choice}
+                label={intl.formatMessage({ id: `money.give.${choice}` })}
+                variant={monthly === (choice === "monthly") ? "primary" : "outline"}
+                active={monthly === (choice === "monthly")}
+                disabled={asking}
+                onPress={() => setMonthly(choice === "monthly")}
+              />
+            ))}
+          </Choices>
+        )}
         {monthly && amount !== null && (
           <Text testID="monthly-means">
             {intl.formatMessage(

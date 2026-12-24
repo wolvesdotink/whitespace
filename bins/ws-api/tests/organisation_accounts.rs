@@ -38,7 +38,8 @@ use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PaymentService, closing_step, monthly_step, payout_step, refund_step, transfer_step,
+    PaymentService, SupportKind, closing_step, monthly_step, payout_step, refund_step,
+    transfer_step,
 };
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
@@ -4143,6 +4144,8 @@ struct Till {
     site: Site,
     provider: Arc<InMemoryProvider>,
     service: PaymentService,
+    /// What ws-api runs with, but for the service.
+    state: AppState,
     /// What the worker runs with.
     worker: AppState,
     /// The version of the terms the app shows, as the app computes it.
@@ -4151,6 +4154,15 @@ struct Till {
     /// Who gets what somebody gives, and which member of the request says so.
     to: (&'static str, String),
     now: i64,
+}
+
+fn with_payments(state: &AppState, service: &PaymentService) -> axum::Router {
+    let limits = Limits {
+        rate: RateLimits::off(),
+        ..Limits::default()
+    };
+    let state = state.clone().with_extension(service.clone());
+    ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap()
 }
 
 impl Till {
@@ -4172,17 +4184,13 @@ impl Till {
             recipient_cap: 100_000,
             platform_reserve: 0,
             payout_from: 2500,
-        };
-        let limits = Limits {
-            rate: RateLimits::off(),
-            ..Limits::default()
+            also: SupportKind::ALL.to_vec(),
         };
         let vars = Vars::new(|name| (name == LEGAL_TEXTS_DIR).then(|| LEGAL_TEXTS.to_owned()));
         let texts = LegalTexts::from_vars(&vars).unwrap().unwrap();
         let state = site.setup.state.clone().with_extension(VoicesOpen);
-        let state = texts.clone().publish(state).with_extension(service.clone());
-        let registry = ws_app::registry().unwrap();
-        site.setup.app = ws_api::app(&registry, state, limits).unwrap();
+        let state = texts.clone().publish(state);
+        site.setup.app = with_payments(&state, &service);
         let worker = ws_app::worker_state(pool.clone(), Some(texts));
         let worker = worker.with_extension(service.clone());
         let mut versions = Vec::new();
@@ -4200,12 +4208,19 @@ impl Till {
             site,
             provider,
             service,
+            state,
             worker,
             terms,
             org,
             to,
             now,
         }
+    }
+
+    /// The operator opens support for `kinds` and nothing else.
+    fn opens(&mut self, kinds: &[SupportKind]) {
+        self.service.also = kinds.to_vec();
+        self.site.setup.app = with_payments(&self.state, &self.service);
     }
 
     /// The same once the organisation can receive money.
@@ -4421,6 +4436,58 @@ impl Till {
         let list = list.as_array().unwrap().iter();
         list.map(|payment| payment["id"].clone()).collect()
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_kind_of_support_that_the_operator_did_not_open_does_not_begin(pool: PgPool) {
+    let (mut till, _, project) = Till::film(pool).await;
+    let person = ("recipient", id(&till.site.owner));
+    let (to_project, to_org) = (till.to.clone(), ("recipient", id(&till.org)));
+    let org = till.of_org(ONBOARDING);
+    till.to = person.clone();
+    till.begin("01").await;
+
+    till.opens(&[]);
+    let (owner, reporter) = (&till.site.owner, &till.site.reporter);
+    let split = format!("/payments/projects/{project}/split");
+    let read = async |path: &str| till.site.setup.call(owner, "GET", path).await;
+    for refused in [
+        till.give(reporter, "02", true).await,
+        till.set_up(owner, &org, true).await,
+        read(&org).await,
+        read(&split).await,
+    ] {
+        let problem = refused.assert_problem(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(problem["code"], "payments_off");
+    }
+    let terms = format!("/payments/recipients/{}", person.1);
+    let terms = till.site.own(reporter, &terms).await;
+    assert_eq!(
+        (&terms["can_receive"], &terms["monthly"]),
+        (&json!(true), &json!(false))
+    );
+    till.session("03").await;
+    till.renew(MONTH - ONE_DAY).await;
+    let last = till.monthly().await;
+    assert_eq!(
+        last["end_reason"], "not_renewed",
+        "the worker asks for no month"
+    );
+
+    // One that is set up already gets nothing new, and still reads its state.
+    till.opens(&SupportKind::ALL);
+    let begun = till.set_up(&till.site.owner, &org, true).await;
+    assert_eq!(begun.status, StatusCode::OK);
+    till.enable().await;
+    till.opens(&[SupportKind::Monthly]);
+    for to in [to_project, to_org] {
+        till.to = to;
+        let refused = till.give(&till.site.reporter, "04", false).await;
+        let problem = refused.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "cannot_receive", "{:?}", till.to);
+    }
+    let read = till.site.own(&till.site.owner, &org).await;
+    assert_eq!(read["state"], "enabled");
 }
 
 #[sqlx::test(migrations = false)]

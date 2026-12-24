@@ -9957,6 +9957,8 @@ export interface components {
              * @description The smallest amount in euro cents.
              */
             minimum: number;
+            /** @description Whether the hub lets the caller give the same amount each month. */
+            monthly: boolean;
         };
         /** @description A field of the caller's profile that a moderation decision removed. */
         RemovedFieldView: {
@@ -19867,7 +19869,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /** @description `payments_off`: the hub has no payment provider, or is not open for an organisation that begins. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19955,8 +19957,9 @@ export interface operations {
                 };
             };
             /**
-             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
-             *     it answered no link. A statement is stored: ask for a link later.
+             * @description `payments_off`: the hub has no payment provider, or is not open for an
+             *     organisation that begins. `provider_unavailable`: it answered no link. A
+             *     statement is stored: ask for a link later.
              */
             503: {
                 content: {
@@ -20035,8 +20038,9 @@ export interface operations {
                 };
             };
             /**
-             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
-             *     it answered no link. A statement is stored: ask for a link later.
+             * @description `payments_off`: the hub has no payment provider, or is not open for an
+             *     organisation that begins. `provider_unavailable`: it answered no link. A
+             *     statement is stored: ask for a link later.
              */
             503: {
                 content: {
@@ -20169,7 +20173,10 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /**
+             * @description `payments_off`: the hub has no payment provider, or, for the split, is not
+             *     open for support to projects.
+             */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -20231,7 +20238,10 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /**
+             * @description `payments_off`: the hub has no payment provider, or, for the split, is not
+             *     open for support to projects.
+             */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -20309,7 +20319,10 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /**
+             * @description `payments_off`: the hub has no payment provider, or, for the split, is not
+             *     open for support to projects.
+             */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -20381,7 +20394,10 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /**
+             * @description `payments_off`: the hub has no payment provider, or, for the split, is not
+             *     open for support to projects.
+             */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -20760,7 +20776,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider, or no terms for supporters. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
+            /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

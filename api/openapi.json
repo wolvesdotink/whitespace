@@ -15151,7 +15151,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or is not open for an organisation that begins.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15298,7 +15298,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "description": "`payments_off`: the hub has no payment provider, or is not open for an\norganisation that begins. `provider_unavailable`: it answered no link. A\nstatement is stored: ask for a link later.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15427,7 +15427,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "description": "`payments_off`: the hub has no payment provider, or is not open for an\norganisation that begins. `provider_unavailable`: it answered no link. A\nstatement is stored: ask for a link later.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15665,7 +15665,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or, for the split, is not\nopen for support to projects.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15774,7 +15774,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or, for the split, is not\nopen for support to projects.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15911,7 +15911,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or, for the split, is not\nopen for support to projects.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16040,7 +16040,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or, for the split, is not\nopen for support to projects.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16701,7 +16701,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider, or no terms for supporters. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
+            "description": "`payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -34245,7 +34245,8 @@
           "can_receive",
           "minimum",
           "maximum",
-          "commission_basis_points"
+          "commission_basis_points",
+          "monthly"
         ],
         "properties": {
           "can_receive": {
@@ -34269,6 +34270,10 @@
             "format": "int32",
             "description": "The smallest amount in euro cents.",
             "minimum": 0
+          },
+          "monthly": {
+            "type": "boolean",
+            "description": "Whether the hub lets the caller give the same amount each month."
           }
         }
       },

@@ -20,12 +20,12 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::PaymentService;
 use crate::book;
 use crate::error::{Code, Failure};
-use crate::onboarding::{Refusals, service, standing};
+use crate::onboarding::{Refusals, opened, standing};
 use crate::payees::payees_of;
 use crate::store::Error;
+use crate::{PaymentService, SupportKind};
 
 /// The largest share, so that whole percents and finer ones fit.
 const LARGEST: i64 = 10_000;
@@ -129,7 +129,8 @@ pub(crate) enum NoSplit {
     /// `project_not_found`: the caller is in no such project.
     #[response(status = 404, content_type = "application/problem+json")]
     Unknown(Problem),
-    /// `payments_off`: the hub has no payment provider.
+    /// `payments_off`: the hub has no payment provider, or, for the split, is not
+    /// open for support to projects.
     #[response(status = 503, content_type = "application/problem+json")]
     Off(Problem),
 }
@@ -296,7 +297,7 @@ async fn read_split(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<Json<SplitView>, Failure> {
-    let service = service(&state)?;
+    let service = opened(&state, SupportKind::Projects)?;
     let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
     let (_, members) = member(&mut tx, service, project, &caller).await?;
@@ -330,7 +331,7 @@ async fn set_split(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<Json<SplitView>, Failure> {
-    let service = service(&state)?;
+    let service = opened(&state, SupportKind::Projects)?;
     let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
     let input = serde_json::from_slice::<SplitInput>(signed.body()).ok();
     let Some((fund, shares, hidden)) = input.and_then(checked) else {
@@ -400,7 +401,7 @@ async fn accept_share(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<Json<SplitView>, Failure> {
-    let service = service(&state)?;
+    let service = opened(&state, SupportKind::Projects)?;
     let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
     let Ok(input) = serde_json::from_slice::<AcceptInput>(signed.body()) else {
         return Err(Failure::refuse(Code::Malformed, "The body names no share."));
