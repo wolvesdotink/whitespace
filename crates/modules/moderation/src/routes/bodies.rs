@@ -13,12 +13,13 @@ use crate::{
 };
 
 /// A report of a post, of a comment under a post, of a story, of a profile,
-/// of an organisation, of a project or of a request to work together. It names
-/// a post by `post_id`, a comment by `post_id` and `comment_id`, and with one
-/// member alone a story by `story_id`, a profile by `account`, an organisation
-/// by `organisation_id`, a project by `project_id` and a request by
-/// `collaboration_request_id`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+/// of an organisation, of a project, of a request to work together or of
+/// messages. It names a post by `post_id`, a comment by `post_id` and
+/// `comment_id`, and with one member alone a story by `story_id`, a profile by
+/// `account`, an organisation by `organisation_id`, a project by `project_id`
+/// and a request by `collaboration_request_id`. It names messages by `account`,
+/// `group_id` and `messages`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewReport {
     /// The post id, 66 lowercase hex digits, as the posts routes name a
@@ -36,7 +37,8 @@ pub struct NewReport {
     pub story_id: Option<String>,
     /// For a report of a profile: the id of its account, 32 lowercase hex
     /// digits. The report is about the words the profile shows when the hub
-    /// takes it.
+    /// takes it. For a report of messages: the account that sent all of them,
+    /// not the caller's own.
     #[serde(default)]
     pub account: Option<String>,
     /// For a report of an organisation: its id, 32 lowercase hex digits. The
@@ -54,6 +56,13 @@ pub struct NewReport {
     /// the hub takes it.
     #[serde(default)]
     pub collaboration_request_id: Option<String>,
+    /// For a report of messages: the id of their conversation, 64 lowercase
+    /// hex digits. The hub does not keep it with the case.
+    #[serde(default)]
+    pub group_id: Option<String>,
+    /// For a report of messages: 1 to 20 of them, no message twice.
+    #[serde(default)]
+    pub messages: Vec<ReportedMessage>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -82,6 +91,38 @@ pub struct NewReport {
     /// answer, and never uses it for another report.
     #[serde(default)]
     pub request_id: Option<String>,
+}
+
+/// Leaves everything out: it names a conversation and who reports.
+impl std::fmt::Debug for NewReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NewReport(..)")
+    }
+}
+
+/// A message as a report hands it over: what the reporter's device kept of it
+/// (messaging protocol, section 12.2).
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReportedMessage {
+    /// The device key id of the sender, 64 lowercase hex digits.
+    pub device: String,
+    /// The epoch the message was encrypted in.
+    pub epoch: u64,
+    /// When the hub took the message, as the queue entry said it.
+    pub received_at: u64,
+    /// The hub's tag on the message, 64 lowercase hex digits.
+    pub tag: String,
+    /// The key that opens the sender's commitment, 64 lowercase hex digits.
+    pub opening_key: String,
+    /// The exact plaintext, in base64url without padding.
+    pub plaintext: String,
+}
+
+impl std::fmt::Debug for ReportedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReportedMessage(..)")
+    }
 }
 
 /// The code of a report without an account.
@@ -125,7 +166,7 @@ pub struct ContentRef {
     /// What kind of content.
     pub kind: ContentKind,
     /// The account id of the author of the post or the story, of the
-    /// comment's writer, or of the profile, 32 lowercase hex digits, or null
+    /// comment's writer, of the profile, or of whoever sent the messages, 32 lowercase hex digits, or null
     /// once the hub deleted that account. Always null for an organisation,
     /// which has owners and no author.
     pub author: Option<String>,
@@ -135,7 +176,8 @@ pub struct ContentRef {
     /// `GET /moderation/cases/{case_id}/comment` and the post above it
     /// through `GET /posts/{post_id}`.
     /// Absent for a story and a profile, whose words a moderator reads
-    /// through `GET /moderation/cases/{case_id}/profile`.
+    /// through `GET /moderation/cases/{case_id}/profile`, and for messages,
+    /// read through `GET /moderation/cases/{case_id}/messages`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_id: Option<String>,
     /// For a comment only: the comment id, 66 lowercase hex digits.
@@ -597,6 +639,45 @@ pub struct CaseRequest {
     pub has_newer_terms: bool,
 }
 
+/// The messages a case is about.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseMessages {
+    /// The account that sent them, the `author` of the case, 32 lowercase hex
+    /// digits, or null once the hub deleted that account.
+    pub account: Option<String>,
+    /// The messages, in the order in which the hub took them. Those of one
+    /// second stand in the order the reporter gave. Others can lie between
+    /// them, also those the reporter wrote, and the hub cannot see that.
+    pub messages: Vec<CaseMessage>,
+}
+
+/// A reported message.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseMessage {
+    /// The id its sender gave it, 32 lowercase hex digits.
+    pub message_id: String,
+    /// When the hub took it, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The id of the message of the same account that it answers, or null. If
+    /// none of the others has it, that message is not in the report.
+    pub replies_to: Option<String>,
+    /// Whether it answers a message of somebody else, the reporter or another
+    /// member. Which one, the hub does not say: whoever sends a message
+    /// chooses its id, also one that another message has.
+    pub replies_to_other: bool,
+    /// Whether it answers a story. Which one, the hub does not say: nothing
+    /// proves that there is such a story, or whose it is.
+    pub replies_to_story: bool,
+    /// The text, exactly as sent.
+    pub text: String,
+}
+
+impl std::fmt::Debug for CaseMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CaseMessage(..)")
+    }
+}
+
 /// A case with its reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CaseView {
@@ -843,6 +924,10 @@ pub struct NewRemoval {
     /// case's removal names them.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
+    /// For a case of messages only, and then required: the messages at fault,
+    /// as a warning names them. The reversal then warns their author.
+    #[serde(default)]
+    pub messages: Vec<i16>,
 }
 
 /// A complaint's decision as the hub holds it.
@@ -903,7 +988,7 @@ pub struct ComplaintReceived {
 pub struct NewDecision {
     /// What the moderator decides.
     pub outcome: Outcome,
-    /// For `removed` and `topic_removed` only, and then required: whether the
+    /// For `removed`, `warned` and `topic_removed` only, and then required: whether the
     /// content is illegal or breaks the guideline. A topic only breaks the
     /// guideline.
     #[serde(default)]
@@ -927,14 +1012,14 @@ pub struct NewDecision {
     /// cannot undo it. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
-    /// For the ground `illegal` only: it is terrorist content (article 2(7) of
+    /// For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of
     /// Regulation (EU) 2021/784). The hub then keeps what it removes for 184
     /// days, for nobody but an authority or a court, also when the author
     /// deletes it or their account, until a complaint reverses the decision.
     /// Absent means false.
     #[serde(default)]
     pub terrorist: bool,
-    /// For `removed` only: also suspend the content's author until this
+    /// For `removed` and `warned` only: also suspend the content's author until this
     /// time, in seconds since the Unix epoch, 1 to 184 days from now. On the
     /// ground `illegal` it takes an earlier removal of illegal content of the
     /// author, and on either ground two earlier removals that count do, each
@@ -942,7 +1027,7 @@ pub struct NewDecision {
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
-    /// For `removed` only, and not beside `suspend_until`: also
+    /// For `removed` and `warned` only, and not beside `suspend_until`: also
     /// close the account of the content's author, which does not end by
     /// itself. `after_suspension` takes an earlier suspension of the author
     /// that stands, that no moderator ended early and that was decided before
@@ -985,6 +1070,11 @@ pub struct NewDecision {
     /// Absent means none.
     #[serde(default)]
     pub known_images: Vec<String>,
+    /// For `warned` only, and then required: the messages at fault, by their
+    /// places in the case's messages, from 0. Their author reads these and no
+    /// others in the statement of reasons.
+    #[serde(default)]
+    pub messages: Vec<i16>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -993,7 +1083,7 @@ pub struct NewDecision {
 pub struct DecisionView {
     /// What the moderator decided.
     pub outcome: Outcome,
-    /// For `removed`, illegal or against the guideline; otherwise null.
+    /// For `removed` and `warned`, illegal or against the guideline; otherwise null.
     pub ground: Option<Ground>,
     /// For the ground `illegal`, the law; otherwise null.
     pub law: Option<String>,
@@ -1016,6 +1106,10 @@ pub struct DecisionView {
     /// alone `picture`. Absent for every other decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<ProfileField>,
+    /// For a warning only: the places of the messages it is about in the
+    /// case's messages, from 0. Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<i16>,
     /// Those of `fields` it withheld: the ones the profile still had the
     /// words or the picture of. Absent when it withheld none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1115,6 +1209,11 @@ pub struct Statement {
     /// For a project only: the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<StatementProject>,
+    /// For messages only: those the warning is about. Absent once the hub
+    /// holds them no more, 184 days after the decision while no complaint is
+    /// open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<StatementMessage>,
     /// For a request to work together only: the caller's words in it that the
     /// decision is about, as they were when the case opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1278,9 +1377,29 @@ pub struct StatementList {
     /// moderator decided the appeal of one, that decision stands in
     /// `comment_statements` in its place.
     pub review_statements: Vec<ReviewStatement>,
+    /// The warnings for messages the caller sent, newest first, each with a
+    /// `content` of kind `messages` and the messages in `messages`, apart for
+    /// the same reason and under the same bound. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+}
+
+/// A message that a warning is about. It names no conversation.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementMessage {
+    /// When the hub took it, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The text, exactly as sent.
+    pub text: String,
+}
+
+impl std::fmt::Debug for StatementMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StatementMessage(..)")
+    }
 }
 
 /// The words of an organisation's page that a decision is about. The legal
@@ -1322,8 +1441,8 @@ pub struct OwnReportDecision {
     pub decided_at: i64,
     /// What was decided.
     pub outcome: Outcome,
-    /// For `removed`, whether the post was removed as illegal or as
-    /// against the guideline, and `guideline` for `topic_removed`; otherwise null.
+    /// For `removed` and `warned`, whether the content is illegal or against
+    /// the guideline, and `guideline` for `topic_removed`; otherwise null.
     pub ground: Option<Ground>,
     /// Whether automated means decided. Always false: a person decides.
     pub automated: bool,
@@ -1347,7 +1466,7 @@ pub struct OwnReportDecision {
 /// The removal that holds in place of a reversed decision of no action.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ReplacingRemoval {
-    /// What was decided: `removed`.
+    /// What was decided: `removed`, or `warned` for messages.
     pub outcome: Outcome,
     /// Whether the post was removed as illegal or as against the
     /// guideline.
@@ -1464,6 +1583,24 @@ pub struct OwnRequestReport {
     pub decision: Option<OwnReportDecision>,
 }
 
+/// A report of messages the caller sent, with the decision of its case. It
+/// names neither the messages nor their conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnMessagesReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
+    /// The account that sent the messages, 32 lowercase hex digits, or null
+    /// once the hub deleted that account.
+    pub account: Option<String>,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
@@ -1485,6 +1622,10 @@ pub struct OwnReportList {
     /// The reports of requests to work together, newest first, apart for the
     /// same reason.
     pub request_reports: Vec<OwnRequestReport>,
+    /// The reports of messages, newest first, apart for the same reason.
+    /// Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_reports: Vec<OwnMessagesReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,

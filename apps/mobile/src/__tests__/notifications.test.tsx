@@ -112,6 +112,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "a warning for messages",
+    { kind: "messages_warned", case_id: CASE },
+    "notifications.messagesWarned",
+    ["/decisions"],
+  ],
+  [
     "a removed story",
     { kind: "story_removed", case_id: CASE },
     "notifications.storyRemoved",

@@ -472,6 +472,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_plaintext": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_prepare": {
       args: [FfiType.Handle, FfiType.Int8, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -1012,6 +1017,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_plaintext": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_prepare": {
       args: [],
       ret: FfiType.UInt16,
@@ -1538,6 +1548,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_messenger_learn(uniffiSelf: bigint, account: Uint8Array, standings: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_leave(uniffiSelf: bigint, conversation: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_listed(uniffiSelf: bigint, account: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_plaintext(uniffiSelf: bigint, message: Uint8Array, text: Uint8Array, replyTo: Uint8Array, replyAccount: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_prepare(uniffiSelf: bigint, lastResort: number, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_process(uniffiSelf: bigint, entry: Uint8Array, tree: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_refresh(uniffiSelf: bigint, conversation: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1646,6 +1657,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_messenger_learn(): number;
     uniffi_ws_ffi_checksum_method_messenger_leave(): number;
     uniffi_ws_ffi_checksum_method_messenger_listed(): number;
+    uniffi_ws_ffi_checksum_method_messenger_plaintext(): number;
     uniffi_ws_ffi_checksum_method_messenger_prepare(): number;
     uniffi_ws_ffi_checksum_method_messenger_process(): number;
     uniffi_ws_ffi_checksum_method_messenger_refresh(): number;

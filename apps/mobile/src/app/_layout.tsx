@@ -523,6 +523,10 @@ function Routes({
           name="conversation/[account]"
           options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
         />
+        <Stack.Screen
+          name="report/messages/[account]"
+          options={{ title: intl.formatMessage({ id: "report.messagesTitle" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={!onboarding && COLLABORATIONS_OFFERED}>
         <Stack.Screen

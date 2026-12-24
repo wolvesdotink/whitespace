@@ -6,7 +6,7 @@ use ws_core::StaffCaller;
 use super::decisions::{Decision, Made, Restrictions, Withheld, field_names, record_decision};
 use super::known::matched;
 use super::orders::unanswered;
-use super::{Content, Named, id16, lock_author, open_case, random_id};
+use super::{Content, Named, id16, lock_author, messages, open_case, random_id};
 use crate::StartedBy;
 use crate::error::{Code, Failure};
 
@@ -76,7 +76,11 @@ pub(super) async fn remove_on_reversal(
     let (withheld, author) = match (reversal.removal, &content.named) {
         (
             Some(removal),
-            Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } | Named::Request { .. },
+            Named::Comment { .. }
+            | Named::Profile(_)
+            | Named::Page { .. }
+            | Named::Request { .. }
+            | Named::Messages(_),
         ) => {
             let author = lock_author(tx, with.standing, content.author).await?;
             let withheld = with.withhold(tx, content, &removal.fields, case_id).await?;
@@ -98,7 +102,8 @@ pub(super) async fn remove_on_reversal(
         | Named::Story(_)
         | Named::Profile(_)
         | Named::Page { .. }
-        | Named::Request { .. } => true,
+        | Named::Request { .. }
+        | Named::Messages(_) => true,
         Named::Post(_) => false,
     };
     if locks_nothing && reversal.removal.is_some() {
@@ -159,7 +164,7 @@ pub(super) async fn remove_on_reversal(
     let stands: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-             WHERE c.kind = $1 AND c.content_id = $2 AND d.withheld
+             WHERE c.kind = $1 AND c.content_id = $2 AND (d.withheld OR d.outcome = 'warned')
                AND (d.withheld_fields = '{}' OR d.withheld_fields && $3)
                AND NOT EXISTS (SELECT FROM moderation.complaints k
                                WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
@@ -220,6 +225,12 @@ pub(super) async fn remove_on_reversal(
     if !locked {
         return Ok(Removed::Changed);
     }
+    // A deletion takes the messages of the cases that name the account. This
+    // one may name nobody already.
+    if author.is_some() {
+        messages::copy(tx, reversal.case_id, case_id).await?;
+    }
+    messages::at_fault(tx, case_id, &removal.messages, "/removal/messages").await?;
     if !matched(tx, case_id).await?.is_empty() {
         return Err(Failure::refuse(
             Code::ReversalNotBuilt,

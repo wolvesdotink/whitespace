@@ -16,6 +16,7 @@ import { refusalOf } from "../staff/refusal";
 import {
   fieldValues,
   type Kind,
+  numbersOf,
   type OrderView,
   PROFILE_FIELDS,
   type ProfileField,
@@ -42,6 +43,8 @@ export type ReportView = components["schemas"]["ReportView"];
 
 /** The outcomes offered for a case that a report, an order or a list of known pictures started. */
 export const REPORT_OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
+/** The outcomes a report case of messages offers: the hub cannot take one back. */
+const MESSAGES_OUTCOMES = ["no_action", "warned"] as const satisfies readonly Outcome[];
 /** The outcomes an appeal case offers. */
 export const APPEAL_OUTCOMES = [
   "appeal_upheld",
@@ -109,6 +112,8 @@ export interface Draft {
   readonly matched: boolean | null;
   /** The parts of a profile chosen as at fault, in any order. */
   readonly fields: readonly ProfileField[];
+  /** The places of the messages chosen as at fault, from 0, in any order. */
+  readonly messages: readonly number[];
   readonly ground: Ground | null;
   readonly law: string;
   readonly rule: Rule | null;
@@ -132,6 +137,7 @@ export const EMPTY_DRAFT: Draft = {
   known: [],
   matched: null,
   fields: [],
+  messages: [],
   ground: null,
   law: "",
   rule: null,
@@ -195,6 +201,7 @@ export type Field =
   | "matched"
   | "not_followed"
   | "fields"
+  | "messages"
   | "ground"
   | "law"
   | "rule"
@@ -210,6 +217,7 @@ export const FIELD_ERRORS = {
   matched: "decide.error.matched",
   not_followed: "decide.error.not_followed",
   fields: "decide.error.fields",
+  messages: "decide.error.messages",
   ground: "decide.error.ground",
   law: "decide.error.law",
   rule: "decide.error.rule",
@@ -244,8 +252,10 @@ export function caseOutcomesFor(
   topic = false,
 ): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
-  if (["report", "order", "scan"].includes(startedBy))
+  if (["report", "order", "scan"].includes(startedBy)) {
+    if (kind === "messages") return MESSAGES_OUTCOMES;
     return topic ? [...REPORT_OUTCOMES, "topic_removed"] : REPORT_OUTCOMES;
+  }
   return [];
 }
 
@@ -261,6 +271,11 @@ export function topicOf(content: Shown): string | null {
 export function notFollowedFor(orders: readonly OrderView[], me: string): readonly NotFollowed[] {
   const own = orders.some(({ staff }) => staff === me);
   return NOT_FOLLOWED.filter((reason) => reason !== "not_an_order" || !own);
+}
+
+/** Whether `outcome` finds the content at fault, and so takes a ground and can restrict its author. */
+export function findsFault(outcome: Outcome | null): outcome is "removed" | "warned" {
+  return outcome === "removed" || outcome === "warned";
 }
 
 /**
@@ -376,6 +391,8 @@ function takesNothing(content: Shown): boolean {
       const { shown } = content;
       return shown?.kind === "gone" || (shown?.kind === "request" && shown.state === "gone");
     }
+    case "messages":
+      return false;
   }
 }
 
@@ -413,6 +430,7 @@ export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null
     case "organisation":
     case "project":
     case "request":
+    case "messages":
       return false;
     case "story": {
       const { shown } = content;
@@ -480,16 +498,18 @@ export function bodyOf(
   if (outcome === "removed" && (unnamed || (spared && !atFault.includes("picture")))) {
     fields.push("fields");
   }
-  if (outcome === "removed" && ground === null) fields.push("ground");
+  const acts = findsFault(outcome);
+  if (outcome === "warned" && draft.messages.length === 0) fields.push("messages");
+  if (acts && ground === null) fields.push("ground");
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
-  if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
-  if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
+  if (acts && ground === "illegal" && !lawOk) fields.push("law");
+  if (acts && ground === "guideline" && rule === null) fields.push("rule");
   const { closing } = draft;
   // A page names nobody the hub could suspend.
   const sanction =
     content.kind === "organisation" || content.kind === "project" ? null : draft.sanction;
   const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
-  if (outcome === "removed") {
+  if (acts) {
     if (sanction === "suspend" && until === null) fields.push("suspend_until");
     if (sanction === "close" && closing === null) fields.push("close_account");
   }
@@ -501,16 +521,18 @@ export function bodyOf(
     return { ok: true, body: { outcome, topic, ground: "guideline", rule: "other", explanation } };
   }
   const about = known ? { known_images: [...draft.known] } : {};
-  if (outcome !== "removed") {
+  if (!acts) {
     const why = { ...about, ...(refuses && { not_followed: draft.notFollowed }) };
     const { unfounded } = draft;
     const of = outcome === "no_action" && Object.keys(unfounded).length > 0 ? { unfounded } : {};
     return { ok: true, body: { outcome, ...why, explanation, ...of } };
   }
+  const messages = draft.messages.toSorted((one, other) => one - other);
   const named = {
     ...about,
     ...(known && { matched: draft.matched }),
     ...(atFault.length > 0 && { fields: atFault }),
+    ...(outcome === "warned" && { messages }),
   };
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
@@ -543,9 +565,10 @@ export function removalOf(
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed", sanction: null }, content, 0);
+  const outcome = content.kind === "messages" ? "warned" : "removed";
+  const checked = bodyOf({ ...draft, outcome, sanction: null }, content, 0);
   if (!checked.ok) return checked;
-  const { outcome: _removed, ...removal } = checked.body;
+  const { outcome: _taken, ...removal } = checked.body;
   return { ok: true, removal };
 }
 
@@ -561,11 +584,13 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
  */
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
   const of = removedKind(kind, body.fields);
+  const rule = t(`category.${body.rule ?? "other"}`);
+  const warned = { ...numbersOf(body.messages ?? []), ground: body.ground ?? "guideline", rule };
   const decision =
     body.outcome !== "removed"
-      ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "" })
+      ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "", ...warned })
       : body.ground === "guideline"
-        ? t("decide.question_guideline", { kind: of, rule: t(`category.${body.rule ?? "other"}`) })
+        ? t("decide.question_guideline", { kind: of, rule })
         : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
             kind: of,
           });
@@ -641,6 +666,7 @@ export function sentWith<F>(
 const POINTERS = new Map<string | null, Field>([
   ["/explanation", "explanation"],
   ["/fields", "fields"],
+  ["/messages", "messages"],
   ["/ground", "ground"],
   ["/matched", "matched"],
   ["/law", "law"],
@@ -715,6 +741,7 @@ export function unseenImagesOf(content: Shown): number {
     case "organisation":
     case "project":
     case "request":
+    case "messages":
       return 0;
     case "story": {
       const { shown, seen } = content;
@@ -759,6 +786,10 @@ export function unseenOf(t: Format, content: Shown): string | null {
       return content.shown?.kind === "failed" ? t("decide.unseen_post", { kind }) : null;
     case "request":
       return content.shown === null || content.shown.kind === "request"
+        ? null
+        : t("decide.unseen_post", { kind });
+    case "messages":
+      return content.shown === null || content.shown.kind === "messages"
         ? null
         : t("decide.unseen_post", { kind });
   }

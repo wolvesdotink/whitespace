@@ -26,11 +26,13 @@ type Named =
   | { account: string }
   | { organisation_id: string }
   | { project_id: string }
-  | { collaboration_request_id: string };
+  | { collaboration_request_id: string }
+  | { account: string; about: "messages" };
 const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
 const OF_STORY: Named = { story_id: STORY };
 const ADA = "a".repeat(32);
 const OF_PROFILE: Named = { account: ADA };
+const OF_MESSAGES: Named = { account: ADA, about: "messages" };
 const OF_ORGANISATION: Named = { organisation_id: ORGANISATION };
 const OF_REQUEST: Named = { collaboration_request_id: ORGANISATION };
 const intl = createIntl({ locale: "en", messages: en });
@@ -111,6 +113,33 @@ const NO_ACTION = [
 describe("the sentences of a report", () => {
   it.each<[string, Record<string, unknown> | null, string[], Named?]>([
     ["open", null, [en["reports.open"]]],
+    [
+      "of messages, with a warning",
+      decided({ outcome: "warned", ground: "guideline" }),
+      [
+        "On January 15, 2027, Whitespace warned the person who sent the messages, for at least one of them. The messages stay where they are.",
+        "The decision says the content of the messages breaks the platform's guidelines.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+      OF_MESSAGES,
+    ],
+    [
+      "of messages, of no action, replaced by a warning that was reversed too",
+      replaced({ outcome: "warned", reversed_at: REVERSED_AT }),
+      [
+        REVERSED,
+        "In its place, Whitespace warned the person who sent the messages on January 18, 2027, for at least one of them. The messages stay where they are.",
+        "The warning says the content of the messages breaks the law.",
+        "On January 18, 2027, Whitespace reversed this warning too. It no longer applies.",
+        "On January 15, 2027, Whitespace decided to take no action on the messages.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+      OF_MESSAGES,
+    ],
     [
       "of a comment, decided with no action",
       decided(),
@@ -501,6 +530,18 @@ describe("the page", () => {
     const named = `${isolate("Ada")}, @${isolate("ada")}, open their page`;
     expect(within(last).getByRole("link", { name: named })).toBeOnTheScreen();
     expect(memory.requests).toEqual(["GET /moderation/reports", `GET /profiles/by-account/${ADA}`]);
+  });
+
+  it("says that a report was of messages, and names who sent them", async () => {
+    const memory = memoryApi({
+      reports: [report(null, REPORT, OF_MESSAGES)],
+      profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
+    });
+    await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
+    expect(
+      await screen.findByRole("heading", { name: /^Your report of messages, / }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: /Ada.+open their page$/ })).toBeOnTheScreen();
   });
 
   it("reads the next page with Show older reports", async () => {

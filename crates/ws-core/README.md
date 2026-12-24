@@ -25,6 +25,8 @@ A module that needs another module's records takes a trait from this crate, impl
 | `CommentReviewer` | The reviewer binary or service |
 | `HubRecordSigner`, `DerivationSigner` | The hub binary (holds the media key) |
 | `MessageTagger` | The hub binary (holds the franking keys) |
+| `MessageChecker` | The hub binary (holds the franking keys) |
+| `Conversations` | The messaging module |
 | `PaymentProvider` | No provider yet: only the test double |
 | `CommissionRate` | The costs module (`StoredRate`) |
 | `PaymentCosts` | The payments module (`LedgerTotals`) |

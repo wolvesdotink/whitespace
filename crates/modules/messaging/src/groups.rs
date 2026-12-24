@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use sqlx::PgConnection;
-use ws_core::{AppState, Caller, Standing, hex};
+use ws_core::{AppState, Caller, Conversations, LookupFuture, Standing, hex};
 use ws_mls::{CheckedCommit, CommitChange, DeviceKeyAnswer, HubError, HubGroup};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
@@ -531,4 +531,29 @@ async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, s
     .execute(conn)
     .await?;
     Ok(dropped.rows_affected() > 0)
+}
+
+/// Who is in a conversation, for a report of its messages.
+#[derive(Debug, Clone, Copy)]
+pub struct ConversationRecords;
+
+impl Conversations for ConversationRecords {
+    fn is_member<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a GroupId,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM messaging.members WHERE group_id = $1 AND account = $2)
+                     OR EXISTS (SELECT 1 FROM messaging.groups
+                                WHERE group_id = $1 AND direct @> ARRAY[$2])",
+            )
+            .bind(&group_id[..])
+            .bind(&account.as_bytes()[..])
+            .fetch_one(conn)
+            .await?)
+        })
+    }
 }

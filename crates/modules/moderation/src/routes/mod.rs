@@ -28,15 +28,16 @@ use crate::store::{self, Named, PageOf, PageSources, Written};
 
 pub use bodies::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
-    CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
-    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, HeldEntry,
-    HeldList, KnownImageView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision,
-    NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd, OtherRead, OwnOrganisationReport,
-    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    ReporterRecord, ReviewStatement, Statement, StatementList, StatementOrganisation,
+    CaseMessage, CaseMessages, CaseOrganisation, CaseOrganisationState, CasePictures, CasePost,
+    CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseProject, CaseRequest,
+    CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
+    CountedRemoval, DecisionView, HeldEntry, HeldList, KnownImageView, NewAppeal, NewComplaint,
+    NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
+    OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
+    OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage, ReporterRecord,
+    ReviewStatement, Statement, StatementList, StatementMessage, StatementOrganisation,
     StatementProject, StatementReview, SuspensionEnd, Unfounded,
 };
 pub use orders::{
@@ -94,6 +95,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_project)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_request)))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(staff::get_case_messages),
+        ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
         .routes(limited(LimitClass::Staff, routes!(staff::tell_author)))
@@ -198,6 +203,8 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         read: state.pages(),
         requests: requests(state)?,
         standing: standing(state)?,
+        conversations: state.conversations(),
+        checker: state.message_checker(),
     })
 }
 
@@ -267,7 +274,7 @@ fn content_ref(content: &store::Content) -> ContentRef {
             named.comment_id = Some(comment_id.to_text());
         }
         Named::Story(id) => named.story_id = Some(id.to_text()),
-        Named::Profile(_) => {}
+        Named::Profile(_) | Named::Messages(_) => {}
         Named::Page { of, id, .. } => match of {
             PageOf::Organisation => named.organisation_id = Some(hex(id)),
             PageOf::Project => named.project_id = Some(hex(id)),

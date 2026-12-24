@@ -163,8 +163,9 @@ export class Messenger {
         return v2;
     }
     /**
-     * Encrypts a text under the id `message` of 32 hex digits. Result: the
-     * message for the hub.
+     * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+     * names what it answers: a message that `reply_account` sent, or without
+     * an account a story by its content id. Result: the message for the hub.
      * @param {string} conversation
      * @param {string} message
      * @param {string} text
@@ -348,6 +349,55 @@ export class Messenger {
         return v2;
     }
     /**
+     * The plaintext, in base64url, of a text message whose `evidence` came
+     * from [`process`](Self::process) with `plaintext` `null`: what a report of
+     * it shows the hub.
+     *
+     * # Errors
+     *
+     * The code of the first rule that the text breaks, which no such message does.
+     * @param {string} message
+     * @param {string} text
+     * @param {string | null} [reply_to]
+     * @param {string | null} [reply_account]
+     * @returns {string}
+     */
+    plaintext(message, text, reply_to, reply_account) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+            try {
+                ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = isLikeNone(reply_to) ? 0 : passStringToWasm0(reply_to, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = isLikeNone(reply_account) ? 0 : passStringToWasm0(reply_account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len3 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_plaintext(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+        }
+    }
+    /**
      * Makes a key package. Result: the package. It refuses for a device that
      * holds the keys of `ws_mls::MOST_PACKAGES`.
      * @param {boolean} last_resort
@@ -375,7 +425,10 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
+     * `evidence` of a message is what a report of it needs beside the text,
+     * the group, the sender and the time, or `null` for one that nobody can
+     * report: one that this version cannot show, or that came without a tag.
      * An entry that this version cannot read is refused.
      * @param {string} entry
      * @param {string | null | undefined} tree

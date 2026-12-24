@@ -4,16 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::Path;
 use axum::extract::rejection::PathRejection;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::DeserializeOwned;
 use ws_core::SignedRequest;
 use ws_crypto::{ContentHash, derive_key};
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, KeyId, TaggedFields, UnixTime};
 
-use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
+use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport, ReportedMessage};
 use super::orders::NamedContent;
 use crate::error::{Code, Failure};
 use crate::store::{
-    self, Basis, Marks, PageOf, Person, Position, Reported, Ruling, Sanction, TimePosition,
+    self, Basis, Marks, PageOf, Person, Position, Reported, Ruling, Sanction, ShownMessage,
+    ShownMessages, TimePosition,
 };
 use crate::{Category, Closing, Ground, Outcome, hex};
 
@@ -90,6 +93,47 @@ fn email_form(text: &str) -> bool {
         && !text.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// The most messages one report hands over.
+const MESSAGES_MAX: usize = 20;
+
+/// The messages that a body shows, which nothing proves yet.
+fn shown(
+    sender: AccountId,
+    group_id: [u8; 32],
+    messages: &[ReportedMessage],
+) -> Result<ShownMessages, Failure> {
+    if !(1..=MESSAGES_MAX).contains(&messages.len()) {
+        let detail = "A report of messages has 1 to 20 of them.";
+        return Err(Failure::invalid("/messages", detail));
+    }
+    let digits = |text: &str| {
+        parse_hex::<32>(text.as_bytes()).ok_or_else(|| {
+            malformed("The device, tag and opening_key of a message are 64 lowercase hex digits.")
+        })
+    };
+    let message = |one: &ReportedMessage| -> Result<ShownMessage, Failure> {
+        Ok(ShownMessage {
+            fields: TaggedFields {
+                sender,
+                sender_device: KeyId::from_bytes(digits(&one.device)?),
+                group_id,
+                epoch: one.epoch,
+                received_at: UnixTime::from_secs(one.received_at),
+            },
+            tag: digits(&one.tag)?,
+            opening_key: digits(&one.opening_key)?,
+            plaintext: URL_SAFE_NO_PAD
+                .decode(&one.plaintext)
+                .map_err(|_| malformed("A plaintext is base64url without padding."))?,
+        })
+    };
+    Ok(ShownMessages {
+        sender,
+        group_id,
+        messages: messages.iter().map(message).collect::<Result<_, _>>()?,
+    })
+}
+
 /// The one piece of content that `named` names.
 pub(super) fn parse_named(named: &NamedContent) -> Result<Reported, Failure> {
     let id = |text: &Option<String>| {
@@ -148,17 +192,36 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
         organisation_id: body.organisation_id,
         project_id: body.project_id,
     };
-    // An order of an authority names no request: nobody outside its two sides
-    // can know its id.
-    let named = match body.collaboration_request_id {
-        None => parse_named(&content)?,
-        Some(id) if content == NamedContent::default() => {
+    let group_id = body
+        .group_id
+        .as_deref()
+        .map(|text| {
+            parse_hex::<32>(text.as_bytes())
+                .ok_or_else(|| malformed("The id of a conversation is 64 lowercase hex digits."))
+        })
+        .transpose()?;
+    if group_id.is_none() && !body.messages.is_empty() {
+        return Err(malformed("Messages are reported with their group_id."));
+    }
+    // An order of an authority names no request and no messages: nobody outside
+    // the request or the conversation can know its id.
+    let named = match (body.collaboration_request_id, group_id) {
+        (None, None) => parse_named(&content)?,
+        (None, Some(group_id)) => {
+            let Reported::Profile(sender) = parse_named(&content)? else {
+                return Err(malformed(
+                    "A report of messages names their sender and conversation, and nothing else.",
+                ));
+            };
+            Reported::Messages(shown(sender, group_id, &body.messages)?)
+        }
+        (Some(id), None) if content == NamedContent::default() => {
             let id = parse_hex(id.as_bytes());
             Reported::Request(id.ok_or_else(|| {
                 malformed("The id of a request to work together is 32 lowercase hex digits.")
             })?)
         }
-        Some(_) => {
+        (Some(_), _) => {
             return Err(malformed(
                 "A report of a request to work together names nothing else.",
             ));
@@ -303,6 +366,14 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             ));
         }
     };
+    let breach = match body.outcome {
+        Outcome::Warned => Ruling::Warned,
+        Outcome::NoAction
+        | Outcome::Removed
+        | Outcome::TopicRemoved
+        | Outcome::AppealUpheld
+        | Outcome::AppealRejected => Ruling::Removed,
+    };
     let ruling = match (body.outcome, body.ground, body.law, body.rule) {
         (Outcome::NoAction, None, None, None) => Ruling::NoAction(body.not_followed),
         (Outcome::AppealUpheld, None, None, None) => Ruling::AppealUpheld,
@@ -332,19 +403,19 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
                 "Taking a topic off names the ground guideline, a rule and no law.",
             ));
         }
-        (Outcome::Removed, None, ..) => {
+        (Outcome::Removed | Outcome::Warned, None, ..) => {
             return Err(Failure::invalid_decision(
                 "/ground",
-                "A removal names its ground, illegal or guideline.",
+                "A removal or a warning names its ground, illegal or guideline.",
             ));
         }
-        (Outcome::Removed, Some(Ground::Illegal), _, Some(_)) => {
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Illegal), _, Some(_)) => {
             return Err(Failure::invalid_decision(
                 "/rule",
                 "A removal of illegal content names a law, not a guideline rule.",
             ));
         }
-        (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Illegal), Some(law), None)
             if one_line(&law, LAW_MAX_CHARS) =>
         {
             let basis = Basis::Illegal {
@@ -352,21 +423,21 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
                 delist_media: body.delist_media,
                 terrorist: body.terrorist,
             };
-            Ruling::Removed(basis, sanction)
+            breach(basis, sanction)
         }
-        (Outcome::Removed, Some(Ground::Illegal), _, None) => {
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Illegal), _, None) => {
             return Err(Failure::invalid_decision(
                 "/law",
                 "A removal of illegal content names the law, 1 to 200 characters on one line.",
             ));
         }
-        (Outcome::Removed, Some(Ground::Guideline), Some(_), _) => {
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Guideline), Some(_), _) => {
             return Err(Failure::invalid_decision(
                 "/law",
                 "A removal for the guideline names a rule, not a law.",
             ));
         }
-        (Outcome::Removed, Some(Ground::Guideline), None, Some(_))
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Guideline), None, Some(_))
             if body.close_account == Some(Closing::Grave) =>
         {
             return Err(Failure::invalid_decision(
@@ -374,10 +445,10 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
                 "Only illegal content is so grave that no warning is due.",
             ));
         }
-        (Outcome::Removed, Some(Ground::Guideline), None, Some(rule)) => {
-            Ruling::Removed(Basis::Guideline(rule), sanction)
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Guideline), None, Some(rule)) => {
+            breach(Basis::Guideline(rule), sanction)
         }
-        (Outcome::Removed, Some(Ground::Guideline), None, None) => {
+        (Outcome::Removed | Outcome::Warned, Some(Ground::Guideline), None, None) => {
             return Err(Failure::invalid_decision(
                 "/rule",
                 "A removal for the guideline names the rule the content breaks.",
@@ -403,7 +474,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             } else {
                 "/suspend_until"
             },
-            "Only a removal suspends an author or closes their account.",
+            "Only a removal or a warning suspends an author or closes their account.",
         ));
     }
     if body.topic.as_deref() != ruling.topic() {
@@ -421,11 +492,21 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
     let mut fields = body.fields;
     fields.sort_unstable();
     fields.dedup();
+    let mut messages = body.messages;
+    messages.sort_unstable();
+    messages.dedup();
+    if messages.is_empty() == matches!(ruling, Ruling::Warned(..)) {
+        return Err(Failure::invalid_decision(
+            "/messages",
+            "A warning names the messages it is about, and no other decision names any.",
+        ));
+    }
     Ok(store::Decision {
         ruling,
         explanation: body.explanation,
         fields,
         matched: body.matched,
+        messages,
     })
 }
 
@@ -433,7 +514,11 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
 /// a refusal names the member under `/removal`.
 pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure> {
     let decision = NewDecision {
-        outcome: Outcome::Removed,
+        outcome: if body.messages.is_empty() {
+            Outcome::Removed
+        } else {
+            Outcome::Warned
+        },
         ground: body.ground,
         law: body.law,
         rule: body.rule,
@@ -448,6 +533,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         not_followed: None,
         matched: None,
         known_images: Vec::new(),
+        messages: body.messages,
     };
     parse_decision(decision).map_err(|failure| match failure {
         Failure::Refused {

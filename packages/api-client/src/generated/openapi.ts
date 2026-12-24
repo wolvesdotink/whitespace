@@ -2143,6 +2143,11 @@ export interface paths {
          *     complaint reverses the decision, which gives it back unless the post has
          *     another by then.
          *
+         *     A case of messages takes `warned` in place of `removed`: the hub cannot take
+         *     a message back, and tells its author which of them, those named in
+         *     `messages`, broke the law or a rule. A warning suspends, closes and counts
+         *     as a removal does.
+         *
          *     A removal with `suspend_until` also suspends the content's author, once
          *     earlier removals warned them, until then: the hub refuses what would publish, follow or
          *     upload, while the account reads, exports, contests and deletes as before.
@@ -2190,6 +2195,31 @@ export interface paths {
          *     `known=true`, and each such request writes `match_view` to the staff log.
          */
         get: operations["get_case_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The messages a case is about. Requires `moderate`.
+         * @description The messages that the reporters handed over, each as its author sent it, in
+         *     the order in which the hub took them. The hub checked who sent them, what
+         *     they say and when, and cannot see whether others lie between them. Empty
+         *     once their author's account is deleted, or 184 days after the decision while
+         *     no complaint is open. The staff log holds an entry `case_read` of this
+         *     opening of the case before it answers.
+         */
+        get: operations["get_case_messages"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2671,7 +2701,7 @@ export interface paths {
          *     the hub received it, as the confirmation gave them, what the caller
          *     said is wrong, the post it named,
          *     the comment and the post it stands under, the story, the account whose
-         *     profile it named, or the organisation, the reports of each kind but posts in a list of their own,
+         *     profile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
          *     action, removed or only its topic taken off, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
@@ -2683,8 +2713,8 @@ export interface paths {
         get: operations["list_own_reports"];
         put?: never;
         /**
-         * Report a post, a comment, a story, a profile, an organisation, a project or a
-         *     request to work together.
+         * Report a post, a comment, a story, a profile, an organisation, a project, a
+         *     request to work together or messages.
          * @description The signed-in caller tells the platform that a published post, a comment
          *     others can see under it, a live story, the profile of an account, or the
          *     public page of an organisation or a project is illegal or breaks the guideline. A report
@@ -2701,6 +2731,11 @@ export interface paths {
          *     confirmation. Reporting the same content again while its case is open
          *     answers the first report and changes nothing. Nobody but staff who moderate
          *     learns of a report.
+         *
+         *     A report of messages is one by a member of their conversation. It hands over
+         *     1 to 20 messages of one other account, each with the evidence that the
+         *     reporter's device kept, against which the hub checks who sent it, what it
+         *     says and when it came. One that fails refuses the whole report.
          */
         post: operations["post_report"];
         delete?: never;
@@ -2729,7 +2764,7 @@ export interface paths {
          *     newest first: today a removal that withheld a post, a comment, a story or
          *     the page of an organisation, one of what the caller wrote in a request to work
          *     together, one from the caller's
-         *     profile, or one that suspended the caller until `suspended_until` or closed
+         *     profile, a warning for messages the caller sent, or one that suspended the caller until `suspended_until` or closed
          *     their account, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words the case is about,
          *     and which of them the decision removed, if any. The comments of the caller
@@ -2816,7 +2851,7 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
-         *     `picture_removed`, `topic_removed`, `account_suspended`, `account_closed`,
+         *     `picture_removed`, `topic_removed`, `messages_warned`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -5746,6 +5781,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "messages_warned";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "account_suspended";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -6175,6 +6215,48 @@ export interface components {
              * @description How many of them have a report in an urgent category.
              */
             urgent_count: number;
+        };
+        /** @description A reported message. */
+        CaseMessage: {
+            /** @description The id its sender gave it, 32 lowercase hex digits. */
+            message_id: string;
+            /**
+             * Format: int64
+             * @description When the hub took it, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The id of the message of the same account that it answers, or null. If
+             *     none of the others has it, that message is not in the report.
+             */
+            replies_to?: string | null;
+            /**
+             * @description Whether it answers a message of somebody else, the reporter or another
+             *     member. Which one, the hub does not say: whoever sends a message
+             *     chooses its id, also one that another message has.
+             */
+            replies_to_other: boolean;
+            /**
+             * @description Whether it answers a story. Which one, the hub does not say: nothing
+             *     proves that there is such a story, or whose it is.
+             */
+            replies_to_story: boolean;
+            /** @description The text, exactly as sent. */
+            text: string;
+        };
+        /** @description The messages a case is about. */
+        CaseMessages: {
+            /**
+             * @description The account that sent them, the `author` of the case, 32 lowercase hex
+             *     digits, or null once the hub deleted that account.
+             */
+            account?: string | null;
+            /**
+             * @description The messages, in the order in which the hub took them. Those of one
+             *     second stand in the order the reporter gave. Others can lie between
+             *     them, also those the reporter wrote, and the hub cannot see that.
+             */
+            messages: components["schemas"]["CaseMessage"][];
         };
         /**
          * @description The organisation a case names: the words the case is about, beside what
@@ -6992,12 +7074,12 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "post" | "comment" | "story" | "profile" | "organisation" | "project" | "request";
+        ContentKind: "post" | "comment" | "story" | "profile" | "organisation" | "project" | "request" | "messages";
         /** @description The content a case names. */
         ContentRef: {
             /**
              * @description The account id of the author of the post or the story, of the
-             *     comment's writer, or of the profile, 32 lowercase hex digits, or null
+             *     comment's writer, of the profile, or of whoever sent the messages, 32 lowercase hex digits, or null
              *     once the hub deleted that account. Always null for an organisation,
              *     which has owners and no author.
              */
@@ -7023,7 +7105,8 @@ export interface components {
              *     `GET /moderation/cases/{case_id}/comment` and the post above it
              *     through `GET /posts/{post_id}`.
              *     Absent for a story and a profile, whose words a moderator reads
-             *     through `GET /moderation/cases/{case_id}/profile`.
+             *     through `GET /moderation/cases/{case_id}/profile`, and for messages,
+             *     read through `GET /moderation/cases/{case_id}/messages`.
              */
             post_id?: string | null;
             /**
@@ -7369,6 +7452,11 @@ export interface components {
              *     Absent for every decision but a removal of such a case.
              */
             matched?: boolean | null;
+            /**
+             * @description For a warning only: the places of the messages it is about in the
+             *     case's messages, from 0. Absent for every other decision.
+             */
+            messages?: number[];
             not_followed?: components["schemas"]["NotFollowed"] | null;
             /** @description What the moderator decided. */
             outcome: components["schemas"]["Outcome"];
@@ -8644,13 +8732,19 @@ export interface components {
              *     what it removes as it keeps terrorist content.
              */
             matched?: boolean | null;
+            /**
+             * @description For `warned` only, and then required: the messages at fault, by their
+             *     places in the case's messages, from 0. Their author reads these and no
+             *     others in the statement of reasons.
+             */
+            messages?: number[];
             not_followed?: components["schemas"]["NotFollowed"] | null;
             /** @description What the moderator decides. */
             outcome: components["schemas"]["Outcome"];
             rule?: components["schemas"]["ReportCategory"] | null;
             /**
              * Format: int64
-             * @description For `removed` only: also suspend the content's author until this
+             * @description For `removed` and `warned` only: also suspend the content's author until this
              *     time, in seconds since the Unix epoch, 1 to 184 days from now. On the
              *     ground `illegal` it takes an earlier removal of illegal content of the
              *     author, and on either ground two earlier removals that count do, each
@@ -8659,7 +8753,7 @@ export interface components {
              */
             suspend_until?: number | null;
             /**
-             * @description For the ground `illegal` only: it is terrorist content (article 2(7) of
+             * @description For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of
              *     Regulation (EU) 2021/784). The hub then keeps what it removes for 184
              *     days, for nobody but an authority or a court, also when the author
              *     deletes it or their account, until a complaint reverses the decision.
@@ -8860,6 +8954,11 @@ export interface components {
              *     content breaks, 1 to 200 characters on one line.
              */
             law?: string | null;
+            /**
+             * @description For a case of messages only, and then required: the messages at fault,
+             *     as a warning names them. The reversal then warns their author.
+             */
+            messages?: number[];
             rule?: components["schemas"]["ReportCategory"] | null;
             /**
              * @description For the ground `illegal` only: it is terrorist content, as in a case's
@@ -8869,17 +8968,19 @@ export interface components {
         };
         /**
          * @description A report of a post, of a comment under a post, of a story, of a profile,
-         *     of an organisation, of a project or of a request to work together. It names
-         *     a post by `post_id`, a comment by `post_id` and `comment_id`, and with one
-         *     member alone a story by `story_id`, a profile by `account`, an organisation
-         *     by `organisation_id`, a project by `project_id` and a request by
-         *     `collaboration_request_id`.
+         *     of an organisation, of a project, of a request to work together or of
+         *     messages. It names a post by `post_id`, a comment by `post_id` and
+         *     `comment_id`, and with one member alone a story by `story_id`, a profile by
+         *     `account`, an organisation by `organisation_id`, a project by `project_id`
+         *     and a request by `collaboration_request_id`. It names messages by `account`,
+         *     `group_id` and `messages`.
          */
         NewReport: {
             /**
              * @description For a report of a profile: the id of its account, 32 lowercase hex
              *     digits. The report is about the words the profile shows when the hub
-             *     takes it.
+             *     takes it. For a report of messages: the account that sent all of them,
+             *     not the caller's own.
              */
             account?: string | null;
             /** @description What the report says is wrong. */
@@ -8918,6 +9019,13 @@ export interface components {
              *     guideline.
              */
             ground: components["schemas"]["Ground"];
+            /**
+             * @description For a report of messages: the id of their conversation, 64 lowercase
+             *     hex digits. The hub does not keep it with the case.
+             */
+            group_id?: string | null;
+            /** @description For a report of messages: 1 to 20 of them, no message twice. */
+            messages?: components["schemas"]["ReportedMessage"][];
             /**
              * @description For the ground `illegal` outside the category `child_sexual_abuse`
              *     only, and then required: the reporter's name, 1 to 200 characters.
@@ -9441,7 +9549,7 @@ export interface components {
          *     closing their account, is a part of a removal.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed" | "topic_removed" | "appeal_upheld" | "appeal_rejected";
+        Outcome: "no_action" | "removed" | "topic_removed" | "warned" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
             appeal?: components["schemas"]["Appeal"] | null;
@@ -9497,6 +9605,30 @@ export interface components {
             removed: boolean;
             /** @description What it is for. `null` once the profile is deleted. */
             words?: string | null;
+        };
+        /**
+         * @description A report of messages the caller sent, with the decision of its case. It
+         *     names neither the messages nor their conversation.
+         */
+        OwnMessagesReport: {
+            /**
+             * @description The account that sent the messages, 32 lowercase hex digits, or null
+             *     once the hub deleted that account.
+             */
+            account?: string | null;
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
+            decision?: components["schemas"]["OwnReportDecision"] | null;
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The report id, 32 lowercase hex digits, as the confirmation gave
+             *     it.
+             */
+            report_id: string;
         };
         /** @description The caller's storage node. */
         OwnNodeView: {
@@ -9691,6 +9823,11 @@ export interface components {
              *     together hold at most 50, and the cursor follows the last of all.
              */
             comment_reports: components["schemas"]["OwnReport"][];
+            /**
+             * @description The reports of messages, newest first, apart for the same reason.
+             *     Absent when there is none.
+             */
+            message_reports?: components["schemas"]["OwnMessagesReport"][];
             /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
@@ -10890,7 +11027,7 @@ export interface components {
              */
             decided_at: number;
             ground?: components["schemas"]["Ground"] | null;
-            /** @description What was decided: `removed`. */
+            /** @description What was decided: `removed`, or `warned` for messages. */
             outcome: components["schemas"]["Outcome"];
             /**
              * Format: int64
@@ -10952,6 +11089,30 @@ export interface components {
             unfounded?: components["schemas"]["Unfounded"] | null;
             /** @description Whether the reporter sent it without an account. */
             without_account: boolean;
+        };
+        /**
+         * @description A message as a report hands it over: what the reporter's device kept of it
+         *     (messaging protocol, section 12.2).
+         */
+        ReportedMessage: {
+            /** @description The device key id of the sender, 64 lowercase hex digits. */
+            device: string;
+            /**
+             * Format: int64
+             * @description The epoch the message was encrypted in.
+             */
+            epoch: number;
+            /** @description The key that opens the sender's commitment, 64 lowercase hex digits. */
+            opening_key: string;
+            /** @description The exact plaintext, in base64url without padding. */
+            plaintext: string;
+            /**
+             * Format: int64
+             * @description When the hub took the message, as the queue entry said it.
+             */
+            received_at: number;
+            /** @description The hub's tag on the message, 64 lowercase hex digits. */
+            tag: string;
         };
         /**
          * @description What a moderator reads of the reporter of a report beside it: numbers of
@@ -11386,6 +11547,12 @@ export interface components {
              *     before the decision.
              */
             media_delisted: boolean;
+            /**
+             * @description For messages only: those the warning is about. Absent once the hub
+             *     holds them no more, 184 days after the decision while no complaint is
+             *     open.
+             */
+            messages?: components["schemas"]["StatementMessage"][];
             organisation?: components["schemas"]["StatementOrganisation"] | null;
             /** @description What was decided. */
             outcome: components["schemas"]["Outcome"];
@@ -11480,6 +11647,12 @@ export interface components {
              */
             comment_statements: components["schemas"]["Statement"][];
             /**
+             * @description The warnings for messages the caller sent, newest first, each with a
+             *     `content` of kind `messages` and the messages in `messages`, apart for
+             *     the same reason and under the same bound. Absent when there is none.
+             */
+            message_statements?: components["schemas"]["Statement"][];
+            /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
              */
@@ -11521,6 +11694,16 @@ export interface components {
              *     kind `story`, apart for the same reason and under the same bound.
              */
             story_statements: components["schemas"]["Statement"][];
+        };
+        /** @description A message that a warning is about. It names no conversation. */
+        StatementMessage: {
+            /**
+             * Format: int64
+             * @description When the hub took it, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /** @description The text, exactly as sent. */
+            text: string;
         };
         /**
          * @description The words of an organisation's page that a decision is about. The legal
@@ -12041,8 +12224,8 @@ export interface components {
              */
             known_images?: components["schemas"]["Tally"];
             /**
-             * @description Suspensions and closures of accounts by removals, and the reporters
-             *     warned or whose reports were set aside, also those reversed, lifted or
+             * @description Suspensions and closures of accounts by removals and warnings for messages,
+             *     and the reporters warned or whose reports were set aside, also those reversed, lifted or
              *     ended early later.
              */
             measures: components["schemas"]["Tally"];
@@ -17835,7 +18018,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17898,6 +18081,56 @@ export interface operations {
             };
             /** @description `known_image`: a list of known pictures knows this one, by the case's `known_images`, and the request does not say `known=true`. */
             409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_messages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The messages. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CaseMessages"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `messages_not_found`: the case names no messages. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19059,7 +19292,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. The same code for the query `organisation`: the caller is no owner or admin of an organisation with this id that has a voice key. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. The same code for the query `organisation`: the caller is no owner or admin of an organisation with this id that has a voice key. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. `conversation_not_found`, for a report of messages: the caller is not in a conversation with this id, or the account that sent them is deleted. Content of an account a moderator's decision closed answers as content that is not there, but for a request. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19071,7 +19304,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another. */
+            /** @description `invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another. Or the report has no messages or more than 20, or they are the caller's own (`/account`), or one of them, such as `/messages/3`, is not what its tag proves, is no text or stands there twice. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

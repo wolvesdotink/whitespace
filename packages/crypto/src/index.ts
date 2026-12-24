@@ -142,6 +142,7 @@ export {
   Messages,
   type MessagesOptions,
   type StartResult,
+  type StoryRef,
 } from "./messages.ts";
 export {
   compareCode,

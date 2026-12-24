@@ -123,18 +123,19 @@ use ws_protocol::{AccountId, ContentId};
 
 pub use routes::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
-    CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
-    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView,
-    EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView, NamedContent, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewOrder, NewRemoval,
-    NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
-    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport, ReplacingRemoval,
-    ReportCode, ReportReceived, ReportView, ReporterRecord, ReviewStatement, Statement,
-    StatementList, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
-    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
+    CaseMessage, CaseMessages, CaseOrganisation, CaseOrganisationState, CasePictures, CasePost,
+    CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseProject, CaseRequest,
+    CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
+    CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView,
+    NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
+    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView,
+    OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport,
+    OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage,
+    ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
+    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, TransparencyDraft,
+    TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -278,6 +279,9 @@ closed_set! {
         Removed = "removed",
         /// The post stays, without the topic its author gave it.
         TopicRemoved = "topic_removed",
+        /// A case of messages: the hub cannot take them back, and tells their
+        /// author that they broke the law or a rule.
+        Warned = "warned",
         /// An appeal case: the reviewer was wrong and the comment is
         /// published.
         AppealUpheld = "appeal_upheld",
@@ -486,6 +490,9 @@ closed_set! {
         /// What one side wrote in a request to work together, by the words it
         /// had when the case opened.
         Request = "request",
+        /// Messages that its author sent to a conversation, as a member of it
+        /// handed them over.
+        Messages = "messages",
     }
 }
 
@@ -574,9 +581,9 @@ pub const NOTICE_WAITS_SECS: i64 = 28 * 86_400;
 
 /// One round of the task: clears the name and email address of the reports
 /// whose [`ContactRetention`] is over, and returns how many. Also forgets who
-/// owned an organisation at a removal that can no longer be contested, and lets
-/// what a removal of terrorist content kept go once its time is over. Lets the
-/// authors read the removals that waited for [`NOTICE_WAITS_SECS`]. The worker
+/// owned an organisation at a removal that can no longer be contested, and drops
+/// reported messages that no decision needs any more. Lets what a removal of
+/// terrorist content kept go once its time is over, and lets the authors read the removals that waited for [`NOTICE_WAITS_SECS`]. The worker
 /// runs it every hour.
 ///
 /// # Errors
@@ -596,6 +603,9 @@ pub async fn clear_contacts_now(state: &AppState) -> Result<u64, String> {
         .map_err(|failure| error::loggable(&failure))?;
     let delisting = state.media_delisting().ok_or("no delist list is wired")?;
     store::clear_preserved(state.pool(), delisting)
+        .await
+        .map_err(|failure| error::loggable(&failure))?;
+    store::drop_unneeded(state.pool())
         .await
         .map_err(|failure| error::loggable(&failure))?;
     store::clear_contacts(state.pool(), i64::from(keep.days).saturating_mul(86_400))
@@ -848,6 +858,21 @@ impl Module for Moderation {
                 42,
                 "the topic a decision takes off a post",
                 include_str!("../migrations/0042_topic_removed.sql"),
+            ),
+            Migration::new(
+                43,
+                "cases of messages",
+                include_str!("../migrations/0043_message_cases.sql"),
+            ),
+            Migration::new(
+                44,
+                "warnings",
+                include_str!("../migrations/0044_warnings.sql"),
+            ),
+            Migration::new(
+                45,
+                "message answers story",
+                include_str!("../migrations/0045_message_answers_story.sql"),
             ),
         ]
     }

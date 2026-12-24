@@ -32,6 +32,7 @@ ws-directory.workspace = true
 ws-fetch.workspace = true
 ws-identity.workspace = true
 ws-media.workspace = true
+ws-messaging.workspace = true
 ws-moderation.workspace = true
 ws-organisations.workspace = true
 ws-payments.workspace = true
@@ -67,7 +68,6 @@ ws-ffi.workspace = true
 ws-imaging.workspace = true
 # The load tests' tool, tried against the real routes in tests/load.rs.
 ws-load = { path = "../ws-load" }
-ws-messaging.workspace = true
 ws-notifications.workspace = true
 
 [lints]

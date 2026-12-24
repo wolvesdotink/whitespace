@@ -1,4 +1,4 @@
-import { List, Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { List, Notice, PillButton, Text, useTheme } from "@whitespace/ui";
 import {
   type ComponentRef,
   useCallback,
@@ -15,9 +15,8 @@ import {
   View,
 } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { type FocusTarget, focus, refocus } from "../components/focus";
+import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { commentRoomOf } from "../compose/rules";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -27,12 +26,13 @@ import { useStateOf } from "../people/FollowControl";
 import { bylineOf, nameOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
-import { type AccountApi, constructText } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
+import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
+import { useStoriesOfBoth } from "../stories/useStories";
 import { LineView, stateMessage } from "./lines";
-import { MESSAGES_PATH } from "./routes";
+import { MessageField, useAction } from "./MessageField";
+import { MESSAGES_PATH, reportMessagesHref } from "./routes";
 import type { ConversationStore, Thread } from "./store";
 import { OpeningState, useConversations } from "./useConversations";
 
@@ -78,6 +78,7 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   const byline = people.get(account);
   const name = isolate(nameOf(byline ?? { kind: "unknown" }, intl));
   useHeard(api, thread, front, name);
+  const stories = useStoriesOfBoth(api, account);
   const { scroll, keep, toEnd } = useEnd();
   const last = thread?.lines.at(-1);
   const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
@@ -136,6 +137,12 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
             onPress={ending.ask}
           />
         )}
+        {thread.lines.some((line) => line.kind === "message" && line.account === account) && (
+          <PillButton
+            label={intl.formatMessage({ id: "report.messagesTitle" })}
+            {...linkTo(reportMessagesHref(account))}
+          />
+        )}
       </View>
       {!wrote && !thread.earlier && (
         <View testID="messages-about">
@@ -158,7 +165,7 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
       {thread.lines.length > 0 && (
         <View role="list" style={{ gap: theme.space.md }}>
           {thread.lines.map((line) => (
-            <LineView key={line.key} line={line} own={api.account} name={name} />
+            <LineView key={line.key} line={line} own={api.account} name={name} stories={stories} />
           ))}
         </View>
       )}
@@ -246,20 +253,6 @@ export function useEnd() {
   return { scroll, keep, toEnd };
 }
 
-/** One action at a time, and why the last one did not do it. */
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<Problem | "not_reachable" | null>(null);
-  const run = async (action: () => Promise<Problem | "not_reachable" | null>) => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(null);
-    setFailed(await action().catch((): Problem => ({ kind: "unexpected" })));
-    setBusy(false);
-  };
-  return { busy, failed, setFailed, run };
-}
-
 type Ending = ReturnType<typeof useConfirmation>;
 
 /** Asks whether to end the conversation `id`. */
@@ -316,17 +309,11 @@ function Writer({
   blocked: boolean;
 }) {
   const intl = useIntl();
-  const [text, setText] = useState(store.drafts.get(account) ?? "");
-  const write = (next: string) => {
-    store.drafts.set(account, next);
-    setText(next);
-  };
-  const { busy, failed, setFailed, run } = useAction();
-  useUnloadGuard(!blocked && (text.trim() !== "" || (busy && open !== null)));
+  const { busy, failed, run } = useAction();
   const field = useRef<FocusTarget>(null);
-  const fieldRef = useCallback((input: FocusTarget | null) => {
-    field.current = input;
-  }, []);
+  // The field guards what stands in it itself.
+  const away = open === null || ending.confirming;
+  useUnloadGuard(!blocked && away && store.draftOf(account).trim() !== "");
   const start = useRef<FocusTarget>(null);
   // The button or the field that had the focus is gone.
   const was = useRef(open);
@@ -367,54 +354,13 @@ function Writer({
       </>
     );
   }
-  // Messaging protocol section 9.1: as much as a comment.
-  const room = commentRoomOf(text);
-  const send = () =>
-    run(async () => {
-      // A look for messages can hold this up for seconds. What stays in the
-      // field meanwhile would go twice, and what somebody adds would be lost.
-      write("");
-      focus(field.current);
-      const answer = await store.send(open, constructText(text));
-      // What did not go comes back, before what was written since, also for
-      // the next conversation if this one is over.
-      const since = store.drafts.get(account) ?? "";
-      if (answer !== null) write(since === "" ? text : `${text}\n${since}`);
-      return answer === "over" ? null : answer;
-    });
-  const problem = failed === "not_reachable" ? null : failed;
-  const error =
-    problem?.kind === "message_text"
-      ? intl.formatMessage(messageOf(problem))
-      : room.kind === "over"
-        ? intl.formatMessage({ id: "messages.tooLong" }, { over: room.over })
-        : undefined;
   return (
-    <>
-      <TextField
-        ref={fieldRef}
-        testID="message-text"
-        label={intl.formatMessage({ id: "messages.label" })}
-        value={text}
-        onChangeText={(next) => {
-          write(next);
-          setFailed(null);
-        }}
-        multiline
-        {...(room.kind === "left" && {
-          hint: intl.formatMessage({ id: "compose.left" }, { left: room.left }),
-        })}
-        {...(error !== undefined && { error })}
-      />
-      {problem !== null && problem.kind !== "message_text" && <ProblemNotice problem={problem} />}
-      <View style={{ flexDirection: "row" }}>
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: busy ? "messages.sending" : "messages.send" })}
-          disabled={busy || room.kind === "empty" || room.kind === "over"}
-          onPress={() => void send()}
-        />
-      </View>
-    </>
+    <MessageField
+      ref={field}
+      label={intl.formatMessage({ id: "messages.label" })}
+      draft={account}
+      store={store}
+      send={(text) => store.send(open, text)}
+    />
   );
 }

@@ -1398,6 +1398,8 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
+    use ws_core::MessageChecker as _;
+
     use super::*;
 
     // Written in pieces so the secret scanner in CI does not take this made-up

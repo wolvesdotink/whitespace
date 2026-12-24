@@ -840,6 +840,7 @@ export function memoryApi(
           requestStatements: of("request"),
           reviewStatements:
             cursor === null && organisation === undefined ? state.reviewStatements : [],
+          messageStatements: of("messages"),
           nextCursor,
         },
       };
@@ -865,6 +866,7 @@ export function memoryApi(
           organisationReports: of("organisation"),
           projectReports: of("project"),
           requestReports: of("request"),
+          messageReports: of("messages"),
           nextCursor,
         },
       };

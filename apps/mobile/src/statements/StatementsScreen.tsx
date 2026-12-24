@@ -8,6 +8,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { shownText } from "../messages/store";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { commentsHref } from "../people/routes";
 import type { PostRecording } from "../player/read";
@@ -24,7 +25,7 @@ import {
   readStatementsPage,
   type StatementEntry,
 } from "./read";
-import { inVoice, removedContent, reviewText, statementText } from "./sentences";
+import { dateOf, inVoice, removedContent, reviewText, statementText } from "./sentences";
 import { useHeld } from "./useHeld";
 
 function languageOf(language: string | null): Record<string, unknown> {
@@ -188,6 +189,9 @@ function StatementPanel({
           label={intl.formatMessage({ id: "reports.openPost" })}
           {...linkTo(commentsHref(post))}
         />
+      )}
+      {entry.statement.content.kind === "messages" && (
+        <MessagesAtFault messages={entry.statement.messages ?? []} />
       )}
       {entry.content.kind !== "none" && (
         <>
@@ -404,6 +408,34 @@ function RemovedRequest({
           {said([terms.title, terms.agreed, ...terms.parts, terms.note])}
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * The messages a warning is about, with their times, or that the hub holds
+ * them no more. It names neither who got them nor a conversation, also where
+ * this device could find them (moderation protocol section 6).
+ */
+function MessagesAtFault({ messages }: { messages: NonNullable<Statement["messages"]> }) {
+  const intl = useIntl();
+  return (
+    <>
+      <Text variant="label" level={3}>
+        {intl.formatMessage({ id: "statements.messagesTitle" })}
+      </Text>
+      {messages.length === 0 && (
+        <Text>{intl.formatMessage({ id: "statements.messagesGone" })}</Text>
+      )}
+      {messages.map(({ received_at, text }, place) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a decision never changes, so its messages keep their places.
+        <View key={place} testID="statement-message">
+          <Text {...UNKNOWN_LANGUAGE}>{shownText(text)}</Text>
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "statements.messageSent" }, { date: dateOf(received_at) })}
+          </Text>
+        </View>
+      ))}
     </>
   );
 }

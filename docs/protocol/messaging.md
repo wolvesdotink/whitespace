@@ -552,6 +552,10 @@ The story id names the story the reply answers. The app shows the reply in the c
 
 Decision: a story reply is allowed only in a direct chat with the story's author. A story reply in a group of three or more is refused by the sender's app. The hub cannot enforce this, since it cannot read the plaintext. A receiver that sees a story reply in a group SHOULD show it as a text message.
 
+Nothing proves that the story exists or whose it is. A receiver looks for the id among the live stories of the two accounts of the chat and shows the story it finds there, unless it is one of the sender's own. For any other id it says only that the message answers a story.
+
+A device MUST NOT let the hub see which story a message answers: not in the request that sends it, and not by what it reads to show it. The hub can guess from the order of the requests that a message answers one: the first message to an account, sent right after a read of its stories, comes from the viewer. A person who reports a story reply shows the hub its plaintext, and the story id in it, which the hub does not keep (moderation section 1.3). A device that reads stories to show them beside replies reads them for every direct chat it opens, and loads no picture there, because that request names the picture.
+
 ### 9.5 Attachment reference (type 3)
 
 | Field | Type | Rule |
@@ -820,7 +824,11 @@ where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 
 
 The hub keeps sender account, sender device key id, received at and tag beside the ciphertext in each queue, delivers them with it, and keeps nothing of them after. The queue entry names the group too. The epoch and the commitment are not repeated in it: they stand unencrypted in the `PrivateMessage`, and the hub has checked the epoch there against the group. Every device that gets the message gets the same tag. Commits, proposals, welcomes and notices have none.
 
-A device that wants to be able to report the message keeps the tag, the opening key and every tagged field with it, unchanged. A message without a tag cannot be reported.
+A device keeps the tag, the opening key and every tagged field with each message it receives and shows, unchanged, so that a person can report it. It keeps the plaintext too if a composer would not make the same bytes from the message, because the text breaks a rule for composers (it is over a limit, is not in NFC, has white space at an end or too many line breaks) or an extension stands behind it. A message without a tag cannot be reported, nor can one that the device cannot show, or one that it received before it kept these fields. Nothing need be kept with a message of one's own.
+
+What a device has checked when it keeps them: the sender is the one of the MLS leaf (step 1 of section 9.2), the epoch is that of the group, and the plaintext opens the commitment (step 3). It cannot check the tag, since only the hub can make one: a hub that hands out a wrong tag, or changes the time beside it, refuses the report of its own message later.
+
+Decision: a device keeps the plaintext only where it differs. Rejected alternative: with each message, which would store each text twice.
 
 **The franking key.** Only the hub's server process holds it. When the hub changes the key, it keeps the old ones, as many as there are, for as long as it accepts reports of messages from their time, and the check of section 12.4 tries each. A key that leaked is accepted no longer.
 
@@ -835,6 +843,8 @@ Decision: no time limits an old key. Rejected alternative: a key accepts only ti
 **What a hostile receiver can do.** It cannot forge a tag for another sender or change the sender in a report, because it does not hold the franking key.
 
 **What a hostile hub can do.** It cannot test guesses of a short plaintext against the commitment or link equal plaintexts, because each commitment uses a fresh key that travels encrypted. It can forge a tag for any sender, since it holds the franking key. This is acceptable: moderation is the hub's own, and the tag convinces nobody else.
+
+**What the hub's answer tells.** Whether it takes a report or refuses it says whether the messages are genuine. So the hub checks them for a member of the conversation alone (section 12.4): somebody to whom a member passed a message on, with its evidence, learns nothing from it. A member learns it, also about a message that their own device did not keep.
 
 For the external crypto review: that one commitment opens to one plaintext, also when the sender picks the key, relies on keyed BLAKE3 resisting collisions under keys the adversary chooses. That is more than its use as a MAC. The BLAKE3 paper targets 128-bit collision resistance for all its modes (its section 4.1) and does not treat this use by name.
 
@@ -851,22 +861,33 @@ It does not disclose:
 
 - Other messages in the conversation.
 - The group's secrets or other members' keys.
-- Other members' identities, unless they appear in the reported message text.
+- Other members' identities, unless they appear in the reported message text or a reported message answers one of theirs: the plaintext then names their account, which the hub does not keep.
 
-The reporter chooses which messages to include.
+The reporter chooses which messages to include, at most 20. A message of the reporter's own cannot be among them: a report is about one other account, and the hub refuses any other. Section 1.3 of [moderation](moderation.md) has the request, and what the hub keeps of it.
+
+Decision: only a member reports, by the hub's own list: an account with a device in the group, or one of the two of a direct chat, also after it left. The tag does not say who received the message, so the evidence alone would let anybody report who got it from a member. Rejected alternative: to believe the evidence alone.
+
+Decision: once the hub has deleted a conversation because everybody left (section 7.8), nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation.
 
 ### 12.4 Moderation checks
 
 The hub, which holds the franking key, checks each reported message before a moderator sees it:
 
+Before the first step it asks whether the reporter is a member (section 12.3), and answers anybody else `conversation_not_found`, whatever the messages are.
+
 1. It recomputes the commitment from the opening key and the plaintext in the report: `BLAKE3_keyed(opening_key, plaintext)`. The report carries no commitment of its own.
 2. It recomputes the tag from the franking key, the tagged fields and that commitment. It compares in constant time, and does so with every franking key it accepts. If none gives the tag in the report, the hub refuses the report: the plaintext is not the one the sender committed to, a tagged field was changed, or the key of that time is gone.
+3. It reads the plaintext by section 9.2, and refuses anything but a text.
 
-If it matches, the plaintext is what the account and device in the tag sent to the group at that time.
+If all three hold, the plaintext is what the account and device in the tag sent to the group at that time.
+
+What the check cannot tell, such as whether messages are missing between the reported ones, stands in section 3.8 of [moderation](moderation.md).
+
+Decision: the hub keeps the text and the time, and drops the evidence once the check passed. Rejected alternative: to keep the evidence for a second check, which would need the old franking keys for as long as a case stays and would hold the conversation's id beside it.
 
 ### 12.5 What the reported person is told
 
-The statement of reasons of moderation section 6, which never says who reported. For a message, the hub can delist an attachment by its content id, and suspend or close the account. It cannot delete the message from the members' devices.
+The statement of reasons of moderation section 6: the messages the decision is about with their times, the reasons, and that a report led to it, never who reported or in which conversation. The hub can warn the person, and suspend or close the account. It cannot delete the message from the members' devices. To delist an attachment by its content id comes with attachments (section 10).
 
 ## 13. Limits and abuse
 
@@ -878,7 +899,7 @@ The statement of reasons of moderation section 6, which never says who reported.
 | Sending commits | 10 per minute per account per group |
 | Publishing key packages | 100 per hour per device |
 | Fetching key packages | 50 requests per hour per account; 2 packages per day per source account per target device (section 6.4) |
-| Queue fetch (pulling messages) | 120 per minute per device |
+| The queue | 240 requests per minute per account, fetches, trees and acknowledgements of all its devices together |
 | Creating groups | 10 per hour per account |
 
 ### 13.2 Size limits
@@ -957,7 +978,7 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 
 ## 16. Test vectors to produce
 
-`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` and `messaging-backup-contents-v1.json` hold those of backups (items 5 and 6). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
+`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message, of a story reply and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` and `messaging-backup-contents-v1.json` hold those of backups (items 5 and 6). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
 
 1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
 2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.
@@ -1015,7 +1036,7 @@ These are changes in other protocol documents that this document assumes but doe
 
 2. **Storage protocol, section 10.4.** A lease's reference is `bytes[33]`: the algorithm byte and the manifest id of the manifest the lease serves. A messaging attachment has no manifest. The provider does not check the reference, so the storage protocol only has to say what it holds here. Recommendation: the content id of the attachment, which fits the field and tells the provider nothing new. The alternative, the group id, would tell a provider which attachments belong to one conversation, which section 3 rules out.
 
-3. **Moderation protocol, sections 1 and 5.** It takes reports of posts and comments. It must also take a report of messages: the plaintext, the opening key, the tag and the tagged fields. `delist_media` must work without a manifest.
+3. **Moderation protocol, section 5.** `delist_media` must work without a manifest, for the attachment of a reported message. The report of messages itself is there (moderation section 1.3).
 
 4. **`crates/ws-crypto`: keyed BLAKE3.** Done: `keyed_hash`, for the franking commitment.
 
@@ -1038,10 +1059,10 @@ Each step is small enough for one change and states what it needs from the ones 
 
 6. **A conversation of two.** Needs: steps 4 and 5. In two halves:
 
-   1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it reads a story reply, an attachment and a deletion as a type it does not know.
+   1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it writes and reads a text and a story reply (step 10), and reads an attachment and a deletion as types it does not know.
    2. **When the devices change.** Done. `ws_mls::Messenger` marks a leaf by section 5.3, in a commit, in a tree it joins, and after the notice of a revoked device or a deleted account (section 5.5), and sends nothing until the leaf is gone. `change` makes the commit that removes the marked leaves and adds the devices whose key packages it gets (section 7.7), or the leave that a person asked for with `leave` (section 7.8). `request` gives the bytes to send, the same ones after a restart, and `answered` takes the hub's answer. Of two commits for one epoch the one in the queue counts, and the other is made again. `devices` says who is in the conversation, so that the app can compare it with the directory. Not built: the hub does not tell the members that a device waits to be added (step 13). A device that fell behind keeps its leaf, so no member asks for a package of it and it does not come back; `change` takes its package and replaces the leaf once a member asks. A person's only device that was revoked comes back only if the other account is online (section 17, question 11).
 
-   The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys::check` there makes the check of section 12.4, which no route calls yet. Not built: a device that keeps the tag, the opening key and the tagged fields with each message.
+   The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys` there makes the check of section 12.4 for a report (step 12). A device keeps with each message it receives what a report needs: `Messages` of `packages/crypto` stores it in the sealed row of the message, on the web and on phones.
 
 7. **The app's messaging core.** Needs: step 6. In two halves:
 
@@ -1052,11 +1073,11 @@ Each step is small enough for one change and states what it needs from the ones 
 
 9. **Attachments.** Encrypted attachment upload and download, the attachment reference message type, leases for attachment blobs and their end. Needs: step 6 and the storage protocol's changes (section 18, items 1 and 2).
 
-10. **Story replies.** The story reply message type. Opening a direct chat from a story. Needs: step 7.
+10. **Story replies.** Done, in `ws_protocol::message`, `Messages.send` and the story viewer of the app, behind the constant of step 7. Needs: step 7.
 
 11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
 
-12. **Reports.** The reporting flow, the moderation endpoint for messages, and the call of the check that step 6 built. Needs: step 6 and the moderation protocol's change (section 18, item 3).
+12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done (`apps/mobile/README.md`). `MESSAGES_OFFERED` can go once the owner opens messages.
 
 13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8.
 

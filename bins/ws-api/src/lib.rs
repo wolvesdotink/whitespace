@@ -401,7 +401,7 @@ pub fn openapi_json(
 /// `registry`, the directory module's signing directory and its directory
 /// key as the signer of export headers, the media module's manifest
 /// records, the hub media key that signs publication records, and the
-/// franking keys that tag encrypted messages. Add the
+/// franking keys that tag encrypted messages and check reported ones. Add the
 /// [`HostedMedia`] of hosted storage with [`with_hosted_media`].
 pub fn state(
     registry: &ModuleRegistry,
@@ -460,7 +460,9 @@ pub fn state(
         )))
         .with_derivation_signer(media_key.clone())
         .with_record_signer(media_key)
+        .with_message_checker(franking_keys.clone())
         .with_message_tagger(franking_keys)
+        .with_conversations(ws_messaging::ConversationRecords)
 }
 
 /// The hub's keys as the settings give them, before they are checked.

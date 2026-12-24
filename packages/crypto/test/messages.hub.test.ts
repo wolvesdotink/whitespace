@@ -111,6 +111,15 @@ test("two accounts write to each other, and the second device of one reads along
   await alice.say(id, "Hello.");
   for (const device of [phone, laptop]) await device.sync();
   const [question] = await phone.lines(id);
+  // What a report needs lies beside the message.
+  expect(question).toMatchObject({
+    evidence: {
+      device: Buffer.from(alice.session.deviceKeyId).toString("hex"),
+      epoch: 1,
+      tag: expect.stringMatching(/^[0-9a-f]{64}$/),
+      opening_key: expect.stringMatching(/^[0-9a-f]{64}$/),
+    },
+  });
   await phone.say(id, "Hello, Alice.", question);
   for (const device of [alice, laptop]) await device.sync();
 
@@ -138,6 +147,56 @@ test("two accounts write to each other, and the second device of one reads along
   expect(await alice.store.read(device, ["message-0-1"])).toEqual([null]);
   // The other account has the one conversation already.
   expect(await phone.start(alice.session.accountText)).toBe(id);
+
+  // The hub finds its tag on what the device kept, also of an answer.
+  await alice.say(id, "I know where you live.", (await alice.lines(id))[1]);
+  await phone.sync();
+  const [messages, lines] = [await phone.messages(), await phone.lines(id)];
+  expect(messages.reported(lines)).toBeNull();
+  const endless = lines.slice(0, 1).map((line) => ({ ...line, text: "a".repeat(100_000) }));
+  expect(messages.reported(endless)).toBeNull();
+  const theirs = messages.reported(lines.filter((_, place) => place !== 1)) ?? [];
+  expect(theirs).toHaveLength(2);
+  const report = await clientOf(hub, phone.session).post("/moderation/reports", {
+    body: {
+      account: alice.session.accountText,
+      group_id: id,
+      messages: theirs,
+      category: "harassment",
+      ground: "guideline",
+      explanation: "They follow me.",
+    },
+  });
+  expect(report.ok).toBe(true);
+});
+
+test("an answer to a story names the story to the author, and to nobody else", async () => {
+  const [author, reader] = [
+    new Device(await newAccount(crypto, hub)),
+    new Device(await newAccount(crypto, hub)),
+  ];
+  const story = `01${"5e".repeat(32)}`;
+  const requests: string[] = [];
+  reader.fetch = (input, init) => {
+    const body = init?.body;
+    const text = body instanceof Uint8Array ? new TextDecoder().decode(body) : String(body);
+    requests.push(`${String(input)} ${text}`);
+    return globalThis.fetch(input, init);
+  };
+  await author.sync();
+  const id = await reader.start(author.session.accountText);
+  await (await reader.messages()).send(id, "Where was that?", { story });
+  await reader.sync();
+  await author.sync();
+  const answer = { text: "Where was that?", replyTo: { story } };
+  expect(await author.lines(id)).toMatchObject([{ ...answer, state: "received" }]);
+  expect(await reader.lines(id)).toMatchObject([{ ...answer, state: "sent" }]);
+  // The hub gets it in no request, in any of the forms it writes ids in.
+  const bytes = Buffer.from(story, "hex");
+  const forms = [story, bytes.toString("base64url"), bytes.toString("base64")];
+  const sent = requests.join("\n");
+  expect(sent).toContain(`/messaging/groups/${id}/messages {"message":`);
+  expect(forms.filter((form) => sent.includes(form))).toEqual([]);
 });
 
 test("no lost request, lost answer or stop at a write loses or doubles a message", async () => {

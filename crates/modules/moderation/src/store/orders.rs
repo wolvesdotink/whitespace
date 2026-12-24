@@ -105,7 +105,7 @@ pub(crate) async fn enter_order(
         if !without(name) {
             continue;
         }
-        let Some(case_id) = case_of(&mut tx, &with, keep, order.kind, *reported).await? else {
+        let Some(case_id) = case_of(&mut tx, &with, keep, order.kind, reported).await? else {
             continue;
         };
         sqlx::query(
@@ -157,10 +157,10 @@ async fn case_of(
     with: &Reporting<'_>,
     keep: &Restrictions<'_>,
     kind: OrderKind,
-    reported: Reported,
+    reported: &Reported,
 ) -> Result<Option<[u8; 16]>, Failure> {
     match shown(tx, with, None, reported).await {
-        Ok((content, sent_at)) => {
+        Ok((content, sent_at, _)) => {
             let (id, by) = (random_id()?, StartedBy::Order);
             return open_case(tx, id, &content, by, None, sent_at)
                 .await
@@ -169,7 +169,7 @@ async fn case_of(
         Err(Failure::Refused { code, .. }) if code.status() == StatusCode::NOT_FOUND => {}
         Err(error) => return Err(error),
     }
-    let (of, id) = match reported {
+    let (of, id) = match *reported {
         Reported::Post(id) => (ContentKind::Post, id.to_bytes().to_vec()),
         Reported::Comment { comment_id, .. } => {
             (ContentKind::Comment, comment_id.to_bytes().to_vec())
@@ -178,8 +178,8 @@ async fn case_of(
         Reported::Profile(account) => (ContentKind::Profile, account.as_bytes().to_vec()),
         Reported::Page(PageOf::Organisation, id) => (ContentKind::Organisation, id.to_vec()),
         Reported::Page(PageOf::Project, id) => (ContentKind::Project, id.to_vec()),
-        Reported::Request(_) => {
-            return Err(Failure::Internal("an order names no request"));
+        Reported::Request(_) | Reported::Messages(_) => {
+            return Err(Failure::Internal("an order names no request or messages"));
         }
     };
     let waits: Option<Vec<u8>> = sqlx::query_scalar(
@@ -291,6 +291,8 @@ pub(super) async fn unanswered(
         )),
         Ruling::NoAction(Some(_))
         | Ruling::Removed(..)
+        // No order names messages, see `NewOrder`.
+        | Ruling::Warned(..)
         | Ruling::AppealUpheld
         | Ruling::AppealRejected => None,
     })

@@ -33,6 +33,11 @@ export interface MessageRef {
   readonly account: string;
 }
 
+/** Names a story by its content id, 66 hex digits. Nothing proves whose it is, or that there is one. */
+export interface StoryRef {
+  readonly story: string;
+}
+
 /** A device in a conversation, by its device key. */
 export interface MessageDevice {
   readonly account: string;
@@ -40,6 +45,16 @@ export interface MessageDevice {
 }
 
 type Package = MessageDevice & { readonly data: string };
+
+/**
+ * What a report of a message needs beside its line (messaging protocol,
+ * section 12.2). `plaintext` is `null` if the client core can make it again
+ * from the line.
+ */
+export type Evidence = Readonly<Record<"device" | "tag" | "opening_key", string>> & {
+  readonly epoch: number;
+  readonly plaintext: string | null;
+};
 
 /** A line of a conversation. */
 export type MessageLine =
@@ -52,7 +67,10 @@ export type MessageLine =
       readonly at: number;
       /** `null` for a message that this version cannot show. */
       readonly text: string | null;
-      readonly replyTo: MessageRef | null;
+      /** What it answers. */
+      readonly replyTo: MessageRef | StoryRef | null;
+      /** Without it nobody can report the message, such as one that came before devices kept it. */
+      readonly evidence?: Evidence | null;
       /**
        * `waiting` until the hub took it, for one that this device sends. `sent`
        * does not say that a device of the other account got it: the hub drops
@@ -141,7 +159,13 @@ interface Rows {
 
 /** What `Messenger.process` says of an entry of the queue. */
 type Outcome =
-  | { kind: "message"; id: string | null; text: string | null; reply_to: MessageRef | null }
+  | {
+      kind: "message";
+      id: string | null;
+      text: string | null;
+      reply_to: MessageRef | StoryRef | null;
+      evidence: Evidence | null;
+    }
   | { kind: "joined"; with: string }
   | { kind: "changed"; added: MessageDevice[]; removed: MessageDevice[] }
   | { kind: "devices_go" | "ended" | "repeated" | "refused" | "stuck" };
@@ -191,6 +215,11 @@ class Halt extends Error {
 type Answer<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly error: ApiError };
+
+/** What a message answers as the client core takes it: a story has no account. */
+function answered(replyTo: MessageRef | StoryRef | null): { id: string; account?: string } | null {
+  return replyTo === null || "id" in replyTo ? replyTo : { id: replyTo.story };
+}
 
 /** The problem that the hub answered with, or `null` if it did what it was asked. */
 function problem(answer: Answer<unknown>): ApiProblem | null {
@@ -314,7 +343,11 @@ export class Messages {
    * its line, or `null` if the conversation is over. Fails with a
    * `CryptoError` for a text that cannot be sent, such as `too_long`.
    */
-  send(id: string, text: string, replyTo: MessageRef | null = null): Promise<number | null> {
+  send(
+    id: string,
+    text: string,
+    replyTo: MessageRef | StoryRef | null = null,
+  ): Promise<number | null> {
     return this.#alone(async () => {
       await this.#refresh();
       call(() => this.#messenger.check(text));
@@ -329,6 +362,29 @@ export class Messages {
       });
       return number;
     });
+  }
+
+  /**
+   * `lines` of a conversation as a report names them to the hub (moderation
+   * protocol, section 1.3), and nothing else of the conversation. `null` if
+   * nobody can report one of them, see `evidence`.
+   */
+  reported(lines: readonly MessageLine[]): Schemas["ReportedMessage"][] | null {
+    const messages = lines.flatMap((line) => {
+      if (line.kind !== "message" || line.id === null || line.text === null) return [];
+      const { id, text, replyTo, at, evidence } = line;
+      if (evidence == null) return [];
+      try {
+        const to = answered(replyTo);
+        const plaintext =
+          evidence.plaintext ?? this.#messenger.plaintext(id, text, to?.id, to?.account);
+        return [{ ...evidence, received_at: at, plaintext }];
+      } catch {
+        // The format has no such text, so nobody signed it.
+        return [];
+      }
+    });
+    return messages.length === lines.length ? messages : null;
   }
 
   /** The person saw the lines of a conversation up to number `lines`. */
@@ -500,10 +556,9 @@ export class Messages {
         if (there === undefined) return {};
         switch (outcome.kind) {
           case "message": {
-            const { kind, id: message, text, reply_to: replyTo } = outcome;
-            const account = sender?.account ?? there.with;
-            const state = "received";
-            return this.#append(there, { kind, id: message, account, at, text, replyTo, state });
+            const { id: message, reply_to: replyTo, ...said } = outcome;
+            const from = { id: message, account: sender?.account ?? there.with, at, replyTo };
+            return this.#append(there, { ...said, ...from, state: "received" });
           }
           case "changed": {
             const { added, removed } = outcome;
@@ -614,7 +669,8 @@ export class Messages {
       const name = this.#lineName(place, number);
       const [line] = await this.#read([name]);
       if (line?.kind !== "message") continue;
-      const { id: message, text, replyTo: to } = line;
+      const { id: message, text, replyTo } = line;
+      const to = answered(replyTo);
       const made = await this.#operate<null, string>((messenger, now) =>
         messenger.encrypt(id, message ?? "", text ?? "", to?.id, to?.account, now),
       );

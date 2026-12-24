@@ -24,6 +24,8 @@ import {
   fieldValues,
   type Kind,
   kindOf,
+  lacksMessages,
+  numbersOf,
   removedKind,
   reversedOf,
   type Shown,
@@ -105,11 +107,16 @@ export function askedBefore(stage: Stage<Asked>, reversal: Reversal): boolean {
 }
 
 /**
- * The outcomes the form offers for a complaint whose reversal does `reversal`;
- * none, and no form, for `unknown`. `unfounded` says that the decision calls
+ * The outcomes the form offers for a complaint about `content` whose reversal
+ * does `reversal`; none, and no form, for `unknown`. No reversal warns for
+ * messages that the page does not have. `unfounded` says that the decision calls
  * the complainant's report so, which can be lifted while the decision stands.
  */
-export function outcomesFor(reversal: Reversal, unfounded = false): readonly ComplaintOutcome[] {
+export function outcomesFor(
+  reversal: Reversal,
+  content: Shown,
+  unfounded = false,
+): readonly ComplaintOutcome[] {
   switch (reversal) {
     case "unknown":
       return [];
@@ -118,8 +125,13 @@ export function outcomesFor(reversal: Reversal, unfounded = false): readonly Com
     case "lift":
     case "give_topic":
     case "remove":
-    case "repeat":
-      return unfounded ? ["upheld", "unfounded_lifted", "reversed"] : ["upheld", "reversed"];
+    case "repeat": {
+      const outcomes: readonly ComplaintOutcome[] = unfounded
+        ? ["upheld", "unfounded_lifted", "reversed"]
+        : ["upheld", "reversed"];
+      const warns = reversal !== "remove" || !lacksMessages(content);
+      return warns ? outcomes : outcomes.filter((outcome) => outcome !== "reversed");
+    }
   }
 }
 
@@ -139,7 +151,7 @@ export function complaintBodyOf(
   | { readonly ok: true; readonly body: NewComplaintDecision }
   | { readonly ok: false; readonly fields: ComplaintField[] } {
   const fields: ComplaintField[] = [];
-  if (outcome === null || !outcomesFor(reversal, unfounded).includes(outcome))
+  if (outcome === null || !outcomesFor(reversal, content, unfounded).includes(outcome))
     fields.push("outcome");
   const removing =
     outcome === "reversed" && reversal === "remove" ? removalOf(removal, content) : null;
@@ -220,11 +232,12 @@ function happens(
         kind: removedKind(kind, body.removal?.fields),
         delist: body.removal?.delist_media === true ? "yes" : "no",
         ...fieldValues(t, body.removal?.fields ?? []),
+        ...numbersOf(body.removal?.messages ?? []),
       });
     case "repeat":
       return t("complaint.question_repeat", { kind });
     case "not_built":
-      return t("complaint.reporter_only");
+      return t("complaint.reporter_only", { kind });
     case "unknown":
       return t("case.about_unknown");
   }

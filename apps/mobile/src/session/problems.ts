@@ -75,7 +75,7 @@ export function isCommentTextCode(code: string): code is CommentTextCode {
 }
 
 /** A member of a report the hub can refuse, by the pointer of `invalid_report`. */
-export type ReportField = "explanation" | "good_faith" | "name" | "email";
+export type ReportField = "messages" | "explanation" | "good_faith" | "name" | "email";
 
 const REPORT_FIELDS: Readonly<Record<string, ReportField>> = {
   "/explanation": "explanation",
@@ -453,6 +453,8 @@ export type Problem =
    * other side wrote nothing in it (404 `request_not_found`).
    */
   | { readonly kind: "request_gone" }
+  /** The hub has no conversation of this account by the id a report named (404 `conversation_not_found`). */
+  | { readonly kind: "conversation_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -739,8 +741,14 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 403 && code === "reports_set_aside") {
         return { kind: "reports_set_aside" };
       }
+      // Only messages can make a report too large: every other member has a limit of its own.
+      if (context === "report" && error.status === 413) {
+        return { kind: "report_field", field: "messages" };
+      }
       if (context === "report" && error.status === 422 && code === "invalid_report") {
-        const field = data.pointer === null ? undefined : REPORT_FIELDS[data.pointer];
+        const pointer = data.pointer ?? "";
+        // `/messages/3` names one of them.
+        const field = pointer.startsWith("/messages") ? "messages" : REPORT_FIELDS[pointer];
         if (field !== undefined) return { kind: "report_field", field };
       }
       if (context === "project" && has(PAGE_MESSAGES.project, code)) {
@@ -852,6 +860,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "report" && error.status === 404 && code === "request_not_found") {
         return { kind: "request_gone" };
+      }
+      if (context === "report" && error.status === 404 && code === "conversation_not_found") {
+        return { kind: "conversation_gone" };
       }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
@@ -1052,6 +1063,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.organisationGone" };
     case "request_gone":
       return { id: "report.requestGone" };
+    case "conversation_gone":
+      return { id: "report.messagesGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":
@@ -1156,6 +1169,7 @@ export function messageOf(problem: Problem): {
 }
 
 const REPORT_FIELD_MESSAGES: Readonly<Record<ReportField, MessageId>> = {
+  messages: "report.error.messages",
   explanation: "report.error.explanation",
   good_faith: "report.error.goodFaith",
   name: "report.error.name",

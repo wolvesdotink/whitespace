@@ -2,7 +2,7 @@
 
 The messaging module: MLS key packages, the commits and messages of each group and the queue of each device, in the Postgres schema `messaging`. It is build steps 3 and 5 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, and another account's device fetches them to start a conversation. It creates a group and changes it by commits. The hub checks each commit, takes one per epoch, and puts it and its welcome into the queues of the devices, which read and acknowledge them. A device sends encrypted messages, which go the same way.
 
-The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, for device keys through `KeyDirectory`, and for the tag on a message through `MessageTagger`: the franking key stays in the hub binary.
+The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, for device keys through `KeyDirectory`, and for the tag on a message through `MessageTagger`: the franking key stays in the hub binary. It implements `Conversations` of ws-core, by which the moderation module asks whether an account is in a conversation it reports from.
 
 ## Routes
 

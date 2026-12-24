@@ -158,6 +158,8 @@ async fn copy(
             };
             held.map(|_| json!({"id": hex(id), "words": words}))
         }
+        // No decision removes one, and the case has them itself.
+        Named::Messages(_) => None,
     })
 }
 

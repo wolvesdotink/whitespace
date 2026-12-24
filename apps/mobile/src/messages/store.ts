@@ -3,9 +3,9 @@
 // loads it with the first page, asks the hub for new messages while a page is
 // open, and joins the conversations with one person to one page.
 
-import type { Conversation, MessageLine } from "@whitespace/crypto";
+import type { Conversation, MessageLine, StoryRef } from "@whitespace/crypto";
 import { graphemes } from "@whitespace/ui";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, NewReport } from "../session/controller";
 import { isCommentTextCode, type Problem, problemOf, problemOfThrown } from "../session/problems";
 import type { Byline } from "../state/accountStores";
 import { type DraftClock, platformClock } from "../state/draft";
@@ -36,11 +36,21 @@ export type Chat = {
 
 export type OverState = Exclude<Conversation["state"], "new" | "open">;
 
+type ReportedMessages = NonNullable<NewReport["messages"]>;
+
+/** Where a line stands. */
+type Place = { readonly conversation: string; readonly number: number };
+
 /** A line, or where a conversation ended, after its last line. */
 export type ThreadLine = { readonly key: string } & (
-  | MessageLine
+  | (MessageLine & Place)
   | { readonly kind: "over"; readonly state: OverState }
 );
+
+/** What became of an answer to a story, or why it is not written down. */
+export type StoryAnswer =
+  | { readonly written: Extract<MessageLine, { kind: "message" }>["state"] }
+  | { readonly failed: Problem | "not_reachable" };
 
 /** What the account and one person wrote to each other, oldest first. */
 export type Thread = {
@@ -96,8 +106,7 @@ type NamesOf = (
 ) => Promise<Map<string, Byline>>;
 
 export class ConversationStore {
-  /** What a person began to write to somebody, which outlives the page. */
-  readonly drafts = new Map<string, string>();
+  readonly #drafts = new Map<string, string>();
   readonly #api: Api;
   readonly #namesOf: NamesOf;
   readonly #after: DraftClock["after"];
@@ -128,6 +137,18 @@ export class ConversationStore {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
+
+  /** What a person began to write to an account or about a story, which outlives the page. */
+  draftOf(name: string): string {
+    return this.#drafts.get(name) ?? "";
+  }
+
+  /** Keeps `text` as what the person began to write. A field that shows it follows. */
+  write(name: string, text: string): void {
+    if (text === "") this.#drafts.delete(name);
+    else this.#drafts.set(name, text);
+    this.#heard();
+  }
 
   /** Looks for messages until the returned function is called, for a page in front. */
   watch(account: string | null): () => void {
@@ -184,12 +205,13 @@ export class ConversationStore {
       let at = 0;
       for (const [n, line] of read.entries()) {
         at = Math.max(at, line.at);
-        const key = `${id}-${from + n}`;
+        const place = { conversation: id, number: from + n };
+        const key = `${id}-${place.number}`;
         const shown =
           line.kind === "message" && line.text !== null
             ? { ...line, text: shownText(line.text) }
             : line;
-        lines.push({ at, line: { ...shown, key } });
+        lines.push({ at, line: { ...shown, ...place, key } });
       }
       if (state === "new" || state === "open") open = id;
       else if (last > 0) lines.push({ at, line: { key: `${id}-over`, kind: "over", state } });
@@ -200,6 +222,14 @@ export class ConversationStore {
       earlier: lines.length > most || all.some((one) => one.lines > most),
       open,
     };
+  }
+
+  /** The lines `numbers` of a conversation as a report names them, or `null` if one has no proof. */
+  async reported(id: string, numbers: readonly number[]): Promise<ReportedMessages | null> {
+    const messages = this.#ready();
+    // Read again: what shows can be cut short.
+    const lines = await Promise.all(numbers.map((n) => messages.lines(id, n, n)));
+    return messages.reported(lines.flat());
   }
 
   /** The person saw every line of the conversations with `account` that the snapshot has. */
@@ -213,19 +243,62 @@ export class ConversationStore {
 
   /** Starts a conversation, or says why there is none: `not_reachable` as the hub says it, without a reason. */
   async start(account: string): Promise<Problem | "not_reachable" | null> {
-    const started = await this.#ready().start(account);
-    this.#tell(this.#snapshot.problem);
-    this.#quick = QUICK_LOOKS;
-    if (started.ok) return null;
-    return started.error === "not_reachable" ? started.error : problemOf(started.error, "signed");
+    const started = await this.#start(account);
+    return typeof started === "string" ? null : started.failed;
+  }
+
+  /** The id of the conversation. */
+  async #start(account: string): Promise<string | { failed: Problem | "not_reachable" }> {
+    try {
+      const started = await this.#ready().start(account);
+      this.#tell(this.#snapshot.problem);
+      this.#quick = QUICK_LOOKS;
+      if (started.ok) return started.id;
+      const { error } = started;
+      return { failed: error === "not_reachable" ? error : problemOf(error, "signed") };
+    } catch (error: unknown) {
+      return { failed: problemOfThrown(error) };
+    }
   }
 
   /** Writes a message down and starts to send it, unless the conversation is over. */
   async send(id: string, text: string): Promise<Problem | "over" | null> {
+    const line = await this.#write(id, text, null);
+    if (typeof line === "number") this.#sooner();
+    return typeof line === "number" ? null : line;
+  }
+
+  /**
+   * Answers a story of `account` in the conversation of the two, which it
+   * starts if there is none, and says whether the hub took the message.
+   * What is `written` is a line there and goes once, however often the hub's
+   * answer gets lost. Anything else wrote nothing down.
+   */
+  async answer(account: string, story: string, text: string): Promise<StoryAnswer> {
+    const id = await this.#start(account);
+    if (typeof id !== "string") return id;
+    const number = await this.#write(id, text, { story });
+    if (typeof number !== "number") {
+      return { failed: number === "over" ? { kind: "unexpected" } : number };
+    }
     try {
-      const line = await this.#ready().send(id, text);
-      this.#sooner();
-      return line === null ? "over" : null;
+      await this.look();
+      const [line] = await this.#ready().lines(id, number, number);
+      return { written: line?.kind === "message" ? line.state : "waiting" };
+    } catch {
+      // It is written down, and a person who reads of a failure would write it again.
+      return { written: "waiting" };
+    }
+  }
+
+  /** The number of the line. */
+  async #write(
+    id: string,
+    text: string,
+    replyTo: StoryRef | null,
+  ): Promise<number | Problem | "over"> {
+    try {
+      return (await this.#ready().send(id, text, replyTo)) ?? "over";
     } catch (error: unknown) {
       const code = error instanceof Error && "code" in error ? String(error.code) : "";
       return isCommentTextCode(code) ? { kind: "message_text" } : problemOfThrown(error);
@@ -275,6 +348,10 @@ export class ConversationStore {
     const keys = ["phase", "conversations", "people", "problem"] as const;
     if (keys.every((key) => next[key] === this.#snapshot[key])) return;
     this.#snapshot = next;
+    this.#heard();
+  }
+
+  #heard(): void {
     for (const listener of this.#listeners) listener();
   }
 }

@@ -31,9 +31,9 @@ use ws_mls::{
     DirectoryAnswer, MessengerError, MlsIdentity, Outcome, RecordName, Records, Request,
     StateError, Unsaved,
 };
-use ws_protocol::message::{MessageContent, MessageId, MessageRef, encode_text};
+use ws_protocol::message::{Evidence, MessageContent, MessageId, MessageRef, ReplyTo, encode_text};
 use ws_protocol::post::KeyStatus;
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::Session;
 use crate::encoding::{self, base64url, hex};
@@ -359,7 +359,10 @@ impl Messenger {
 
     /// Processes an entry of the queue as the hub served it, with the tree of
     /// a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-    /// `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+    /// `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
+    /// `evidence` of a message is what a report of it needs beside the text,
+    /// the group, the sender and the time, or `null` for one that nobody can
+    /// report: one that this version cannot show, or that came without a tag.
     /// An entry that this version cannot read is refused.
     pub fn process(&self, entry: &str, tree: Option<String>, now: u64) -> Result<String> {
         let Some((entry, conversation, content)) = read_entry(entry, tree.as_deref()) else {
@@ -376,15 +379,16 @@ impl Messenger {
                 let (number, received_at) = (entry.number, at(entry.received_at));
                 let unsaved =
                     engine.process(number, received_at, &conversation, &content, basis)?;
-                let outcome = show(unsaved.outcome());
+                let outcome = show(unsaved.outcome(), &entry);
                 Ok((unsaved, Some(outcome)))
             },
             |_| Value::Null,
         )
     }
 
-    /// Encrypts a text under the id `message` of 32 hex digits. Result: the
-    /// message for the hub.
+    /// Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+    /// names what it answers: a message that `reply_account` sent, or without
+    /// an account a story by its content id. Result: the message for the hub.
     pub fn encrypt(
         &self,
         conversation: &str,
@@ -395,19 +399,32 @@ impl Messenger {
         now: u64,
     ) -> Result<String> {
         let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
-        let reply_to = match reply_to.zip(reply_account) {
-            None => None,
-            Some((reply, sender)) => Some(MessageRef {
-                id: MessageId::from_bytes(id(&reply)?),
-                sender: AccountId::from_bytes(id(&sender)?),
-            }),
-        };
+        let reply_to = reference(reply_to, reply_account)?;
         self.operate(
             None,
             now,
             |engine, basis| Ok((engine.encrypt(&chat, message, text, reply_to, basis)?, None)),
             |sent| base64url(&sent).into(),
         )
+    }
+
+    /// The plaintext, in base64url, of a text message whose `evidence` came
+    /// from [`process`](Self::process) with `plaintext` `null`: what a report of
+    /// it shows the hub.
+    ///
+    /// # Errors
+    ///
+    /// The code of the first rule that the text breaks, which no such message does.
+    pub fn plaintext(
+        &self,
+        message: &str,
+        text: &str,
+        reply_to: Option<String>,
+        reply_account: Option<String>,
+    ) -> Result<String> {
+        let reply_to = reference(reply_to, reply_account)?;
+        let plaintext = encode_text(MessageId::from_bytes(id(message)?), text, reply_to)?;
+        Ok(base64url(&plaintext))
     }
 
     /// Whether a text can be sent.
@@ -540,8 +557,7 @@ fn state_error(error: StateError) -> ClientError {
     }
 }
 
-/// An entry of `GET /messaging/queue`. The tag is not kept yet (messaging
-/// section 19, step 12).
+/// An entry of `GET /messaging/queue`.
 #[derive(Deserialize)]
 struct Entry {
     number: u64,
@@ -550,6 +566,7 @@ struct Entry {
     received_at: u64,
     data: String,
     sender: Option<Sender>,
+    tag: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -581,24 +598,43 @@ fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId,
     Some((entry, conversation, content))
 }
 
-fn show(outcome: &Outcome) -> Value {
+/// The `plaintext` is `null` if it can be made again from the message.
+fn proof(evidence: &Evidence, entry: &Entry) -> Option<Value> {
+    let tag: [u8; 32] = id(entry.tag.as_ref()?).ok()?;
+    Some(json!({
+        "device": entry.sender.as_ref()?.device_key_id,
+        "epoch": evidence.epoch,
+        "tag": hex(&tag),
+        "opening_key": hex(&evidence.opening_key),
+        "plaintext": evidence.plaintext.as_deref().map(base64url),
+    }))
+}
+
+fn show(outcome: &Outcome, entry: &Entry) -> Value {
     let devices = |devices: &[Device]| -> Vec<Value> {
         let one = |d: &Device| json!({ "account": hex(d.account.as_bytes()), "device": hex(d.key_id.as_bytes()) });
         devices.iter().map(one).collect()
     };
     match outcome {
-        Outcome::Message(message) => {
+        Outcome::Message(message, evidence) => {
             let id = hex(message.id.as_bytes());
             let MessageContent::Text { text, reply_to } = &message.content else {
-                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null });
+                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
             };
-            let reply_to = reply_to.map(
-                |to| json!({ "id": hex(to.id.as_bytes()), "account": hex(to.sender.as_bytes()) }),
-            );
-            json!({ "kind": "message", "id": id, "text": text, "reply_to": reply_to })
+            let reply_to = reply_to.map(|to| match to {
+                ReplyTo::Message(to) => {
+                    json!({ "id": hex(to.id.as_bytes()), "account": hex(to.sender.as_bytes()) })
+                }
+                ReplyTo::Story(story) => json!({ "story": story.to_text() }),
+            });
+            let evidence = evidence.as_ref().and_then(|kept| proof(kept, entry));
+            json!({
+                "kind": "message", "id": id, "text": text, "reply_to": reply_to,
+                "evidence": evidence,
+            })
         }
         Outcome::Unsupported => {
-            json!({ "kind": "message", "id": null, "text": null, "reply_to": null })
+            json!({ "kind": "message", "id": null, "text": null, "reply_to": null, "evidence": null })
         }
         Outcome::Joined(with) => json!({ "kind": "joined", "with": hex(with.as_bytes()) }),
         Outcome::Changed { added, removed } => {
@@ -614,6 +650,21 @@ fn show(outcome: &Outcome) -> Value {
 
 fn at(seconds: u64) -> UnixTime {
     UnixTime::from_secs(seconds)
+}
+
+/// What a text answers, as [`Messenger::encrypt`] and
+/// [`Messenger::plaintext`] take it.
+fn reference(reply_to: Option<String>, account: Option<String>) -> Result<Option<ReplyTo>> {
+    Ok(match (reply_to, account) {
+        (None, _) => None,
+        (Some(message), Some(account)) => Some(ReplyTo::Message(MessageRef {
+            id: MessageId::from_bytes(id(&message)?),
+            sender: AccountId::from_bytes(id(&account)?),
+        })),
+        (Some(story), None) => Some(ReplyTo::Story(
+            ContentId::from_text(&story).map_err(|_| ErrorCode::InvalidInput)?,
+        )),
+    })
 }
 
 /// The `N` bytes that `text` names in lowercase hex.

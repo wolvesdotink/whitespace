@@ -52,8 +52,9 @@ export class Messenger {
      */
     devices(conversation: string): string[];
     /**
-     * Encrypts a text under the id `message` of 32 hex digits. Result: the
-     * message for the hub.
+     * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+     * names what it answers: a message that `reply_account` sent, or without
+     * an account a story by its content id. Result: the message for the hub.
      */
     encrypt(conversation: string, message: string, text: string, reply_to: string | null | undefined, reply_account: string | null | undefined, now: bigint): string;
     /**
@@ -89,6 +90,16 @@ export class Messenger {
      */
     listed(account: string): string[] | undefined;
     /**
+     * The plaintext, in base64url, of a text message whose `evidence` came
+     * from [`process`](Self::process) with `plaintext` `null`: what a report of
+     * it shows the hub.
+     *
+     * # Errors
+     *
+     * The code of the first rule that the text breaks, which no such message does.
+     */
+    plaintext(message: string, text: string, reply_to?: string | null, reply_account?: string | null): string;
+    /**
      * Makes a key package. Result: the package. It refuses for a device that
      * holds the keys of `ws_mls::MOST_PACKAGES`.
      */
@@ -96,7 +107,10 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
+     * `evidence` of a message is what a report of it needs beside the text,
+     * the group, the sender and the time, or `null` for one that nobody can
+     * report: one that this version cannot show, or that came without a tag.
      * An entry that this version cannot read is refused.
      */
     process(entry: string, tree: string | null | undefined, now: bigint): string;
@@ -153,6 +167,7 @@ export interface InitOutput {
     readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly messenger_leave: (a: number, b: number, c: number, d: bigint) => [number, number, number, number];
     readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_plaintext: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly messenger_prepare: (a: number, b: number, c: bigint) => [number, number, number, number];
     readonly messenger_process: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_refresh: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];

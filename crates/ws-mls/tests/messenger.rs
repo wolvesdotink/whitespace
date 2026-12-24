@@ -149,12 +149,19 @@ impl World {
         world
     }
 
-    /// A phone processes the next entry of its queue.
+    /// A phone processes the next entry of its queue. What a report of a
+    /// message needs is there and left out, as its key is a new one each time.
     fn get(&mut self, n: usize, content: &Content) -> Outcome {
         self.0[n].last += 1;
         let (id, last, at) = (&self.1, self.0[n].last, self.3);
         let outcome = self.save(n, |m, basis| m.process(last, at, id, content, basis));
-        outcome.expect("process")
+        match outcome.expect("process") {
+            Outcome::Message(message, evidence) => {
+                assert!(evidence.is_some());
+                Outcome::Message(message, None)
+            }
+            outcome => outcome,
+        }
     }
 
     /// A conversation of these phones, which the first one starts with account
@@ -303,10 +310,11 @@ impl World {
 /// What the receiver of message `id` gets.
 fn hello(id: u8) -> Outcome {
     let (text, reply_to) = ("hello".into(), None);
-    Outcome::Message(Message {
-        id: MessageId::from_bytes([id; 16]),
-        content: MessageContent::Text { text, reply_to },
-    })
+    let (id, content) = (
+        MessageId::from_bytes([id; 16]),
+        MessageContent::Text { text, reply_to },
+    );
+    Outcome::Message(Message { id, content }, None)
 }
 
 #[test]
@@ -341,7 +349,7 @@ fn a_crash_loses_no_message_and_shows_none_twice() {
         let read = messenger
             .process(2, NOW, &world.1, &first, basis)
             .expect("read");
-        assert_eq!(*read.outcome(), hello(1));
+        assert!(matches!(read.outcome(), Outcome::Message(..)));
     });
     assert_eq!(world.get(1, &first), hello(1));
     // The acknowledgement was lost, so the hub serves the entry again.

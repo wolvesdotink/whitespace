@@ -736,6 +736,14 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/messages": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/cases/{case_id}/notice": {
     "post": {
       "signed": true,

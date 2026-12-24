@@ -63,6 +63,7 @@ import {
 } from "../moderation/decision";
 import type { Stage } from "../moderation/form";
 import {
+  answersOf,
   type CaseView,
   type ContentRef,
   changedOf,
@@ -71,6 +72,8 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
+  type MessagesShown,
+  messagesShown,
   type OrderView,
   type PageWords,
   type ProfileField,
@@ -79,6 +82,7 @@ import {
   profileSentence,
   profileShown,
   type RequestShown,
+  reasonsHintOf,
   requestRows,
   requestShown,
   type Shown,
@@ -327,6 +331,57 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   expect(bodyOf(given, content, NOW)).toEqual(expected);
 });
 
+type MessagesRead = Parameters<typeof messagesShown>[0];
+const said = (id: string, replies_to: string | null = null, replies_to_other = false) => ({
+  ...{ message_id: id, received_at: NOW, text: id, replies_to, replies_to_other },
+  replies_to_story: false,
+});
+const readMessages = (...messages: ReturnType<typeof said>[]) =>
+  messagesShown({ ok: true, data: { account: null, messages } } as MessagesRead);
+const someMessages: Shown = { kind: "messages", shown: readMessages(said("a"), said("b")) };
+const warning = { ...guideline, outcome: "warned" } as const;
+
+test("reported messages say what each answers", () => {
+  const shown = readMessages(said("a", "c"), said("b", "a"), said("c", null, true), said("d", "e"));
+  const messages = shown.kind === "messages" ? shown.messages : [];
+  const answers = messages.map((_, place) => answersOf(messages, place));
+  expect(answers.map((answer) => answer && t(...answer))).toEqual([
+    "It answers message 3.",
+    "It answers message 1.",
+    "It answers a message of somebody else. That one is not here, and the hub cannot know what it said.",
+    "It answers another message of the same person, which nobody reported in this case.",
+  ]);
+  expect(answersOf([said("a")], 0)).toBeNull();
+  expect(answersOf([{ ...said("a"), replies_to_story: true }], 0)).toEqual([
+    "case.message_answers_story",
+    {},
+  ]);
+  expect(unseenOf(t, { kind: "messages", shown })).toBeNull();
+  expect(unseenOf(t, { kind: "messages", shown: readMessages() })).toMatch(/without having seen/);
+});
+
+test.each<[string, Partial<Draft>, ReturnType<typeof bodyOf>]>([
+  [
+    "a warning that suspends, with the places in order and nothing delisted",
+    { ...illegal, ...suspends, outcome: "warned", messages: [1, 0], delist: true },
+    {
+      ok: true,
+      body: {
+        ...{ ...illegal, outcome: "warned", messages: [0, 1], explanation: why },
+        suspend_until: NOW + 9 * DAY,
+      },
+    },
+  ],
+  ["a warning about no message", warning, { ok: false, fields: ["messages"] }],
+  [
+    "a warning with nothing else",
+    { outcome: "warned", messages: [0], explanation: "" },
+    { ok: false, fields: ["ground", "explanation"] },
+  ],
+])("the form's body for messages: %s", (_, given, expected) => {
+  expect(bodyOf(draft(given), someMessages, NOW)).toEqual(expected);
+});
+
 const goneProfile: Shown = { kind: "profile", shown: { kind: "gone" } };
 const goneComment: Shown = { kind: "comment", shown: { kind: "gone" } };
 
@@ -347,6 +402,7 @@ test.each<[string, Partial<Draft>, Shown, boolean]>([
   ["the removal of a closed organisation", guideline, closedOrganisation, true],
   ["the removal of a request the hub no longer has", guideline, aRequest("gone"), true],
   ["the removal of a request that stands", guideline, aRequest("shown"), false],
+  ["a warning", warning, someMessages, false],
   ["an appeal rejected", { outcome: "appeal_rejected" }, goneComment, false],
 ])("the form says whether the author reads the words of %s", (_, given, content, internal) => {
   expect(staysInternal(draft(given), content)).toBe(internal);
@@ -505,6 +561,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     { ...illegal, fields: ["handle"], explanation: why },
     "Decide: remove the chosen parts of the profile as against the law. To remove: Handle. Without its handle the whole profile is hidden, until the owner takes another one. This removes neither the account nor its posts.",
     "profile",
+  ],
+  [
+    "a warning that closes the account",
+    { ...warning, messages: [0, 2], close_account: "after_suspension", explanation: why },
+    "Decide: a warning as against the guideline, rule: spam. The person who wrote the messages reads the decision, your explanation and messages 1, 3 among their decisions. The messages stay where they are. Also close the account of the person who wrote the messages for good, after an earlier suspension. This does not end by itself. Nobody sees the person's profile, posts, comments and stories any more. They can still sign in, read the decision, complain, export their data and delete the account, and nothing else.",
+    "messages",
   ],
   [
     "a story's removal against the law that delists its picture",
@@ -1291,7 +1353,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
       "Nothing was withheld: the profile no longer had the reported words, or was gone, when the case was decided.",
       "Not hidden, because the profile no longer had the reported words there: Bio.",
       "With this decision the hub suspended the account of the profile's owner until Thursday, January 1, 2026, 12:00 AM.",
-      "The suspension rests on repeated breaches: 2 earlier removals of this person's content counted.",
+      "The suspension rests on repeated breaches: 2 earlier removals or warnings of this person counted.",
     ],
     "profile",
   ],
@@ -1341,6 +1403,24 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
       "A complaint reversed this decision: it no longer applies, and a removal on a case of its own took its place.",
     ],
   ],
+  [
+    "a warning that suspends",
+    decision({ outcome: "warned", withheld: false, messages: [2], suspended_until: NOW }),
+    false,
+    [
+      "The decision warns the person who wrote the messages. At fault: message 3. The messages stay with everyone who has them.",
+      "With this decision the hub suspended the account of the person who wrote the messages until Thursday, January 1, 2026, 12:00 AM.",
+      "The suspension rests on an earlier removal or warning of this person as against the law.",
+    ],
+    "messages",
+  ],
+  [
+    "a warning, reversed by a complaint",
+    decision({ outcome: "warned", withheld: false, messages: [2] }),
+    true,
+    ["A complaint reversed this decision: the warning no longer applies and counts for nothing."],
+    "messages",
+  ],
 ])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
   expect(decisionNotes(t, given, reversed, kind).map(([id, values]) => t(id, values))).toEqual(
     expected,
@@ -1365,6 +1445,13 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
   [
     "a reporter's complaint against a removal",
     caseOf("removed", [null]),
+    "reporter",
+    "not_built",
+    ["upheld"],
+  ],
+  [
+    "a reporter's complaint against a warning",
+    caseOf("warned", [null], content("messages")),
     "reporter",
     "not_built",
     ["upheld"],
@@ -1461,10 +1548,25 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     [],
   ],
 ])("%s reverses as %s and offers what the hub takes", (_, view, party, reversal, outcomes) => {
-  expect([reversalOf(view, party), outcomesFor(reversalOf(view, party))]).toEqual([
+  expect([reversalOf(view, party), outcomesFor(reversalOf(view, party), aPost)]).toEqual([
     reversal,
     outcomes,
   ]);
+});
+
+test("a complaint reverses no action with a warning only for messages the page has", () => {
+  const offered = (shown: MessagesShown | null) =>
+    outcomesFor("remove", { kind: "messages", shown }).includes("reversed");
+  const failed = { kind: "failed", refusal: "refusal.unreachable" } as const;
+  expect([offered({ kind: "gone" }), offered(failed), offered(null)]).toEqual([false, false, true]);
+});
+
+test("whoever was warned for messages reads no hint at who reported in any reasons", () => {
+  const hint = (...[kind, reader]: Parameters<typeof reasonsHintOf>) =>
+    /^Name neither the person who reported/.test(t(reasonsHintOf(kind, reader)));
+  expect(hint("messages", "author")).toBe(true);
+  expect(hint("messages", "reporter")).toBe(false);
+  expect(hint("post", "author")).toBe(false);
 });
 
 const spam = draft({ ground: "guideline", rule: "spam" });
@@ -1485,7 +1587,7 @@ test("a decided complaint reads the case again when it lifts what was said of it
 });
 
 test("a complaint offers to lift that a report was unfounded only where the decision says so", () => {
-  expect(outcomesFor("remove", true)).toEqual(["upheld", "unfounded_lifted", "reversed"]);
+  expect(outcomesFor("remove", aPost, true)).toEqual(["upheld", "unfounded_lifted", "reversed"]);
   const body = { outcome: "unfounded_lifted", reasons: why } as const;
   expect(complaintBodyOf(body.outcome, why, "remove", spam, aPost, true)).toEqual({
     ok: true,
@@ -1566,6 +1668,18 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
         outcome: "reversed",
         reasons: why,
         removal: { ground: "illegal", law: "Section 130", explanation: why },
+      },
+    },
+  ],
+  [
+    "a reporter's reversal of no action on messages, with a warning",
+    ["reversed", why, "remove", { ...spam, messages: [1] }, someMessages],
+    {
+      ok: true,
+      body: {
+        outcome: "reversed",
+        reasons: why,
+        removal: { ground: "guideline", rule: "spam", messages: [1], explanation: why },
       },
     },
   ],
@@ -1703,6 +1817,15 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
     false,
     `The case's decision no longer applies, as an earlier complaint decided. The comment stays removed by that complaint's removal, nothing else changes, and the person who reported the comment reads your reasons. ${once}`,
     "comment",
+  ],
+  [
+    "a reporter's reversal of no action on messages, with a warning",
+    { outcome: "reversed", reasons: why, removal: { ...removal, messages: [0, 2] } },
+    "reporter",
+    "remove",
+    false,
+    `The case's decision no longer applies, and the person who wrote the messages is warned. They read messages 1, 3 and your explanation, and can complain about the warning. The person who complained reads your reasons. Every person who reported the messages in this case reads that the decision was reversed and a warning given. If the same messages have an open case, the warning decides it too, and its reporters read the warning with the ground you chose, though you may not have read their reports. ${once}`,
+    "messages",
   ],
 ])(
   "the question before %s says what happens",

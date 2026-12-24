@@ -5,18 +5,11 @@
 // entered stays in the browser. A person reports the story on screen and
 // reads its removal.
 
-import {
-  loadCrypto,
-  publishStory,
-  StaffClient,
-  type StaffKey,
-  systemClock,
-} from "@whitespace/crypto";
+import { loadCrypto, publishStory, type StaffKey, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
-import type { Stack } from "../harness/stack";
 import {
   isolated,
   newProfile,
@@ -28,7 +21,7 @@ import {
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { recordHubRequests } from "../support/hub";
+import { ownerOf, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
@@ -55,14 +48,6 @@ const EMAIL = "rae@example.org";
 function onDay(id: MessageId, seconds: number): string {
   const intl = createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" });
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content: "story" });
-}
-
-/** The hub's first owner, who moderates. */
-function ownerOf(stack: Stack, ownerKey: StaffKey): StaffClient {
-  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
-  const hubRootKey = Buffer.from(stack.hubRootKey, "base64url");
-  const signer = ownerKey.staffSigner({ hubRootKey, staffId: stack.firstOwner });
-  return new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
 }
 
 test("a person reports a post as illegal and reads the confirmation, which a second report repeats", async ({
@@ -153,7 +138,7 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   for (const typed of [NAME, EMAIL, REASONS]) expect(kept).not.toContain(typed);
 
   // Staff read the report in the case, with its category, text and name.
-  const owner = ownerOf(stack, ownerKey);
+  const { owner } = ownerOf(stack, ownerKey);
   const queue = await owner.cases();
   if (!queue.ok) throw new Error(queue.error.message);
   const read = await owner.readCase(queue.data.cases[0]?.case_id ?? "");
@@ -231,7 +216,7 @@ test("a person reports the story on screen, comes back to it, and reads its remo
   await form.getByRole("button", { name: text("common.back") }).click();
   await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
 
-  const owner = ownerOf(stack, ownerKey);
+  const { owner } = ownerOf(stack, ownerKey);
   const queue = await owner.cases();
   if (!queue.ok) throw new Error(queue.error.message);
   const open = queue.data.cases.find(({ content }) => content.story_id === story.storyIdText);

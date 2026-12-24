@@ -7,15 +7,17 @@ import { useState } from "react";
 import { useText } from "../i18n";
 import { endSentOf, explanationFits } from "./decision";
 import { SendControls, useSending } from "./form";
-import type { Decision } from "./words";
+import { type Decision, type Kind, reasonsHintOf } from "./words";
 
 export function SuspensionEndForm({
   client,
   caseId,
+  kind,
   onEnded,
 }: {
   client: StaffClient;
   caseId: string;
+  kind: Kind | null;
   onEnded: (decision: Decision) => void;
 }) {
   const t = useText();
@@ -33,7 +35,7 @@ export function SuspensionEndForm({
       </Text>
       <TextField
         label={t("suspension.reasons")}
-        hint={t("decide.explanation_hint")}
+        hint={t(reasonsHintOf(kind, "author"))}
         {...(wrong && { error: t("complaint.error.reasons") })}
         value={reasons}
         onChangeText={(text) => {

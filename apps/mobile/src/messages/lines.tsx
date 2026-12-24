@@ -1,8 +1,10 @@
 import type { MessageLine } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, Text } from "@whitespace/ui";
-import { useIntl } from "react-intl";
+import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { isolate } from "../i18n/isolate";
+import type { Story } from "../session/controller";
 import { dateOf } from "../statements/sentences";
 import type { OverState, ThreadLine } from "./store";
 
@@ -43,8 +45,72 @@ function changeMessages({ added, removed }: Changed, own: string): MessageId[] {
   ];
 }
 
+/**
+ * That a message answers a story, with the story while it shows: its text, or
+ * the description of its photo. The photo itself does not load here, since that
+ * request would name the story. The story of whoever wrote the line does not
+ * count: a changed client can name any.
+ */
+function Answered({
+  line: { account, replyTo },
+  own,
+  name,
+  stories,
+}: {
+  line: Written;
+  own: string;
+  name: string;
+  stories: readonly Story[];
+}) {
+  const intl = useIntl();
+  if (replyTo === null || "id" in replyTo) return null;
+  const story = stories.find((one) => one.id === replyTo.story && one.account !== account);
+  if (story === undefined) {
+    return (
+      <Text variant="caption" tone="muted">
+        {intl.formatMessage({ id: "messages.story" })}
+      </Text>
+    );
+  }
+  const { content } = story;
+  const whose = story.account === own ? "messages.storyYours" : "messages.storyTheirs";
+  return (
+    <View testID="answered-story">
+      <Text variant="caption" tone="muted">
+        {intl.formatMessage({ id: whose }, { name })}
+      </Text>
+      <Text variant="caption" tone="muted" numberOfLines={3}>
+        {wordsOf(content, intl)}
+      </Text>
+    </View>
+  );
+}
+
+/** What names a story in a line: its text, or the description of its photo or video. */
+function wordsOf(content: Story["content"], intl: IntlShape): string {
+  if (content.kind === "text") return content.text;
+  const photo = content.kind === "image";
+  const { altText } = photo ? content.image : content.recording;
+  if (altText === "") {
+    const none = photo ? "timeline.imageWithoutAlt" : "recording.videoWithoutAlt";
+    return intl.formatMessage({ id: none });
+  }
+  const id = photo ? "messages.storyPhotoOf" : "messages.storyVideoOf";
+  return intl.formatMessage({ id }, { description: isolate(altText) });
+}
+
 /** One line of a conversation: a message with whose it is, when it came and what became of it, or an event. */
-export function LineView({ line, own, name }: { line: ThreadLine; own: string; name: string }) {
+export function LineView({
+  line,
+  own,
+  name,
+  stories,
+}: {
+  line: ThreadLine;
+  own: string;
+  name: string;
+  stories: readonly Story[];
+}) {
   const intl = useIntl();
   if (line.kind === "message") {
     return (
@@ -54,6 +120,7 @@ export function LineView({ line, own, name }: { line: ThreadLine; own: string; n
         style={{ alignSelf: line.account === own ? "flex-end" : "flex-start", maxWidth: "85%" }}
       >
         <Panel gap="xs" padding="lg">
+          <Answered line={line} own={own} name={name} stories={stories} />
           <Text tone={line.text === null ? "muted" : "default"}>
             {line.text ?? intl.formatMessage({ id: "messages.unreadable" })}
           </Text>

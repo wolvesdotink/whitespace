@@ -52,6 +52,7 @@ use ws_core::{
 
 pub use error::Code;
 pub use group_routes::GROUP_BODY_LIMIT;
+pub use groups::ConversationRecords;
 pub use store::{
     MAX_DEVICES_PER_ACCOUNT, MAX_KEY_PACKAGE_SIZE, MAX_PACKAGES_PER_DEVICE,
     MAX_PACKAGES_PER_REQUEST,
