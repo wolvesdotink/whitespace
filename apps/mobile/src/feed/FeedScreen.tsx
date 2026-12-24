@@ -12,7 +12,7 @@ import { nameOf } from "../people/PeopleList";
 import { storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { endOfNew, firstSeen, newestOf } from "./rules";
+import { endOfNew, firstSeen, newestOf, unopenedFirst } from "./rules";
 import { useEntryItems } from "./useEntryItems";
 import { useRuns } from "./useRuns";
 
@@ -112,14 +112,14 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           <StoryRow
             testID="story-row"
             label={intl.formatMessage({ id: "storyRow.label" })}
-            items={row.shown.map(({ account, newestStoryId, byline }) => {
+            items={unopenedFirst(row).map(({ account, newestStoryId, byline }) => {
               const name = nameOf(byline, intl);
               // The ring shows a new story to the eye only, so the name says it too.
               const seen = openedIds.has(newestStoryId);
               return {
                 key: account,
                 name,
-                state: seen ? "opened" : "unopened",
+                state: seen ? "none" : "unopened",
                 label: intl.formatMessage(
                   { id: seen ? "storyRow.open" : "storyRow.openNew" },
                   { name: isolate(name) },
@@ -135,6 +135,11 @@ export function FeedScreen({ api }: { api: AccountApi }) {
               },
             })}
           />
+          {row.shown.length > 0 && (
+            <Text variant="caption" tone="muted">
+              {intl.formatMessage({ id: "storyRow.rule" })}
+            </Text>
+          )}
         </View>
       }
       items={items}

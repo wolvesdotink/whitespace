@@ -121,6 +121,7 @@ export function storesFor(api: AccountApi): AccountStores {
       return answer;
     },
     (accounts) => bylinesOf(api, accounts),
+    opened.getSnapshot,
   );
   const feedSeen = api.feedSeenStorage();
   const feed = entryList<SeenUntil>(api, async (cursor) => {

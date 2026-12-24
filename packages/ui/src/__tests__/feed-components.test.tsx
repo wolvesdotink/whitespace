@@ -104,23 +104,21 @@ describe("Avatar", () => {
 });
 
 describe("StoryRing", () => {
-  const ring = (state: "unopened" | "opened" | "none") =>
+  const ring = (state: "unopened" | "none") =>
     renderWithTheme(
       <StoryRing name="Mira" state={state} label="Mira" onPress={() => {}} testID="story" />,
     );
 
-  it("shows opened and unopened state by ring thickness, not colour alone", async () => {
+  it("draws a ring around an unopened story alone", async () => {
     await ring("unopened");
-    const unopened = byID("story-ring");
-    expect(unopened).toHaveStyle({ borderWidth: storyRing.unopened });
-    await ring("opened");
-    expect(byID("story-ring")).toHaveStyle({ borderWidth: storyRing.opened });
-    expect(storyRing.unopened).toBeGreaterThanOrEqual(storyRing.opened * 2);
+    expect(byID("story-ring")).toHaveStyle({ borderWidth: storyRing.width });
+    await ring("none");
+    expect(byID("story-ring")).toHaveStyle({ borderWidth: 0 });
   });
 
   it("keeps the same outer size in every state", async () => {
     const sizes: number[] = [];
-    for (const state of ["unopened", "opened", "none"] as const) {
+    for (const state of ["unopened", "none"] as const) {
       await ring(state);
       const style = byID("story-ring").props.style as { borderWidth: number; padding: number };
       sizes.push(style.borderWidth + style.padding);
@@ -174,9 +172,9 @@ describe("StoryRing", () => {
 describe("StoryRow", () => {
   const items: StoryRowItem[] = [
     { key: "c", name: LONG_NAME, label: "c", state: "unopened" },
-    { key: "a", name: LONG_RTL_NAME, label: "a", state: "opened" },
+    { key: "a", name: LONG_RTL_NAME, label: "a", state: "none" },
     { key: "b", name: EMOJI_NAME, label: "b", uri: IMAGE, state: "unopened" },
-    { key: "d", name: "", label: "d", state: "opened" },
+    { key: "d", name: "", label: "d", state: "none" },
   ];
 
   it("keeps the order it is given and draws each preview's ring by its state", async () => {
@@ -196,7 +194,7 @@ describe("StoryRow", () => {
         borderRadius: radius.thumbnail,
       });
       expect(byID(`story-${key}-ring`)).toHaveStyle({
-        borderWidth: state === "unopened" ? storyRing.unopened : storyRing.opened,
+        borderWidth: state === "unopened" ? storyRing.width : 0,
       });
     }
   });

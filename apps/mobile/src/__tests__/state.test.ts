@@ -530,6 +530,7 @@ it("shows nothing of an older story row once a refresh replaced it while more na
       await wait;
       return new Map();
     },
+    () => new Set(),
   );
   await store.read();
   const names = deferred<void>();

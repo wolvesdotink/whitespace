@@ -1010,6 +1010,7 @@
   "comments.appealDecisionsLink": "See the decision",
   "comments.appealGone": "This comment can no longer be appealed. It may have been published, deleted or replaced.",
   "storyRow.label": "Stories of accounts you follow",
+  "storyRow.rule": "Stories you have not opened first, then the others, each newest first",
   "storyRow.open": "{name}, open their stories",
   "storyRow.openNew": "{name}, new story, open their stories",
   "storyRow.more": "More stories",

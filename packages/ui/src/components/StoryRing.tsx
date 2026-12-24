@@ -8,11 +8,11 @@ import { Avatar } from "./Avatar";
 import { Text } from "./Text";
 
 /**
- * `unopened`: a live story the viewer has not opened, with a thick ring.
- * `opened`: a live story the viewer has opened, with a thin ring.
- * `none`: no live story, with no ring, as on "your story" before you post one.
+ * `unopened`: a live story the viewer has not opened, with a ring.
+ * `none`: nothing new to open, with no ring: the viewer opened the story, or
+ * there is none, as on "your story" before you post one.
  */
-export type StoryState = "unopened" | "opened" | "none";
+export type StoryState = "unopened" | "none";
 
 export type StoryRingProps = {
   /** The display name under the preview. It truncates to one line. */
@@ -43,9 +43,8 @@ export type StoryRingProps = {
 };
 
 /**
- * A story preview: a rounded square in a ring, with the name below. The ring
- * shows opened and unopened state by its thickness, so it does not depend on
- * colour alone.
+ * A story preview: a rounded square with the name below. A ring around it says
+ * that the story is unopened, so the state does not depend on colour.
  *
  * The name is the button. The picture above it opens the same, for the
  * finger only: hidden from assistive technology and out of the Tab order.
@@ -64,10 +63,10 @@ export function StoryRing({
 }: StoryRingProps) {
   const theme = useTheme();
   const surface = useSurface();
-  const { unopened, opened, gap, badge: badgeSize, itemWidth } = theme.storyRing;
-  const ringWidth = state === "unopened" ? unopened : state === "opened" ? opened : 0;
-  // The padding makes up for a thinner ring, so every preview has the same size.
-  const padding = gap + unopened - ringWidth;
+  const { width, gap, badge: badgeSize, itemWidth } = theme.storyRing;
+  const ringWidth = state === "unopened" ? width : 0;
+  // The padding makes up for a missing ring, so every preview has the same size.
+  const padding = gap + width - ringWidth;
   const hasPhoto = uri !== undefined && uri !== "";
   const size = theme.avatarSize.story;
   return (
@@ -76,9 +75,9 @@ export function StoryRing({
         <View
           {...partID(testID, "ring")}
           style={{
-            borderRadius: theme.radius.thumbnail + gap + unopened,
+            borderRadius: theme.radius.thumbnail + gap + width,
             borderWidth: ringWidth,
-            borderColor: state === "unopened" ? surface.foreground : surface.muted,
+            borderColor: surface.foreground,
             padding,
           }}
         >
