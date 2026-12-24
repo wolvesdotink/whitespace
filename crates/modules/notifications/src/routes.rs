@@ -14,8 +14,8 @@ use ws_core::{
 
 use crate::activity::{self, Known};
 use crate::error::{Code, Failure};
-use crate::push;
 use crate::store::{self, Stored, Subject};
+use crate::{news, push};
 
 /// The reads are `account_read`, as every signed read of the caller's own
 /// records. A registration has a class of its own.
@@ -30,6 +30,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::PushTarget,
             routes!(push::register_push, push::remove_push),
         ))
+        .routes(limited(LimitClass::PushTarget, routes!(news::choose_news)))
 }
 
 /// What a notification points to. `kind` names what happened, and the
@@ -505,7 +506,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// waits for an answer also while a block stands between the caller and the
 /// other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,
-/// and reading writes nothing.
+/// except for an account that chose pushes for news: then the first page
+/// without `newer_than` notes the highest `id`, so that no push announces it.
 #[utoipa::path(
     get,
     path = "/mine",
@@ -528,7 +530,8 @@ async fn list_own(
     signed: SignedRequest,
 ) -> Result<Json<NotificationList>, Failure> {
     let older_than = position(&signed, b"cursor")?;
-    let newer_than = position(&signed, b"newer_than")?.unwrap_or(0);
+    let since = position(&signed, b"newer_than")?;
+    let newer_than = since.unwrap_or(0);
     reading_account(&state, &signed, ActingRole::Editor).await?;
     let (account, below_admin) = reading_member(&state, &signed, ActingRole::Admin).await?;
     // One snapshot: a row that moves up in between is not shown unasked.
@@ -536,11 +539,15 @@ async fn list_own(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
     let asks = (&signed.caller().account(), below_admin.is_none());
-    let (ended, known) = activity::ended(&state, &mut tx, &account, asks, &done).await?;
-    let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
+    let list = activity::list(&state, &mut tx, &account, asks, newer_than, older_than);
+    let (page, known) = list.await?;
     tx.commit().await?;
+    // Only the list from its top is what a person reads. An organisation has
+    // no choice, so nothing is noted of who read its list.
+    if let (None, None, Some(newest)) = (older_than, since, page.first()) {
+        news::shown(state.pool(), &account, newest.seq).await?;
+    }
     let next_cursor = match page.last() {
         Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => Some(last.seq.to_string()),
         _ => None,

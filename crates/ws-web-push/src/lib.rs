@@ -45,7 +45,7 @@ use serde_json::json;
 use tokio::sync::OnceCell;
 use tokio::time::Instant;
 use tracing::error;
-use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
+use ws_core::{PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
 use ws_fetch::{Answer, CheckedAddress, Egress, FetchError, Fetcher, Slots, check_address};
 
 /// The push services of the browsers people use, by host: Google's for
@@ -254,7 +254,7 @@ impl PushProvider for WebPush {
         parse(address).is_some()
     }
 
-    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a> {
+    fn wake<'a>(&'a self, address: &'a str, _text: PushText) -> WakeFuture<'a> {
         Box::pin(self.push(address))
     }
 }

@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, OnceCell};
 use tokio::time::{Instant, timeout_at};
 use tracing::error;
-use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
+use ws_core::{PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
 use ws_fetch::{Answer, HubClient};
 use zeroize::Zeroizing;
 
 use crate::{
-    BODY_KEY, COLLAPSE, InvalidSetting, KEPT_SECS, MAX_ANSWER, PUSH_TIME, TITLE_KEY, failed,
-    key_file, now, private_key, refusal, token,
+    COLLAPSE, InvalidSetting, KEPT_SECS, MAX_ANSWER, PUSH_TIME, failed, key_file, names, now,
+    private_key, refusal, token,
 };
 
 const SERVICE_ACCOUNT: &str = "WS_GOOGLE_PUSH_SERVICE_ACCOUNT";
@@ -186,7 +186,7 @@ impl GooglePush {
         Ok(granted.access_token)
     }
 
-    async fn push(&self, address: &str) -> Result<Wake, PushError> {
+    async fn push(&self, address: &str, text: PushText) -> Result<Wake, PushError> {
         let deadline = Instant::now().checked_add(PUSH_TIME);
         let deadline = deadline.ok_or_else(|| failed("the clock"))?;
         let token = self.access_token(deadline).await?;
@@ -195,9 +195,10 @@ impl GooglePush {
             ("authorization", authorization.as_str()),
             ("content-type", "application/json"),
         ];
+        let (title, body) = names(text);
         let android = json!({
             "collapse_key": COLLAPSE, "priority": "HIGH", "ttl": format!("{KEPT_SECS}s"),
-            "notification": {"title_loc_key": TITLE_KEY, "body_loc_key": BODY_KEY, "tag": COLLAPSE},
+            "notification": {"title_loc_key": title, "body_loc_key": body, "tag": COLLAPSE},
         });
         let body = json!({"message": {"fid": address, "android": android}}).to_string();
         let path = format!("/v1/projects/{}/messages:send", self.project);
@@ -252,8 +253,8 @@ impl PushProvider for GooglePush {
         !address.is_empty() && address.bytes().all(plain)
     }
 
-    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a> {
-        Box::pin(self.push(address))
+    fn wake<'a>(&'a self, address: &'a str, text: PushText) -> WakeFuture<'a> {
+        Box::pin(self.push(address, text))
     }
 }
 

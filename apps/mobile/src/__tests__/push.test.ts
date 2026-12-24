@@ -65,6 +65,7 @@ function world(kind: Target["kind"] = "web") {
         kinds: w.kinds,
         application_server_key: w.key,
         registered: w.target === null ? null : kind,
+        news: { when: "off" },
       }),
     registerPush: async (target) => {
       if (w.takes) [w.target, w.taken] = [w.subscription, target];

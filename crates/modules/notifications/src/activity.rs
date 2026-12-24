@@ -10,7 +10,7 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
-use crate::store::{Stored, Subject};
+use crate::store::{self, Stored, Subject};
 
 const UNWIRED: Failure = Failure::Internal("the app lacks a source of what others did");
 
@@ -21,6 +21,23 @@ pub(crate) struct Known {
     pub(crate) comments: Vec<DecidedComment>,
     /// Since when a project of the account is public, or will be.
     pub(crate) public_at: Vec<([u8; 16], i64)>,
+}
+
+/// The page of the list of `account` above `newer_than` and below
+/// `older_than` as `asks` reads it, without what [`ended`], and what is
+/// [`Known`] of it.
+pub(crate) async fn list(
+    state: &AppState,
+    conn: &mut PgConnection,
+    account: &AccountId,
+    asks: (&AccountId, bool),
+    newer_than: i64,
+    older_than: Option<i64>,
+) -> Result<(Vec<Stored>, Known), Failure> {
+    let done = store::activity(conn, account, newer_than, older_than).await?;
+    let (ended, known) = ended(state, conn, account, asks, &done).await?;
+    let page = store::page(conn, account, newer_than, older_than, &ended).await?;
+    Ok((page, known))
 }
 
 /// The `seq` of each of `rows`, the activity of `account`, that its list
@@ -41,7 +58,7 @@ pub(crate) struct Known {
 /// every project and every request: those of an organisation are for whoever
 /// acts for it there. Of a post in a private project it tells only if
 /// `person`, who asks, is in it.
-pub(crate) async fn ended(
+async fn ended(
     state: &AppState,
     conn: &mut PgConnection,
     account: &AccountId,

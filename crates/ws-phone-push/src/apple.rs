@@ -8,13 +8,13 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
+use ws_core::{PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
 use ws_fetch::{Answer, Http2Client};
 use zeroize::Zeroizing;
 
 use crate::{
-    BODY_KEY, COLLAPSE, InvalidSetting, KEPT_SECS, MAX_ANSWER, PUSH_TIME, TITLE_KEY, failed,
-    key_file, now, private_key, refusal, token,
+    COLLAPSE, InvalidSetting, KEPT_SECS, MAX_ANSWER, PUSH_TIME, failed, key_file, names, now,
+    private_key, refusal, token,
 };
 
 const KEY: &str = "WS_APPLE_PUSH_KEY";
@@ -129,7 +129,7 @@ impl ApplePush {
         Ok(made)
     }
 
-    async fn push(&self, address: &str) -> Result<Wake, PushError> {
+    async fn push(&self, address: &str, text: PushText) -> Result<Wake, PushError> {
         let now = now()?;
         let authorization = format!("bearer {}", self.provider_token(now, Instant::now())?);
         let expiration = now.saturating_add(KEPT_SECS).to_string();
@@ -142,7 +142,8 @@ impl ApplePush {
             ("apns-expiration", &expiration),
             ("apns-collapse-id", COLLAPSE),
         ];
-        let alert = json!({"title-loc-key": TITLE_KEY, "loc-key": BODY_KEY});
+        let (title, body) = names(text);
+        let alert = json!({"title-loc-key": title, "loc-key": body});
         let body = json!({"aps": {"alert": alert, "sound": "default"}}).to_string();
         let path = format!("/3/device/{address}");
         let deadline = Instant::now().checked_add(PUSH_TIME);
@@ -197,8 +198,8 @@ impl PushProvider for ApplePush {
         !address.is_empty() && address.len().is_multiple_of(2) && address.bytes().all(hex)
     }
 
-    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a> {
-        Box::pin(self.push(address))
+    fn wake<'a>(&'a self, address: &'a str, text: PushText) -> WakeFuture<'a> {
+        Box::pin(self.push(address, text))
     }
 }
 

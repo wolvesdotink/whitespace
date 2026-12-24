@@ -56,13 +56,12 @@ it("does not wait for ever for an address, and tells the app of a late one", asy
 
 it.each(["en", "de"] as const)("gives a phone the texts that the hub names, in %s", (language) => {
   const hub = readFileSync(join(__dirname, "../../../../crates/ws-phone-push/src/lib.rs"), "utf8");
-  const named = (which: string) =>
-    new RegExp(`const ${which}: &str = "(\\w+)"`).exec(hub)?.[1] ?? which;
+  const [, title = "", body = ""] = /PushText::SignIn => \("(\w+)", "(\w+)"\)/.exec(hub) ?? [];
   const { ios, android } = appConfig({ config: {} }).locales[language];
   for (const texts of [ios["Localizable.strings"], android]) {
     expect(texts).toMatchObject({
-      [named("TITLE_KEY")]: MESSAGES[language]["push.title"],
-      [named("BODY_KEY")]: MESSAGES[language]["push.body"],
+      [title]: MESSAGES[language]["push.title"],
+      [body]: MESSAGES[language]["push.body"],
     });
   }
 });

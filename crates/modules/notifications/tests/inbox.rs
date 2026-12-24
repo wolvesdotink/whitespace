@@ -23,8 +23,9 @@ use ws_core::{
     AccountDeleted, AccountKeysChanged, AccountStanding, AppState, Caller, CommentRemoved,
     ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig, Event,
     ExportSink, KeyDirectory, LookupFuture, Module, ModuleRegistry, OrganisationRemoved,
-    PostRemoved, Problem, ProfileRemoved, PushError, PushKind, PushProvider, ReportDecided,
-    RequestVerifier, Standing, StoryRemoved, UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
+    PostRemoved, Problem, ProfileRemoved, PushError, PushKind, PushProvider, PushText,
+    ReportDecided, RequestVerifier, Standing, StoryRemoved, UnverifiedRequest, VerifyFuture, Wake,
+    WakeFuture,
 };
 use ws_notifications::{Notifications, wake_due};
 use ws_protocol::{AccountId, KeyId, UnixTime};
@@ -135,7 +136,8 @@ fn not_needed<'a, T>() -> LookupFuture<'a, T> {
     Box::pin(async { Err(ws_core::LookupError::Internal("no push needs this lookup")) })
 }
 
-/// A push service that keeps whom it was asked to wake, and answers with
+/// A push service that keeps whom it was asked to wake, with `news` before
+/// those that show the text of an account with news, and answers with
 /// `answer`. A push waits for `gate`.
 #[derive(Clone)]
 struct Service {
@@ -158,10 +160,14 @@ impl PushProvider for Service {
         address.starts_with("https://push.example/") == (self.kind == PushKind::Web)
     }
 
-    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a> {
+    fn wake<'a>(&'a self, address: &'a str, text: PushText) -> WakeFuture<'a> {
         Box::pin(async move {
             let name = address.trim_start_matches("https://push.example/");
-            self.woken.lock().expect("no panic").push(name.to_owned());
+            let woken = match text {
+                PushText::SignIn => name.to_owned(),
+                PushText::News => format!("news {name}"),
+            };
+            self.woken.lock().expect("no panic").push(woken);
             let _open = self.gate.lock().await;
             self.answer.lock().expect("no panic").clone()
         })
@@ -422,6 +428,22 @@ impl Site {
         }
     }
 
+    async fn choose(&self, signer: (u8, u8), choice: Value) -> (StatusCode, Value) {
+        self.call("PUT", "push/news", signer, Body::from(choice.to_string()))
+            .await
+    }
+
+    /// Sets when the next push for news may go out, in minutes from now.
+    async fn next_news(&self, minutes: i32) {
+        sqlx::query(
+            "UPDATE notifications.push_choices SET next_at = now() + make_interval(mins => $1)",
+        )
+        .bind(minutes)
+        .execute(&self.pool)
+        .await
+        .expect("updates");
+    }
+
     async fn has_target(&self, signer: (u8, u8)) -> bool {
         let (status, body) = self.call("GET", "push", signer, Body::empty()).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -651,9 +673,12 @@ async fn the_list_keeps_the_newest_in_pages_and_gives_what_is_newer(pool: PgPool
 #[sqlx::test(migrations = false)]
 async fn an_account_deletion_erases_its_notifications(pool: PgPool) {
     let site = Site::start(pool).await;
+    site.choose((1, 1), json!({"when": "as_it_happens"})).await;
     site.deliver([removal(1, 1), removal(2, 1)]).await;
     site.deliver([AccountDeleted::new(&account(1))]).await;
     assert_eq!(site.ids(1, 0).await, Vec::<i64>::new());
+    let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
+    assert_eq!(settings["news"], json!({"when": "off"}));
     assert_eq!(site.ids(2, 0).await, vec![1]);
 }
 
@@ -710,6 +735,8 @@ async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool)
     site.deliver([revoked]).await;
     site.deliver([sign_in(5)]).await;
     assert_eq!(site.round().await, [""; 0]);
+    let daily = json!({"when": "daily", "hour": 17});
+    site.choose((1, 2), daily.clone()).await;
 
     let (mut sink, mut chunks) = ExportSink::channel(8, 1 << 16);
     let header = ws_core::BundleHeader {
@@ -737,8 +764,12 @@ async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool)
         .filter(|line: &Value| line["type"] == "record")
         .collect();
     let target = json!({"device_key_id": "02".repeat(32), "kind": "web"});
-    let record = json!({"type": "record", "section": "notifications", "kind": "push_target", "data": target});
-    assert_eq!(lines, [record]);
+    let choice = json!({"news": daily, "told_up_to": 0});
+    let records = [("push_target", target), ("push_choice", choice)].map(|(kind, data)| {
+        json!({"type": "record", "section": "notifications", "kind": kind, "data": data})
+    });
+    assert_eq!(lines, records);
+    site.choose((1, 2), json!({"when": "off"})).await;
 
     site.answers(Ok(Wake::Taken));
     site.pauses_end().await;
@@ -840,7 +871,7 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
     let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
     assert_eq!(
         settings,
-        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null})
+        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null, "news": {"when": "off"}})
     );
     let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
     let iphone = json!({"kind": "apple", "token": "00fc"});
@@ -878,4 +909,125 @@ async fn a_phone_is_woken_through_the_service_of_its_kind(pool: PgPool) {
     }
     site.deliver([sign_in(4)]).await;
     assert_eq!(site.round().await, ["00fc", "1", "dQw4"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn news_wakes_an_account_that_chose_it_once_an_hour_until_a_device_showed_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (2, 4)]).await;
+    site.deliver([removal(1, 1)]).await;
+    let choice = json!({"when": "as_it_happens"});
+    let answer = site.choose((1, 1), choice.clone()).await;
+    assert_eq!(answer, (StatusCode::OK, choice.clone()));
+    let (_, settings) = site.call("GET", "push", (1, 2), Body::empty()).await;
+    assert_eq!(settings["news"], choice);
+    assert_eq!(site.round().await, [""; 0], "what was there before");
+
+    site.deliver([removal(1, 2), removal(2, 2)]).await;
+    let (one, two) = tokio::join!(wake_due(&site.state), wake_due(&site.state));
+    assert!(one.is_ok() && two.is_ok());
+    assert_eq!(site.round().await, ["news 1", "news 2"]);
+    site.deliver([removal(1, 3)]).await;
+    // The same choice again does not end the hour.
+    site.choose((1, 1), choice).await;
+    assert_eq!(site.round().await, [""; 0]);
+    // Asking for the mark is not looking at the list.
+    site.read(1, "?newer_than=2").await;
+    site.next_news(0).await;
+    assert_eq!(site.round().await, ["news 1", "news 2"]);
+
+    site.deliver([removal(1, 4)]).await;
+    site.read(1, "").await;
+    site.deliver([removal(1, 4)]).await;
+    site.next_news(0).await;
+    assert_eq!(site.round().await, [""; 0], "a device showed it");
+
+    site.choose((1, 1), json!({"when": "off"})).await;
+    site.deliver([removal(1, 5)]).await;
+    assert_eq!(site.round().await, [""; 0]);
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["1", "2"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_daily_push_comes_at_its_hour_and_a_late_one_the_next_day(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1)]).await;
+    for (device, choice, status, code) in [
+        (1, json!({"when": "daily", "hour": 24}), 400, "malformed"),
+        (1, json!({"when": "daily"}), 400, "malformed"),
+        (9, json!({"when": "daily", "hour": 17}), 409, "revoked"),
+    ] {
+        let (got, body) = site.choose((1, device), choice).await;
+        assert_eq!((got.as_u16(), &body["code"]), (status, &json!(code)));
+    }
+    let waits = || async {
+        assert_eq!(site.round().await, [""; 0]);
+        let next: bool = sqlx::query_scalar(
+            "SELECT extract(hour FROM next_at AT TIME ZONE 'UTC') = 17
+                 AND date_trunc('hour', next_at) = next_at
+                 AND next_at > now() AND next_at <= now() + interval '24 hours'
+             FROM notifications.push_choices",
+        )
+        .fetch_one(&site.pool)
+        .await
+        .expect("a choice");
+        assert!(next, "the next 17:00");
+    };
+    site.choose((1, 1), json!({"when": "daily", "hour": 17}))
+        .await;
+    site.next_news(-30).await;
+    site.deliver([removal(1, 1), removal(1, 2)]).await;
+    waits().await;
+    site.next_news(-59).await;
+    assert_eq!(site.round().await, ["news 1"]);
+    site.deliver([removal(1, 3)]).await;
+    waits().await;
+    // The hub was down at the hour.
+    site.next_news(-61).await;
+    waits().await;
+    site.next_news(0).await;
+    assert_eq!(site.round().await, ["news 1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sign_in_never_waits_for_news(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1)]).await;
+    site.choose((1, 1), json!({"when": "as_it_happens"})).await;
+    let news = async |n| {
+        site.pauses_end().await;
+        site.deliver([removal(1, n)]).await;
+        site.next_news(0).await;
+    };
+    // Not in the hour after news.
+    news(1).await;
+    assert_eq!(site.round().await, ["news 1"]);
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["news 1"]);
+    // Not while a push for news is under way.
+    news(2).await;
+    let round = site.round_with(1, site.deliver([sign_in(3)]));
+    assert_eq!(round.await, ["news 1"]);
+    assert_eq!(site.round().await, ["news 1"]);
+    // Not for the next try of one.
+    news(3).await;
+    site.answers(Err(PushError("busy".to_owned())));
+    assert_eq!(site.round().await, ["news 1"]);
+    assert_eq!(site.round().await, [""; 0]);
+    site.answers(Ok(Wake::Taken));
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["news 1"]);
+    // News itself waits for the hour after a sign-in, and is not sent once
+    // its own hour is over.
+    site.deliver([removal(1, 4)]).await;
+    site.next_news(0).await;
+    assert_eq!(site.round().await, [""; 0]);
+    sqlx::query("UPDATE notifications.push_targets SET not_before = now(), news_until = now()")
+        .execute(&site.pool)
+        .await
+        .expect("updates");
+    assert_eq!(site.round().await, [""; 0]);
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["news 1"]);
 }

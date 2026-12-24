@@ -17,19 +17,21 @@ use tokio::task::JoinSet;
 use tracing::{error, warn};
 use utoipa::ToSchema;
 use ws_core::{
-    AppState, CancellationToken, PROBLEM_JSON, Problem, PushKind, SignedRequest, TaskExit, Wake,
-    begin_write, loggable_database_error,
+    AppState, CancellationToken, PROBLEM_JSON, Problem, PushKind, PushText, SignedRequest,
+    TaskExit, Wake, begin_write, loggable_database_error,
 };
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure};
+use crate::news::{self, News};
 
 /// The longest address of a target, as the table checks it. Microsoft's
 /// endpoints are the longest known, about a kilobyte.
 const MAX_ADDRESS: usize = 2048;
 
-/// How many targets one round wakes, at once.
-const BATCH: i64 = 32;
+/// How many targets one round wakes, at once, and for how many accounts it
+/// looks for news.
+pub(crate) const BATCH: i64 = 32;
 
 /// The advisory lock class that gives an address one writer at a time. Two
 /// addresses with the same hash only wait for each other.
@@ -72,7 +74,8 @@ pub enum NewPushTarget {
     },
 }
 
-/// What the hub can wake, and whether it wakes the caller's device.
+/// What the hub can wake, whether it wakes the caller's device, and when for
+/// something new.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PushSettings {
     /// The kinds of target the hub takes, `web`, `apple` and `google`, or none.
@@ -83,6 +86,8 @@ pub struct PushSettings {
     /// The kind of the target of the device that signed, or null without
     /// one.
     pub registered: Option<String>,
+    /// When the account's devices are woken for something new in its list.
+    pub news: News,
 }
 
 fn kinds(state: &AppState) -> impl Iterator<Item = &'static str> {
@@ -98,18 +103,40 @@ const MALFORMED: Failure = Failure::Refused {
 };
 
 /// Refuses a request that has a query.
-fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
+pub(crate) fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
     match signed.query_pairs() {
         [] => Ok(()),
         _ => Err(MALFORMED),
     }
 }
 
+/// Keeps the device that signed from being revoked, and its account from
+/// being deleted, until the end of `tx`: the handler of either then finds what
+/// `tx` wrote. Refuses a device that was revoked meanwhile.
+pub(crate) async fn lock_own_device(
+    state: &AppState,
+    tx: &mut PgConnection,
+    signed: &SignedRequest,
+) -> Result<(), Failure> {
+    let keys = state
+        .key_directory()
+        .ok_or(Failure::Internal("the app has no key directory"))?;
+    let key = keys.lock_device_key(tx, &signed.caller().key_id()).await?;
+    if key.is_none_or(|key| key.revoked_at.is_some()) {
+        return Err(Failure::Refused {
+            code: Code::Revoked,
+            detail: "This device was signed out.",
+        });
+    }
+    Ok(())
+}
+
 /// Whether the hub wakes the caller's device.
 ///
 /// Says which kinds of push target the hub takes, the key a browser needs
-/// to subscribe, and whether the device that signed has a target. A target
-/// ends when its push service says so, so an app asks when it opens.
+/// to subscribe, whether the device that signed has a target, and what the
+/// account chose about pushes for news. A target ends when its push service
+/// says so, so an app asks when it opens.
 #[utoipa::path(
     get,
     path = "/push",
@@ -136,6 +163,7 @@ pub(crate) async fn read_push(
         kinds: kinds(&state).map(str::to_owned).collect(),
         application_server_key: web.and_then(|web| web.public_key()).map(str::to_owned),
         registered,
+        news: news::chosen(state.pool(), &signed.caller().account()).await?,
     }))
 }
 
@@ -181,19 +209,8 @@ pub(crate) async fn register_push(
         });
     }
     let caller = signed.caller();
-    let keys = state
-        .key_directory()
-        .ok_or(Failure::Internal("the app has no key directory"))?;
     let mut tx = begin_write(state.pool()).await?;
-    // The lock makes a revocation wait for this row, so its handler finds
-    // it. The deletion of the account waits for the same lock.
-    let key = keys.lock_device_key(&mut tx, &caller.key_id()).await?;
-    if key.is_none_or(|key| key.revoked_at.is_some()) {
-        return Err(Failure::Refused {
-            code: Code::Revoked,
-            detail: "This device was signed out.",
-        });
-    }
+    lock_own_device(&state, &mut tx, &signed).await?;
     let device = caller.key_id();
     // One writer per address, so that no two insert it. Then the rows in one
     // order, so that two devices that swap addresses do not deadlock.
@@ -267,7 +284,8 @@ pub(crate) async fn remove_push(
 
 /// Marks every target of `account` to be woken, except that of the device
 /// `except` and those of revoked devices. A redelivery can wake a device
-/// once more, never once less. It locks the rows in the order of
+/// once more, never once less. It takes the place of a wake-up for news, and
+/// does not wait for the next try of one. It locks the rows in the order of
 /// [`register_push`].
 pub(crate) async fn mark(
     pool: &PgPool,
@@ -275,7 +293,11 @@ pub(crate) async fn mark(
     except: &KeyId,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE notifications.push_targets SET wake = gen_random_uuid()
+        "UPDATE notifications.push_targets
+         SET wake = gen_random_uuid(), news_until = NULL,
+             tries = CASE WHEN news_until IS NULL THEN tries ELSE 0 END,
+             not_before = CASE WHEN news_until IS NULL OR tries = 0 THEN not_before
+                               ELSE '-infinity' END
          WHERE device IN (
              SELECT device FROM notifications.push_targets
              WHERE account = $1 AND device <> $2 AND NOT ending
@@ -284,6 +306,29 @@ pub(crate) async fn mark(
     .bind(account.as_bytes().as_slice())
     .bind(except.as_bytes().as_slice())
     .execute(pool)
+    .await
+    .map(drop)
+}
+
+/// Marks every target of `account` to be woken for news, except those that
+/// a wake-up waits for already and those of revoked devices. A target in the
+/// hour after a sign-in waits for its end. What is not sent within an hour of
+/// the first try is not sent any more.
+pub(crate) async fn mark_news(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE notifications.push_targets
+         SET wake = gen_random_uuid(),
+             news_until = greatest(now(), not_before) + interval '1 hour'
+         WHERE device IN (
+             SELECT device FROM notifications.push_targets
+             WHERE account = $1 AND wake IS NULL AND NOT ending
+             ORDER BY device FOR UPDATE)",
+    )
+    .bind(account.as_bytes().as_slice())
+    .execute(conn)
     .await
     .map(drop)
 }
@@ -308,7 +353,8 @@ pub(crate) async fn end(
     .await?;
     sqlx::query(
         "UPDATE notifications.push_targets
-         SET ending = true, wake = gen_random_uuid(), tries = 0, not_before = '-infinity'
+         SET ending = true, wake = gen_random_uuid(), news_until = NULL, tries = 0,
+             not_before = '-infinity'
          WHERE device = $1 AND NOT ending",
     )
     .bind(device.as_bytes().as_slice())
@@ -333,8 +379,10 @@ pub(crate) async fn registered(
 }
 
 /// A target with a wake-up that this round sends: the device, the kind, the
-/// address, the wake-up and how often it was tried, this time included.
-type Claim = (Vec<u8>, String, String, Uuid, i32);
+/// address, the wake-up, how often it was tried, this time included, whether
+/// the time of a wake-up for news is over, null for a sign-in, and whether the
+/// account gets pushes for news.
+type Claim = (Vec<u8>, String, String, Uuid, i32, Option<bool>, bool);
 
 /// Takes due targets, and keeps each from being taken again before the
 /// pause that follows this try. So a worker that stops in the middle of a
@@ -350,7 +398,8 @@ UPDATE notifications.push_targets t
 SET tries = t.tries + 1,
     not_before = now() + make_interval(mins => least(power(2, least(t.tries, 9)), 360)::integer)
 FROM due WHERE t.device = due.device
-RETURNING t.device, t.kind, t.address, t.wake, t.tries
+RETURNING t.device, t.kind, t.address, t.wake, t.tries, t.news_until <= now() AS expired,
+    EXISTS (SELECT FROM notifications.push_choices c WHERE c.account = t.account) AS has_news
 ";
 
 /// Removes a target whose address is gone (`$4`), or whose last push, the
@@ -372,13 +421,25 @@ SET wake = nullif(wake, $3), tries = 0,
 WHERE device = $1 AND address = $2 AND NOT ending
 ";
 
-/// One round of the task: sends the wake-ups that are due, at most 32, and
-/// returns how many it took on. The log names no device and no account.
+/// Ends the wake-up `$3` for news, unless a sign-in took its place. It holds
+/// nothing back: how often news may wake is counted for the account.
+const SETTLE_NEWS: &str = "
+UPDATE notifications.push_targets
+SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity'
+WHERE device = $1 AND address = $2 AND wake = $3 AND NOT ending
+";
+
+/// One round of the task: marks the devices of accounts whose news is due,
+/// and sends the wake-ups that are due, at most 32 of each. Returns the larger
+/// number that it took on. The log names no device and no account.
 ///
 /// # Errors
 ///
 /// A description of the database error that kept it from starting.
 pub async fn wake_due(state: &AppState) -> Result<usize, String> {
+    let settled = news::mark_due(state)
+        .await
+        .map_err(|err| loggable_database_error(&err).to_string())?;
     let kinds: Vec<&str> = kinds(state).collect();
     let claims: Vec<Claim> = sqlx::query_as(CLAIM)
         .bind(&kinds)
@@ -401,18 +462,33 @@ pub async fn wake_due(state: &AppState) -> Result<usize, String> {
             Err(err) => error!(panicked = err.is_panic(), "notifications: a push broke off"),
         }
     }
-    Ok(claimed)
+    Ok(claimed.max(settled))
 }
 
 async fn send(
     state: AppState,
-    (device, kind, address, wake, tries): Claim,
+    (device, kind, address, wake, tries, expired, has_news): Claim,
 ) -> Result<(), sqlx::Error> {
+    let settle = |statement: &'static str| {
+        sqlx::query(statement)
+            .bind(&device)
+            .bind(&address)
+            .bind(wake)
+    };
+    if expired == Some(true) {
+        return settle(SETTLE_NEWS).execute(state.pool()).await.map(drop);
+    }
     // The claim took only kinds that have a provider.
     let Some(provider) = PushKind::from_code(&kind).and_then(|k| state.push_provider(k)) else {
         return Ok(());
     };
-    let sent = tokio::time::timeout(SEND_TIME, provider.wake(&address)).await;
+    // The same text for each cause, so the push service does not learn which.
+    let text = if has_news {
+        PushText::News
+    } else {
+        PushText::SignIn
+    };
+    let sent = tokio::time::timeout(SEND_TIME, provider.wake(&address, text)).await;
     let sent = match sent {
         Ok(Ok(wake)) => Ok(wake),
         Ok(Err(err)) => Err(err.to_string()),
@@ -426,16 +502,16 @@ async fn send(
         }
         Err(why) => error!(kind, tries, why, "notifications: a push is given up"),
     }
-    for (settle, how) in [(DROP, Wake::Gone), (SETTLE, Wake::Taken)] {
-        sqlx::query(settle)
-            .bind(&device)
-            .bind(&address)
-            .bind(wake)
-            .bind(sent == Ok(how))
-            .execute(state.pool())
-            .await?;
-    }
-    Ok(())
+    settle(DROP)
+        .bind(sent == Ok(Wake::Gone))
+        .execute(state.pool())
+        .await?;
+    let ended = if expired.is_some() {
+        settle(SETTLE_NEWS)
+    } else {
+        settle(SETTLE).bind(sent == Ok(Wake::Taken))
+    };
+    ended.execute(state.pool()).await.map(drop)
 }
 
 /// The task: rounds of [`wake_due`] until shutdown.

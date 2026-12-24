@@ -67,6 +67,7 @@ ws-imaging.workspace = true
 # The load tests' tool, tried against the real routes in tests/load.rs.
 ws-load = { path = "../ws-load" }
 ws-messaging.workspace = true
+ws-notifications.workspace = true
 
 [lints]
 workspace = true

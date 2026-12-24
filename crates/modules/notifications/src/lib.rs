@@ -58,14 +58,15 @@
 //!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
-//! The hub keeps no record of what an account has read, and reading
-//! writes nothing. Nothing here counts.
+//! The hub keeps no record of what an account has read, except for one that
+//! chose pushes for news: up to which id it was told. Nothing here counts.
 //!
 //! A device registers at `PUT /notifications/push` where the hub wakes it.
 //! `identity.account_keys_changed` ([`ws_core::AccountKeysChanged`]) marks
 //! the other devices of the account, `identity.device_revoked` a device that
 //! the root key revoked, and a task in the worker sends each a push without
-//! content through a [`ws_core::PushProvider`].
+//! content through a [`ws_core::PushProvider`]. An account that chose so
+//! ([`News`]) gets one also for something new in its list.
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
@@ -97,6 +98,7 @@
 mod activity;
 mod error;
 mod events;
+mod news;
 mod push;
 mod routes;
 mod store;
@@ -113,6 +115,7 @@ use ws_core::{
     SuspensionEnded, Task, WebsiteUnproven,
 };
 
+pub use news::News;
 pub use push::{NewPushTarget, PushSettings, wake_due};
 pub use routes::{About, Notification, NotificationList};
 pub use store::{ACTIVITY_KEPT, KEPT, PAGE};
@@ -259,6 +262,11 @@ impl Module for Notifications {
                 26,
                 "request_removed",
                 include_str!("../migrations/0026_request_removed.sql"),
+            ),
+            Migration::new(
+                28,
+                "push_choices",
+                include_str!("../migrations/0028_push_choices.sql"),
             ),
         ]
     }

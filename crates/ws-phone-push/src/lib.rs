@@ -3,8 +3,8 @@
 //! [`PushProvider`](ws_core::PushProvider).
 //!
 //! A closed app shows nothing by itself, so each push asks the phone to
-//! show a text. The hub sends only the names of two texts of the app, the
-//! same whatever happened. The README says what an operator sets up and
+//! show a text. The hub sends only the names of two texts of the app, which
+//! follow from what the account chose and not from what happened. The README says what an operator sets up and
 //! what each answer means. The hosts are constants: a client names only a
 //! token, which `accepts` checks.
 
@@ -43,16 +43,21 @@ use rustls_pki_types::PrivatePkcs8KeyDer;
 use rustls_pki_types::pem::PemObject;
 use serde_json::Value;
 use tracing::error;
-use ws_core::PushError;
+use ws_core::{PushError, PushText};
 use zeroize::Zeroizing;
 
 pub use apple::ApplePush;
 use apple::TOO_MANY_TOKENS;
 pub use google::GooglePush;
 
-/// The names of the app's two texts, which its translations define.
-const TITLE_KEY: &str = "push_title";
-const BODY_KEY: &str = "push_body";
+/// The names of the app's title and body for `text`, which its translations
+/// define.
+const fn names(text: PushText) -> (&'static str, &'static str) {
+    match text {
+        PushText::SignIn => ("push_title", "push_body"),
+        PushText::News => ("push_news_title", "push_news_body"),
+    }
+}
 
 /// How long a service keeps a push for a phone that is offline: the 14 days
 /// a new sign-in leaves its owner to notice it.
