@@ -185,8 +185,10 @@ async function account(crypto: WhitespaceCrypto, hub: { url: string; rootKey: Ui
   return made;
 }
 
-const buildDir = join(__dirname, "output", "build");
-const peopleDir = join(__dirname, "output", "people");
+// Each worker has a hub of its own, and an export is for one hub.
+const workerDir = join(__dirname, "output", `worker-${process.env["TEST_PARALLEL_INDEX"] ?? ""}`);
+const buildDir = join(workerDir, "build");
+const peopleDir = join(workerDir, "people");
 const legalTexts = join(appDir, "..", "mobile", "e2e", "support", "legal-texts");
 
 /**
