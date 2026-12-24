@@ -22,6 +22,10 @@ A supporter pays on Stripe's own page, with a card or a wallet that holds one. S
 
 The client begins no monthly payment yet: it refuses to.
 
+## Transfers and payouts
+
+Every answer is held against what was asked: the sum, the account, the charge. One that differs counts as unknown, and the hub's lists then show what exists. A payout and an available balance are of the platform or of one connected account, on which the call then runs.
+
 ## What a failure means
 
 | Stripe's answer | `ProviderError` | Why |

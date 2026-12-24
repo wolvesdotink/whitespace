@@ -3,12 +3,15 @@
 
 use serde::Deserialize;
 use ws_core::{
-    AccountHolder, ChargeId, Checkout, CheckoutId, ConnectedAccountId, CreateCheckout,
-    ProviderError, Refund,
+    AccountHolder, BalanceOwner, ChargeId, Checkout, CheckoutId, ConnectedAccountId,
+    CreateCheckout, CreateTransfer, Money, Payout, ProviderError, Refund, Transfer, TransferId,
+    TransferReversal,
 };
 
-use crate::model::{REFERENCE, SentCheckout, SentRefund, web};
-use crate::{Form, Stripe, malformed, same, word};
+use crate::model::{
+    REFERENCE, SentCheckout, SentPayout, SentRefund, SentReversal, SentTransfer, web,
+};
+use crate::{Form, Stripe, malformed, on, same, word};
 
 pub(crate) const SESSIONS: &str = "/v1/checkout/sessions";
 
@@ -56,7 +59,7 @@ impl Stripe {
             form = form.with("business_type", "individual");
         }
         let made: Made = self
-            .post("/v1/accounts", form, Some(idempotency_key))
+            .post("/v1/accounts", None, form, Some(idempotency_key))
             .await?;
         Ok(ConnectedAccountId::new(made.id))
     }
@@ -73,7 +76,7 @@ impl Stripe {
             .with("type", "account_onboarding")
             .with("return_url", return_url)
             .with("refresh_url", refresh_url);
-        let link: Link = self.post("/v1/account_links", form, None).await?;
+        let link: Link = self.post("/v1/account_links", None, form, None).await?;
         web(link.url)
     }
 
@@ -108,7 +111,7 @@ impl Stripe {
             .with("success_url", &params.success_url)
             .with("cancel_url", &params.cancel_url)
             .with("expand[0]", "payment_intent");
-        let sent: SentCheckout = self.post(SESSIONS, form, None).await?;
+        let sent: SentCheckout = self.post(SESSIONS, None, form, None).await?;
         // Nobody opens a session whose answer is dropped.
         if sent.total()? != params.amount {
             return Err(malformed());
@@ -125,7 +128,7 @@ impl Stripe {
     pub async fn expire_checkout(&self, id: &CheckoutId) -> Result<Checkout, ProviderError> {
         let path = format!("{SESSIONS}/{}/expire", word(id.as_str())?);
         let form = Form::default().with("expand[0]", "payment_intent");
-        let sent: SentCheckout = self.post(&path, form, None).await?;
+        let sent: SentCheckout = self.post(&path, None, form, None).await?;
         let checkout = sent.read()?;
         same(checkout.id == *id, checkout)
     }
@@ -138,9 +141,67 @@ impl Stripe {
     ) -> Result<Refund, ProviderError> {
         let form = Form::default().with("charge", word(charge_id.as_str())?);
         let sent: SentRefund = self
-            .post("/v1/refunds", form, Some(idempotency_key))
+            .post("/v1/refunds", None, form, Some(idempotency_key))
             .await?;
         let refund = sent.read()?;
         same(refund.charge_id == *charge_id, refund)
     }
+
+    /// Creates a transfer (`transfers/create`).
+    pub async fn create_transfer(
+        &self,
+        params: &CreateTransfer,
+    ) -> Result<Transfer, ProviderError> {
+        let mut form = amount(params.amount)
+            .with("destination", params.destination.as_str())
+            .with("source_transaction", params.source_transaction.as_str())
+            .with("transfer_group", &params.transfer_group);
+        for (name, value) in &params.metadata {
+            form = form.with(&format!("metadata[{}]", word(name)?), value);
+        }
+        let key = Some(params.idempotency_key.as_str());
+        let sent: SentTransfer = self.post("/v1/transfers", None, form, key).await?;
+        let transfer = sent.read()?.ok_or_else(malformed)?;
+        let is_same = transfer.amount == params.amount
+            && transfer.destination == params.destination
+            && transfer.source_transaction == params.source_transaction;
+        same(is_same, transfer)
+    }
+
+    /// Takes `amount` of a transfer back (`transfer_reversals/create`).
+    pub async fn reverse_transfer(
+        &self,
+        transfer_id: &TransferId,
+        amount: Money,
+        idempotency_key: &str,
+    ) -> Result<TransferReversal, ProviderError> {
+        let path = format!("/v1/transfers/{}/reversals", word(transfer_id.as_str())?);
+        // The transfer has the currency.
+        let form = Form::default().with("amount", &amount.amount().to_string());
+        let sent: SentReversal = self.post(&path, None, form, Some(idempotency_key)).await?;
+        let reversal = sent.read()?;
+        let is_same = reversal.amount == amount && reversal.transfer_id == *transfer_id;
+        same(is_same, reversal)
+    }
+
+    /// Pays `amount` out of the balance of `owner` to its bank
+    /// (`payouts/create`).
+    pub async fn create_payout(
+        &self,
+        owner: &BalanceOwner,
+        amount: &Money,
+        idempotency_key: &str,
+    ) -> Result<Payout, ProviderError> {
+        let form = self::amount(*amount);
+        let key = Some(idempotency_key);
+        let sent: SentPayout = self.post("/v1/payouts", on(owner), form, key).await?;
+        let payout = sent.read()?;
+        same(payout.amount == *amount, payout)
+    }
+}
+
+fn amount(of: Money) -> Form {
+    Form::default()
+        .with("amount", &of.amount().to_string())
+        .with("currency", &of.currency().code().to_ascii_lowercase())
 }
