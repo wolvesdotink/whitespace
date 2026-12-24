@@ -1760,6 +1760,7 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
     supporter: "paid",
     refund_owed: 0,
     suspended: false,
+    to_project: false,
     recipient_deleted: true,
     transfer: "held",
     reasons: ["refund_refused"],
@@ -1842,16 +1843,18 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
   );
 
   // Somebody else was faster, and the hub cannot be reached for how it stands now.
-  await page.getByRole("button", { name: en["payments.do.suspend_transfers"] }).click();
+  const toPerson = (id: keyof typeof en) => intl.formatMessage({ id }, { project: "false" });
+  const holdBack = toPerson("payments.do.suspend_transfers");
+  await page.getByRole("button", { name: holdBack }).click();
   await reason.fill("A second look.");
   await submit.click();
-  await confirm(en["payments.do.suspend_transfers"]).click();
+  await confirm(holdBack).click();
   await expect(note).toHaveText(en["payments.first"]);
   await expect(note).toBeFocused();
   await expect(page.getByText(en["refusal.unreachable"])).toBeVisible();
   reads = true;
   await page.getByRole("button", { name: en["payments.read_one"] }).click();
-  await expect(page.getByText(en["payments.suspended"])).toBeVisible();
+  await expect(page.getByText(toPerson("payments.suspended"))).toBeVisible();
   await page.getByRole("link", { name: en["payments.back"] }).click();
   await expect(row).toBeFocused();
   expect(unsigned()).toEqual([]);

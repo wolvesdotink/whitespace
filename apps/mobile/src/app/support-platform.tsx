@@ -3,5 +3,5 @@ import { SupportScreen } from "../money/SupportScreen";
 
 /** Gives money to the platform itself. The cost page leads here. */
 export default function SupportPlatformRoute() {
-  return <ForAccount>{(api) => <SupportScreen api={api} handle={null} />}</ForAccount>;
+  return <ForAccount>{(api) => <SupportScreen api={api} kind="platform" />}</ForAccount>;
 }

@@ -10,14 +10,14 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import { LegalBody } from "../legal/LegalScreen";
 import { type LegalState, type LegalText, useLegalText } from "../legal/useLegalText";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
-import { nameOf } from "../people/PeopleList";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { DecisionsPage } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
 import { euros, shares } from "./amount";
 import type { MonthlySupport } from "./api";
-import { type Other, SidePanel, useList } from "./SupportLists";
+import { type Other, otherName } from "./other";
+import { SidePanel, useList } from "./SupportLists";
 import { useRead } from "./useRead";
 
 type ReadText = () => Promise<Outcome<LegalText>>;
@@ -37,10 +37,11 @@ export function MonthlyScreen({ api }: { api: AccountApi }) {
   const list = useList(api, api.money.readMonthly, (support: MonthlySupport) => support.recipient);
   return (
     <DecisionsPage list={list} words={WORDS} testID="monthly">
-      {({ id, payment, other }) => (
+      {({ id, payment, other, project }) => (
         <MonthlyPanel
           key={id}
-          {...{ api, support: payment, other }}
+          {...{ api, support: payment }}
+          other={other ?? project}
           onChanged={(now) => list.update(id, (entry) => ({ ...entry, payment: now }))}
         />
       )}
@@ -91,7 +92,7 @@ function MonthlyPanel({
   const readAgreed = useCallback(() => api.money.readAgreed(id), [api, id]);
   const runs = support.state === "active" || support.state === "charge_failed";
   const notice = problem && <ProblemNotice problem={problem} />;
-  const name = other ? isolate(nameOf(other.byline, intl)) : intl.formatMessage(DELETED);
+  const name = other ? isolate(otherName(other, intl)) : intl.formatMessage(DELETED);
   return (
     <SidePanel
       testID="monthly-support"

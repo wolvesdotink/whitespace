@@ -4,28 +4,36 @@ import { useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
-import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { euros } from "./amount";
-import type { ReceivedYear } from "./api";
+import type { MoneyApi, ReceivedYear, ReceivingApi } from "./api";
 import { useRead } from "./useRead";
 
 const SUMS = ["received", "fees", "commission", "given_back", "transferred"] as const;
 
 /** What came in each year, with a file of its months for a tax return. Nothing before money came. */
-export function YearsPanel({ api }: { api: AccountApi }) {
+export function YearsPanel({
+  money,
+  account,
+  saveFile,
+}: {
+  money: ReceivingApi;
+  /** Whose money it is. */
+  account: string;
+  saveFile: MoneyApi["saveFile"];
+}) {
   const intl = useIntl();
   const theme = useTheme();
-  const [answer, again] = useRead(api.money.readYears);
+  const [answer, again] = useRead(money.readYears);
   const [failed, setFailed] = useState<{ year: number; problem: Problem } | null>(null);
   if (answer === null || (answer.ok && answer.value.length === 0)) return null;
   const save = async (year: ReceivedYear) => {
     setFailed(null);
     try {
-      await api.money.saveFile?.({
+      await saveFile?.({
         name: `whitespace-${year.year}.csv`,
         mediaType: "text/csv",
-        bytes: new TextEncoder().encode(fileOf(intl, api.account, year)),
+        bytes: new TextEncoder().encode(fileOf(intl, account, year)),
       });
     } catch {
       setFailed({ year: year.year, problem: { kind: "unexpected" } });
@@ -61,7 +69,7 @@ export function YearsPanel({ api }: { api: AccountApi }) {
                 </Text>
               ))}
               {failed?.year === year.year && <ProblemNotice problem={failed.problem} />}
-              {api.money.saveFile !== undefined && (
+              {saveFile !== undefined && (
                 <PillButton
                   label={intl.formatMessage({ id: "money.years.save" }, { year: `${year.year}` })}
                   onPress={() => void save(year)}

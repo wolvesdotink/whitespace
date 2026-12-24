@@ -1,0 +1,193 @@
+// The shares of a project's money: what every member reads, how one accepts
+// their own, and how the owner sets them.
+
+import { createApiClient } from "@whitespace/api-client";
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { moneyApi, type ProjectSplit, storedPayment } from "../money/api";
+import { SharesScreen } from "../money/SharesScreen";
+import { ProjectScreen } from "../projects/ProjectScreen";
+import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import type { StoredProject } from "../testing/memoryPages";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const ID = "1".repeat(32);
+const MIRA = "b".repeat(32);
+/** Quill was offered 1 of 4, Mira accepted 2 of 4, and the fund has 1 of 4. */
+const SPLIT: ProjectSplit = {
+  ...{ fund: 1, of: 4, hidden: false, held: false },
+  shares: [
+    { member: OWN, share: 1, accepted: false },
+    { member: MIRA, share: 2, accepted: true },
+  ],
+};
+const ACCEPTED: ProjectSplit = {
+  ...SPLIT,
+  shares: SPLIT.shares.map((share) => ({ ...share, accepted: true })),
+};
+
+const answer = <T,>(value: T) => ({ ok: true, value }) as const;
+const code = (code: "receive_first" | "split_changed" | "not_a_member") =>
+  refused({ kind: "payment", code });
+const button = (name: string) => screen.findByRole("button", { name });
+const press = async (name: string) => fireEvent.press(await button(name));
+
+function hub(role: StoredProject["members"][number]["role"], ...splits: ProjectSplit[]) {
+  const memory = memoryApi({
+    profiles: new Map([
+      [OWN, profileOf(OWN, "quill", "Quill")],
+      [MIRA, profileOf(MIRA, "mira", "Mira")],
+    ]),
+    projects: new Map([
+      [
+        ID,
+        {
+          ...{ name: "Night Atlas", description: "", invitations: [] },
+          members: [
+            { account: OWN, role },
+            { account: MIRA, role: role === "owner" ? "contributor" : "owner" },
+          ],
+        },
+      ],
+    ]),
+  });
+  memory.queue("readSplit", ...splits.map(answer));
+  return memory;
+}
+
+async function open(memory: ReturnType<typeof hub>) {
+  await renderScreens(memory.api, {
+    index: () => <SharesScreen api={memory.api} project={ID} />,
+  });
+  await screen.findByTestId("divided");
+}
+
+it("shows a member who gets which part, and takes their yes to the share they read", async () => {
+  const memory = hub("contributor", SPLIT, ACCEPTED);
+  memory.queue("acceptShare", answer(ACCEPTED));
+  await open(memory);
+  const divided = screen.getByTestId("divided");
+  expect(divided).toHaveTextContent(/Quill: 25%, not accepted yetMira: 50%The project's fund: 25%/);
+  expect(screen.getByText(en["money.shares.isShown"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["money.shares.held"])).toBeNull();
+  expect(screen.queryByTestId("shares-form")).toBeNull();
+  const own = screen.getByTestId("own-share");
+  expect(own).toHaveTextContent(/offers you 25%.* 60 days after the payment/);
+  await press(en["money.shares.accept"]);
+  await waitFor(() => expect(own).toHaveTextContent(/You accepted your share of 25%/));
+  expect(memory.requests).toContain("POST split 1 of 4");
+  expect(screen.queryByRole("button", { name: en["money.shares.accept"] })).toBeNull();
+  expect(divided).toHaveTextContent(/Quill: 25%Mira/);
+});
+
+it("shows the share anew when the owner changed it, and leads to receiving money first", async () => {
+  const changed = { ...SPLIT, of: 5, fund: 2 };
+  const memory = hub("contributor", SPLIT, changed, changed);
+  memory.queue("acceptShare", code("split_changed"), code("receive_first"));
+  await open(memory);
+  await press(en["money.shares.accept"]);
+  expect(await screen.findByText(en["money.error.splitChanged"])).toBeOnTheScreen();
+  expect(screen.getByTestId("own-share")).toHaveTextContent(/offers you 20%/);
+  const receive = { name: en["money.receive.title"] };
+  expect(screen.queryByRole("link", receive)).toBeNull();
+  await press(en["money.shares.accept"]);
+  expect(await screen.findByRole("link", receive)).toBeOnTheScreen();
+  expect(memory.requests).toContain("POST split 1 of 5");
+});
+
+it("names who left without a yes, and a share too small to show", async () => {
+  const shares = [
+    { member: OWN, share: 10_000, accepted: false },
+    { member: MIRA, share: 1, accepted: true },
+    { share: 2499, accepted: false },
+  ];
+  await open(hub("owner", { ...SPLIT, fund: 12_500, of: 25_000, shares }));
+  const divided = screen.getByTestId("divided");
+  expect(divided).toHaveTextContent(/Mira: less than 1%Somebody who left the project: 10%The/);
+  // The fund is the owner's too, so their part cannot go to it.
+  const own = screen.getByTestId("own-share");
+  expect(own).toHaveTextContent(new RegExp(en["money.shares.ownerWaits"]));
+});
+
+it("says why nothing was accepted, also when the share is gone", async () => {
+  const memory = hub("contributor", SPLIT, { ...SPLIT, fund: 4, shares: [] });
+  memory.queue("acceptShare", code("split_changed"));
+  await open(memory);
+  await press(en["money.shares.accept"]);
+  expect(await screen.findByText(en["money.error.splitChanged"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("own-share")).toBeNull();
+});
+
+it("lets the owner give each member and the fund a number, and hide them all", async () => {
+  const memory = hub("owner", SPLIT, SPLIT, SPLIT);
+  memory.queue("declareSplit", code("not_a_member"), answer(SPLIT));
+  await open(memory);
+  const mira = screen.getByTestId(`share-${MIRA}`);
+  expect(mira).toHaveDisplayValue("2");
+  const save = { name: en["money.shares.save"] };
+  await fireEvent.changeText(mira, "10001");
+  expect(screen.getByText(en["money.shares.wrong"])).toBeOnTheScreen();
+  expect(screen.getByRole("button", save)).toBeDisabled();
+  for (const id of [MIRA, OWN, "fund"]) {
+    await fireEvent.changeText(screen.getByTestId(`share-${id}`), "");
+  }
+  expect(screen.getByRole("button", save)).toBeDisabled();
+  await fireEvent.changeText(mira, "3");
+  await fireEvent.changeText(screen.getByTestId("share-fund"), "1");
+  expect(screen.getByText("75% of the money")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("checkbox", { name: en["money.shares.hide"] }));
+  await press(en["money.shares.save"]);
+  expect(await screen.findByText(en["money.error.memberLeft"])).toBeOnTheScreen();
+  await press(en["money.shares.save"]);
+  await waitFor(() => expect(screen.queryByTestId("save-problem")).toBeNull());
+  const wish = { fund: 1, shares: [{ member: MIRA, share: 3 }], hidden: true };
+  const sent = memory.requests.filter((request) => request.startsWith("PUT split"));
+  expect(sent).toEqual(Array(2).fill(`PUT split ${JSON.stringify(wish)}`));
+});
+
+it("says that staff hold the money back, and that supporters see no shares", async () => {
+  await open(hub("contributor", { ...SPLIT, hidden: true, held: true }));
+  expect(screen.getByText(en["money.shares.held"])).toBeOnTheScreen();
+  expect(screen.getByText(en["money.shares.isHidden"])).toBeOnTheScreen();
+});
+
+it("tells a member on the project's page of a share that waits for their yes", async () => {
+  const { api } = hub("contributor", SPLIT, ACCEPTED);
+  const index = () => <ProjectScreen api={api} id={ID} />;
+  await renderScreens(api, { index });
+  expect(await screen.findByText(en["money.shares.waitsForYou"])).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: en["money.shares.title"] })).toBeOnTheScreen();
+  await screen.unmount();
+  await renderScreens(api, { index });
+  await screen.findByTestId("project-money");
+  expect(screen.queryByText(en["money.shares.waitsForYou"])).toBeNull();
+});
+
+it("asks the hub about the split, and says apart that who accepts has to receive money first", async () => {
+  const sent: string[] = [];
+  const client = createApiClient({
+    baseUrl: "https://hub.test",
+    fetch: async (url, init) => {
+      const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+      sent.push(`${init?.method} ${new URL(`${url}`).pathname} ${body}`.trim());
+      if (sent.length < 3) return Response.json(SPLIT);
+      return new Response(JSON.stringify({ status: 409, code: "cannot_receive" }), {
+        status: 409,
+        headers: { "Content-Type": "application/problem+json" },
+      });
+    },
+    signer: () => "AAAA",
+  });
+  const money = moneyApi(client, storedPayment(undefined).of(OWN), { versionOf: () => "" });
+  expect(await money.readSplit(ID)).toEqual(answer(SPLIT));
+  const wish = { fund: 1, shares: [], hidden: false };
+  await money.declareSplit(ID, wish);
+  expect(await money.acceptShare(ID, { share: 1, of: 4 })).toEqual(code("receive_first"));
+  const path = `/payments/projects/${ID}/split`;
+  expect(sent).toEqual([
+    `GET ${path}`,
+    `PUT ${path} ${JSON.stringify(wish)}`,
+    `POST ${path}/acceptance ${JSON.stringify({ share: 1, of: 4 })}`,
+  ]);
+});

@@ -1,3 +1,5 @@
+import type { Href } from "expo-router";
+
 /** Where a person sets up to receive money. */
 export const RECEIVE_PATH = "/receive-money";
 /** Where a person supports the platform itself. */
@@ -7,3 +9,37 @@ export const PLATFORM_PATH = "/support-platform";
 export const RECEIVED_PATH = "/support-received";
 export const GIVEN_PATH = "/support-given";
 export const MONTHLY_PATH = "/support-monthly";
+
+/** The same for an organisation, by its id: setting up, and what it got. For its owners. */
+export const organisationMoneyHref = (organisation: string): Href => ({
+  pathname: "/organisation-money/[organisation]",
+  params: { organisation },
+});
+export const organisationSupportHref = (organisation: string): Href => ({
+  pathname: "/organisation-support/[organisation]",
+  params: { organisation },
+});
+
+/** The form to give to an account, by its handle, and to an organisation, by its id. */
+export const supportHref = (handle: string): Href => ({
+  pathname: "/support/[handle]",
+  params: { handle },
+});
+export const supportOrganisationHref = (organisation: string): Href => ({
+  pathname: "/support-organisation/[organisation]",
+  params: { organisation },
+});
+
+/** For the members of a project what it got and who gets which part, and the form to give to it, all by its id. */
+export const projectSupportHref = (project: string): Href => ({
+  pathname: "/project-support/[project]",
+  params: { project },
+});
+export const projectSharesHref = (project: string): Href => ({
+  pathname: "/project-shares/[project]",
+  params: { project },
+});
+export const supportProjectHref = (project: string): Href => ({
+  pathname: "/support-project/[project]",
+  params: { project },
+});

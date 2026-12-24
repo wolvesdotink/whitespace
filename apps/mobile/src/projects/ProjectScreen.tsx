@@ -7,6 +7,7 @@ import { MemberScreen, type Tools } from "../members/MemberScreen";
 import { PROJECTS_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
 import { PageFollowers, WayToPage } from "../members/WayToPage";
+import { ProjectMoney } from "../money/ProjectMoney";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { Project, ProjectEntry, Role } from "./api";
@@ -154,6 +155,7 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
               <PageFollowers api={api} id={id} />
             </Section>
           )}
+          <ProjectMoney api={api} project={id} />
         </>
       )}
       actions={actions}

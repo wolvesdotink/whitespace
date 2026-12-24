@@ -23,6 +23,7 @@ import { isolate } from "../i18n/isolate";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { conversationHref } from "../messages/routes";
 import { RaisedPanel } from "../money/Raised";
+import { supportHref } from "../money/routes";
 import { SupportersLink } from "../money/Supporters";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -310,7 +311,9 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         <>
           {!blocked && <StateNotice store={followStore} account={profile.account} />}
           <StateNotice store={blockStore} account={profile.account} />
-          {!blocked && <SupportLink api={api} profile={profile} />}
+          {!blocked && (
+            <SupportLink api={api} of={profile.account} href={supportHref(profile.handle)} />
+          )}
           {COLLABORATIONS_OFFERED && !own && blockState.kind === "ready" && !blocked && (
             <AskLink api={api} account={profile.account} href={askHref(profile.handle)} />
           )}

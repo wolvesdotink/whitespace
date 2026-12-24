@@ -4,20 +4,22 @@ import { type ReactNode, useState } from "react";
 import { useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { organisationPageHref } from "../organisations/routes";
 import { BylineView } from "../page/Timeline";
-import { bylineOf, nameOf } from "../people/PeopleList";
+import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
-import { type Byline, bylinesOf, type NameReader } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
 import { DecisionsPage } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
 import type { GivenPayment, ReceivedPayment } from "./api";
+import { type Other, otherName, othersOf, projectsOf } from "./other";
 import { Receipt } from "./Receipt";
 import { MONTHLY_PATH } from "./routes";
 import { ShownName } from "./ShownName";
 import { givenState, receivedState } from "./state";
+import { useReceiving } from "./useReceiving";
 
 const wordsOf = (side: "received" | "given") =>
   ({
@@ -30,20 +32,27 @@ const wordsOf = (side: "received" | "given") =>
     loadingMore: "money.list.loadingMore",
   }) as const;
 
-/** The account on the other side of a payment, or `null` if the hub names none. */
-export type Other = { readonly account: string; readonly byline: Byline } | null;
+const WORDS_OF = {
+  organisation: {
+    title: "money.organisation.received",
+    intro: "money.organisation.receivedIntro",
+  },
+  project: { title: "money.project.received", intro: "money.project.receivedIntro" },
+} as const;
 
 type Entry<T> = {
   readonly id: string;
   readonly payment: T;
   readonly other: Other;
+  /** The project it is for, if any. */
+  readonly project: Other;
   /** When the hub was asked, in Unix seconds. */
   readonly asOf: number;
 };
 
-/** A list of payments, monthly supports or supporters, each with the account that `otherOf` finds on its other side. */
-export function useList<T extends { readonly id: string }>(
-  api: NameReader,
+/** A list of payments or monthly supports, each with the account that `otherOf` finds on its other side, and its project. */
+export function useList<T extends { readonly id: string; readonly project?: string | null }>(
+  api: AccountApi,
   read: PageReader<T>,
   otherOf: (payment: T) => string | null | undefined,
 ) {
@@ -53,11 +62,12 @@ export function useList<T extends { readonly id: string }>(
       const page = await read(cursor);
       if (!page.ok) return page;
       const accounts = page.value.items.flatMap((payment) => otherOf(payment) ?? []);
-      const bylines = await bylinesOf(api, accounts);
+      const ids = page.value.items.flatMap(({ project }) => project ?? []);
+      const [others, projects] = await Promise.all([othersOf(api, accounts), projectsOf(api, ids)]);
       const items = page.value.items.map((payment) => {
-        const account = otherOf(payment) ?? "";
-        const byline = bylines.get(account);
-        return { id: payment.id, payment, other: byline ? { account, byline } : null, asOf };
+        const other = others.get(otherOf(payment) ?? "") ?? null;
+        const project = projects.get(payment.project ?? "") ?? null;
+        return { id: payment.id, payment, other, project, asOf };
       });
       return { ok: true, value: { ...page.value, items } };
     });
@@ -65,21 +75,56 @@ export function useList<T extends { readonly id: string }>(
   return list;
 }
 
-/** What this account got: how much of each payment is its own, and where the money is. */
-export function ReceivedScreen({ api }: { api: AccountApi }) {
+/**
+ * What this account got, or an organisation it owns, or a project it belongs
+ * to: how much of each payment is the reader's own, and where that is.
+ */
+export function ReceivedScreen({
+  api,
+  organisation,
+  project,
+}: {
+  api: AccountApi;
+  organisation?: string;
+  project?: string;
+}) {
   const intl = useIntl();
-  const list = useList(api, api.money.readReceived, (payment: ReceivedPayment) => payment.giver);
+  const money = useReceiving(api, organisation);
+  const [read] = useState(() =>
+    project === undefined ? money.readReceived : api.money.receivedBy(project),
+  );
+  const list = useList(api, read, (payment: ReceivedPayment) => payment.giver);
+  const words = wordsOf("received");
   return (
-    <DecisionsPage list={list} words={wordsOf("received")} testID="received">
-      {({ id, payment, other }) => {
-        const { amount, fee, commission, share, visibility } = payment;
+    <DecisionsPage
+      list={list}
+      words={{
+        ...words,
+        ...(organisation !== undefined && WORDS_OF.organisation),
+        ...(project !== undefined && WORDS_OF.project),
+      }}
+      testID="received"
+    >
+      {({ id, payment, other, project: from }) => {
+        const { amount, fee, commission, share, fund, visibility } = payment;
+        const back = payment.state === "going_back";
         const nobody = visibility === "unnamed" ? "money.received.unnamed" : "money.list.deleted";
         return (
           <PaymentPanel key={id} {...{ payment, other, nobody, at: payment.paid_at }}>
-            {share > 0 && payment.state !== "going_back" && (
+            {from !== null && project === undefined && (
+              <Text>
+                {from.kind === "project" && from.name == null
+                  ? otherName(from, intl)
+                  : intl.formatMessage(
+                      { id: "money.project.for" },
+                      { name: isolate(otherName(from, intl)) },
+                    )}
+              </Text>
+            )}
+            {(share > 0 || (fund ?? 0) > 0) && !back && (
               <Text>
                 {intl.formatMessage(
-                  { id: "money.received.shares" },
+                  { id: from === null ? "money.received.shares" : "money.project.shares" },
                   {
                     amount: euros(intl, amount),
                     fee: euros(intl, fee),
@@ -87,6 +132,11 @@ export function ReceivedScreen({ api }: { api: AccountApi }) {
                     share: euros(intl, share),
                   },
                 )}
+              </Text>
+            )}
+            {fund != null && fund > 0 && !back && (
+              <Text>
+                {intl.formatMessage({ id: "money.project.fund" }, { fund: euros(intl, fund) })}
               </Text>
             )}
             {payment.goal != null && (
@@ -113,34 +163,36 @@ export function GivenScreen({ api }: { api: AccountApi }) {
       {...linkTo(MONTHLY_PATH)}
     />
   );
-  /** The hub names the giver no more for anything they gave to `account`. */
-  const taken = (account: string) => {
+  /** The hub names the giver no more for anything they gave to `of`. */
+  const taken = (of: string) => {
     for (const { id, payment } of list.getSnapshot().items) {
-      if (payment.recipient !== account || payment.visibility !== "public") continue;
+      if (payment.recipient !== of && payment.project !== of) continue;
+      if (payment.visibility !== "public") continue;
       list.update(id, (entry) => ({ ...entry, payment: { ...payment, visibility: "recipient" } }));
     }
   };
   return (
     <DecisionsPage list={list} words={wordsOf("given")} testID="given" action={monthly}>
-      {({ id, payment, other, asOf }) => (
-        <PaymentPanel
-          key={id}
-          {...{ payment, other, at: payment.paid_at ?? payment.opened_at }}
-          nobody={payment.platform ? "money.platform.name" : "money.list.deleted"}
-        >
-          <Text>{givenState(intl, payment)}</Text>
-          {payment.paid_at != null && (
-            <Receipt {...{ api, payment, asOf }} to={other?.byline ?? null} />
-          )}
-          {payment.paid_at != null && other !== null && (
-            <ShownName
-              {...{ api, account: other.account, name: isolate(nameOf(other.byline, intl)) }}
-              shown={payment.visibility === "public" && payment.state !== "given_back"}
-              onTaken={() => taken(other.account)}
-            />
-          )}
-        </PaymentPanel>
-      )}
+      {({ id, payment, other: account, project, asOf }) => {
+        const other = account ?? project;
+        return (
+          <PaymentPanel
+            key={id}
+            {...{ payment, other, at: payment.paid_at ?? payment.opened_at }}
+            nobody={payment.platform ? "money.platform.name" : "money.list.deleted"}
+          >
+            <Text>{givenState(intl, payment)}</Text>
+            {payment.paid_at != null && <Receipt {...{ api, payment, asOf }} to={other} />}
+            {payment.paid_at != null && other !== null && (
+              <ShownName
+                {...{ api, other }}
+                shown={payment.visibility === "public" && payment.state !== "given_back"}
+                onTaken={() => taken(other.id)}
+              />
+            )}
+          </PaymentPanel>
+        );
+      }}
     </DecisionsPage>
   );
 }
@@ -184,9 +236,16 @@ export function SidePanel({
       </Text>
       {other === null ? (
         <Text>{intl.formatMessage({ id: nobody })}</Text>
+      ) : other.kind === "project" ? (
+        <BylineView byline={{ name: otherName(other, intl) }} />
       ) : (
         <BylineView
-          byline={bylineOf(other.byline, intl, (handle) => linkTo(pageHref(handle, other.account)))}
+          byline={bylineOf(
+            other.byline,
+            intl,
+            (handle) => linkTo(pageHref(handle, other.id)),
+            (organisation) => linkTo(organisationPageHref(organisation)),
+          )}
         />
       )}
       {children}

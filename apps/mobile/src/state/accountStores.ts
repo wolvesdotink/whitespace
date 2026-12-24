@@ -288,7 +288,7 @@ export function authorOf(post: Post): string | null {
 }
 
 /** How many lookups of profiles, or of public pages, run at once for one page. */
-const LOOKUPS_AT_ONCE = 4;
+export const LOOKUPS_AT_ONCE = 4;
 
 /**
  * A list of posts by many authors, each with the profile of its author. An
@@ -362,15 +362,20 @@ export type NameReader =
 
 /**
  * Reads what names `account`: its profile, or the public page of an
- * organisation, which the hub shows only to people who are signed in.
+ * organisation, which the hub shows only to people who are signed in. Without
+ * `organisations` it does not ask whether the account is one.
  */
-export async function readByline(api: NameReader, account: string): Promise<Outcome<Byline>> {
+export async function readByline(
+  api: NameReader,
+  account: string,
+  organisations = VOICES_OFFERED,
+): Promise<Outcome<Byline>> {
   const profile = await api.readProfileOf(account);
   if (!profile.ok) return profile;
   if (profile.value !== null) {
     return { ok: true, value: { kind: "profile", profile: profile.value } };
   }
-  if (!VOICES_OFFERED || api.account === null) return { ok: true, value: { kind: "none" } };
+  if (!organisations || api.account === null) return { ok: true, value: { kind: "none" } };
   const page = await api.organisations.readFound(account);
   if (page.ok) {
     return { ok: true, value: { kind: "organisation", id: account, name: page.value.name } };
@@ -386,11 +391,12 @@ export async function bylinesOf(
   api: NameReader,
   accounts: readonly string[],
   known: ReadonlyMap<string, Byline> = new Map(),
+  organisations = VOICES_OFFERED,
 ): Promise<Map<string, Byline>> {
   const bylines = new Map([...known].filter(([, byline]) => byline.kind !== "unknown"));
   const missing = new Set(accounts.filter((account) => !bylines.has(account)));
   await inBatches([...missing], LOOKUPS_AT_ONCE, async (account) => {
-    const read = await readByline(api, account);
+    const read = await readByline(api, account, organisations);
     bylines.set(account, read.ok ? read.value : { kind: "unknown" });
   });
   return bylines;

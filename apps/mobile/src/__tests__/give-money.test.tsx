@@ -9,6 +9,7 @@ import CostsRoute from "../app/platform-costs";
 import { centsOf } from "../money/amount";
 import { type GivenPayment, moneyApi, storedPayment, type Terms } from "../money/api";
 import { PaymentScreen } from "../money/PaymentPart";
+import { supportHref } from "../money/routes";
 import { SupportLink, SupportScreen } from "../money/SupportScreen";
 import type { AccountApi, Outcome } from "../session/controller";
 import { clientAnswering, problem } from "../testing/fakeHub";
@@ -26,9 +27,17 @@ const TERMS = {
 };
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
-const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed", terms: "t1" } as const;
+const PAID = { amount: 1050, visibility: "unnamed", terms: "t1" } as const;
 const view = (state: GivenPayment["state"], expires_at = 4_000_000_000) =>
-  answer<GivenPayment>({ ...GIVEN, platform: false, id: ID, state, expires_at, opened_at: 1 });
+  answer<GivenPayment>({
+    ...PAID,
+    platform: false,
+    recipient: MIRA,
+    id: ID,
+    state,
+    expires_at,
+    opened_at: 1,
+  });
 const TEXT = { applies_from: "2027-01-01", language: "en", blocks: [] } as const;
 const device = { versionOf: () => "" };
 
@@ -66,17 +75,18 @@ const sayAdult = async () =>
 
 async function open(memory: Memory) {
   await renderScreens(memory.api, {
-    index: () => <SupportScreen api={memory.api} handle="mira" />,
+    index: () => <SupportScreen api={memory.api} kind="person" of="mira" />,
   });
   await sayAdult();
 }
 
 it("offers support where the hub says that this account can give it, and nowhere else", async () => {
   const memory = hub();
-  const profile = profileOf(MIRA, "mira", "Mira");
   await renderScreens(memory.api, {
     index: () =>
-      ["1", "2"].map((key) => <SupportLink key={key} api={memory.api} profile={profile} />),
+      ["1", "2"].map((key) => (
+        <SupportLink key={key} api={memory.api} of={MIRA} href={supportHref("mira")} />
+      )),
   });
   expect(await screen.findAllByRole("link", { name: en["money.support"] })).toHaveLength(1);
   const refusing = clientAnswering({ status: 200, body: { can_receive: false } });
@@ -161,7 +171,7 @@ it("offers the platform itself on the web alone, once the operator opened it", a
 it("gives to the platform once and unnamed, and says that nobody learns who it was", async () => {
   const memory = hub(undefined, undefined, answer({ ...TERMS, commission: 0, monthly: false }));
   await renderScreens(memory.api, {
-    index: () => <SupportScreen api={memory.api} handle={null} />,
+    index: () => <SupportScreen api={memory.api} kind="platform" />,
   });
   await sayAdult();
   expect(screen.getByRole("heading", { name: en["money.platform.title"] })).toBeOnTheScreen();
@@ -180,10 +190,9 @@ it("gives to the platform once and unnamed, and says that nobody learns who it w
 
   const client = clientAnswering({ status: 200, body: { url: PAGE } });
   const post = jest.spyOn(client, "post");
-  const gift = { ...GIVEN, id: ID, recipient: null, monthly: false, goal: null };
-  await moneyApi(client, kept(), device).pay(gift);
-  const { recipient: _, ...rest } = gift;
-  const body = { ...rest, platform: true, adult: true, words: 1 };
+  const gift = { ...PAID, id: ID, monthly: false, goal: null };
+  await moneyApi(client, kept(), device).pay({ ...gift, to: { platform: true } });
+  const body = { ...gift, platform: true, adult: true, words: 1 };
   expect(post).toHaveBeenCalledWith("/payments/support", { body });
 });
 
@@ -268,7 +277,7 @@ it("keeps the form back until the goal could be read, and no payment under way",
   memory.queue("readRaised", refused({ kind: "unreachable" }));
   memory.queue("readTerms", answer(TERMS));
   await renderScreens(memory.api, {
-    index: () => <SupportScreen api={memory.api} handle="mira" />,
+    index: () => <SupportScreen api={memory.api} kind="person" of="mira" />,
   });
   expect(await screen.findByText(en["money.payment.paid"])).toBeOnTheScreen();
   await press(en["money.give.another"]);
@@ -281,7 +290,7 @@ it("takes no money on a hub without terms for supporters", async () => {
   const memory = hub();
   mockLegal.mockResolvedValue({ kind: "none" });
   await renderScreens(memory.api, {
-    index: () => <SupportScreen api={memory.api} handle="mira" />,
+    index: () => <SupportScreen api={memory.api} kind="person" of="mira" />,
   });
   expect(await screen.findByText(en["money.error.cannotReceive"])).toBeOnTheScreen();
 });
@@ -357,7 +366,13 @@ it("keeps the id of a payment only from before its request until its end is know
   const money = (...answers: Parameters<typeof clientAnswering>) =>
     moneyApi(clientAnswering(...answers), id, device);
   const pay = (payment: string, ...answers: Parameters<typeof clientAnswering>) =>
-    money(...answers).pay({ ...GIVEN, id: payment, monthly: false, goal: null });
+    money(...answers).pay({
+      ...PAID,
+      id: payment,
+      to: { recipient: MIRA },
+      monthly: false,
+      goal: null,
+    });
   const read = (body: object) => money({ status: 200, body }).readPayment(ID);
   await pay(ID, problem(409, "cannot_receive"));
   expect(id.read()).toBeNull();

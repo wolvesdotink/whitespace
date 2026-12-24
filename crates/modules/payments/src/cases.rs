@@ -67,6 +67,9 @@ struct PaymentCaseView {
     /// Whether staff hold back the transfers to the recipient, or all those of
     /// the project.
     suspended: bool,
+    /// Whether the payment is to a project. Each member then has a part, and
+    /// staff hold back or let go the money of the project.
+    to_project: bool,
     /// Whether the recipient deleted their account. What staff send then goes
     /// to the account at the provider that was theirs.
     recipient_deleted: bool,
@@ -312,6 +315,7 @@ async fn view(
         transfer: book.transfer_state(),
         refund_owed: book.refunds_owed(),
         suspended: book.suspended == Some(true),
+        to_project: book.project.is_some(),
         recipient_deleted: book.payee_left.is_some(),
         reasons: told.map(|(_, reason)| reason).collect(),
         possible: possible.collect(),

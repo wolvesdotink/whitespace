@@ -10,6 +10,9 @@ import { MEMBER_WORDS } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
 import { PublicPage } from "../members/PublicPage";
 import { Section } from "../members/Section";
+import { supportOrganisationHref } from "../money/routes";
+import { SupportersLink } from "../money/Supporters";
+import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PersonTitle } from "../page/PersonTitle";
 import { BylineView } from "../page/Timeline";
@@ -50,6 +53,8 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
     >
       {({ name, website, verifiedAt, legalNotice, role }) => (
         <>
+          <SupportLink api={api} of={id} href={supportOrganisationHref(id)} />
+          <SupportersLink api={api} account={id} />
           <WebsiteMark website={website} verifiedAt={verifiedAt} />
           <Panel testID="organisation-notice">
             <Text variant="title" level={2}>

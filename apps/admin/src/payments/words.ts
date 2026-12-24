@@ -63,12 +63,16 @@ export function money(intl: IntlShape, amount: number, currency: string): string
   return intl.formatNumber(amount / 100, { style: "currency", currency });
 }
 
+/** What the words about holding money back need: whether it is the money of a project. */
+export const wordsFor = (view: PaymentView) => ({ project: `${view.to_project}` });
+
 /** The question before `action`: what it does to whom, with the amount it is about. */
 export function questionOf(intl: IntlShape, view: PaymentView, action: PaymentAction): string {
   const amount = action === "settle_refund" ? view.refund_owed : view.amount;
   return intl.formatMessage(
     { id: `payments.ask.${action}` },
     {
+      ...wordsFor(view),
       amount: money(intl, amount, view.currency),
       deleted: `${view.recipient_deleted}`,
       suspended: `${view.suspended}`,

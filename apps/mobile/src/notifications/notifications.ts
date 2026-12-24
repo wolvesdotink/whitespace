@@ -6,7 +6,13 @@ import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { REQUESTS_PATH, requestsPath, termsHref } from "../collaborations/routes";
-import { GIVEN_PATH, MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
+import {
+  GIVEN_PATH,
+  MONTHLY_PATH,
+  organisationMoneyHref,
+  RECEIVE_PATH,
+  RECEIVED_PATH,
+} from "../money/routes";
 import {
   ORGANISATIONS_PATH,
   organisationDecisionsHref,
@@ -447,6 +453,22 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "payout"]),
       sentence: "notifications.payoutFailed",
       links: [{ label: "money.receive.title", href: RECEIVE_PATH }],
+    },
+  ],
+  [
+    "organisation_payout_failed",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationPayoutFailed",
+      links: [{ label: "money.receive.title", href: (id) => organisationMoneyHref(id) }],
+    },
+  ],
+  [
+    "organisation_login_open",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationLoginOpen",
+      links: [{ label: "money.receive.title", href: (id) => organisationMoneyHref(id) }],
     },
   ],
   // The follower's name is the link: see `NotificationsScreen`.

@@ -1,4 +1,5 @@
 import { Checkbox, Panel, PillButton, Text, TextField, TextLink } from "@whitespace/ui";
+import type { Href } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -14,80 +15,132 @@ import { newCreationKey } from "../members/CreateScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { HandleNotice } from "../people/HandleNotice";
 import { useLeave } from "../people/useLeave";
-import type { AccountApi, Outcome, PublicProfile } from "../session/controller";
-import type { Problem } from "../session/problems";
+import type { AccountApi, Outcome } from "../session/controller";
+import { type Problem, pageRefusal } from "../session/problems";
 import { centsOf, euros, inAMonth, shares } from "./amount";
-import { isClosed, type Payment, type Raised, type Terms } from "./api";
+import { isClosed, type Payment, type Raised, type Receiver, type Terms } from "./api";
+import { type Divided, DividedPart, readDivided } from "./Divided";
 import { leaveFor } from "./leaveFor";
 import { PaymentPart } from "./PaymentPart";
-import { PLATFORM_PATH } from "./routes";
 import { useRead } from "./useRead";
 
-/** What the form offers, `public` only for an account that shows who supports it. */
+/** What the form offers, `public` only for who shows who supports them. */
 const VISIBILITIES = ["recipient", "unnamed", "public"] as const;
 const RHYTHMS = ["once", "monthly"] as const;
 
 const NOTHING = { ok: true, value: null } as const;
 
 /**
- * The way from an account's page to the form, for whom the hub says that this
- * account can support, or from the cost page to the platform's, for `null`.
+ * The way from a page to the form at `href`, where the hub says that this
+ * account can support them. `of` is an account or, with `project`, a project,
+ * or `null` on the cost page, for the platform.
  */
-export function SupportLink({ api, profile }: { api: AccountApi; profile: PublicProfile | null }) {
+export function SupportLink({
+  api,
+  of,
+  project = false,
+  href,
+}: {
+  api: AccountApi;
+  of: string | null;
+  project?: boolean;
+  href: Href;
+}) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const account = profile?.account ?? null;
-  const read = useCallback(() => api.money.readTerms(account), [api, account]);
+  const read = useCallback(
+    () => (project && of !== null ? api.money.readProjectTerms(of) : api.money.readTerms(of)),
+    [api, of, project],
+  );
   const [terms] = useRead(read, false);
   if (!terms?.ok || terms.value === null) return null;
   // In a row of its own, so that it moves no other control when the answer comes.
   return (
     <View style={{ width: "100%", alignItems: "flex-start" }}>
       <PillButton
-        {...linkTo(
-          profile === null
-            ? PLATFORM_PATH
-            : { pathname: "/support/[handle]", params: { handle: profile.handle } },
-        )}
+        {...linkTo(href)}
         label={intl.formatMessage({
-          id: profile === null ? "money.platform.title" : "money.support",
+          id: of === null ? "money.platform.title" : "money.support",
         })}
       />
     </View>
   );
 }
 
+/** Who gets a gift. Only a person has a goal. */
+type Kind = "person" | "organisation" | "project" | "platform";
+/** The platform has the app's own name for it, so none here. */
+type Payee = { readonly to: Receiver; readonly name: string | null; readonly kind: Kind };
+
+const WORDS = {
+  person: "money.give",
+  organisation: "money.organisation",
+  project: "money.project",
+  platform: "money.give",
+} as const;
+
+/** Who `of` is, a handle or the id of an organisation or a project, or `null` if others see nobody there. */
+async function readPayee(api: AccountApi, kind: Kind, of: string): Promise<Outcome<Payee | null>> {
+  if (kind === "platform") return { ok: true, value: { to: { platform: true }, name: null, kind } };
+  if (kind !== "person") {
+    const page = await (kind === "project" ? api.projects : api.organisations).readPublicPage(of);
+    const to = kind === "project" ? { project: of } : { recipient: of };
+    if (page.ok) return { ok: true, value: { to, name: page.value.name, kind } };
+    return pageRefusal(page.problem) === "not_found" ? NOTHING : page;
+  }
+  const profile = await api.readProfileByHandle(of);
+  if (!profile.ok) return profile;
+  if (profile.value === null) return NOTHING;
+  const { account, display_name, handle } = profile.value;
+  const name = display_name.trim() || `@${handle}`;
+  return { ok: true, value: { to: { recipient: account }, name, kind } };
+}
+
 /**
- * Gives money to the account with `handle`, or to the platform for `null`, and
- * shows what became of it.
+ * Gives money to the person with the handle `of`, to the organisation or
+ * project with this id or to the platform, and shows what became of it.
  */
-export function SupportScreen({ api, handle }: { api: AccountApi; handle: string | null }) {
+export function SupportScreen({
+  api,
+  kind,
+  of = "",
+}: {
+  api: AccountApi;
+  kind: Kind;
+  /** Nothing for the platform. */
+  of?: string;
+}) {
   const intl = useIntl();
   const leave = useLeave();
   const language = intl.locale.startsWith("de") ? "de" : "en";
   const read = useCallback(async () => {
-    const profile = handle === null ? NOTHING : await api.readProfileByHandle(handle);
-    if (!profile.ok) return profile;
-    if (profile.value === null && handle !== null) return NOTHING;
-    const account = profile.value?.account ?? null;
+    const payee = await readPayee(api, kind, of);
+    if (!payee.ok) return payee;
+    if (payee.value === null) return NOTHING;
+    const { to } = payee.value;
+    const account = "recipient" in to ? to.recipient : null;
     const [terms, legal, raised] = await Promise.all([
-      api.money.readTerms(account),
+      "project" in to ? readDivided(api, to.project) : api.money.readTerms(account),
       readLegalText("support", language),
-      account === null ? NOTHING : api.money.readRaised(account),
+      kind === "person" && account !== null ? api.money.readRaised(account) : NOTHING,
     ]);
     if (!terms.ok) return terms;
     if (legal.kind === "error") return { ok: false as const, problem: legal.problem };
     // Without a text to agree to, the hub takes no support.
     const text = legal.kind === "ready" ? legal.text : null;
-    const value = { profile: profile.value, terms: text && terms.value, text, raised };
+    const value = { payee: payee.value, terms: text && terms.value, text, raised };
     return { ok: true as const, value };
-  }, [api, handle, language]);
+  }, [api, kind, of, language]);
   const [answer, again] = useRead(read, false);
   if (answer?.ok && answer.value !== null) return <Support {...{ api, again, ...answer.value }} />;
   return (
     <ActionScreen testID="support" back={leave}>
       <Panel gap="lg">
-        <HandleNotice {...{ answer, again }} handle={handle ?? ""} />
+        <HandleNotice
+          {...{ answer, again }}
+          kind={kind === "platform" ? "person" : kind}
+          handle={of}
+        />
       </Panel>
     </ActionScreen>
   );
@@ -99,16 +152,15 @@ export function SupportScreen({ api, handle }: { api: AccountApi; handle: string
  */
 function Support({
   api,
-  profile,
+  payee,
   terms,
   text,
   raised,
   again,
 }: {
   api: AccountApi;
-  /** `null` for the platform. */
-  profile: PublicProfile | null;
-  terms: Terms | null;
+  payee: Payee;
+  terms: (Terms & { divided?: Divided | null }) | null;
   text: LegalText | null;
   raised: Outcome<Raised | null>;
   again: () => void;
@@ -124,9 +176,7 @@ function Support({
     before.current = id;
   }, [id]);
   const name =
-    profile === null
-      ? intl.formatMessage({ id: "money.platform.name" })
-      : isolate(profile.display_name.trim() || `@${profile.handle}`);
+    payee.name === null ? intl.formatMessage({ id: "money.platform.name" }) : isolate(payee.name);
   const title = (
     <View ref={heading} tabIndex={-1}>
       <Text variant="title" level={1}>
@@ -136,8 +186,12 @@ function Support({
   );
   if (terms !== null && text !== null && id === null && raised.ok) {
     const goal = raised.value?.goal ?? null;
-    const form = { api, recipient: profile?.account ?? null, name, terms, text, goal, title };
-    return <GiveForm {...form} onLeft={setId} onChanged={again} />;
+    const form = { api, payee, name, terms, text, goal, title };
+    return (
+      <GiveForm {...form} onLeft={setId} onChanged={again}>
+        {payee.kind === "project" && <DividedPart divided={terms.divided ?? null} />}
+      </GiveForm>
+    );
   }
   return (
     <ActionScreen
@@ -158,7 +212,7 @@ function Support({
         <Panel>
           <Text>
             {intl.formatMessage({
-              id: profile === null ? "money.platform.closed" : "money.error.cannotReceive",
+              id: payee.kind === "platform" ? "money.platform.closed" : "money.error.cannotReceive",
             })}
           </Text>
         </Panel>
@@ -178,18 +232,18 @@ function Support({
 
 function GiveForm({
   api,
-  recipient,
+  payee: { to, kind },
   name,
   terms,
   text: legal,
   goal,
   title,
+  children,
   onLeft,
   onChanged,
 }: {
   api: AccountApi;
-  /** `null` for the platform. The hub shows nobody who gives to it. */
-  recipient: string | null;
+  payee: Payee;
   /** Isolated, to go into a sentence. */
   name: string;
   terms: Terms;
@@ -198,6 +252,8 @@ function GiveForm({
   /** What the recipient collects money for, as others see it. */
   goal: Raised["goal"];
   title: ReactNode;
+  /** What else the person reads before they say who learns of the gift. */
+  children?: ReactNode;
   /** This payment is under way, or nobody can pay it any more. */
   onLeft: (id: string) => void;
   /** The hub serves another text now, or the goal ended. */
@@ -208,7 +264,7 @@ function GiveForm({
   const linkTo = useLinkTo();
   const [text, setText] = useState("");
   const [visibility, setVisibility] = useState<(typeof VISIBILITIES)[number]>(
-    recipient === null ? "unnamed" : "recipient",
+    kind === "platform" ? "unnamed" : "recipient",
   );
   const [monthly, setMonthly] = useState(false);
   const [towards, setTowards] = useState(true);
@@ -235,7 +291,7 @@ function GiveForm({
     // Another tab began one meanwhile.
     if (now !== null && now !== earlier && now !== last?.id) return onLeft(now);
     const id = towards && goal ? goal.id : null;
-    const chosen = { recipient, amount: cents, visibility, monthly, goal: id };
+    const chosen = { to, amount: cents, visibility, monthly, goal: id };
     const same =
       last?.amount === cents &&
       last.visibility === visibility &&
@@ -266,6 +322,8 @@ function GiveForm({
   };
 
   const { kept, left } = shares(amount ?? 0, commission);
+  // Of an organisation all owners read who gave, of a project all members.
+  const learns = WORDS[kind];
   return (
     <ActionScreen
       testID="support"
@@ -319,7 +377,7 @@ function GiveForm({
         {amount !== null && (
           <Text testID="shares">
             {intl.formatMessage(
-              { id: recipient === null ? "money.platform.shares" : "money.give.shares" },
+              { id: kind === "platform" ? "money.platform.shares" : "money.give.shares" },
               {
                 name,
                 amount: euros(intl, amount),
@@ -380,15 +438,16 @@ function GiveForm({
             ))}
           </Choices>
         )}
-        {recipient === null ? (
+        {children}
+        {kind === "platform" ? (
           <Text>{intl.formatMessage({ id: "money.platform.unnamed" })}</Text>
         ) : (
           <Choices
             testID="visibility"
-            question={intl.formatMessage({ id: "money.give.who" }, { name })}
+            question={intl.formatMessage({ id: `${learns}.who` }, { name })}
             description={[
               intl.formatMessage(
-                { id: `money.give.${visibility}Means` },
+                { id: `${learns}.${visibility}Means` },
                 { name, goal: goal ? "yes" : "no" },
               ),
               intl.formatMessage({ id: "money.give.operator" }),

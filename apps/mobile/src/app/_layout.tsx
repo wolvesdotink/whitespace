@@ -602,6 +602,30 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "money.monthly.title" }) }}
         />
         <Stack.Screen
+          name="organisation-money/[organisation]"
+          options={{ title: intl.formatMessage({ id: "money.receive.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-support/[organisation]"
+          options={{ title: intl.formatMessage({ id: "money.organisation.received" }) }}
+        />
+        <Stack.Screen
+          name="project-support/[project]"
+          options={{ title: intl.formatMessage({ id: "money.project.received" }) }}
+        />
+        <Stack.Screen
+          name="project-shares/[project]"
+          options={{ title: intl.formatMessage({ id: "money.shares.title" }) }}
+        />
+        <Stack.Screen
+          name="support-project/[project]"
+          options={{ title: intl.formatMessage({ id: "money.give.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="support-organisation/[organisation]"
+          options={{ title: intl.formatMessage({ id: "money.give.tabTitle" }) }}
+        />
+        <Stack.Screen
           name="support/[handle]"
           options={{ title: intl.formatMessage({ id: "money.give.tabTitle" }) }}
         />

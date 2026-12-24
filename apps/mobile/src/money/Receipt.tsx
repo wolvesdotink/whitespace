@@ -5,20 +5,19 @@ import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { type LegalText, useLegalText } from "../legal/useLegalText";
-import { nameOf } from "../people/PeopleList";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
-import type { Byline } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
 import type { GivenPayment } from "./api";
+import { type Other, otherName } from "./other";
 import { givenState } from "./state";
 
 type Props = {
   api: AccountApi;
   payment: GivenPayment;
   /** Whom the payment is for, or `null` if their account is deleted or it is the platform. */
-  to: Byline | null;
+  to: Other;
   /** When the hub said where the payment stands, in Unix seconds. */
   asOf: number;
 };
@@ -44,7 +43,7 @@ function Opened({ api, payment, to, asOf }: Props) {
   const intl = useIntl();
   const { state, retry } = useLegalText("legal-notice");
   const [problem, setProblem] = useState<Problem | null>(null);
-  const { id, amount, commission, paid_at, recipient, state: stands } = payment;
+  const { id, amount, commission, paid_at, state: stands } = payment;
   const kept = euros(intl, commission ?? 0);
   if (state.kind === "loading") {
     return <Text aria-live="polite">{intl.formatMessage({ id: "legal.loading" })}</Text>;
@@ -54,10 +53,11 @@ function Opened({ api, payment, to, asOf }: Props) {
     return <ProblemNotice problem={state.problem} action={action} />;
   }
   // The id says who it was even when no profile does.
-  const known = to?.kind === "profile" ? `@${to.profile.handle}` : recipient;
+  const profile = to?.kind === "account" && to.byline.kind === "profile" ? to.byline.profile : null;
+  const known = profile ? `@${profile.handle}` : to?.id;
   const name = payment.platform
     ? intl.formatMessage({ id: "money.platform.name" })
-    : to && isolate(`${nameOf(to, intl)} (${known})`);
+    : to && isolate(`${otherName(to, intl)} (${known})`);
   const lines = [
     intl.formatMessage({ id: "money.receipt.date" }, { date: dateOf(paid_at ?? 0) }),
     intl.formatMessage({ id: "money.receipt.amount" }, { amount: euros(intl, amount) }),

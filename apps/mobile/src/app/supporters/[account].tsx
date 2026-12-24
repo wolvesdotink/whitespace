@@ -4,7 +4,7 @@ import { SupportersScreen } from "../../money/Supporters";
 import { useLeave } from "../../people/useLeave";
 import { useReaderApi } from "../../session/SessionProvider";
 
-/** Who supports an account, at `/supporters/<account id>`, also for a visitor. The account's page leads here. */
+/** Who supports an account or a project, at `/supporters/<id>`, also for a visitor. Its page leads here. */
 export default function SupportersRoute() {
   const api = useReaderApi();
   const { account } = useLocalSearchParams<{ account: string }>();
