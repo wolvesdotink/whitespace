@@ -9,8 +9,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
     AccountStanding, ActingRole, AppState, CollaborationChange, HubDirectory, KeyDirectory,
-    PageKind, PageStanding, ProjectFounder, SignedRequest, Standing, acting_account_on,
-    begin_read_as, begin_write, reading_account,
+    ProjectFounder, SignedRequest, Standing, acting_account_on, begin_write, public_organisations,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::post::{DirectoryAnswers, KeyStatus};
@@ -18,7 +17,7 @@ use ws_protocol::terms::{Side, SignedTerms, Terms, TermsFields};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::error::{Code, Failure, unverified};
-use crate::store::{ACCEPTED, Others, id, not_found, tell};
+use crate::store::{ACCEPTED, Others, id, not_found, page_not_public, reading, tell};
 
 /// How many versions the terms of one request have at most.
 const MAX_VERSIONS: u32 = 100;
@@ -65,26 +64,30 @@ const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
     }
 }
 
-/// The two sides, the project they have and whether a decision withholds the
-/// request.
-type Sides = ([AccountId; 2], Option<[u8; 16]>, bool);
+/// The two sides, the project they have, whether a decision withholds the
+/// request, and those of the sides that are organisations.
+type Sides = ([AccountId; 2], Option<[u8; 16]>, bool, Vec<Side>);
 
 /// The columns of [`Sides`].
-type SidesRow = ([u8; 16], [u8; 16], Option<[u8; 16]>, bool);
+type SidesRow = ([u8; 16], [u8; 16], Option<[u8; 16]>, bool, bool, bool);
 
 /// The [`Sides`] of `request`, if it was accepted.
 async fn sides(conn: &mut PgConnection, request: &[u8; 16]) -> Result<Option<Sides>, Failure> {
     let sides: Option<SidesRow> = sqlx::query_as(
-        "SELECT sender, recipient, project, removed_by <> '{}' FROM collaborations.requests
-         WHERE id = $1 AND state = $2",
+        "SELECT sender, recipient, project, removed_by <> '{}',
+                sender_is_organisation, recipient_is_organisation
+         FROM collaborations.requests WHERE id = $1 AND state = $2",
     )
     .bind(&request[..])
     .bind(ACCEPTED)
     .fetch_optional(conn)
     .await?;
-    Ok(sides.map(|(a, b, project, removed)| {
+    Ok(sides.map(|(a, b, project, removed, first, second)| {
         let sides = [AccountId::from_bytes(a), AccountId::from_bytes(b)];
-        (sides, project, removed)
+        let are = [(Side::First, first), (Side::Second, second)];
+        let organisations = are.into_iter().filter(|(_, is)| *is);
+        let organisations = organisations.map(|(side, _)| side).collect();
+        (sides, project, removed, organisations)
     }))
 }
 
@@ -251,23 +254,13 @@ impl<'a> Party<'a> {
     /// Refuses a side that is an organisation whose page is not public: such a
     /// one owns and joins no project.
     async fn check_pages(&mut self, state: &AppState) -> Result<(), Failure> {
-        let mut public = Vec::new();
-        for pages in state.pages() {
-            if pages.kind() == PageKind::Organisation {
-                let known = pages.known(&mut self.tx, &self.organisations).await?;
-                let shown = known.iter().filter(|(_, s)| *s == PageStanding::Shown);
-                public.extend(shown.map(|(account, _)| *account));
-            }
-        }
+        let public = public_organisations(state, &mut self.tx, &self.organisations).await?;
         let other = other_side(&self.sides, self.side);
         let mut hidden = self.organisations.iter().filter(|o| !public.contains(o));
         match hidden.next() {
             None => Ok(()),
             Some(account) if *account == other => Err(closed()),
-            Some(_) => Err(Failure::refuse(
-                Code::PageNotPublic,
-                "An organisation owns and joins projects while its page is public.",
-            )),
+            Some(_) => Err(page_not_public()),
         }
     }
 }
@@ -492,6 +485,8 @@ pub(crate) struct Versions {
     pub(crate) project: Option<[u8; 16]>,
     /// Whether a decision withholds the request.
     pub(crate) removed: bool,
+    /// The sides that are organisations.
+    pub(crate) organisations: Vec<Side>,
     /// Newest first.
     pub(crate) versions: Vec<Version>,
 }
@@ -510,7 +505,8 @@ pub(crate) async fn versions(
     request: &[u8; 16],
     all: bool,
 ) -> Result<Versions, Failure> {
-    let (sides, project, removed) = sides(conn, request).await?.ok_or_else(not_found)?;
+    let (sides, project, removed, organisations) =
+        sides(conn, request).await?.ok_or_else(not_found)?;
     let side = side_of(&sides, account).ok_or_else(not_found)?;
     let other = other_side(&sides, side);
     let other_gone = !standing.deleted(conn, &[other]).await?.is_empty();
@@ -569,6 +565,7 @@ pub(crate) async fn versions(
         holds: holds.map(|version| version.number),
         project,
         removed,
+        organisations,
         versions,
     })
 }
@@ -580,7 +577,6 @@ pub(crate) async fn read(
     request: &[u8; 16],
 ) -> Result<Versions, Failure> {
     let standing = Others::of(state)?.standing;
-    let account = reading_account(state, signed, ActingRole::Admin).await?;
-    let mut tx = begin_read_as::<Code>(state.pool(), standing, &account).await?;
+    let (mut tx, account) = reading(state, signed).await?;
     versions(&mut tx, standing, &account, request, false).await
 }

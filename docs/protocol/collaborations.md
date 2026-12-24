@@ -166,7 +166,7 @@ Rejected alternative: the voice key of the organisation (identity section 20). E
 
 ## 8. Verifying a signature
 
-The verifier knows the terms it shows, the side whose signature it checks, the person who signed, and when the hub received the signature. For a side that is a person, that person MUST be the side itself. For an organisation the hub names them, and they are never the organisation's own account. The steps below cannot check either rule, because the terms do not say which side is an organisation. So the app MUST refuse a signature that breaks one. Then, in this order:
+The verifier knows the terms it shows, the side whose signature it checks, the person who signed, and when the hub received the signature. For a side that is a person, that person MUST be the side itself. For an organisation the hub names them, and they are never the organisation's own account. The steps below cannot check either rule, because the terms do not say which side is an organisation. The hub says which one is. If it lies about a person, the app shows them as an organisation, with the name of whoever signed for it. The app MUST refuse a signature that breaks either rule. Then, in this order:
 
 1. Looks up the signer key id in the directory, by a key standing answer that passes directory section 11.3. No device key under it, a key of another account than the person's, or a key whose revocation the hub recorded at or before the receipt: `wrong_signer`.
 2. Verifies the envelope as structure type 80 with that key: `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`.

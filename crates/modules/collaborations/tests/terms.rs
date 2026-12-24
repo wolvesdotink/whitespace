@@ -385,7 +385,8 @@ impl Table {
 #[sqlx::test(migrations = false)]
 async fn a_version_holds_the_words_of_its_writer_for_both_sides(pool: PgPool) {
     let table = Table::start(pool).await;
-    let nothing = json!({ "side": "first", "holds": null, "project": null, "versions": [] });
+    let nothing = json!({ "side": "first", "holds": null, "project": null,
+        "organisations": [], "versions": [] });
     assert_eq!(table.read(1).await.body, nothing);
     let written = table.write(1, version(1)).await;
     let body = written.assert_status(StatusCode::CREATED);
@@ -720,12 +721,19 @@ async fn a_block_or_a_closing_ends_what_the_two_agree_on_and_no_reading(pool: Pg
 
 #[sqlx::test(migrations = false)]
 async fn an_admin_signs_for_the_organisation(pool: PgPool) {
-    let table = Table::start(pool).await;
+    let mut table = Table::start(pool).await;
     table.site.person(ORGANISATION).await;
-    // No route sends an organisation a request yet.
-    let theirs = "UPDATE collaborations.requests SET recipient = decode(repeat('08', 16), 'hex')";
-    table.site.run(&[theirs]).await;
     let organisation = format!("?organisation={}", hex(account(ORGANISATION).as_bytes()));
+    let everyone = json!({"requests_from": "everyone"});
+    let setting = format!("/requests-from{organisation}");
+    let set = table.site.tell("PUT", account(3), &setting, everyone).await;
+    set.assert_status(StatusCode::NO_CONTENT);
+    table.page.0.store(true, SeqCst);
+    table.id = table.site.requested(1, ORGANISATION, 2).await;
+    let accept = format!("/requests/{}/accept{organisation}", table.id);
+    let accepted = table.site.ask("POST", account(3), &accept).await;
+    accepted.assert_status(StatusCode::NO_CONTENT);
+    table.page.0.store(false, SeqCst);
     let send = async |who: u8, query: &str, number: u32| {
         let terms = terms_of(&table.read(1).await.body, number);
         let signature = envelope((3, 3), Side::Second, START, terms);
@@ -744,6 +752,7 @@ async fn an_admin_signs_for_the_organisation(pool: PgPool) {
     let signed = send(3, &organisation, 1).await;
     let body = signed.assert_status(StatusCode::OK);
     assert_eq!(body["side"], "second");
+    assert_eq!(body["organisations"], json!(["second"]));
     // The record names the person who signed.
     let signatures = &body["versions"][0]["signatures"];
     assert_eq!(signatures[0]["account"], hex(account(3).as_bytes()));
@@ -838,7 +847,7 @@ async fn a_removal_leaves_what_both_signed_whole_and_ends_the_rest(pool: PgPool)
     for (who, side) in [(1, "first"), (2, "second")] {
         let body = table.read(who).await.body;
         let expected = json!({ "side": side, "holds": 1, "project": before["project"],
-            "removed": true, "versions": [kept] });
+            "organisations": [], "removed": true, "versions": [kept] });
         assert_eq!(body, expected);
         let refused = table.write(who, version(3)).await;
         refused.assert_refused(StatusCode::CONFLICT, "request_removed");
@@ -897,9 +906,8 @@ async fn a_side_reports_what_the_other_one_wrote(pool: PgPool) {
     for lock in [false, true] {
         let sent = Some((account(1), words("From 1", "Two photos.", None)));
         assert_eq!(what(reported(2, lock).await), sent);
-        // Who was asked wrote nothing yet, and nobody else may ask.
+        // Who was asked wrote nothing yet.
         assert_eq!(reported(1, lock).await, None);
-        assert_eq!(reported(3, lock).await, None);
     }
     for (writer, number) in [(1, 1), (2, 2), (1, 3)] {
         let written = table.write(writer, version(number)).await;
@@ -910,6 +918,8 @@ async fn a_side_reports_what_the_other_one_wrote(pool: PgPool) {
     assert_eq!(what(reported(1, false).await), theirs);
     let theirs = Some((account(1), words("From 1", "Two photos.", Some(3))));
     assert_eq!(what(reported(2, false).await), theirs);
+    // Nobody else may ask, though both wrote.
+    assert_eq!(reported(3, false).await, None);
     // The time is that of the last of them.
     table
         .site

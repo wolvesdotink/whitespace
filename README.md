@@ -54,7 +54,7 @@ crates/       Rust library crates
     notifications Each account's list of what was done to it or decided about it, and the push that wakes its devices
     messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
     payments  The record of money: payments, an append-only ledger and the intents to transfer, setting up to receive money, the webhook of the payment provider, and the transfer worker
-    collaborations Requests of one person to another to work together, and their terms
+    collaborations Requests to a person or an organisation to work together, and their terms
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -757,7 +757,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 
 | Route | Signed | Does |
 |---|---|---|
-| `POST /moderation/reports` | yes | Report a post, a comment, a live story, a profile, an organisation, a project or, as one of its two sides, a request to work together. The answer is the reporter's confirmation; the same report again answers the first |
+| `POST /moderation/reports` | yes | Report a post, a comment, a live story, a profile, an organisation, a project or, as one of its two sides or for an organisation that is one, a request to work together. The answer is the reporter's confirmation; the same report again answers the first |
 | `POST /moderation/open-reports` | no | The same report without an account, but for a request to work together. The answer gives the code that reads what became of it |
 | `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case |
 | `POST /moderation/open-reports/complaint` | no | Complain about that decision with the code |
@@ -775,7 +775,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `GET /moderation/cases/{case_id}/request` | by a moderator | The reported words of one side of a request to work together, and whether the request still stands, with an entry in the staff log |
 | `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the content is no longer shown. The decision closes the case and writes an entry in the staff log |
 | `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments, stories, profile and requests to work together and of the organisations and projects they own, newest first, in pages |
-| `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
+| `GET /moderation/reports` | yes | The caller's own reports, or with `organisation` those of an organisation, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |
 | `POST /moderation/cases/{case_id}/suspension-end` | by a moderator | End the suspension the case's decision made before its time, with reasons for the person, and an entry in the staff log |
@@ -863,7 +863,7 @@ An organisation owns and joins projects through its owners and admins, who name 
 
 ## Collaborations
 
-The collaborations module in `crates/modules/collaborations` keeps requests of one person to another to work together, in the Postgres schema `collaborations`. Both sides of an accepted one write terms and sign them, in the format of the [collaborations protocol](docs/protocol/collaborations.md). It follows [decision 0011](docs/decisions/0011-collaborations.md), of which requests to organisations and everything with a price come later. See its [README](crates/modules/collaborations/README.md).
+The collaborations module in `crates/modules/collaborations` keeps requests to a person or an organisation to work together, in the Postgres schema `collaborations`. Both sides of an accepted one write terms and sign them, in the format of the [collaborations protocol](docs/protocol/collaborations.md). It follows [decision 0011](docs/decisions/0011-collaborations.md), of which everything with a price comes later. See its [README](crates/modules/collaborations/README.md).
 
 | Route | Signed | Does |
 | --- | --- | --- |

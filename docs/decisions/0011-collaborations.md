@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Of step 2 the reports are built, in the hub and in both apps, and no build of the phone app offers requests before the whole step is there. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Of step 2 the reports are built, in the hub and in both apps, and requests to and of organisations in the hub. No build of the phone app offers requests before the whole step is there. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -49,7 +49,7 @@ They meet through traits in `ws-core`, as today. Rejected: all of it in `payment
 
 ### Reports
 
-Until reports are built, the hub refuses the settings "everyone" and "accounts they follow", so nobody receives what they cannot report. The first four points are for the owner to confirm, questions 10 to 13.
+The hub took the settings "everyone" and "accounts they follow" only once reports were built, so that nobody receives what they cannot report. The first four points are for the owner to confirm, questions 10 to 13.
 
 **A. What a removal does.** The hub holds the words, so the outcome is `removed`, as for a post.
 
@@ -69,7 +69,7 @@ Rejected: hiding only the words, because a person could still accept what they c
 
 **E. A report answers nothing.** The request stays open, and the person declines it or blocks the account. Rejected: declining at once, which tells the sender within the minute.
 
-**F. Only the two sides report**, with an account, also behind a block. There is no report without an account and no order of an authority, because nobody else can know a request. For an organisation its owners and admins report, and the statement about what it wrote goes to the organisation by the rules of its posts. Rejected: a report by link, as for a post. The hub could not tell a side from somebody who guesses ids.
+**F. Only the two sides report**, with an account, also behind a block. There is no report without an account and no order of an authority, because nobody else can know a request. For an organisation its owners and admins report. The report is the organisation's, as the request is: all of them read what became of it, and it has one complaint. The statement about what it wrote goes to the organisation by the rules of its posts. Rejected: a report of the admin who sends it, which the next one could neither read nor contest. Rejected: a report by link, as for a post. The hub could not tell a side from somebody who guesses ids.
 
 **G. Figures attached to a request come later**, in step 22. The settings do not need them, and they need new questions to the social and the posts module. Rejected: holding back the reports for them.
 

@@ -28,10 +28,9 @@ use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId,
-    CheckoutId, CheckoutState, CollaborationChange, CollaborationChanged, ConnectedAccountId,
-    Currency, FixedRate, LimitClass, Money, OrganisationAccounts, PaymentProvider, PayoutStatus,
-    ProjectsOpen, SubscriptionId, SubscriptionState, UsageKind, VoicesOpen, WebhookEvent,
-    begin_write, parse_hex,
+    CheckoutId, CheckoutState, ConnectedAccountId, Currency, FixedRate, LimitClass, Money,
+    OrganisationAccounts, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId,
+    SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
@@ -3309,6 +3308,48 @@ async fn invited(setup: &Setup, by: &Device, who: &Device, path: &str, role: &st
     reply.header("location").to_owned()
 }
 
+/// Whether the list of `org` tells `by` of `about`.
+async fn hears(site: &Site, by: &Device, org: &Device, about: &Value) -> bool {
+    let told = told(site, by, &as_org(NOTIFICATIONS, org)).await;
+    told.contains(&about.to_string())
+}
+
+/// Asserts that no operation below `module` acts for `org` when one of `others`
+/// asks with the body `words`. Returns how many there are. `filled` holds what
+/// stands in a path, and what to write there.
+async fn refused_to(
+    site: &Site,
+    org: &Device,
+    others: [&Device; 2],
+    (module, filled): (&str, &[(&str, &str)]),
+    words: &Value,
+) -> usize {
+    let doc = site.own(others[0], "/openapi.json").await;
+    let mut asked = 0;
+    for (route, operations) in doc["paths"].as_object().unwrap() {
+        // Its body holds a signature, so the test of the terms asks it.
+        if !route.starts_with(module) || route.ends_with("/signatures") {
+            continue;
+        }
+        let fill = |at: String, (name, value): &(&str, &str)| at.replace(name, value);
+        let at = as_org(&filled.iter().fold(route.clone(), fill), org);
+        for (method, operation) in operations.as_object().unwrap() {
+            // An unsigned read acts for nobody.
+            if operation["security"] != json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]) {
+                continue;
+            }
+            let body = operation.get("requestBody").map(|_| words.to_string());
+            let body = body.as_deref().unwrap_or_default();
+            for by in others {
+                let request = site.setup.signed(by, &method.to_uppercase(), &at, body);
+                not_acting(&site.setup.send(request).await);
+            }
+            asked += 1;
+        }
+    }
+    asked
+}
+
 /// Fails also for a new operation on a project that takes no organisation.
 #[sqlx::test(migrations = false)]
 async fn only_owners_and_admins_act_for_an_organisation_in_a_project(pool: PgPool) {
@@ -3341,32 +3382,14 @@ async fn only_owners_and_admins_act_for_an_organisation_in_a_project(pool: PgPoo
     let words = json!({"name": "Moss", "description": "", "creation_key": "03".repeat(16),
                        "account": id(stranger), "role": "admin",
                        "replaces": {"name": "Moss Film", "description": ""}});
-    let doc = site.own(owner, "/openapi.json").await;
-    let mut asked = 0;
-    for (route, operations) in doc["paths"].as_object().unwrap() {
-        if !route.starts_with("/projects") {
-            continue;
-        }
-        let (theirs, ours) = (id(stranger), "0e".repeat(16));
-        let at = route.replace("/projects/{id}", &project);
-        let at = at
-            .replace("{account}", &theirs)
-            .replace("{invitation_id}", &ours);
-        for (method, operation) in operations.as_object().unwrap() {
-            // An unsigned read acts for nobody.
-            if operation["security"] != json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]) {
-                continue;
-            }
-            let body = operation.get("requestBody").map(|_| words.to_string());
-            let method = method.to_uppercase();
-            for by in [&editor, stranger] {
-                let body = body.as_deref().unwrap_or_default();
-                let request = setup.signed(by, &method, &as_org(&at, &org), body);
-                not_acting(&setup.send(request).await);
-            }
-            asked += 1;
-        }
-    }
+    let (theirs, unknown) = (id(stranger), "0e".repeat(16));
+    let filled = [
+        ("/projects/{id}", project.as_str()),
+        ("{account}", &theirs),
+        ("{invitation_id}", &unknown),
+    ];
+    let below = ("/projects", &filled[..]);
+    let asked = refused_to(&site, &org, [&editor, stranger], below, &words).await;
     assert_eq!(asked, 16);
     assert_eq!(
         site.own(owner, &as_org(&project, &org)).await["name"],
@@ -3410,34 +3433,8 @@ async fn an_organisation_joins_a_project_through_its_admins(pool: PgPool) {
     // Those who act for it there are told, and see the invitation.
     site.run_outbox().await;
     let invitation = json!({"kind": "project_invited", "project": reply.json()["project"]});
-    // So they are of a request to work together. No organisation gets one yet,
-    // so a row stands in for it.
-    let request = [13_u8; 16];
-    let row = "INSERT INTO collaborations.requests
-                   (id, sender, recipient, client_key, title, brief, expires_at)
-               VALUES ($1, $2, $3, $1, 'A walk', 'Two photos.', now() + interval '1 day')";
-    let row = sqlx::query(row).bind(&request[..]);
-    let row = row.bind(&creator.account.as_bytes()[..]);
-    let row = row.bind(&org.account.as_bytes()[..]);
-    row.execute(setup.state.pool()).await.unwrap();
-    let asked = CollaborationChanged {
-        request: hex(&request),
-        account: id(&org),
-        change: CollaborationChange::Requested,
-    };
-    let mut tx = begin_write(setup.state.pool()).await.unwrap();
-    ws_core::publish(&mut tx, &asked).await.unwrap();
-    tx.commit().await.unwrap();
-    site.run_outbox().await;
-    let asked = json!({"kind": "collaboration_requested", "request": asked.request});
-    for about in [invitation, asked] {
-        let told_of = async |by: &Device| {
-            let told = told(&site, by, &as_org(NOTIFICATIONS, &org)).await;
-            told.contains(&about.to_string())
-        };
-        assert!(told_of(&admin).await, "{about}");
-        assert!(!told_of(&editor).await, "{about}");
-    }
+    assert!(hears(&site, &admin, &org, &invitation).await);
+    assert!(!hears(&site, &editor, &org, &invitation).await);
     let list = as_org("/projects/invitations", &org);
     let list = site.own(&admin, &list).await["invitations"].clone();
     assert_eq!(list[0]["id"], reply.json()["id"]);
@@ -3466,6 +3463,114 @@ async fn an_organisation_joins_a_project_through_its_admins(pool: PgPool) {
             .await,
     );
     refused(&setup.call(owner, "GET", &page).await, 404, "not_found");
+}
+
+/// The limits, the states and the terms are those of two people, so this asks
+/// what an organisation adds.
+#[sqlx::test(migrations = false)]
+async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, person) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let requests = "/collaborations/requests";
+    let words = |to: &Device| {
+        json!({
+            "account": id(to), "title": "A walk", "brief": "Come alone.",
+            "creation_key": "0a".repeat(16), "requests_from": "everyone",
+            "number": 1, "owner": "first", "answer_days": 7, "change_rounds": 2,
+            "public_days": 90, "shares_figures": false, "agreed": "", "note": "",
+            "parts": [{"kind": "post", "by": "first", "shows": "The door.", "last_day": 20_833}],
+        })
+    };
+    let (theirs, unknown) = (id(person), "0e".repeat(16));
+    let filled = [("{account}", theirs.as_str()), ("{id}", &unknown)];
+    let below = ("/collaborations", &filled[..]);
+    let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
+    assert_eq!(asked, 12);
+
+    // Whoever chose nothing takes requests from an organisation while its page
+    // is public, and none from its admin.
+    let send = async |by: &Device, path: &str, to: &Device| {
+        tell(setup, by, "POST", path, &words(to)).await
+    };
+    let for_org = as_org(requests, &org);
+    let own = send(&admin, requests, person).await;
+    refused(&own, 422, "not_reachable");
+    run(setup.state.pool(), PAGES_DOWN).await;
+    let down = send(&admin, &for_org, person).await;
+    refused(&down, 409, "page_not_public");
+    run(setup.state.pool(), PAGES_UP).await;
+    let sent = send(&admin, &for_org, person).await;
+    worked(&sent);
+    let sent = sent.json()["id"].clone();
+    let listed = async |by: &Device, path: &str| site.own(by, path).await["requests"].clone();
+    let received = listed(person, "/collaborations/requests/received").await;
+    let from = (&received[0]["account"], &received[0]["is_organisation"]);
+    assert_eq!(from, (&json!(id(&org)), &json!(true)));
+    let list = "/collaborations/requests/sent";
+    assert_eq!(listed(owner, &as_org(list, &org)).await[0]["id"], sent);
+    assert_eq!(listed(&admin, list).await, json!([]));
+
+    // A removal is the organisation's, and counts for who owned it.
+    let named = json!({"collaboration_request_id": sent});
+    let mut content = json!({"kind": "request", "author": id(&org)});
+    content["collaboration_request_id"] = sent;
+    let removal = site.case_of(named, content).await;
+    site.decide(&removal, removed()).await;
+    site.run_outbox().await;
+    let statements = as_org(STATEMENTS, &org);
+    for (by, shown) in [(&admin, json!(removal)), (&editor, Value::Null)] {
+        let read = site.own(by, &statements).await["request_statements"].clone();
+        assert_eq!(read[0]["case_id"], shown);
+    }
+    let about = json!({"kind": "request_removed", "case_id": removal});
+    assert!(hears(&site, &admin, &org, &about).await);
+    let next = post_case(&site, owner, Some(&org)).await;
+    assert_eq!(case(&site, &next).await["owner_removals"], 1);
+
+    // It says who may ask it, as a person does. It follows nobody.
+    let closed = send(person, requests, &org).await;
+    refused(&closed, 422, "not_reachable");
+    let setting = as_org("/collaborations/requests-from", &org);
+    let following = json!({"requests_from": "following"});
+    let odd = tell(setup, &admin, "PUT", &setting, &following).await;
+    refused(&odd, 400, "malformed");
+    worked(&tell(setup, &admin, "PUT", &setting, &words(person)).await);
+    run(setup.state.pool(), PAGES_DOWN).await;
+    let closed = send(person, requests, &org).await;
+    refused(&closed, 422, "not_reachable");
+    run(setup.state.pool(), PAGES_UP).await;
+    let sent = send(person, requests, &org).await;
+    worked(&sent);
+    let sent = sent.json()["id"].clone();
+    site.run_outbox().await;
+    let about = json!({"kind": "collaboration_requested", "request": sent});
+    assert!(hears(&site, &admin, &org, &about).await);
+    assert!(!hears(&site, &editor, &org, &about).await);
+
+    // An admin reports for it, and the report is the organisation's.
+    let reports = "/moderation/reports";
+    let report = json!({"category": "harassment", "ground": "guideline",
+                        "explanation": "It mocks us.", "collaboration_request_id": sent});
+    let mut other = report.clone();
+    other["collaboration_request_id"] = Value::Null;
+    other["account"] = json!(id(person));
+    let for_org = as_org(reports, &org);
+    for (by, path, body, status, code) in [
+        (&admin, reports, &report, 404, "request_not_found"),
+        (&editor, &for_org, &report, 404, "organisation_not_found"),
+        (&admin, &for_org, &other, 400, "malformed"),
+    ] {
+        refused(&tell(setup, by, "POST", path, body).await, status, code);
+    }
+    worked(&tell(setup, &admin, "POST", &for_org, &report).await);
+    let read = async |by: &Device, path: &str| site.own(by, path).await["request_reports"].clone();
+    let read_by_owner = read(owner, &for_org).await;
+    assert_eq!(read_by_owner[0]["collaboration_request_id"], sent);
+    assert_eq!(read(&admin, reports).await, json!([]));
 }
 
 #[sqlx::test(migrations = false)]

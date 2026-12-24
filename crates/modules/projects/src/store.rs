@@ -17,12 +17,12 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
     AppState, Event, LookupError, LookupFuture, Page, Position, ProjectAnnounced, ProjectDeleted,
-    ProjectFounder, ProjectFounding, ProjectPlaceOffered, begin_write, hex,
+    ProjectFounder, ProjectFounding, ProjectPlaceOffered, begin_write, hex, public_organisations,
 };
 use ws_protocol::AccountId;
 
 use crate::PlaceRecords;
-use crate::acting::{Acting, public_organisations, standing};
+use crate::acting::{Acting, standing};
 use crate::error::{Code, Failure};
 use crate::members::write_role;
 

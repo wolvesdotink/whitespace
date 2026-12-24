@@ -3,10 +3,10 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Site, TestBlockCheck, TestGraph, TestStanding, account, hex};
+use common::{Site, TestBlockCheck, TestStanding, account, hex};
 use serde_json::json;
 use sqlx::PgPool;
-use ws_collaborations::{Collaborations, RequestRecords};
+use ws_collaborations::RequestRecords;
 use ws_core::{CollaborationRequests, RequestPlace, parse_hex};
 
 const NOT_REACHABLE: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "not_reachable");
@@ -64,29 +64,6 @@ async fn an_account_chooses_who_may_ask_it(pool: PgPool) {
     let odd = json!({"requests_from": "friends"});
     let odd = site.tell("PUT", account(2), "/requests-from", odd).await;
     odd.assert_refused(StatusCode::BAD_REQUEST, "malformed");
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_hub_that_is_not_open_takes_requests_from_nobody_unverified(pool: PgPool) {
-    let site = Site::with_state(pool, Collaborations::new(), |s| {
-        s.with_follow_graph(TestGraph)
-    })
-    .await;
-    let one = site.person(1).await;
-    for (from, closed) in [
-        ("everyone", true),
-        ("following", true),
-        ("verified_organisations", false),
-        ("nobody", false),
-    ] {
-        let body = json!({ "requests_from": from });
-        let reply = site.tell("PUT", one, "/requests-from", body).await;
-        if closed {
-            reply.assert_refused(StatusCode::FORBIDDEN, "requests_closed");
-        } else {
-            reply.assert_status(StatusCode::NO_CONTENT);
-        }
-    }
 }
 
 #[sqlx::test(migrations = false)]

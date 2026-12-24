@@ -443,6 +443,16 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
     })
 }
 
+/// Whether the query names an organisation to act for. Refuses any other
+/// parameter. Whoever reads the role refuses one that is there twice.
+pub(super) fn organisation_query(signed: &SignedRequest) -> Result<bool, Failure> {
+    let is_known = |(name, _): &(Vec<u8>, Vec<u8>)| name == b"organisation";
+    if !signed.query_pairs().iter().all(is_known) {
+        return Err(malformed("This route takes no query but `organisation`."));
+    }
+    Ok(!signed.query_pairs().is_empty())
+}
+
 /// The one value of the query's `cursor`, or `None` without one.
 pub(super) fn one_cursor<'a>(
     cursors: impl Iterator<Item = &'a [u8]>,

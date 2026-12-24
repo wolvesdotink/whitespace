@@ -49,9 +49,6 @@ pub enum Code {
     /// `request_removed`: a decision of a moderator withholds the request, so
     /// neither side writes or signs.
     RequestRemoved,
-    /// `requests_closed`: this hub takes no requests from everyone or from
-    /// followed accounts yet.
-    RequestsClosed,
     /// `invalid_terms`: the terms break a rule of section 6 of
     /// `docs/protocol/collaborations.md`, or the hub finds them too long.
     InvalidTerms,
@@ -63,8 +60,8 @@ pub enum Code {
     VersionLimitReached,
     /// `last_day_passed`: the last day of a part has passed.
     LastDayPassed,
-    /// `page_not_public`: the organisation the caller signs for has no public
-    /// page, so it owns and joins no project.
+    /// `page_not_public`: the organisation the caller acts for has no public
+    /// page, so it sends no request, and owns and joins no project.
     PageNotPublic,
     /// The code of section 8 of `docs/protocol/collaborations.md` for a
     /// signature that does not verify.
@@ -94,7 +91,6 @@ impl RefusalCode for Code {
             Self::RequestNotFound => "request_not_found",
             Self::RequestAnswered => "request_answered",
             Self::RequestRemoved => "request_removed",
-            Self::RequestsClosed => "requests_closed",
             Self::InvalidTerms => "invalid_terms",
             Self::InvalidNote => "invalid_note",
             Self::TermsChanged => "terms_changed",
@@ -123,7 +119,6 @@ impl RefusalCode for Code {
             | Self::TermsChanged
             | Self::VersionLimitReached
             | Self::PageNotPublic => StatusCode::CONFLICT,
-            Self::RequestsClosed => StatusCode::FORBIDDEN,
             Self::RequestNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::NotReachable | Self::LastDayPassed => StatusCode::UNPROCESSABLE_ENTITY,

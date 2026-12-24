@@ -9,9 +9,11 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use tracing::error;
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
+use crate::transaction::deleted;
 use crate::{
-    AppState, Caller, LookupError, LookupFuture, Problem, SignedRequest, Standing, begin_write,
-    loggable_database_error, parse_hex,
+    AppState, Caller, Failure, LookupError, LookupFuture, PageKind, PageStanding, Problem,
+    RefusalCode, SignedRequest, Standing, begin_read_as, begin_write, loggable_database_error,
+    parse_hex,
 };
 
 /// The least role in an organisation that an act for it needs. Each includes
@@ -197,6 +199,75 @@ pub async fn reading_member(
         }
         Err(problem) => Err(problem),
     }
+}
+
+/// Begins a writing transaction of the [`acting_account`], which acts on
+/// `other`: both are locked against deletion until its end, and so is the role.
+/// Returns the account and the standing of `other`. Refuses a deleted one that
+/// acts.
+///
+/// # Errors
+///
+/// Those of [`acting_account`], and 410 `account_deleted`.
+pub async fn begin_acting_on<C: RefusalCode>(
+    state: &AppState,
+    signed: &SignedRequest,
+    role: ActingRole,
+    other: &AccountId,
+) -> Result<(Transaction<'static, Postgres>, AccountId, Standing), Failure<C>> {
+    let mut tx = begin_write(state.pool()).await?;
+    let account = acting_account_on(state, &mut tx, signed, role, &[*other]).await?;
+    let Some(standing) = state.account_standing() else {
+        return Err(Failure::Internal("the app has no account standing"));
+    };
+    let accounts = [account, *other];
+    let standings = standing.lock_standing(&mut tx, &accounts).await?;
+    match standings.as_slice() {
+        [Standing::Deleted, _] => Err(deleted()),
+        [_, other] => Ok((tx, account, *other)),
+        _ => Err(Failure::Internal("a standing for each account is missing")),
+    }
+}
+
+/// Begins a reading transaction of the [`reading_account`]: every query in it
+/// sees one snapshot.
+///
+/// # Errors
+///
+/// Those of [`reading_account`], and 410 `account_deleted`.
+pub async fn begin_reading<C: RefusalCode>(
+    state: &AppState,
+    signed: &SignedRequest,
+    role: ActingRole,
+) -> Result<(Transaction<'static, Postgres>, AccountId), Failure<C>> {
+    let account = reading_account(state, signed, role).await?;
+    let Some(standing) = state.account_standing() else {
+        return Err(Failure::Internal("the app has no account standing"));
+    };
+    let tx = begin_read_as::<C>(state.pool(), standing, &account).await?;
+    Ok((tx, account))
+}
+
+/// Those of `accounts` that are organisations whose page everybody reads now.
+/// Locks nothing.
+///
+/// # Errors
+///
+/// [`LookupError`] when the database fails.
+pub async fn public_organisations(
+    state: &AppState,
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<AccountId>, LookupError> {
+    let mut public = Vec::new();
+    for pages in state.pages() {
+        if pages.kind() == PageKind::Organisation {
+            let known = pages.known(conn, accounts).await?;
+            let shown = known.iter().filter(|(_, s)| *s == PageStanding::Shown);
+            public.extend(shown.map(|(id, _)| *id));
+        }
+    }
+    Ok(public)
 }
 
 fn failed(error: &LookupError) -> Problem {

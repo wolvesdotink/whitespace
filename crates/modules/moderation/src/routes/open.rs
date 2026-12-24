@@ -6,7 +6,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::response::Response;
-use ws_core::{AppState, Problem};
+use ws_core::{AppState, Problem, begin_write};
 
 use super::bodies::{
     ComplaintReceived, NewOpenComplaint, NewReport, OwnReportList, ReportCode, ReportReceived,
@@ -60,7 +60,8 @@ pub(super) async fn post_open_report(
     let code = code_of(body.request_id.as_deref())?;
     let report = parse_report(body)?;
     let with = reporting(&state)?;
-    let written = store::report(state.pool(), with, &person_of(&code), &report).await?;
+    let tx = begin_write(state.pool()).await?;
+    let written = store::report(tx, with, &person_of(&code), &report).await?;
     Ok(answer(written, |received| ReportReceived {
         report_id: hex(&received.report_id),
         received_at: received.received_at,

@@ -4,9 +4,10 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use ws_core::{
-    ActingRole, AppState, Problem, SignedRequest, begin_write, contesting_account, reading_member,
+    ActingRole, AppState, Problem, SignedRequest, acting_account_on, begin_write,
+    contesting_account, parse_hex, reading_account, reading_member,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{
     AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnOrganisationReport,
@@ -15,13 +16,14 @@ use super::bodies::{
     StatementOrganisation, StatementProject,
 };
 use super::parse::{
-    malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
+    malformed, next_cursor, organisation_query, parse_complaint, parse_report, read_time_cursor,
+    time_cursor,
 };
 use super::{
     PROBLEM, answer, comments, content_ref, pages, posts, reporting, standing, stories, words_view,
 };
 use crate::error::Failure;
-use crate::store::{self, Named, OwnDecision, PageOf, Person, Verdict};
+use crate::store::{self, Named, OwnDecision, PageOf, Person, Reported, Verdict};
 use crate::{Ground, Outcome, hex};
 
 /// Report a post, a comment, a story, a profile, an organisation, a project or a
@@ -34,7 +36,9 @@ use crate::{Ground, Outcome, hex};
 /// takes the report: once its owner changes them, a report opens a case of its
 /// own. The same holds for a report of a request to work together, which is
 /// about what the other side wrote in it, in whatever state it is; only its two
-/// sides can send one. A report of illegal content is a notice of
+/// sides can send one. If a side is an organisation, an owner or an admin
+/// sends it with `organisation`, and it is the organisation's: it reads the
+/// report, its outcome and its complaint. A report of illegal content is a notice of
 /// article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
 /// material, gives the reporter's name and email address. The report opens a
 /// case for the content, or joins its open case. The answer is the reporter's
@@ -45,15 +49,16 @@ use crate::{Ground, Outcome, hex};
     post,
     path = "/reports",
     tag = "moderation",
+    params(("organisation" = Option<String>, Query, description = "The id of the organisation to report a request to work together for, 32 lowercase hex digits.")),
     request_body = NewReport,
     security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The hub took the report now.", body = ReportReceived),
         (status = 200, description = "The caller reported this content in its open case before: the first report, unchanged.", body = ReportReceived),
-        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the query holds anything but one `organisation`, or names one for a report of anything but a request to work together. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`reports_set_aside`: a moderator found reports of this account manifestly unfounded, warned it, and set its reports aside until the time in the member `until`. A report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm` still goes through.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. The same code for the query `organisation`: the caller is no owner or admin of an organisation with this id that has a voice key. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
     ),
@@ -62,9 +67,7 @@ pub(super) async fn post_report(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
-    if !signed.query_pairs().is_empty() {
-        return Err(malformed("This route takes no query."));
-    }
+    let for_organisation = organisation_query(&signed)?;
     let body: NewReport = signed.json()?;
     if body.request_id.is_some() {
         return Err(malformed(
@@ -72,8 +75,27 @@ pub(super) async fn post_report(
         ));
     }
     let report = parse_report(body)?;
-    let reporter = Person::Account(signed.caller().account());
-    let written = store::report(state.pool(), reporting(&state)?, &reporter, &report).await?;
+    if for_organisation && !matches!(report.named, Reported::Request(_)) {
+        return Err(malformed(
+            "An organisation reports a request to work together and nothing else.",
+        ));
+    }
+    let with = reporting(&state)?;
+    let mut tx = begin_write(state.pool()).await?;
+    let mut others = Vec::new();
+    let named = signed.query_values(b"organisation").next();
+    if let (Reported::Request(id), Some(organisation)) = (report.named, named.and_then(parse_hex)) {
+        // The other side, whose account is locked together with the two that
+        // act. It never changes, and a stranger is refused before they learn it.
+        let organisation = AccountId::from_bytes(organisation);
+        let read = with
+            .requests
+            .reported_request(&mut tx, &id, &organisation, false);
+        others.extend(read.await?.map(|request| request.author));
+    }
+    let role = ActingRole::Admin;
+    let reporter = acting_account_on(&state, &mut tx, &signed, role, &others).await?;
+    let written = store::report(tx, with, &Person::Account(reporter), &report).await?;
     Ok(answer(written, |received| ReportReceived {
         report_id: hex(&received.report_id),
         received_at: received.received_at,
@@ -329,12 +351,16 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
     get,
     path = "/reports",
     tag = "moderation",
-    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose reports to read, 32 lowercase hex digits. The caller is one of its owners or admins."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "A page of the caller's reports, newest first.", body = OwnReportList),
-        (status = 400, description = "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 200, description = "A page of the caller's reports, or of those of the organisation, newest first.", body = OwnReportList),
+        (status = 400, description = "`malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn list_own_reports(
@@ -342,7 +368,7 @@ pub(super) async fn list_own_reports(
     signed: SignedRequest,
 ) -> Result<Json<OwnReportList>, Failure> {
     let after = read_time_cursor(&signed)?;
-    let reporter = Person::Account(signed.caller().account());
+    let reporter = Person::Account(reading_account(&state, &signed, ActingRole::Admin).await?);
     let page = store::own_reports(state.pool(), &reporter, after).await?;
     Ok(Json(report_list(page)))
 }
@@ -474,10 +500,7 @@ pub(super) async fn post_complaint(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
-    let is_known = |(name, _): &(Vec<u8>, Vec<u8>)| name == b"organisation";
-    if !signed.query_pairs().iter().all(is_known) {
-        return Err(malformed("This route takes no query but `organisation`."));
-    }
+    organisation_query(&signed)?;
     let (contested, explanation) = parse_complaint(signed.json()?)?;
     let mut tx = begin_write(state.pool()).await?;
     let complainant = contesting_account(&state, &mut tx, &signed, ActingRole::Admin).await?;
