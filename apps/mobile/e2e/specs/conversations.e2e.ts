@@ -227,6 +227,11 @@ test("words of any length fit, a block stops messages, and messages that do not 
   await expect(message(page, long)).toContainText("Sent.");
   // The newest message is taller than what shows, so its end does.
   await expect(message(page, long).getByText(/Sent\.$/)).toBeInViewport({ ratio: 1 });
+  // Also for somebody who read further up as they sent it.
+  await page.getByRole("heading", { level: 1 }).scrollIntoViewIfNeeded();
+  await expect(message(page, long).getByText(/Sent\.$/)).not.toBeInViewport();
+  await write(page, "Did you read it?");
+  await expect(message(page, "Did you read it?").getByText(/Sent\.$/)).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalOverflow(page, "conversation at 200 percent");
   await shoot(page, "conversation at 200 percent");
 
