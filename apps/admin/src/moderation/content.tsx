@@ -562,6 +562,12 @@ export function ReportedStory({
                 onPlays={() => playing.onPlays(0)}
               />
             )}
+            {shown.story.words !== null && (
+              <Quoted label={t("case.story_words")} text={shown.story.words.text} />
+            )}
+            {shown.story.hasMention && (
+              <Text>{t("case.story_mention", { account: shown.story.mentioned ?? "gone" })}</Text>
+            )}
           </>
         )}
         {shown !== null && shown.kind !== "story" && (

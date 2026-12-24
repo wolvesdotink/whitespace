@@ -9,7 +9,7 @@ use ws_core::{
     KeyDirectory, ManifestReceipt, ManifestRecords, ObjectHints, PageKind, PageStanding, Reader,
     read_as_member, without_blocked,
 };
-use ws_protocol::story::{SignedStory, StoryContent};
+use ws_protocol::story::{MentionOpening, SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::{
@@ -66,6 +66,8 @@ pub(crate) struct Served {
     pub(crate) hints: Vec<ObjectHints>,
     /// The objects of the manifest the hub delisted. Empty for a text story.
     pub(crate) delisted: Vec<ContentId>,
+    /// The opening of its mention.
+    pub(crate) mention: Option<Vec<u8>>,
 }
 
 impl Served {
@@ -293,8 +295,9 @@ async fn by_shown_authors(
 /// the hub clock, those [`servable`] and [`by_shown_authors`] keep. One
 /// snapshot. Fails with `sign_in_required`
 /// for an account that keeps its stories from `reader`, whether it has any
-/// or not. None for an account [`shown`] leaves out, unless it is a project
-/// that `member` reads as one of its members.
+/// or not. A mention of an account that is closed or deleted is left out. None
+/// for an account [`shown`] leaves out, unless it is a project that `member`
+/// reads as one of its members.
 pub(crate) async fn live(
     state: &AppState,
     directory: &dyn KeyDirectory,
@@ -324,13 +327,16 @@ pub(crate) async fn live(
         .iter()
         .map(|s| s.story_id.to_bytes().to_vec())
         .collect();
-    let rows: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT story_id, envelope, record
+    let rows: Vec<BodyRow> = sqlx::query_as(
+        "SELECT story_id, envelope, record, mention
          FROM stories.stories WHERE story_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
+    let openings = rows.iter().filter_map(|(.., mention)| mention.as_deref());
+    let mentioned = openings.map(mentioned_in).collect::<Result<Vec<_>, _>>()?;
+    let hidden = standing.hidden(&mut tx, &mentioned).await?;
     let manifests = manifest_ids(&stories);
     let (hints, delisted) = if manifests.is_empty() {
         (Vec::new(), Vec::new())
@@ -342,14 +348,14 @@ pub(crate) async fn live(
     };
     tx.commit().await?;
 
-    let mut bodies: HashMap<Vec<u8>, (Vec<u8>, Vec<u8>)> = rows
+    let mut bodies: HashMap<Vec<u8>, _> = rows
         .into_iter()
-        .map(|(id, envelope, record)| (id, (envelope, record)))
+        .map(|(id, envelope, record, mention)| (id, (envelope, record, mention)))
         .collect();
     stories
         .into_iter()
         .map(|story| {
-            let (envelope, record) = bodies
+            let (envelope, record, mention) = bodies
                 .remove(&story.story_id.to_bytes()[..])
                 .ok_or(Failure::Internal("a live story without its envelope"))?;
             let named = |manifest: ContentId| story.manifest_id == Some(manifest);
@@ -367,10 +373,25 @@ pub(crate) async fn live(
                     .filter(|(manifest, _)| named(*manifest))
                     .map(|(_, object)| *object)
                     .collect(),
+                mention: match mention {
+                    Some(opening) if hidden.contains(&mentioned_in(&opening)?) => None,
+                    mention => mention,
+                },
                 story,
             })
         })
         .collect()
+}
+
+/// The bytes of a story: its id, its envelope, its record and the opening of its
+/// mention.
+type BodyRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+/// The account a stored opening names.
+fn mentioned_in(opening: &[u8]) -> Result<AccountId, Failure> {
+    MentionOpening::from_bytes(opening)
+        .map(|opening| opening.account())
+        .map_err(|_| Failure::Internal("a stored opening does not parse"))
 }
 
 /// How many accounts one answer of `GET /stories/following` holds at

@@ -365,6 +365,14 @@ export function fakeHub(
             .split(",")
             .map((post_id) => ({ post_id, liked: false })),
         });
+      case "GET /social/story-likes":
+        return answer(200, { story_ids: [], next_cursor: null });
+      case "PUT /social/story-likes/{post_id}":
+        return answer(200, { story_id: named, liked: true });
+      case "DELETE /social/story-likes/{post_id}":
+        return next === undefined ? new Response(null, { status: 204 }) : answer(0, null);
+      case "GET /social/story-likes/{post_id}/likers":
+        return answer(200, { story_id: named, total: 0, accounts: [], next_cursor: null });
       case "PUT /social/post-likes/{post_id}":
         return answer(200, { post_id: pathname.split("/")[3], liked: true });
       case "DELETE /social/post-likes/{post_id}":

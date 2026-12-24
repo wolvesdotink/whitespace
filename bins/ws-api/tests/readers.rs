@@ -372,6 +372,14 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
     let follow = format!("/social/following/{closed}");
     let followed = site.setup.call(&site.people[0], "PUT", &follow).await;
     assert!(followed.status.is_success(), "{:?}", followed.body);
+    let (naming, opening) = {
+        let at = site.setup.now().as_secs();
+        stories::naming(&site.people[2], at, site.people[1].account)
+    };
+    let opening = json!(opening);
+    let sent = json!({ "mention": opening });
+    let named = stories::put_with(&site.setup, &site.people[2], &naming, sent).await;
+    assert_eq!(named.status, StatusCode::CREATED, "{:?}", named.body);
     let identity = ws_identity::IdentityDirectory::new();
     let case_id = [7; 16];
     for shown in [false, true] {
@@ -407,6 +415,8 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
             let items = list[member].as_array().map(Vec::len);
             assert_eq!(items, Some(usize::from(shown)), "{path}: {list}");
         }
+        let others = stories::live(&site.setup, &site.people[2]).await;
+        assert_eq!(stories::mentions(&others).contains(&opening), shown);
         // The root key still finds the account, for a sign-in on a new device.
         let key = URL_SAFE_NO_PAD.encode(site.people[1].root.verifying_key().as_bytes());
         let body = json!({"root_key": key}).to_string();

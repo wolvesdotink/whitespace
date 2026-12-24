@@ -199,6 +199,11 @@ impl Module for Stories {
                 "how often a story was viewed",
                 include_str!("../migrations/0008_views.sql"),
             ),
+            Migration::new(
+                9,
+                "who a story mentions",
+                include_str!("../migrations/0009_mention.sql"),
+            ),
         ]
     }
 
@@ -207,7 +212,11 @@ impl Module for Stories {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion(), export::end_with_project()]
+        vec![
+            export::erase_on_deletion(),
+            export::end_with_project(),
+            export::end_mentions_on_block(),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

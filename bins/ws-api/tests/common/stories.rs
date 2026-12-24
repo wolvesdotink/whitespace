@@ -4,8 +4,10 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use ws_protocol::story::{PublishedStory, Story, StoryContent};
-use ws_protocol::{ContentId, UnixTime};
+use ws_crypto::SymmetricKey;
+use ws_protocol::post::TextBlock;
+use ws_protocol::story::{MentionOpening, PublishedStory, Story, StoryContent};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::devices::{Device, Setup, hex};
 use super::hub::{Viewer, list, unb64};
@@ -21,12 +23,32 @@ pub fn signed(device: &Device, created_at: u64, content: StoryContent) -> Vec<u8
         .to_vec()
 }
 
+/// A text story of `device` that mentions `account`, and the opening of the
+/// mention as the hub takes and serves it.
+pub fn naming(device: &Device, created_at: u64, account: AccountId) -> (Vec<u8>, String) {
+    let key = SymmetricKey::generate().unwrap_or_else(|err| panic!("{err}"));
+    let opening = MentionOpening::new(account, key);
+    let story = TextBlock::new("At the lake together.")
+        .map(StoryContent::Text)
+        .and_then(|text| Story::new(device.account, UnixTime::from_secs(created_at), text))
+        .and_then(|story| story.with_mention(Some(&opening)).sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let opening = URL_SAFE_NO_PAD.encode(opening.to_bytes());
+    (story.as_bytes().to_vec(), opening)
+}
+
 pub fn id(envelope: &[u8]) -> String {
     ContentId::of(envelope).to_text()
 }
 
 pub async fn put(setup: &Setup, device: &Device, envelope: &[u8]) -> Reply {
-    let body = json!({ "story": URL_SAFE_NO_PAD.encode(envelope) }).to_string();
+    put_with(setup, device, envelope, json!({})).await
+}
+
+/// [`put`] with the members of `beside` in the body, such as `mention`.
+pub async fn put_with(setup: &Setup, device: &Device, envelope: &[u8], mut beside: Value) -> Reply {
+    beside["story"] = json!(URL_SAFE_NO_PAD.encode(envelope));
+    let body = beside.to_string();
     let path = format!("/stories/{}", id(envelope));
     setup.send(setup.signed(device, "PUT", &path, &body)).await
 }
@@ -38,6 +60,21 @@ pub async fn live(setup: &Setup, device: &Device) -> Value {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     assert_eq!(reply.header("cache-control"), "no-store");
     reply.json()
+}
+
+/// The openings of the mentions of a read by account, null for a story that
+/// names nobody.
+pub fn mentions(page: &Value) -> Vec<Value> {
+    let stories = page["stories"].as_array().into_iter().flatten();
+    stories.map(|story| story["mention"].clone()).collect()
+}
+
+/// `by` takes their name out of the story `envelope`. The hub says nothing of
+/// whether it was in there.
+pub async fn take_out(setup: &Setup, by: &Device, envelope: &[u8]) {
+    let path = format!("/stories/{}/mention", id(envelope));
+    let reply = setup.call(by, "DELETE", &path).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 }
 
 /// The story ids of a read by account, in its order.

@@ -1,15 +1,16 @@
 //! The rows of `notifications.notifications`, and the transactions that
 //! write and read them.
 //!
-//! A write takes, in this order: the standing of the accounts through
+//! A write takes, in this order: for a mention the row of the story through
+//! [`PublishedStories::lock_mentioned`], the standing of the accounts through
 //! [`AccountStanding::lock_standing`], then the account's row in
 //! `last_ids`. So a deletion either committed before and the write adds
 //! nothing, or waits for the write and its handler removes the row; and
 //! two writes for one account commit in the order of their `seq`.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, Standing, begin_write};
-use ws_protocol::AccountId;
+use ws_core::{AccountStanding, PublishedStories, Standing, begin_write};
+use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
 use crate::news;
@@ -21,13 +22,13 @@ use crate::news;
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`FREQUENT`] the hub keeps for an
-/// account, the newest by `seq`. The eight kinds together stay below a
+/// account, the newest by `seq`. The nine kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
 pub const ACTIVITY_KEPT: i64 = 12;
 
 /// The kinds that people cause as often as they like: other accounts, and
 /// with the comments it sends the account itself.
-const FREQUENT: [&str; 8] = [
+const FREQUENT: [&str; 9] = [
     "post_commented",
     "followed",
     "organisation_invited",
@@ -36,7 +37,11 @@ const FREQUENT: [&str; 8] = [
     "project_owned",
     "support_received",
     "collaboration_requested",
+    MENTIONED,
 ];
+
+/// The kind of a story that mentions the account.
+const MENTIONED: &str = "story_mentioned";
 
 /// The kind of a project that goes public. None may go unread, since a member
 /// has a week to leave, and one project makes one, of a member who joined it.
@@ -72,8 +77,8 @@ const ENDING: [&str; 7] = [
 ];
 
 /// How many notifications one page of the route holds: more than
-/// [`ACTIVITY_KEPT`] of each of the eight kinds.
-pub const PAGE: i64 = 100;
+/// [`ACTIVITY_KEPT`] of each of the nine kinds.
+pub const PAGE: i64 = 110;
 
 /// How many rows one read of the export takes.
 pub(crate) const BATCH: i64 = 100;
@@ -116,6 +121,9 @@ pub(crate) enum Subject {
     /// The review did not publish the account's comment with this id, or a
     /// moderator decided the account's appeal: the comments module says which.
     CommentDecided([u8; 33]),
+    /// The story with this id mentions the account: the stories module says
+    /// whose it is.
+    StoryMentioned([u8; 33]),
     /// The account with this id follows the account.
     Followed([u8; 16]),
     /// The organisation with this id invited the account.
@@ -188,6 +196,7 @@ impl Subject {
             Self::SuspensionEnded(_) => "suspension_ended",
             Self::PostCommented(_) => "post_commented",
             Self::CommentDecided(_) => "comment_decided",
+            Self::StoryMentioned(_) => MENTIONED,
             Self::Followed(_) => "followed",
             Self::OrganisationInvited(_) => "organisation_invited",
             Self::ProjectInvited(_) => "project_invited",
@@ -249,7 +258,7 @@ impl Subject {
             | Self::TermsSigned(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
-            Self::PostCommented(id) | Self::CommentDecided(id) => id,
+            Self::PostCommented(id) | Self::CommentDecided(id) | Self::StoryMentioned(id) => id,
         }
     }
 
@@ -297,9 +306,10 @@ impl Subject {
             SIGNED => Self::TermsSigned,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
-            "post_commented" | "comment_decided" => {
+            "post_commented" | "comment_decided" | MENTIONED => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
+                    MENTIONED => Self::StoryMentioned,
                     _ => Self::CommentDecided,
                 };
                 return <[u8; 33]>::try_from(id)
@@ -355,9 +365,48 @@ pub(crate) async fn add(
     made_at: i64,
 ) -> Result<(), Failure> {
     let mut tx = begin_write(pool).await?;
+    add_on(&mut tx, standing, account, subject, made_at).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Gives the account that the story `story_id` mentions its notification, made
+/// at `made_at`, or removes the one there is once the story mentions nobody.
+/// The story's row is locked meanwhile, so a name that is taken out finds the
+/// notification of it. Running it again changes nothing.
+pub(crate) async fn follow_mention(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    stories: &dyn PublishedStories,
+    story_id: &ContentId,
+    made_at: i64,
+) -> Result<(), Failure> {
+    let mut tx = begin_write(pool).await?;
+    if let Some(account) = stories.lock_mentioned(&mut tx, story_id).await? {
+        let subject = Subject::StoryMentioned(story_id.to_bytes());
+        add_on(&mut tx, standing, &account, subject, made_at).await?;
+    } else {
+        sqlx::query("DELETE FROM notifications.notifications WHERE kind = $1 AND subject = $2")
+            .bind(MENTIONED)
+            .bind(&story_id.to_bytes()[..])
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// [`add`] on the caller's transaction.
+async fn add_on(
+    tx: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    subject: Subject,
+    made_at: i64,
+) -> Result<(), Failure> {
     let mut named = vec![*account];
     named.extend(subject.follower());
-    let standings = standing.lock_standing(&mut tx, &named).await?;
+    let standings = standing.lock_standing(tx, &named).await?;
     match standings.as_slice() {
         [Standing::Active] | [Standing::Active, Standing::Active] | [Standing::Organisation] => {}
         _ => return Ok(()),
@@ -388,7 +437,7 @@ pub(crate) async fn add(
     .execute(&mut *tx)
     .await?;
     if added.rows_affected() > 0 {
-        news::added(&mut tx, account, seq).await?;
+        news::added(tx, account, seq).await?;
     }
     let is_frequent = FREQUENT.contains(&subject.kind());
     sqlx::query(
@@ -404,7 +453,6 @@ pub(crate) async fn add(
     .bind(if is_frequent { ACTIVITY_KEPT } else { KEPT })
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

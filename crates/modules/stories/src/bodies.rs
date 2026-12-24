@@ -15,6 +15,11 @@ pub struct NewStory {
     /// is on its account's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// For a story signed with a mention, its opening (section 7.6 of
+    /// docs/protocol/stories.md): the 16 bytes of the mentioned account's id
+    /// and the 32 of the opening key, in base64url without padding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mention: Option<String>,
 }
 
 /// A published story's id and its publication record.
@@ -59,6 +64,12 @@ pub struct StoryView {
     /// project, which nobody else reads. Absent for every other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub taken_off: bool,
+    /// The opening of the story's mention, as the author's app sent it. Absent
+    /// for a story without one, and once the name was taken out of it: a viewer
+    /// says nothing about either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub mention: Option<String>,
     /// The media manifest envelope the story names, in base64url without
     /// padding, or null for a text story.
     pub manifest: Option<String>,

@@ -12,7 +12,7 @@ import { AdvertisingChoice } from "../compose/AdvertisingChoice";
 import { recordingUpload, refusalText, WaitingStatus } from "../compose/ComposeScreen";
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
-import { altRoomOf, deviceLanguages, roomOf } from "../compose/rules";
+import { altRoomOf, deviceLanguages, roomOf, wordsRoomOf } from "../compose/rules";
 import { VoiceChoice } from "../compose/VoiceChoice";
 import { languagesOf } from "../compose/voices";
 import { isolate } from "../i18n/isolate";
@@ -25,8 +25,11 @@ import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { ImageStore } from "../state/images";
 import { holdsSigned, makingOf, stoppable, unfinishedStory } from "../state/storyDraft";
+import { MENTION_OPEN, MentionField } from "./MentionField";
+import { PictureWords } from "./PictureWords";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { StoryFrame } from "./StoryFrame";
+import { WordsField } from "./WordsField";
 
 /**
  * Writes a story, a text, a photo or a video, and publishes it. The story
@@ -37,7 +40,7 @@ import { StoryFrame } from "./StoryFrame";
  * panel, a text below it.
  * "Add a photo" shows where the platform can pick one: the photo then takes
  * the text's place, with a field for its description, until "Remove photo"
- * brings the text back. "Add a video" does the same where the build offers
+ * brings the text back. Under the description stands a field for words over the picture. "Add a video" does the same where the build offers
  * it, with the video's player and its picture as the composer has them, which
  * then are the preview.
  * Before the first story this device publishes, the screen says above the
@@ -121,13 +124,17 @@ export function StoryWriter({
   const languages = languagesOf(voice, offered);
   const language = draft.language === undefined ? languages.usual : draft.language;
   const sending = status.kind === "sending";
+  const [handle, setHandle] = useState("");
+  const naming = handle.trim() !== "";
   const making = makingOf(draft);
   const room =
     draft.kind === "text"
       ? roomOf(draft.text)
       : altRoomOf(draft.kind === "photo" ? draft.altText : draft.recording.words);
   // A description may stay empty; a text story may not.
-  const fits = room.kind !== "over" && (draft.kind !== "text" || room.kind !== "empty");
+  const fits =
+    room.kind !== "over" &&
+    (draft.kind === "text" ? room.kind !== "empty" : wordsRoomOf(draft.words.text).kind !== "over");
   const kept = holdsSigned(draft);
   const kit = api.photos;
   const videos = api.recordings?.stories === true ? api.recordings : undefined;
@@ -163,7 +170,8 @@ export function StoryWriter({
   const progress = status.kind === "sending" ? status.progress : null;
   const problem = status.kind === "open" ? status.problem : null;
   const textProblem = problem?.kind === "story_text" ? problem : null;
-  const otherProblem = problem !== null && problem.kind !== "story_text" ? problem : null;
+  const wordsProblem = problem?.kind === "story_words" ? problem : null;
+  const otherProblem = textProblem === null && wordsProblem === null ? problem : null;
   const error =
     textProblem !== null
       ? intl.formatMessage(messageOf(textProblem))
@@ -183,6 +191,10 @@ export function StoryWriter({
   const under = draft.kind === "text" && making ? "compose.photo.making" : missing;
   const position = intl.formatMessage({ id: "compose.photo.position" }, { place: 1, photos: 1 });
   const photo = draft.kind === "photo" ? draft.photo : null;
+  // What the picture will carry, as the session constructs it.
+  const laid =
+    draft.kind === "text" ? null : { ...draft.words, text: constructText(draft.words.text) };
+  const words = laid?.text ? laid : null;
   const preview = useMemo(() => (photo === null ? null : previewOf(photo)), [photo]);
   const expiry = (
     <View style={{ gap: theme.space.xs }} testID="story-expiry">
@@ -223,6 +235,7 @@ export function StoryWriter({
             ? { kind: "text", text: constructText(draft.text) }
             : {
                 kind: "image",
+                words,
                 image: { ...preview.image, altText: constructText(draft.altText) },
               }
         }
@@ -271,6 +284,11 @@ export function StoryWriter({
               })}
             />
           )}
+          {naming && (
+            <Text nativeID={MENTION_OPEN} variant="caption" tone="muted">
+              {intl.formatMessage({ id: "storyWriter.mention.open" })}
+            </Text>
+          )}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             {canStop && (
               <PillButton
@@ -295,7 +313,8 @@ export function StoryWriter({
                 },
                 voice === null ? undefined : { name: isolate(voice.name) },
               )}
-              disabled={sending || making || unreadVoice !== null || (!kept && !fits)}
+              disabled={sending || making || naming || unreadVoice !== null || (!kept && !fits)}
+              {...(naming && { describedBy: MENTION_OPEN })}
               onPress={() => void publish()}
             />
           </View>
@@ -324,6 +343,9 @@ export function StoryWriter({
             editable={!sending}
             store={images}
             refused={textProblem && intl.formatMessage(messageOf(textProblem))}
+            {...(words !== null && {
+              over: <PictureWords words={words} testID="story-preview-words" />,
+            })}
             onWords={(words) => storyDraft.setAltText(words)}
             onMoment={(seconds) => void storyDraft.choosePicture(seconds)}
             onRemove={() => storyDraft.removeMedia()}
@@ -349,6 +371,24 @@ export function StoryWriter({
             {...(error !== undefined && { error })}
           />
         )}
+        {draft.kind !== "text" && (
+          <WordsField
+            words={draft.words}
+            editable={!sending}
+            refused={wordsProblem && intl.formatMessage(messageOf(wordsProblem))}
+            onText={(text) => storyDraft.setWords({ text })}
+            onPlace={(place) => storyDraft.setWords({ place })}
+          />
+        )}
+        <MentionField
+          api={api}
+          own={voice?.id ?? api.account}
+          mention={draft.mention}
+          handle={handle}
+          editable={!sending}
+          onHandle={setHandle}
+          onMention={(mention) => storyDraft.setMention(mention)}
+        />
         <LanguageChoice
           language={language}
           offered={languages.offered}

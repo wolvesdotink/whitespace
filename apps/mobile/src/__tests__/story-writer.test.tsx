@@ -10,12 +10,12 @@ import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
 import { Text } from "react-native";
-import type { AccountApi, Outcome } from "../session/controller";
+import type { AccountApi, Outcome, PublicProfile } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { endStores } from "../state/accountStores";
 import { storedFlag } from "../stories/publishedHere";
 import { StoryWriter } from "../stories/StoryWriter";
-import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
@@ -89,6 +89,7 @@ it.each<[string, Problem, boolean]>([
   ["a story signed too long ago", { kind: "story_stale" }, false],
   ["a device the hub no longer accepts", { kind: "device_not_accepted" }, false],
   ["a deleted account", { kind: "account_deleted" }, false],
+  ["a person it cannot mention", { kind: "mention_refused" }, false],
   ["a lost answer", { kind: "unreachable" }, true],
   ["the clock of the request", { kind: "clock" }, true],
   ["the rate limit", { kind: "rate_limited", retryAt: NOW + 120 }, true],
@@ -251,6 +252,69 @@ it("shows another account none of the story the last one wrote", async () => {
   expect(field()).toHaveDisplayValue("");
 });
 
+describe("a mention", () => {
+  const B = "b".repeat(32);
+  const people = () =>
+    memoryApi({
+      profiles: new Map([
+        [OWN, profileOf(OWN, "quill", "Quill")],
+        [B, profileOf(B, "aurelia", "Aurelia")],
+      ]),
+    });
+  const handleField = () => screen.getByLabelText(en["storyWriter.mention.label"]);
+  const name = async (handle: string) => {
+    await fireEvent.changeText(handleField(), handle);
+    await fireEvent.press(publishButton(en["storyWriter.mention.add"]));
+  };
+
+  it("names the person whose handle the hub knows, and publishes nothing while a handle waits", async () => {
+    const memory = await renderWriter(people());
+    await write();
+    await name("nobody");
+    expect(await screen.findByText(en["organisations.error.unknownHandle"])).toBeOnTheScreen();
+    expect(publishButton(en["storyWriter.publish"])).toBeDisabled();
+    expect(screen.getByText(en["storyWriter.mention.open"])).toBeOnTheScreen();
+    await name("quill");
+    expect(await screen.findByText(en["storyWriter.mention.own"])).toBeOnTheScreen();
+    await name(" @Aurelia");
+    expect(await screen.findByTestId("story-mention")).toHaveTextContent(/Aurelia.*@aurelia/);
+    expect(screen.queryByText(en["storyWriter.mention.open"])).toBeNull();
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(await screen.findByText("stories screen")).toBeOnTheScreen();
+    expect(memory.world.stories.get(OWN)).toMatchObject([{ mentioned: B }]);
+    await comeBack();
+    expect(handleField()).toHaveDisplayValue("");
+  });
+
+  it("names nobody by an answer for a handle that was changed meanwhile", async () => {
+    const memory = people();
+    const answer = deferred<Outcome<PublicProfile | null>>();
+    memory.queue("readProfileByHandle", answer.promise);
+    await renderWriter(memory);
+    await name("aurelia");
+    await fireEvent.changeText(handleField(), "aurelia2");
+    await act(async () => answer.resolve({ ok: true, value: profileOf(B, "aurelia", "Aurelia") }));
+    expect(screen.queryByTestId("story-mention")).toBeNull();
+    expect(handleField()).toHaveDisplayValue("aurelia2");
+  });
+
+  it("says that the story cannot mention the person, and signs it anew once the mention is gone", async () => {
+    const memory = people();
+    memory.queue("publishStory", refused({ kind: "mention_refused" }));
+    await renderWriter(memory);
+    await write();
+    await name("aurelia");
+    await screen.findByTestId("story-mention");
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(await screen.findByText(en["storyWriter.mention.refused"])).toBeOnTheScreen();
+    await fireEvent.press(publishButton(en["storyWriter.mention.remove"]));
+    expect(handleField()).toBeOnTheScreen();
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(await screen.findByText("stories screen")).toBeOnTheScreen();
+    expect(memory.world.stories.get(OWN)).toMatchObject([{ id: "story-2", mentioned: null }]);
+  });
+});
+
 describe("a photo", () => {
   const DESCRIPTION = "Description of Photo 1 of 1";
   const hill = { name: "hill.png", blob: new Blob([png(160, 120, 1)]) };
@@ -284,6 +348,39 @@ describe("a photo", () => {
     expect(memory.imageStoryRuns[0]?.photo).toMatchObject({ aspect: 4, width: 68, height: 120 });
     expect(memory.world.stories.get(OWN)).toMatchObject([
       { content: { kind: "image", image: { altText: "A green hill." } } },
+    ]);
+  });
+
+  it("lays words over the photo at the place the person picks, and says what is wrong with them at their field", async () => {
+    const { memory, photos } = await renderWithPhotos();
+    photos.pick(hill);
+    await add();
+    const field = await screen.findByLabelText(en["storyWriter.words.label"]);
+    expect(screen.queryByTestId("story-preview-words")).toBeNull();
+    expect(screen.queryByRole("button", { name: en["storyWriter.words.change"] })).toBeNull();
+    await fireEvent.changeText(field, "a".repeat(121));
+    expect(screen.getByText(/^1 character too many/)).toBeOnTheScreen();
+    expect(publishButton(en["storyWriter.publish"])).toBeDisabled();
+    await fireEvent.changeText(field, " Up here. ");
+    await fireEvent.press(publishButton(en["storyWriter.words.change"]));
+    await fireEvent.press(publishButton(en["storyWriter.words.top"]));
+    expect(screen.getByText("Place of the text: top")).toBeOnTheScreen();
+    const laid = screen.getByTestId("story-preview-words");
+    expect(laid).toHaveTextContent("Up here.");
+    expect(laid).toHaveStyle({ justifyContent: "flex-start" });
+    memory.imageStorySteps({
+      kind: "refused",
+      problem: { kind: "story_words", code: "invalid_characters" },
+      signed: true,
+    });
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(await screen.findByText(en["storyWriter.error.characters"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("story-problem")).toBeNull();
+    await fireEvent.press(publishButton(en["storyWriter.publish"]));
+    expect(await screen.findByText("stories screen")).toBeOnTheScreen();
+    // Signed anew: the hub never takes the words it refused.
+    expect(memory.world.stories.get(OWN)).toMatchObject([
+      { id: "story-2", content: { words: { place: "top", text: "Up here." } } },
     ]);
   });
 

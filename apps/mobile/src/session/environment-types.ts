@@ -68,6 +68,7 @@ export type CryptoCore = Pick<
   | "publishImageStory"
   | "publishVideoStory"
   | "deleteStory"
+  | "endStoryMention"
   | "readOwnComments"
   | "readTermsOf"
   | "signTermsOf"

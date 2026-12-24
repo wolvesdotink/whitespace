@@ -82,6 +82,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// organisations module's answer who owns one and whether its page is public,
 /// for the open payments to a project the projects module's answer whether a
 /// moderator removed its page,
+/// for the notification of a mention the stories module's published stories,
 /// for a push about something new the modules' answers that the list of
 /// notifications asks for,
 /// and for the delisting of a removed post's media and the deletion of what
@@ -102,6 +103,7 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_organisation_accounts(ws_identity::IdentityDirectory::new())
         .with_block_check(ws_social::SocialBlockCheck::new())
         .with_published_posts(published_posts())
+        .with_published_stories(published_stories())
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             ws_identity::IdentityDirectory::new(),
@@ -121,6 +123,9 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_open_invitations(ws_organisations::InvitationRecords)
         .with_project_places(ws_projects::PlaceRecords)
         .with_collaboration_requests(ws_collaborations::RequestRecords)
+        .with_pages(ws_organisations::OrganisationRecords(Box::new(
+            ws_identity::IdentityDirectory::new(),
+        )))
         .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
 }
 
@@ -187,13 +192,16 @@ mod tests {
     /// Without them, no push for something new goes out.
     #[tokio::test]
     async fn the_worker_can_read_a_list_of_notifications() {
-        let state = super::handler_state(PgPool::connect_lazy_with(PgConnectOptions::new()));
+        let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
+        // Without the voices it leaves out the pages of organisations.
+        let state = super::handler_state(pool).with_extension(ws_core::VoicesOpen);
         assert!(state.follow_graph().is_some());
         assert!(state.published_comments().is_some());
         assert!(state.acts_for().is_some());
         assert!(state.open_invitations().is_some());
         assert!(state.project_places().is_some());
         assert!(state.collaboration_requests().is_some());
-        assert_eq!(state.pages().len(), 1);
+        assert!(state.published_stories().is_some());
+        assert_eq!(state.pages().len(), 2);
     }
 }

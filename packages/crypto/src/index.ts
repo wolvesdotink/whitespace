@@ -223,6 +223,7 @@ export {
 } from "./store.ts";
 export {
   deleteStory,
+  endStoryMention,
   type FollowedStory,
   type ImageStoryOptions,
   type MediaStoryRefusalCode,

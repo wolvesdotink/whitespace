@@ -2,9 +2,14 @@
 // as the account is signed in on this tab, so leaving the writer keeps it; a
 // reload loses it (see the app README, "Decisions"). This store is the one
 // owner of the text, the copy of the photo or the video and its address, the description, the
-// language, the advertising label, what a retry needs, and the requests that publish the story.
+// words over it, the language, the advertising label, what a retry needs, and the requests that publish the story.
 
-import type { MediaStoryResumable, PublishProgress, SignedStory } from "@whitespace/crypto";
+import type {
+  MediaStoryResumable,
+  PublishProgress,
+  SignedStory,
+  StoryWords,
+} from "@whitespace/crypto";
 import type { Speaker } from "../compose/voices";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { PickedRecording } from "../recordings/prepare";
@@ -38,6 +43,13 @@ type Sending = {
 /** A run stopped and can go on unchanged, as in the composer. */
 type Waiting = Extract<Publishing, { kind: "waiting" }>;
 
+/** Whom a story is to mention, as the person saw them when they chose. */
+export type Mentioned = {
+  readonly account: string;
+  readonly name: string;
+  readonly handle: string;
+};
+
 type Shared = {
   /** What the person typed. A story with a photo or a video does not send it: it shows again once that goes. */
   readonly text: string;
@@ -48,6 +60,8 @@ type Shared = {
   readonly language: string | null | undefined;
   /** Whether the story says it is advertising. The person says so anew for each story. */
   readonly paidPartnership: boolean;
+  /** Whom it mentions. The person chooses it anew for each story, and after a reload. */
+  readonly mention: Mentioned | null;
   /** The organisation it is by, or `null` for the person. They choose it anew for each story. */
   readonly voice: Speaker | null;
   /** The id of the one picked, now or before the app ended. Until it is read and set, nothing is published. */
@@ -65,7 +79,7 @@ export type TextStory = Shared & {
   readonly kind: "text";
   readonly status: Open | Sending;
   /**
-   * The story signed for the text, language and label, held after a send that did
+   * The story signed for the text, language, label and mention, held after a send that did
    * not end in the hub's yes: the hub may hold it, so the next press sends
    * the same bytes, which name the same story.
    */
@@ -74,24 +88,27 @@ export type TextStory = Shared & {
   readonly pick: "making" | Omit<PickRefusal, "key"> | null;
 };
 
-export type PhotoStory = Shared & {
-  readonly kind: "photo";
+/** What a photo and a video share. */
+type SharedMedia = Shared & {
   readonly status: Open | Sending | Waiting;
-  /** The copy the story publishes. Its address goes when the photo does. */
-  readonly photo: PreparedPhoto;
-  /** As typed; the session constructs it before it signs. */
-  readonly altText: string;
+  /** What lies over the picture, as typed; the session constructs it before it signs. It goes with the picture. */
+  readonly words: StoryWords;
   /** What the last run returned, which the next one needs (`MediaStoryResumable`). */
   readonly resumable: MediaStoryResumable | null;
 };
 
-export type VideoStory = Shared & {
+export type PhotoStory = SharedMedia & {
+  readonly kind: "photo";
+  /** The copy the story publishes. Its address goes when the photo does. */
+  readonly photo: PreparedPhoto;
+  /** As typed; the session constructs it before it signs. */
+  readonly altText: string;
+};
+
+export type VideoStory = SharedMedia & {
   readonly kind: "video";
-  readonly status: Open | Sending | Waiting;
   /** The video, its description and its picture. Its files go when the video does. */
   readonly recording: DraftRecording;
-  /** As of a photo story. */
-  readonly resumable: MediaStoryResumable | null;
 };
 
 type MediaStory = PhotoStory | VideoStory;
@@ -106,6 +123,7 @@ const EMPTY: TextStory = {
   text: "",
   language: undefined,
   paidPartnership: false,
+  mention: null,
   voice: null,
   unreadVoice: null,
   status: OPEN,
@@ -113,6 +131,9 @@ const EMPTY: TextStory = {
   unanswered: false,
   pick: null,
 };
+
+/** What a new photo or video begins with. */
+const NEW_MEDIA = { words: { place: "bottom", text: "" }, resumable: null } as const;
 
 /** The aspect ratio code of 9:16, the one a story takes (stories protocol section 7.2). */
 const STORY_ASPECT = 4;
@@ -149,8 +170,8 @@ export function makingOf(draft: StoryDraft): boolean {
 
 /** The draft with its photo or its video gone: the text as the person left it. */
 function withoutMedia(draft: MediaStory): TextStory {
-  const { text, language, paidPartnership, voice, unreadVoice, unanswered } = draft;
-  return { ...EMPTY, text, language, paidPartnership, voice, unreadVoice, unanswered };
+  const { text, language, paidPartnership, mention, voice, unreadVoice, unanswered } = draft;
+  return { ...EMPTY, text, language, paidPartnership, mention, voice, unreadVoice, unanswered };
 }
 
 /**
@@ -158,7 +179,7 @@ function withoutMedia(draft: MediaStory): TextStory {
  * after a refusal that holds for these bytes whatever the hub holds: its
  * text rules, a story signed too long ago or ahead of the hub's clock, a
  * deleted account, a device or a voice key the hub no longer accepts, a page
- * of an organisation that is not public. After anything
+ * of an organisation that is not public, a person it cannot mention. After anything
  * else it is kept, also after a refusal of the request alone, such as a
  * clock the hub refuses: an earlier try may have reached the hub, and
  * signing anew would then make a second story.
@@ -171,6 +192,8 @@ function withoutMedia(draft: MediaStory): TextStory {
 function keepsStory(problem: Problem): boolean {
   switch (problem.kind) {
     case "story_text":
+    case "story_words":
+    case "mention_refused":
     case "story_stale":
     case "account_deleted":
     case "device_not_accepted":
@@ -249,7 +272,7 @@ export class StoryDraftStore {
       if (draft.kind === "video") this.#set({ ...draft, recording });
       else if (draft.kind === "text") {
         const { kept: _, pick: __, ...shared } = draft;
-        this.#edit({ ...shared, kind: "video", recording, resumable: null });
+        this.#edit({ ...shared, kind: "video", recording, ...NEW_MEDIA });
       }
     };
     this.#recording = new RecordingFiles({
@@ -316,6 +339,11 @@ export class StoryDraftStore {
     if (this.#open()) this.#edit({ ...this.#draft, paidPartnership });
   }
 
+  /** Whom the story mentions. */
+  setMention(mention: Mentioned | null): void {
+    if (this.#open()) this.#edit({ ...this.#draft, mention });
+  }
+
   /** Whom the story is to be by, as `DraftStore.pickVoice`. */
   pickVoice(id: string): void {
     if (this.#open()) this.#edit({ ...this.#draft, ...picking(this.#draft, id) });
@@ -334,6 +362,13 @@ export class StoryDraftStore {
     if (draft.kind === "video") {
       this.#edit({ ...draft, recording: { ...draft.recording, words: altText } });
     }
+  }
+
+  /** The words over the photo or the video, or where they lie. */
+  setWords(words: Partial<StoryWords>): void {
+    const draft = this.#draft;
+    if (!this.#open() || draft.kind === "text") return;
+    this.#edit({ ...draft, words: { ...draft.words, ...words } });
   }
 
   /**
@@ -362,7 +397,7 @@ export class StoryDraftStore {
       if (prep.ok) prep.photo.release();
     } else if (prep.ok) {
       const { kept: _, pick: __, ...shared } = now;
-      this.#edit({ ...shared, kind: "photo", photo: prep.photo, altText: "", resumable: null });
+      this.#edit({ ...shared, kind: "photo", photo: prep.photo, altText: "", ...NEW_MEDIA });
     } else {
       this.#set({ ...now, pick: { name, refusal: prep.refusal } });
     }
@@ -381,7 +416,10 @@ export class StoryDraftStore {
     if (refused === null || now.kind !== "video") return;
     const refusal = { kind: "recording" as const, why: refused.why };
     // A signed story stays the draft's, unless the person changed it meanwhile.
-    const same = now.language === draft.language && now.paidPartnership === draft.paidPartnership;
+    const same =
+      now.language === draft.language &&
+      now.paidPartnership === draft.paidPartnership &&
+      now.mention === draft.mention;
     const text = same ? draft : withoutMedia(now);
     this.#set({ ...text, pick: { name: picked.name, refusal } });
   }
@@ -445,7 +483,9 @@ export class StoryDraftStore {
     const by = draft.voice?.id ?? null;
     this.#set({ ...draft, status: SENDING });
     if (story === null) {
-      const signed = await this.#api.signStory(draft.text, language, draft.paidPartnership, by);
+      const { text, paidPartnership, mention } = draft;
+      const whom = mention?.account ?? null;
+      const signed = await this.#api.signStory(text, language, paidPartnership, by, whom);
       if (this.#stop.signal.aborted) return false;
       if (!signed.ok) {
         return this.#fail({ ...draft, kept: null, unanswered: mayHold }, signed.problem);
@@ -503,12 +543,13 @@ export class StoryDraftStore {
           return false;
         case "published":
           this.#release(draft);
-          // The text was not published, so it stays. The label and the author were
-          // the photo's or the video's.
+          // The text was not published, so it stays. The label, the mention and the
+          // author were the photo's or the video's.
           this.#set({
             ...withoutMedia(draft),
             ...(draft.voice !== null && { voice: null, language: undefined }),
             paidPartnership: false,
+            mention: null,
             unanswered: false,
           });
           return true;
@@ -551,9 +592,11 @@ export class StoryDraftStore {
     signal: AbortSignal,
     onProgress: (progress: PublishProgress) => void,
   ): Promise<MediaStoryOutcome> {
-    const { paidPartnership, voice, resumable } = draft;
+    const { paidPartnership, voice, words, resumable } = draft;
     const organisation = voice?.id ?? null;
-    const run = { language, paidPartnership, organisation, resumable, signal, onProgress };
+    const mention = draft.mention?.account ?? null;
+    const shared = { language, paidPartnership, mention, organisation, words };
+    const run = { ...shared, resumable, signal, onProgress };
     if (draft.kind === "photo") {
       const { photo, altText } = draft;
       return this.#api.publishImageStory({ ...run, photo, altText });

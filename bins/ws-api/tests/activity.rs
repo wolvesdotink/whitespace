@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex};
 use common::notifications::{a_minute_later, told};
-use common::run_outbox;
+use common::{run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
@@ -185,6 +185,98 @@ async fn what_the_list_leaves_out_wakes_nobody(pool: PgPool) {
     run_outbox(setup.state.pool()).await;
     assert!(ws_notifications::wake_due(&worker).await.is_ok());
     assert_eq!(pushes.0.load(Ordering::Relaxed), 1);
+}
+
+/// What takes a mention away, or only out of sight, and whether the hub then
+/// forgets the notification.
+#[sqlx::test(migrations = false)]
+async fn a_mention_is_told_of_and_goes_whenever_the_story_or_the_name_does(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let moss = setup.device().await;
+    let mut last = 0;
+    for (label, forgotten) in [
+        ("the name is taken out", true),
+        ("a block begins", true),
+        ("the author deletes the story", true),
+        ("the story ends", true),
+        ("the author's account is deleted", true),
+        ("a moderator withholds the story", false),
+    ] {
+        let quill = setup.device().await;
+        let (story, opening) = stories::naming(&quill, setup.now().as_secs(), moss.account);
+        let sent = json!({ "mention": opening });
+        let published = stories::put_with(&setup, &quill, &story, sent).await;
+        assert_eq!(
+            published.status,
+            StatusCode::CREATED,
+            "{:?}",
+            published.body
+        );
+        let id = stories::id(&story);
+        let about = json!({"kind": "story_mentioned", "story_id": id,
+                           "account": hex(quill.account.as_bytes())});
+        let shown = told(&setup, &moss, 0).await;
+        assert_eq!(shown.len(), 1, "{label}: {shown:?}");
+        assert_eq!(shown[0].1, about, "{label}");
+        assert!(shown[0].0 > last, "{label}");
+        last = shown[0].0;
+        assert_eq!(told(&setup, &quill, 0).await, [], "{label}");
+
+        let run = async |sql: &'static str| {
+            let ran = sqlx::query(sql).execute(&pool).await;
+            ran.unwrap_or_else(|err| panic!("{err}"));
+        };
+        match label {
+            "the name is taken out" => stories::take_out(&setup, &moss, &story).await,
+            "a block begins" => ok(&setup, &quill, "PUT", &on("blocks", &moss)).await,
+            "the author deletes the story" => {
+                ok(&setup, &quill, "DELETE", &format!("/stories/{id}")).await;
+            }
+            "the story ends" => {
+                run("UPDATE stories.stories SET published_at = published_at - 86400").await;
+                assert_eq!(
+                    told(&setup, &moss, 0).await,
+                    [],
+                    "{label}, before the worker"
+                );
+                let removed = ws_stories::remove_ended_now(&setup.state).await;
+                removed.unwrap_or_else(|err| panic!("{err}"));
+            }
+            "the author's account is deleted" => {
+                deliver(&setup, &AccountDeleted::new(&quill.account)).await;
+            }
+            _ => run("UPDATE stories.stories SET withheld_by = substr(record, 1, 16)").await,
+        }
+        assert_eq!(told(&setup, &moss, 0).await, [], "{label}");
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM notifications.notifications WHERE kind = 'story_mentioned'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(kept == 0, forgotten, "{label}");
+    }
+}
+
+/// The outbox delivers the end of a mention before its beginning if it comes so.
+#[sqlx::test(migrations = false)]
+async fn a_name_taken_out_before_anybody_was_told_makes_no_notification(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    let (story, opening) = stories::naming(&quill, setup.now().as_secs(), moss.account);
+    let sent = json!({ "mention": opening });
+    let published = stories::put_with(&setup, &quill, &story, sent).await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    stories::take_out(&setup, &moss, &story).await;
+    run_outbox(setup.state.pool()).await;
+    let (_, bundle) = setup.export(&moss).await;
+    let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+    assert!(!bundle.contains("story_mentioned"), "{bundle}");
 }
 
 /// `device` creates something with `body` at `path`. Returns its id.

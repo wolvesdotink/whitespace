@@ -234,6 +234,11 @@ test("a follower opens an account's new story from the row above the feed, and t
   await preview.click();
   await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/account-stories/${author.account}`);
+  const heart = page.getByRole("button", { name: text("like.toggle"), exact: true });
+  await expect(heart).toHaveAttribute("aria-pressed", "false");
+  await heart.click();
+  await expectAnnounced(page, "announcements", text("storyLike.added"));
+  await axe(page, "a liked story");
   await page.getByRole("button", { name: text("stories.close") }).click();
   await expect(opened).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/");
@@ -262,11 +267,15 @@ test("a follower opens an account's new story from the row above the feed, and t
   await appReady(page);
   await openFeed(page);
   await expect(opened).toBeVisible();
+  await opened.click();
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
   expect(new URL(page.url()).href).not.toContain(story.storyIdText);
   expect(
     new Set(
       sent.map(({ method, path }) => {
-        const named = path.replace(author.account, "{account}");
+        const named = path
+          .replace(author.account, "{account}")
+          .replace(story.storyIdText, "{story}");
         return `${method} ${named.replace(/\/accounts\/[0-9a-f]{32}/, "/accounts/{own}")}`;
       }),
     ),
@@ -281,6 +290,8 @@ test("a follower opens an account's new story from the row above the feed, and t
       "GET /posts/feed",
       "GET /stories/following",
       "GET /social/blocks?limit=100",
+      "GET /social/story-likes",
+      "PUT /social/story-likes/{story}",
       "GET /profiles/by-account/{account}",
       "GET /stories/by-account/{account}",
       "GET /directory/accounts/{account}/root-key",

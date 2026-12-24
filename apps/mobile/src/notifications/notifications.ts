@@ -21,7 +21,7 @@ import {
   organisationProjectsHref,
   organisationReportsHref,
 } from "../organisations/routes";
-import { commentsHref } from "../people/routes";
+import { commentsHref, storiesHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
 import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
 import { type Byline, inBatches } from "../state/accountStores";
@@ -164,11 +164,13 @@ type EntryWords = {
 
 /**
  * The words of one kind, with the members of it this version knows: `kind`
- * and one id. A link that needs the id gets it, with the reader's account.
+ * and one id, or those of which `id` names the one for the links. A link that
+ * needs the id gets it, with the reader's account.
  * `since` names the member that holds the day of the sentence.
  */
 type KindWords = {
   readonly members: ReadonlySet<string>;
+  readonly id?: string;
   readonly since?: string;
   readonly sentence: MessageId;
   readonly links: KindLinks;
@@ -471,6 +473,17 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       links: [{ label: "money.receive.title", href: (id) => organisationMoneyHref(id) }],
     },
   ],
+  // The app shows no stories of a project yet, so it does not know one that
+  // names its project.
+  [
+    "story_mentioned",
+    {
+      members: new Set(["kind", "story_id", "account"]),
+      id: "account",
+      sentence: "notifications.storyMentioned",
+      links: [{ label: "stories.open", href: (account) => storiesHref(account) }],
+    },
+  ],
   // The follower's name is the link: see `NotificationsScreen`.
   [
     "followed",
@@ -568,8 +581,10 @@ export function notificationSentence(
   values.delete("kind");
   const since = words.since === undefined ? undefined : values.get(words.since);
   if (words.since !== undefined && typeof since !== "number") return UNKNOWN;
-  const id = [...values].find(
-    ([member]) => words.members.has(member) && member !== words.since,
+  const id = [...values].find(([member]) =>
+    words.id === undefined
+      ? words.members.has(member) && member !== words.since
+      : member === words.id,
   )?.[1];
   if (typeof id !== "string" || id === "") return UNKNOWN;
   const said = voice ? words.voice : words;

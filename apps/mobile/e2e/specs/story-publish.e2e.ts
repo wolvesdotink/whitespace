@@ -2,7 +2,8 @@
 // what expiry cannot promise, one press sends one signed story, the viewer
 // opens on it, another account sees it, and after the deletion nobody does.
 // A photo takes the text's place in the writer, and the copy the app makes
-// of it reaches the viewer of another account.
+// of it reaches the viewer of another account, whom it mentions and who takes
+// their name out.
 
 import type { Page, Route } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
@@ -54,6 +55,7 @@ async function holdStory(page: Page): Promise<() => void> {
 
 const WORDS = "First light over the harbour.";
 const HILLS = "Hills under a pale sun, seen from the valley.";
+const OVER = "Up here since six this morning.";
 
 test("a person writes a text story, publishes it from the own profile, and deletes it after the question @desktop", async ({
   page,
@@ -168,7 +170,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
   ).toHaveCount(0);
 });
 
-test("a person publishes a photo as a story, described, and another account sees it @desktop", async ({
+test("a person publishes a photo as a story that mentions somebody, who sees it and takes their name out @desktop", async ({
   page,
   stack,
   newContext,
@@ -210,6 +212,20 @@ test("a person publishes a photo as a story, described, and another account sees
 
   await pick();
   await description.fill(HILLS);
+  await page.getByTestId("story-words").fill(OVER);
+  await writer.getByRole("button", { name: text("storyWriter.words.change") }).click();
+  await writer.getByRole("button", { name: text("storyWriter.words.top"), exact: true }).click();
+  await expect(page.getByTestId("story-preview-words")).toHaveText(OVER);
+  // A handle that waits holds the story back; Enter asks whose it is.
+  const publish = writer.getByRole("button", { name: text("storyWriter.publish") });
+  await page.getByTestId("story-mention-handle").fill(`@${reader.profile.handle}`);
+  await expect(publish).toBeDisabled();
+  await expect(publish).toHaveAccessibleDescription(text("storyWriter.mention.open"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("story-mention")).toContainText("Rita Reader");
+  await expect(
+    writer.getByRole("button", { name: text("storyWriter.mention.remove") }),
+  ).toBeFocused();
   await expectDrawn(page, "story-preview", HILLS);
   await writer.getByRole("checkbox", { name: text("storyWriter.advertising") }).click();
   await expectNoHorizontalOverflow(page, "story writer with a photo");
@@ -218,7 +234,7 @@ test("a person publishes a photo as a story, described, and another account sees
   await axe(page, "story writer with a photo");
 
   const release = await holdStory(page);
-  await writer.getByRole("button", { name: text("storyWriter.publish") }).click();
+  await publish.click();
   await expect(writer.getByRole("button", { name: text("storyWriter.publishing") })).toBeDisabled();
   release();
 
@@ -226,6 +242,8 @@ test("a person publishes a photo as a story, described, and another account sees
   await expectDrawn(page, "story", HILLS);
   expect(new URL(page.url()).pathname).toBe(`/account-stories/${account}`);
   await expectAnnounced(page, "announcements", text("storyWriter.published"));
+  const named = page.getByTestId("story-mention").getByRole("link");
+  await expect(named).toContainText("Rita Reader");
   await shoot(page, "published photo story");
 
   await openAccountPage(reader.page, profile.handle);
@@ -235,4 +253,38 @@ test("a person publishes a photo as a story, described, and another account sees
     .click();
   await expectDrawn(reader.page, "story", HILLS);
   await expect(reader.page.getByTestId("story-advertising")).toBeInViewport();
+  const over = reader.page.getByTestId("story-words").getByText(OVER, { exact: true });
+  await expect(over).toBeVisible();
+  await expectNoHorizontalOverflow(reader.page, "a photo story with words");
+  await shoot(reader.page, "a photo story with words");
+  await walkScreen(reader.page, "a photo story with words");
+  await axe(reader.page, "a photo story with words");
+  await reader.page.getByRole("button", { name: text("stories.words.hide") }).click();
+  await expect(over).toHaveCount(0);
+  await reader.page.getByRole("button", { name: text("stories.words.show") }).click();
+
+  // The mentioned person takes their name out: it is gone for the author too.
+  const mention = reader.page.getByTestId("story-mention");
+  await expect(mention.getByText(text("stories.mention.own"))).toBeVisible();
+  await mention.getByRole("button", { name: text("stories.mention.end") }).click();
+  await expect(reader.page.getByTestId("confirm-question")).toBeFocused();
+  await shoot(reader.page, "taking a name out of a story");
+  await walkScreen(reader.page, "taking a name out of a story");
+  await axe(reader.page, "taking a name out of a story");
+  await reader.page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("stories.mention.end") })
+    .click();
+  await expectAnnounced(reader.page, "announcements", text("stories.mention.ended"));
+  await expect(mention).toHaveCount(0);
+  await expect(named).toBeVisible();
+  await page.reload();
+  await expectDrawn(page, "story", HILLS);
+  await expect(named).toHaveCount(0);
+
+  // A tap on the words reaches the story under them, which was the last one.
+  const box = await over.boundingBox();
+  if (box === null) throw new Error("the words are not laid out");
+  await reader.page.mouse.click(box.x + box.width - 2, box.y + box.height / 2);
+  await expectAccountPage(reader.page, profile.handle);
 });

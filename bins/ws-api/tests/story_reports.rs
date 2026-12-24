@@ -12,7 +12,7 @@ use common::Reply;
 use common::devices::{Device, Setup, hex, now};
 use common::hub::{certificates, settings};
 use common::staff::{enrolled_owner, staff_call};
-use common::stories::{DAY, id, ids, live, put, signed};
+use common::stories::{DAY, id, ids, live, naming, put, put_with, signed, take_out};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
@@ -411,4 +411,31 @@ async fn a_story_its_author_deletes_stays_for_its_case_alone_until_the_account_g
     assert!(reply.status.is_success(), "{:?}", reply.body);
     // Before any handler ran.
     assert_eq!(site.shown(&cases[2]).await, gone);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_mentioned_person_reports_a_story_and_then_takes_their_name_out(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (story, opening) = naming(&site.author, site.start, site.reporter.account);
+    let sent = json!({ "mention": opening });
+    let published = put_with(&site.setup, &site.author, &story, sent).await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    let case_id = site.case_of(&story).await;
+    let path = format!("/moderation/cases/{case_id}");
+    let mention = async || {
+        let story = site.staff("GET", &format!("{path}/story"), None).await;
+        story["mention"].clone()
+    };
+    assert_eq!(mention().await, json!(opening));
+    take_out(&site.setup, &site.reporter, &story).await;
+    assert_eq!(mention().await, Value::Null);
+    // The case still has the signed story and the words of the report.
+    assert_eq!(site.shown(&case_id).await, (json!("live"), as_sent(&story)));
+    let case = site.staff("GET", &path, None).await;
+    assert!(case.to_string().contains("It mocks my brother."), "{case}");
 }

@@ -3880,8 +3880,12 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     "DELETE /stories/{story_id}/pages/{project}",
     "GET /stories/{story_id}/publisher",
     "PUT /stories/{story_id}",
-    // Takes back a like, with the same answer for every story.
+    // Take back a like and the caller's own name, with the same answer for
+    // every story.
     "DELETE /social/story-likes/{story_id}",
+    "DELETE /stories/{story_id}/mention",
+    // Names a story that mentions the caller, and only while they read it.
+    "GET /notifications/mine",
     // What the caller reported, or a decision about it.
     "GET /moderation/reports",
     "GET /moderation/statements",
@@ -3909,6 +3913,80 @@ async fn story_in(
     let story = stories::id(&story);
     let path = format!("/stories/{story}");
     (tell(setup, by, "PUT", &path, &body).await, story)
+}
+
+/// A mention would tell a stranger of a project that they cannot read. For an
+/// organisation the blocks of the member who asks count too.
+#[sqlx::test(migrations = false)]
+async fn a_story_mentions_who_reads_its_project_and_nobody_the_member_blocked(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (author, member) = (setup.device().await, setup.device().await);
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let at_project = format!("/projects/{project}");
+    join(setup, owner, &author, &at_project, "contributor").await;
+    join(setup, owner, &member, &at_project, "contributor").await;
+    let block = format!("/social/blocks/{}", id(&member));
+    worked(&setup.call(owner, "PUT", &block).await);
+    let against = setup.device().await;
+    let of_org = format!("/social/blocks/{}", id(&org));
+    worked(&setup.call(&against, "PUT", &of_org).await);
+    let inside = json!({ "project": project });
+    for (by, account, mentioned, mut sent, may) in [
+        (&author, &author, &member, inside.clone(), true),
+        (&author, &author, stranger, inside, false),
+        (&author, &author, stranger, json!({}), true),
+        (owner, &org, stranger, json!({}), true),
+        (owner, &org, &member, json!({}), false),
+        (owner, &org, &against, json!({}), false),
+    ] {
+        let at = setup.now().as_secs();
+        let (story, opening) = stories::naming(account, at, mentioned.account);
+        sent["mention"] = json!(opening);
+        let reply = stories::put_with(setup, by, &story, sent).await;
+        if may {
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        } else {
+            refused(&reply, 409, "mention_refused");
+        }
+    }
+
+    // The member is told, and not after they left or the story was taken off.
+    let told = async |by: &Device| {
+        let list = site.own(by, "/notifications/mine").await["notifications"].clone();
+        let list = list.as_array().cloned().unwrap_or_default();
+        let about = list.into_iter().map(|entry| entry["about"].clone());
+        let mentions = about.filter(|about| about["kind"] == "story_mentioned");
+        mentions.collect::<Vec<_>>()
+    };
+    run_outbox(setup.state.pool()).await;
+    let told_of = told(&member).await;
+    let [mention] = &told_of[..] else {
+        panic!("{told_of:?}");
+    };
+    assert_eq!(mention["project"], json!(project));
+    assert_eq!(mention["account"], json!(id(&author)));
+    let leave = format!("{at_project}/leave");
+    worked(&setup.call(&member, "POST", &leave).await);
+    assert_eq!(told(&member).await, [""; 0]);
+    worked(&setup.call(owner, "DELETE", &block).await);
+    join(setup, owner, &member, &at_project, "contributor").await;
+    assert_eq!(told(&member).await, told_of);
+    let story = mention["story_id"].as_str().unwrap_or_default();
+    let off = format!("/stories/{story}/pages/{project}");
+    worked(&setup.call(owner, "DELETE", &off).await);
+    assert_eq!(told(&member).await, [""; 0]);
+
+    // Nobody reads the stories of an organisation without a public page.
+    let of_page = async || {
+        let mentions = told(stranger).await;
+        mentions.iter().any(|about| about["account"] == id(&org))
+    };
+    assert!(of_page().await);
+    run(setup.state.pool(), PAGES_DOWN).await;
+    assert!(!of_page().await);
+    run(setup.state.pool(), PAGES_UP).await;
+    assert!(of_page().await);
 }
 
 /// Fails also for a new operation that names a story and is neither asked here

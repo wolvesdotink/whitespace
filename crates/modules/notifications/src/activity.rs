@@ -2,10 +2,12 @@
 //! place in a project or a request to work together still stands, and what more
 //! there is to say of it, from the modules that own them.
 
+use std::collections::HashMap;
+
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, AppState, DecidedComment, ProjectPlace, RequestPlace, read_as_member,
-    without_blocked,
+    ActingRole, AppState, DecidedComment, PageStanding, ProjectPlace, RequestPlace, StoryMention,
+    read_as_member, without_blocked,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -21,6 +23,8 @@ pub(crate) struct Known {
     pub(crate) comments: Vec<DecidedComment>,
     /// Since when a project of the account is public, or will be.
     pub(crate) public_at: Vec<([u8; 16], i64)>,
+    /// The stories that mention the account.
+    pub(crate) mentions: Vec<StoryMention>,
 }
 
 /// The page of the list of `account` above `newer_than` and below
@@ -48,15 +52,15 @@ pub(crate) async fn list(
 /// that does not go public any more or that `account` left, a key of an
 /// organisation of which `account` is no owner or admin any more, a request
 /// that no longer waits for the answer of `account`, or that is gone after it
-/// was accepted, comments
-/// and a follow of accounts that are deleted or closed, and a follow and an
-/// invitation of an account that a block separates from `account`. No block
+/// was accepted, a story that does not show or not mention `account` any more
+/// or whose page is not public, comments and a follow of accounts that are
+/// deleted or closed, and a follow, a mention and an invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
 /// blocks its writer, and it stays public under the writer's own block,
 /// which leaving it out would tell. The collaborations module says which
 /// requests a block hides, for the same reason. Without `all` it leaves out
 /// every project and every request: those of an organisation are for whoever
-/// acts for it there. Of a post in a private project it tells only if
+/// acts for it there. Of a post or a story in a private project it tells only if
 /// `person`, who asks, is in it.
 async fn ended(
     state: &AppState,
@@ -67,13 +71,14 @@ async fn ended(
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
-    let mut requests = Vec::new();
+    let (mut requests, mut naming) = (Vec::new(), Vec::new());
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
         match row.subject {
             Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
             Subject::CommentDecided(id) => own.extend(ContentId::from_bytes(&id).ok()),
+            Subject::StoryMentioned(id) => naming.extend(ContentId::from_bytes(&id).ok()),
             Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
             Subject::OrganisationInvited(id) => inviting.push(id),
             Subject::ProjectInvited(id)
@@ -123,6 +128,29 @@ async fn ended(
             .iter()
             .map(|comment| comment.comment_id.to_bytes());
         stands.extend(ids.map(|id| (Subject::CommentDecided(id), None)));
+    }
+    if !naming.is_empty() {
+        let stories = state.published_stories().ok_or(UNWIRED)?;
+        let mut found = stories.mentions_of(conn, account, &naming).await?;
+        let projects: Vec<AccountId> = found.iter().filter_map(|story| story.project).collect();
+        let read = read_as_member(&state.pages(), conn, Some(person), &projects).await?;
+        let authors = found.iter().map(|story| story.author);
+        let ids: Vec<AccountId> = projects.iter().copied().chain(authors).collect();
+        let mut standings = HashMap::new();
+        for pages in state.pages() {
+            standings.extend(pages.known(conn, &ids).await?);
+        }
+        let shown = |page: AccountId| standings.get(&page) == Some(&PageStanding::Shown);
+        found.retain(|story| {
+            let reads = |project| read.contains(&project) || !story.for_members && shown(project);
+            let by_page = standings.contains_key(&story.author);
+            (!by_page || shown(story.author)) && story.project.is_none_or(reads)
+        });
+        stands.extend(found.iter().map(|story| {
+            let subject = Subject::StoryMentioned(story.story_id.to_bytes());
+            (subject, Some(story.author))
+        }));
+        known.mentions = found;
     }
     if !followers.is_empty() {
         let graph = state.follow_graph().ok_or(UNWIRED)?;

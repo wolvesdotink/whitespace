@@ -1,5 +1,5 @@
-import { SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
-import { type ComponentProps, useRef, useState } from "react";
+import { PillButton, SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
+import { type ComponentProps, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSwipe } from "../components/swipe";
@@ -8,6 +8,7 @@ import { PostPhoto, useWanted } from "../page/PostImages";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { StoryContent } from "../session/controller";
 import type { ImageStore } from "../state/images";
+import { PictureWords } from "./PictureWords";
 
 const web = Platform.OS === "web";
 
@@ -23,6 +24,9 @@ const web = Platform.OS === "web";
  * and a screen reader, so the frame is no control of its own. A swipe to the
  * side does what the tap does, and one down calls `onClose`, except in a text
  * that scrolls, where it scrolls. Without `onStep` the frame takes no swipe.
+ * The words of a story lie over its picture, unless the picture failed and its
+ * sentence stands there. With `onStep`, buttons above the frame hide them and open
+ * the ones that do not fit, which pauses the viewer.
  * The picture is fetched only while `wanted` holds. The question about somebody's own
  * computer stands below the frame, where a tap does not turn the story.
  */
@@ -57,7 +61,11 @@ export function StoryFrame({
   // How tall the frame and the text in it are.
   const [room, setRoom] = useState(0);
   const [text, setText] = useState(0);
-  const scrolls = content.kind === "text" && text > room + 1;
+  const words = content.kind === "text" ? null : content.words;
+  const [laid, setLaid] = useState<"over" | "whole" | "hidden">("over");
+  const [cut, setCut] = useState(false);
+  const whole = laid === "whole";
+  const scrolls = content.kind === "text" ? text > room + 1 : whole;
   const swipes = onStep !== undefined;
   const mirrored = theme.direction === "rtl";
   const { panHandlers, swiped } = useSwipe(
@@ -81,6 +89,16 @@ export function StoryFrame({
       {caption}
     </Text>
   );
+  const picture = content.kind === "image" ? content.image : null;
+  const speaks = () => {
+    const kind = picture === null ? null : store.stateOf(picture).kind;
+    return kind === "failed" || kind === "asks";
+  };
+  const covered = useSyncExternalStore(store.subscribe, speaks, speaks);
+  const over =
+    words === null || laid === "hidden" || covered ? undefined : (
+      <PictureWords words={words} whole={whole} onCut={setCut} testID={`${testID}-words`} />
+    );
 
   let inside: React.ReactElement;
   if (content.kind === "video") {
@@ -89,6 +107,7 @@ export function StoryFrame({
         recording={content.recording}
         store={store}
         near={wanted}
+        {...(over !== undefined && { over })}
         {...(drive !== undefined && {
           drive: { ...drive, onTap: (across) => tapped(across < 0.5) },
         })}
@@ -100,21 +119,24 @@ export function StoryFrame({
     );
   } else if (content.kind === "image") {
     inside = (
-      <Pressable
-        accessible={false}
-        focusable={false}
-        tabIndex={-1}
-        onPress={step}
-        style={{ flex: 1 }}
-      >
-        <StoryPhoto
-          image={content.image}
-          store={store}
-          testID={`${testID}-image`}
-          wanted={wanted}
-          {...asking}
-        />
-      </Pressable>
+      <>
+        <Pressable
+          accessible={false}
+          focusable={false}
+          tabIndex={-1}
+          onPress={step}
+          style={{ flex: 1 }}
+        >
+          <StoryPhoto
+            image={content.image}
+            store={store}
+            testID={`${testID}-image`}
+            wanted={wanted}
+            {...asking}
+          />
+        </Pressable>
+        {over}
+      </>
     );
   } else {
     inside = (
@@ -152,7 +174,36 @@ export function StoryFrame({
           {advertising}
         </Text>
       )}
-      {content.kind !== "text" && captionText}
+      {content.kind !== "text" && (
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: theme.space.sm,
+          }}
+        >
+          <View style={{ flexGrow: 1 }}>{captionText}</View>
+          {swipes && words !== null && (cut || whole) && laid !== "hidden" && (
+            <PillButton
+              label={intl.formatMessage({ id: "stories.words.whole" })}
+              expanded={whole}
+              onPress={() => {
+                if (!whole) drive?.onPlaying(false);
+                setLaid(whole ? "over" : "whole");
+              }}
+            />
+          )}
+          {swipes && words !== null && (
+            <PillButton
+              label={intl.formatMessage({
+                id: laid === "hidden" ? "stories.words.show" : "stories.words.hide",
+              })}
+              onPress={() => setLaid(laid === "hidden" ? "over" : "hidden")}
+            />
+          )}
+        </View>
+      )}
       <View
         style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}
         onLayout={(event) => setHeight(event.nativeEvent.layout.height)}

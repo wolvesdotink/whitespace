@@ -123,6 +123,24 @@ export async function deleteStory(options: {
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
+/**
+ * Takes the caller's name out of the story `storyId` that mentions them, for
+ * good. The story stays. The hub answers alike for a story that does not
+ * mention them, so a retry succeeds and nobody learns of a story by asking.
+ */
+export async function endStoryMention(options: {
+  readonly client: ApiClient;
+  /** Hex. */
+  readonly storyId: string;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
+  const answer = await options.client.delete("/stories/{story_id}/mention", {
+    path: { story_id: options.storyId },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  });
+  return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+}
+
 /** Whether `id` is a string of hex digits. */
 function isHexString(id: unknown): id is string {
   return typeof id === "string" && /^[0-9a-fA-F]+$/.test(id);
@@ -196,6 +214,7 @@ function checkStories(
         story: fromBase64(entry.story),
         standings,
         requestedAccount: account,
+        ...(entry.mention != null && { mention: fromBase64(entry.mention) }),
       };
       const manifest = entry.manifest == null ? undefined : fromBase64(entry.manifest);
       const story = viewer.verifyStory({ ...input, ...(manifest !== undefined && { manifest }) });

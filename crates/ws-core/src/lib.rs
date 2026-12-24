@@ -37,8 +37,8 @@
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
 //!   notifications module that the other devices of an account should look.
-//!   [`AccountBlocked`] tells the comments module that an account blocked
-//!   another.
+//!   [`AccountBlocked`] tells the comments and stories modules that an account
+//!   blocked another.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`ManifestReleased`] the media
 //!   module that a deleted post or story named a manifest, [`PostRemoved`] tells the
@@ -48,8 +48,9 @@
 //!   organisation's page, [`AccountSuspended`] that one
 //!   suspended or closed an account, [`SuspensionEnded`] that one ended a
 //!   suspension,
-//!   [`ReportDecided`] that a report's case was decided, and
-//!   [`ComplaintDecided`] that a complaint was decided.
+//!   [`ReportDecided`] that a report's case was decided,
+//!   [`ComplaintDecided`] that a complaint was decided, and
+//!   [`StoryMentionChanged`] that a story mentions somebody, or nobody any more.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
 //!   header with the hub directory key that the directory module holds.
@@ -236,7 +237,7 @@ pub use page::{
     unsigned_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
-pub use posts::{ManifestReleased, PostDeleted, StoryEnded};
+pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
 pub use push::{PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
@@ -255,7 +256,7 @@ pub use records::{
     ManifestUse, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, PageStanding, PageWords,
     PostStanding, ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
     PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
-    Recording, ReviewCounts, SignedAnswers, Standing, StoryStanding, plays_as_signed,
+    Recording, ReviewCounts, SignedAnswers, Standing, StoryMention, StoryStanding, plays_as_signed,
     without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};

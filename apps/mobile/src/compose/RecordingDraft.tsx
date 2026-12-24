@@ -9,7 +9,7 @@ import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { formatBytes } from "../footprint/format";
 import { NAMED_LABELS } from "../i18n/namedLabels";
-import { RecordingPlayer } from "../player/RecordingPlayer";
+import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import { MAX_SECONDS, type RecordingRefusal, type RecordingUse } from "../recordings/prepare";
 
@@ -65,6 +65,8 @@ export type RecordingDraftProps = {
   /** Whether the person may change it: nothing runs, waits or is kept. */
   editable: boolean;
   store: ImageStore;
+  /** What lies over its picture, for a story. */
+  over?: RecordingPlayerProps["over"];
   /** Why the hub refused its words, if it did, as the person reads it. */
   refused: string | null;
   onWords: (words: string) => void;
@@ -79,6 +81,7 @@ export function RecordingDraft({
   recording,
   editable,
   store,
+  over,
   refused,
   onWords,
   onMoment,
@@ -140,6 +143,7 @@ export function RecordingDraft({
           store={store}
           near={focused}
           testID="compose-recording-player"
+          {...(over !== undefined && { over })}
           {...(poster !== null && editable && { onMoment })}
         />
       )}

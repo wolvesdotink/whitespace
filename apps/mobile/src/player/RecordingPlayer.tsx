@@ -30,6 +30,8 @@ export type RecordingPlayerProps = {
   onMoment?: (seconds: number) => void;
   /** Hands it to the viewer of stories: it starts without sound and leaves out what the viewer has. */
   drive?: PlayerProps["drive"];
+  /** Lies over the picture and the video. */
+  over?: PlayerProps["over"];
   /** The most it takes from top to bottom, without its controls. */
   maxHeight?: number;
   testID?: string;
@@ -47,6 +49,7 @@ export function RecordingPlayer({
   near,
   onMoment,
   drive,
+  over,
   maxHeight: most,
   testID,
 }: RecordingPlayerProps) {
@@ -75,6 +78,7 @@ export function RecordingPlayer({
       name={video ? altText || nameless : title}
       {...(!video ? { title } : drive === undefined && { description: altText })}
       {...(drive !== undefined && { drive, muted: true })}
+      {...(over !== undefined && { over })}
       ratio={ratio}
       maxHeight={maxHeight}
       seconds={recording.seconds}

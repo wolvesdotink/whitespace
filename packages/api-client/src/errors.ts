@@ -652,6 +652,7 @@ export const storyProblemCodes = [
   "story_id_mismatch",
   "story_deleted",
   "page_not_public",
+  "mention_refused",
   "story_not_found",
   "page_not_found",
   "account_deleted",

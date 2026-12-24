@@ -250,3 +250,77 @@ describe("the author's list of who likes a post", () => {
     expect(await api.readLikers(P1, null)).toEqual({ ok: false, problem: expected });
   });
 });
+
+describe("the likes of stories", () => {
+  it("reads the liked stories in pages, naming none", async () => {
+    const { hub, api } = await signedIn();
+    hub.queue("GET /social/story-likes", {
+      status: 200,
+      body: { story_ids: [P1, P2], next_cursor: "n" },
+    });
+    expect(await api.readLikedStories("m")).toEqual({
+      ok: true,
+      value: { ids: [P1, P2], nextCursor: "n" },
+    });
+    hub.queue("GET /social/story-likes", { status: 200, body: { story_ids: ["s1"] } });
+    expect(await api.readLikedStories(null)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
+    expect(hub.requests.filter(({ path }) => path === "/social/story-likes")).toEqual([
+      { method: "GET", path: "/social/story-likes", query: "cursor=m", signed: true },
+      { method: "GET", path: "/social/story-likes", signed: true },
+    ]);
+  });
+
+  it("likes and takes back with signed requests, and says when the story is gone", async () => {
+    const { hub, api } = await signedIn();
+    hub.queue("PUT /social/story-likes/{post_id}", {
+      status: 200,
+      body: { story_id: P1, liked: true },
+    });
+    expect(await api.setStoryLike(P1, true)).toEqual({ ok: true, value: null });
+    hub.queue("DELETE /social/story-likes/{post_id}", { status: 204, body: null });
+    expect(await api.setStoryLike(P1, false)).toEqual({ ok: true, value: null });
+    hub.queue("PUT /social/story-likes/{post_id}", problem(404, "story_not_found"));
+    expect(await api.setStoryLike(P1, true)).toEqual({
+      ok: false,
+      problem: { kind: "story_gone" },
+    });
+    expect(hub.requests.slice(-3).map(({ method, signed }) => [method, signed])).toEqual([
+      ["PUT", true],
+      ["DELETE", true],
+      ["PUT", true],
+    ]);
+  });
+
+  it("reads who likes an own story, and answers null once it ended", async () => {
+    const { hub, api } = await signedIn();
+    const route = "GET /social/story-likes/{post_id}/likers";
+    hub.queue(route, {
+      status: 200,
+      body: { story_id: P1, total: 1, accounts: [{ account: B }] },
+    });
+    expect(await api.readStoryLikers(P1, null)).toEqual({
+      ok: true,
+      value: { total: 1, accounts: [B], nextCursor: null },
+    });
+    hub.queue(route, { status: 200, body: { story_id: P2, total: 0, accounts: [] } });
+    expect(await api.readStoryLikers(P1, null)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
+    hub.queue(route, problem(404, "story_not_found"));
+    expect(await api.readStoryLikers(P1, null)).toEqual({ ok: true, value: null });
+  });
+
+  it("reads how many like a story of an organisation, and null for whoever is no member", async () => {
+    const { hub, api } = await signedIn();
+    const route = "GET /social/story-likes/{post_id}/likers";
+    const body = { story_id: P1, total: 3, accounts: [] };
+    hub.queue(route, { status: 200, body }, problem(404, "organisation_not_found"));
+    expect(await api.readStoryLikers(P1, null, B)).toMatchObject({ value: { total: 3 } });
+    expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
+    expect(await api.readStoryLikers(P1, null, B)).toEqual({ ok: true, value: null });
+  });
+});

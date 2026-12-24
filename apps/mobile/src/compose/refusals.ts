@@ -143,6 +143,7 @@ export function problemOfMediaStory(
   if (code === "expired") return { kind: held ? "story_over" : "story_stale" };
   if (code === "story_deleted") return { kind: "story_over" };
   if (code === "page_not_public") return { kind: "voice", why: "not_public" };
+  if (code === "mention_refused") return { kind: "mention_refused" };
   const video = medium === "video";
   if (code === "storage_full") {
     return { kind: video ? "story_video" : "story_photo", fault: "no_room" };

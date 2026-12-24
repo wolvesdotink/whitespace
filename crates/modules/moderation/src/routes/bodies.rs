@@ -428,6 +428,12 @@ pub struct CaseStory {
     /// The manifest envelope of a story with media in base64url without
     /// padding, null for a text story and when gone.
     pub manifest: Option<String>,
+    /// The opening of the story's mention in base64url without padding, as
+    /// `GET /stories/by-account/{account}` serves it. Absent for a story
+    /// without one and once the mentioned person took their name out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub mention: Option<String>,
     /// The content ids of the manifest's objects the hub delisted.
     pub delisted: Vec<String>,
     /// What the hub derived from the story's video, as in `CasePost`.

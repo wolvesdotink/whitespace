@@ -63,7 +63,7 @@ import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
-import StoryViewsScreen from "../app/story-views/[story]";
+import StoryLikersScreen from "../app/story-likes/[story]";
 import SupportersScreen from "../app/supporters/[account]";
 import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
@@ -93,10 +93,10 @@ export const ROUTES = {
   "u/[handle]": AccountPageScreen,
   "supporters/[account]": SupportersScreen,
   "likes/[post]": LikersScreen,
+  "story-likes/[story]": StoryLikersScreen,
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
   "published-by/[content]": PublishedByScreen,
-  "story-views/[story]": StoryViewsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
   "report/organisation/[organisation]": ReportOrganisationScreen,

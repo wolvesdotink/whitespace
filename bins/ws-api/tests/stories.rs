@@ -7,20 +7,25 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
-use common::hub::{certificates, settings};
-use common::stories::{DAY, follow, id, ids, live, put, signed, verified};
-use serde_json::json;
+use common::hub::{certificates, settings, unb64};
+use common::run_outbox;
+use common::scan::scan;
+use common::stories::{
+    DAY, follow, id, ids, live, mentions, naming, put, put_with, signed, take_out, verified,
+};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_identity::ManualClock;
 use ws_protocol::post::{AspectRatio, ImageBlock, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 async fn start(pool: PgPool) -> (Setup, Arc<ManualClock>) {
     // check-allow(test-clock): the hub's certificates start from a time the tests then set by hand.
@@ -482,4 +487,116 @@ async fn the_likes_of_a_story_last_until_it_ends_or_is_deleted(pool: PgPool) {
     assert_eq!(rows().await, [id(&ended)]);
     assert_eq!(remove_ended(&setup).await, 2);
     assert_eq!(rows().await, Vec::<String>::new());
+}
+
+/// The opening and the account lie nowhere in the hub afterwards that they did
+/// not lie before the story, so no copy of the request holds them either.
+#[sqlx::test(migrations = false)]
+async fn who_takes_their_name_out_of_a_story_leaves_no_trace_of_it(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    let (story, opening) = naming(&quill, setup.now().as_secs(), moss.account);
+    let needles = BTreeMap::from([
+        ("account".to_owned(), hex(moss.account.as_bytes())),
+        ("key".to_owned(), hex(&unb64(&json!(opening))[16..])),
+    ]);
+    // Answers alike for a story that is not there.
+    take_out(&setup, &moss, &story).await;
+    run_outbox(&pool).await;
+    let mut before = scan(&pool, &needles).await;
+    // That somebody asked for a block with them once, as a like or a follow
+    // does, and that they once got a notification, whatever it was of.
+    for column in ["social.accounts.account", "notifications.last_ids.account"] {
+        let holds = BTreeSet::from(["account".to_owned()]);
+        before.insert(column.to_owned(), holds);
+    }
+
+    let sent = json!({ "mention": opening });
+    let published = put_with(&setup, &quill, &story, sent.clone()).await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    // Nobody else takes it out, the author included.
+    take_out(&setup, &quill, &story).await;
+    let page = live(&setup, &quill).await;
+    assert_eq!(mentions(&page), [json!(opening)]);
+    let shown = verified(&setup, &quill, &page, 0).await;
+    assert_eq!(
+        shown.story().mentioned(&unb64(&json!(opening))),
+        Some(moss.account)
+    );
+
+    run_outbox(&pool).await;
+    take_out(&setup, &moss, &story).await;
+    let retry = put_with(&setup, &quill, &story, sent).await;
+    assert_eq!(retry.status, StatusCode::OK, "{:?}", retry.body);
+    let page = live(&setup, &quill).await;
+    assert_eq!(mentions(&page), [Value::Null]);
+    let still = verified(&setup, &quill, &page, 0).await;
+    assert_eq!(still.id().to_text(), id(&story));
+    run_outbox(&pool).await;
+    assert_eq!(scan(&pool, &needles).await, before);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_story_mentions_another_person_without_a_block_between_them(pool: PgPool) {
+    let (setup, _clock) = start(pool.clone()).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    let (blocks, blocked) = (setup.device().await, setup.device().await);
+    let block = async |by: &Device, whom: &Device| {
+        let path = format!("/social/blocks/{}", hex(whom.account.as_bytes()));
+        let reply = setup.call(by, "PUT", &path).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    };
+    block(&blocks, &quill).await;
+    block(&quill, &blocked).await;
+    let at = setup.now().as_secs();
+    let (of_moss, opening) = naming(&quill, at, moss.account);
+    let (_, another) = naming(&quill, at, moss.account);
+    let silent = text(&quill, at, "At the lake.");
+    for (label, story, sent) in [
+        ("a mention without its opening", &of_moss, json!({})),
+        (
+            "an opening without a mention",
+            &silent,
+            json!({"mention": opening}),
+        ),
+        ("another opening", &of_moss, json!({"mention": another})),
+        (
+            "half an opening",
+            &of_moss,
+            json!({"mention": opening[..32]}),
+        ),
+    ] {
+        let reply = put_with(&setup, &quill, story, sent).await;
+        let problem = reply.assert_problem(StatusCode::BAD_REQUEST);
+        assert_eq!(problem["code"], "malformed", "{label}");
+    }
+    for (label, account) in [
+        ("themselves", quill.account),
+        ("nobody", AccountId::from_bytes([7; 16])),
+        ("who blocks them", blocks.account),
+        ("whom they block", blocked.account),
+    ] {
+        let (story, opening) = naming(&quill, at, account);
+        let reply = put_with(&setup, &quill, &story, json!({"mention": opening})).await;
+        let problem = reply.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "mention_refused", "{label}");
+    }
+
+    // A block that begins later ends the mentions both ways.
+    for (author, mentioned) in [(&quill, &moss), (&moss, &quill)] {
+        let (story, opening) = naming(author, at, mentioned.account);
+        let reply = put_with(&setup, author, &story, json!({"mention": opening})).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        assert_eq!(mentions(&live(&setup, author).await), [json!(opening)]);
+    }
+    block(&moss, &quill).await;
+    run_outbox(&pool).await;
+    for author in [&quill, &moss] {
+        assert_eq!(mentions(&live(&setup, author).await), [Value::Null]);
+    }
 }

@@ -48,6 +48,7 @@ export function ReportScreen({
   api,
   subject,
   lostWords = "report.lost",
+  begins,
   onLeave,
   actsFor,
 }: {
@@ -55,6 +56,8 @@ export function ReportScreen({
   subject: Subject;
   /** What to know once an answer got lost, until the hub took the report. */
   lostWords?: MessageId;
+  /** What the reasons begin with, for the person to go on from or delete. */
+  begins?: MessageId;
   /** Where "Back" and "Cancel" go, if not back to the page before. */
   onLeave?: () => void;
   /** Says for which organisation the person reports, if they do; the words then are about that. */
@@ -65,8 +68,10 @@ export function ReportScreen({
   const theme = useTheme();
   const back = useLeave();
   const leave = onLeave ?? back;
-  const [draft, setDraft] = useState<ReportDraft>(EMPTY_DRAFT);
-  useUnloadGuard([draft.explanation, draft.name, draft.email].some((typed) => typed.trim() !== ""));
+  const first = begins === undefined ? "" : `${intl.formatMessage({ id: begins })} `;
+  const [draft, setDraft] = useState<ReportDraft>({ ...EMPTY_DRAFT, explanation: first });
+  const reasons = draft.explanation === first ? "" : draft.explanation;
+  useUnloadGuard([reasons, draft.name, draft.email].some((typed) => typed.trim() !== ""));
   const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
   const [lost, setLost] = useState(false);
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});

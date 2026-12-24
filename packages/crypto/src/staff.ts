@@ -422,7 +422,8 @@ export class StaffClient {
       ...withSignal(signal),
     });
     if (!answer.ok) return { ok: false, error: answer.error };
-    const { state, story, record, manifest, directory, delisted, derivations = [] } = answer.data;
+    const { state, story, record, manifest, mention, directory, delisted } = answer.data;
+    const { derivations = [] } = answer.data;
     const recordings = recordingsOf([], () => []);
     const unshown = { ok: true, state, story: null, delisted, recordings } as const;
     if (story == null || record == null || author === null) return unshown;
@@ -442,6 +443,7 @@ export class StaffClient {
         const verified = viewer.verifyStoryForCase({
           ...input,
           ...(signed !== undefined && { manifest: signed }),
+          ...(mention != null && { mention: fromBase64(mention) }),
         });
         if (signed === undefined) return { ...unshown, story: verified };
         const playable = recordingsOf(derivations, (_, derivation) =>

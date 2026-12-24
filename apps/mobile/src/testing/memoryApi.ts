@@ -63,6 +63,7 @@ import {
   constructText,
   type ImageStoryRun,
   isPostId,
+  type LikersPage,
   type MediaStoryOutcome,
   type Notification,
   type Outcome,
@@ -241,6 +242,8 @@ export type World = {
    * erasure, as on the hub: the author's total counts it, its list does not.
    */
   likes: Map<string, string[]>;
+  /** The same for stories, by story id. */
+  storyLikes: Map<string, string[]>;
   /** How often the own posts and stories were viewed, by id; one missing here has no views yet. */
   views: Map<string, number>;
   /** Who published each post or story of an organisation, `null` for a deleted account. */
@@ -297,7 +300,10 @@ export function profileOf(
   return { account, handle, display_name, bio, created_at: 1_800_000_000 };
 }
 
-type StoryToSign = Pick<Story, "account" | "content" | "language" | "paidPartnership">;
+type StoryToSign = Pick<
+  Story,
+  "account" | "content" | "language" | "paidPartnership" | "mentioned"
+>;
 
 type VerifiedPost = Extract<Post, { kind: "text" }>;
 
@@ -413,6 +419,7 @@ export function memoryApi(
     publishers: world.publishers ?? new Map(),
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
+    storyLikes: world.storyLikes ?? new Map(),
     views: world.views ?? new Map(),
     comments: world.comments ?? new Map(),
     hiddenComments: world.hiddenComments ?? new Set(),
@@ -483,6 +490,12 @@ export function memoryApi(
     return next === undefined ? undefined : (Promise.resolve(next) as Promise<Outcome<T>>);
   };
 
+  /** What a member of `organisation` reads of `likers`: how many, and not who. */
+  const totalFor = (organisation: string, likers: readonly string[]) => {
+    const { members = [] } = state.organisations.get(organisation) ?? {};
+    const member = members.some(({ account }) => account === OWN);
+    return member ? { total: likers.length, accounts: [], nextCursor: null } : null;
+  };
   const page = <T>(items: readonly T[], cursor: string | null) => {
     const start = cursor === null ? 0 : Number(cursor);
     const end = start + pageSize;
@@ -570,6 +583,12 @@ export function memoryApi(
     state.stories.set(account, [...held, { ...story, id, publishedAt: at, expiresAt: at + 86400 }]);
   };
 
+  /** The words the session signs into a story with media. */
+  const laidOver = ({ words }: Pick<ImageStoryRun, "words">) => {
+    const text = constructText(words.text);
+    return text === "" ? null : { ...words, text };
+  };
+
   /** A run of a story with media: it ends as the next step says. */
   const runStory = async (
     run: Omit<ImageStoryRun, "photo" | "altText">,
@@ -577,7 +596,7 @@ export function memoryApi(
     content: Story["content"],
   ): Promise<MediaStoryOutcome> => {
     const step = await imageStorySteps.shift();
-    const { language, paidPartnership, organisation, resumable: before } = run;
+    const { language, paidPartnership, mention, organisation, resumable: before } = run;
     const account = organisation ?? OWN;
     const held: MediaStoryResumable = {
       contentId,
@@ -591,7 +610,7 @@ export function memoryApi(
     if (step !== undefined && !step.signed) return { ...step, resumable: held };
     // As the core: a story signed before goes out as it was signed.
     const story = before?.story ?? {
-      signed: signStory({ account, content, language, paidPartnership }),
+      signed: signStory({ account, content, language, paidPartnership, mentioned: mention }),
       createdAt: unixSecondsFromMillis(state.time * 1000),
     };
     if (run.signal.aborted) return { kind: "aborted", resumable: { ...held, story } };
@@ -1049,15 +1068,39 @@ export function memoryApi(
       if (authorOfPost(postId) !== (organisation ?? OWN)) return { ok: true, value: null };
       const all = state.likes.get(postId) ?? [];
       if (organisation !== undefined) {
-        const { members = [] } = state.organisations.get(organisation) ?? {};
-        const member = members.some(({ account }) => account === OWN);
-        const value = member ? { total: all.length, accounts: [], nextCursor: null } : null;
-        return { ok: true, value };
+        return { ok: true, value: totalFor(organisation, all) };
       }
       const { items, nextCursor } = page(
         all.filter((account) => !state.deleted.has(account)),
         cursor,
       );
+      return { ok: true, value: { total: all.length, accounts: items, nextCursor } };
+    },
+    readLikedStories: async (cursor) => {
+      requests.push("GET /social/story-likes");
+      const answer = queued<{ ids: string[]; nextCursor: string | null }>("readLikedStories");
+      if (answer !== undefined) return answer;
+      const liked = [...state.storyLikes].filter(([, accounts]) => accounts.includes(OWN));
+      const { items, nextCursor } = page(liked.map(([id]) => id).sort(), cursor);
+      return { ok: true, value: { ids: items, nextCursor } };
+    },
+    setStoryLike: async (storyId, on) => {
+      requests.push(`${on ? "PUT" : "DELETE"} /social/story-likes/${storyId}`);
+      const answer = queued<null>("setStoryLike");
+      if (answer !== undefined) return answer;
+      const others = (state.storyLikes.get(storyId) ?? []).filter((account) => account !== OWN);
+      state.storyLikes.set(storyId, on ? [OWN, ...others] : others);
+      return { ok: true, value: null };
+    },
+    readStoryLikers: async (storyId, cursor, organisation) => {
+      requests.push(`GET /social/story-likes/${storyId}/likers${ofOrganisation(organisation)}`);
+      const answer = queued<LikersPage | null>("readStoryLikers");
+      if (answer !== undefined) return answer;
+      const by = state.stories.get(organisation ?? OWN) ?? [];
+      if (!by.some(({ id }) => id === storyId)) return { ok: true, value: null };
+      const all = state.storyLikes.get(storyId) ?? [];
+      if (organisation !== undefined) return { ok: true, value: totalFor(organisation, all) };
+      const { items, nextCursor } = page(all, cursor);
       return { ok: true, value: { total: all.length, accounts: items, nextCursor } };
     },
     readStories: async (account, signal) => {
@@ -1094,13 +1137,14 @@ export function memoryApi(
       };
     },
     storyTime: () => state.time,
-    signStory: async (text, language, paidPartnership, organisation) => ({
+    signStory: async (text, language, paidPartnership, organisation, mentioned) => ({
       ok: true,
       value: signStory({
         account: organisation ?? OWN,
         content: { kind: "text", text: constructText(text) },
         language,
         paidPartnership,
+        mentioned,
       }),
     }),
     publishStory: async (signed) => {
@@ -1116,7 +1160,7 @@ export function memoryApi(
       imageStoryRuns.push(run);
       const { contentId, width, height } = run.photo;
       const image = photo(contentId, width / height, constructText(run.altText));
-      return runStory(run, contentId, { kind: "image", image });
+      return runStory(run, contentId, { kind: "image", image, words: laidOver(run) });
     },
     publishVideoStory: (run) => {
       videoStoryRuns.push(run);
@@ -1131,7 +1175,7 @@ export function memoryApi(
         removed: false,
         open: "",
       };
-      return runStory(run, contentId, { kind: "video", recording });
+      return runStory(run, contentId, { kind: "video", recording, words: laidOver(run) });
     },
     readPublisher: async (what, id, organisation) => {
       const path = what === "post" ? "posts" : "stories";
@@ -1148,6 +1192,17 @@ export function memoryApi(
           account,
           stories.filter((story) => story.id !== storyId),
         );
+      }
+      return { ok: true, value: null };
+    },
+    endStoryMention: async (storyId) => {
+      requests.push(`DELETE /stories/${storyId}/mention`);
+      const answer = queued<null>("endStoryMention");
+      if (answer !== undefined) return answer;
+      for (const [account, stories] of state.stories) {
+        const without = (story: Story) =>
+          story.id === storyId && story.mentioned === OWN ? { ...story, mentioned: null } : story;
+        state.stories.set(account, stories.map(without));
       }
       return { ok: true, value: null };
     },

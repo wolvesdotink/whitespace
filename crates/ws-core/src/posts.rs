@@ -3,7 +3,8 @@
 //! [`PostDeleted`] lives here, like [`AccountDeleted`](crate::AccountDeleted),
 //! so that a module that keeps records about posts, such as the likes of
 //! the social module, can subscribe to it without depending on the posts
-//! module, [`StoryEnded`] for the same of a story, and [`ManifestReleased`]
+//! module, [`StoryEnded`] for the same of a story, [`StoryMentionChanged`] so
+//! that the notifications module follows whom a story mentions, and [`ManifestReleased`]
 //! so that the media module learns what the posts and the stories module gave
 //! up.
 
@@ -76,6 +77,36 @@ impl Event for StoryEnded {
         crate::usage::parse_account(&self.account)
             .into_iter()
             .collect()
+    }
+}
+
+/// `stories.mention_changed`: the story `story_id` mentions somebody since it was
+/// published, or mentions nobody any more, because the person took their name
+/// out, a block began or one of the two accounts was deleted.
+///
+/// It says neither which nor whom: the outbox keeps an event after its delivery,
+/// and the hub forgets the name. A handler asks
+/// [`PublishedStories::lock_mentioned`](crate::PublishedStories::lock_mentioned)
+/// for what holds now, so the order of two deliveries changes nothing. A story
+/// that ends publishes [`StoryEnded`] instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryMentionChanged {
+    /// The story id, as 66 lowercase hex digits.
+    pub story_id: String,
+}
+
+impl StoryMentionChanged {
+    /// The story, or `None` if the payload does not hold a story id.
+    pub fn story(&self) -> Option<ContentId> {
+        ContentId::from_text(&self.story_id).ok()
+    }
+}
+
+impl Event for StoryMentionChanged {
+    const TOPIC: &'static str = "stories.mention_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        Vec::new()
     }
 }
 

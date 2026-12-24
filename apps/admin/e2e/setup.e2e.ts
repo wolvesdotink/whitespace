@@ -21,7 +21,7 @@ import { showScheme } from "../../mobile/e2e/support/scheme";
 import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
 import type { PaymentActionInput, PaymentView } from "../src/payments/words";
-import { type Admin, expect, test } from "./fixtures";
+import { type Admin, expect, STORY_WORDS, test } from "./fixtures";
 import { heading, link, signInAnother, signInMember } from "./support";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
@@ -1060,6 +1060,8 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   await expect(page.getByText(advertising("story", true))).toBeVisible();
   await expect(page.getByText(/^Published .+\. End: .+\.$/)).toBeVisible();
   await expect(page.getByText(storyAlt, { exact: true })).toBeVisible();
+  await expect(page.getByText(STORY_WORDS, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Mentions the account: ${storied.reporter}`)).toBeVisible();
   await expect(page.getByTestId("unseen")).toBeVisible();
   await checkStep(page, "story case", shoot);
   const pictureReads = () =>

@@ -35,9 +35,10 @@
 // answered only to the liker, so the names that read and change it
 // (`readLikes`, `setLike`, the hub's `likes` and `liked`, the store's
 // `likes`) pass only in the files that list them. How many accounts like a
-// post, and who, is the author's alone, and how many the members' of the
-// organisation in whose voice it is: `readLikers` is an owner-only slot, and
-// `total` passes only where they read it.
+// post or a story, and who, is the author's alone, and how many the members'
+// of the organisation in whose voice a post or a story is: `readLikers` and
+// `readStoryLikers` are owner-only slots, and `total` passes only where they
+// read it.
 //
 // How often a post or a story was viewed is its author's alone too, and for
 // one in the voice of an organisation its editors' and above:
@@ -191,6 +192,7 @@ const OWNER_SLOTS = new Set([
   "readBlocks",
   "removeFollower",
   "readLikers",
+  "readStoryLikers",
   "readOwnViews",
   "OwnViews",
   "readUsage",
@@ -333,6 +335,23 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   },
   {
     file: "apps/mobile/src/session/controller.ts",
+    name: "readLikedStories",
+    reason:
+      "Signs GET /social/story-likes: the ids of the stories the signer likes, with no number.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "setStoryLike",
+    reason: "Signs PUT and DELETE /social/story-likes/{story_id}: the signer's own like.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readStoryLikers",
+    reason:
+      "Signs GET /social/story-likes/{story_id}/likers: the author, or how many for its organisation's members.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
     name: "total",
     reason: "The hub's LikersPage.total, read only from the author's list of likers.",
   },
@@ -350,6 +369,26 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/state/accountStores.ts",
     name: "likes",
     reason: "Holds the like store, which keeps the account's own yes or no per post.",
+  },
+  {
+    file: "apps/mobile/src/state/accountStores.ts",
+    name: "storyLikes",
+    reason: "The like store for stories: the account's own yes or no per story.",
+  },
+  {
+    file: "apps/mobile/src/state/likedStories.ts",
+    name: "readLikedStories",
+    reason: "Reads which live stories the account likes, for its own hearts.",
+  },
+  {
+    file: "apps/mobile/src/state/likedStories.ts",
+    name: "setStoryLike",
+    reason: "Sends the account's own like of a story or its taking back.",
+  },
+  {
+    file: "apps/mobile/src/stories/StoriesScreen.tsx",
+    name: "storyLikes",
+    reason: "The like store, for the account's own like control on another's story.",
   },
   {
     file: "apps/mobile/src/feed/FeedScreen.tsx",
@@ -417,19 +456,29 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The author's list of who likes one of its posts, which only the own profile opens.",
   },
   {
-    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    file: "apps/mobile/src/organisations/VoiceNumbers.tsx",
     name: "readLikers",
     reason: "How many like a post of an organisation, which the hub answers only its members.",
   },
   {
-    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    file: "apps/mobile/src/organisations/VoiceNumbers.tsx",
+    name: "readStoryLikers",
+    reason: "How many like a story of an organisation, which the hub answers only its members.",
+  },
+  {
+    file: "apps/mobile/src/organisations/VoiceNumbers.tsx",
     name: "total",
     reason: "That number, on the screen that only its members open.",
   },
   {
-    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    file: "apps/mobile/src/organisations/VoiceNumbers.tsx",
     name: "count",
     reason: "The value of that number in its sentence.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "readStoryLikers",
+    reason: "The author's list of who likes one of its stories, which only the own viewer opens.",
   },
   {
     file: "apps/mobile/src/session/controller.ts",
@@ -463,19 +512,9 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The number of one of them.",
   },
   {
-    file: "apps/mobile/src/organisations/PostLikes.tsx",
+    file: "apps/mobile/src/organisations/VoiceNumbers.tsx",
     name: "OwnViews",
-    reason: "The views of a post, which the hub answers only to editors and above.",
-  },
-  {
-    file: "apps/mobile/src/organisations/StoryViews.tsx",
-    name: "readOwnViews",
-    reason: "The views of a story, which the hub answers only to editors and above.",
-  },
-  {
-    file: "apps/mobile/src/organisations/StoryViews.tsx",
-    name: "count",
-    reason: "The placeholder of the sentence with the views of a story, on the page above.",
+    reason: "The views of a post or a story, which the hub answers only to editors and above.",
   },
   {
     file: "apps/mobile/src/views/OwnViews.tsx",
@@ -754,7 +793,9 @@ describe("no counts in feed types or component props", () => {
       "apps/mobile/src/people/PeopleList.tsx",
       "apps/mobile/src/page/LikeControl.tsx",
       "apps/mobile/src/app/likes/[post].tsx",
+      "apps/mobile/src/app/story-likes/[story].tsx",
       "apps/mobile/src/state/likes.ts",
+      "apps/mobile/src/state/likedStories.ts",
       "apps/mobile/src/state/accountStores.ts",
       "apps/mobile/src/state/follows.ts",
       "apps/mobile/src/compose/ComposeScreen.tsx",

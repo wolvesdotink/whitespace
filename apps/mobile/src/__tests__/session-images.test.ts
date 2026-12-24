@@ -194,12 +194,77 @@ it.each([
   },
 );
 
+/** One run of a picture story without words or a mention. */
+const pictureRun = (): Parameters<AccountApi["publishImageStory"]>[0] => ({
+  photo: {
+    contentId: core.toHex(crypto.contentId(JPEG)),
+    size: JPEG.length,
+    mediaType: "image/jpeg",
+    aspect: 4,
+    width: 9,
+    height: 16,
+    blob: new Blob([JPEG]),
+    uri: "memory:copy",
+    release: () => {},
+  },
+  altText: "",
+  words: { place: "middle", text: "" },
+  language: null,
+  paidPartnership: false,
+  mention: null,
+  organisation: null,
+  resumable: null,
+  signal: new AbortController().signal,
+  onProgress: () => {},
+});
+
+it("signs the words over a story's picture as constructed, none for blank ones, and refuses wrong ones before anything is sent", async () => {
+  const publishImageStory = jest.fn(
+    async (_: core.ImageStoryOptions): Promise<core.MediaStoryResult> => ({
+      kind: "published",
+      storyId: "s1",
+      publication: new Uint8Array(),
+    }),
+  );
+  const { api } = await signedIn(OTHER, { publishImageStory });
+  const publish = (text: string) =>
+    api.publishImageStory({ ...pictureRun(), words: { place: "top", text } });
+  await publish(" Up here. ");
+  await publish("  ");
+  expect(await publish("a".repeat(121))).toMatchObject({
+    kind: "refused",
+    problem: { kind: "story_words", code: "too_long" },
+  });
+  expect(publishImageStory.mock.calls.map(([options]) => options.words)).toEqual([
+    { place: "top", text: "Up here." },
+    undefined,
+  ]);
+});
+
+it("mentions in a picture story whom the person chose, and nobody otherwise", async () => {
+  const publishImageStory = jest.fn(
+    async (_: core.ImageStoryOptions): Promise<core.MediaStoryResult> => ({
+      kind: "published",
+      storyId: "s1",
+      publication: new Uint8Array(),
+    }),
+  );
+  const { api } = await signedIn(OTHER, { publishImageStory });
+  for (const mention of [AUTHOR, null]) await api.publishImageStory({ ...pictureRun(), mention });
+  expect(publishImageStory.mock.calls.map(([options]) => options.mention)).toEqual([
+    AUTHOR,
+    undefined,
+  ]);
+});
+
 it("gives a story its signed label, and says that another is of an unknown kind, not that it failed", async () => {
   const kept = {
     story: {
       storyIdText: "s1",
       accountText: AUTHOR,
       content: { kind: "text", text: "Morning." },
+      words: null,
+      mentioned: null,
       language: "en",
       paidPartnership: true,
       publishedAt: SIGNED_AT,
@@ -207,11 +272,32 @@ it("gives a story its signed label, and says that another is of an unknown kind,
     },
     displayHints: null,
   };
-  const list = { ok: true, stories: [kept], failed: 0, delisted: 1, unsupported: ["s2"] };
+  const words = { place: "top", text: "Up here." };
+  const content = {
+    kind: "image",
+    imageOriginal: "c1",
+    imageSize: 1,
+    imageMediaType: "image/jpeg",
+    imageLocations: [],
+    aspectRatio: 4,
+    altText: null,
+  };
+  const laid = {
+    ...kept,
+    story: { ...kept.story, storyIdText: "s0", content, words, mentioned: OTHER },
+  };
+  const list = { ok: true, stories: [kept, laid], failed: 0, delisted: 1, unsupported: ["s2"] };
   const readAccountStories = async () => list as unknown as core.StoryList;
   const { api } = await signedIn(OTHER, { readAccountStories });
   expect(await api.readStories(AUTHOR, new AbortController().signal)).toMatchObject({
     ok: true,
-    value: { stories: [{ id: "s1", paidPartnership: true }], failed: false, unsupported: ["s2"] },
+    value: {
+      stories: [
+        { id: "s0", content: { kind: "image", words }, mentioned: OTHER },
+        { id: "s1", paidPartnership: true, mentioned: null },
+      ],
+      failed: false,
+      unsupported: ["s2"],
+    },
   });
 });

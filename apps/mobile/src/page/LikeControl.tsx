@@ -11,24 +11,24 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { pageBehind } from "../components/wayOut";
-import { type LikeStore, likeMessageOf } from "../state/likes";
+import type { LikeStore } from "../state/likes";
 import type { PagedList } from "../state/pagedList";
 
 /**
- * Likes another account's post, or takes the like back: a toggle with a
- * heart, filled while this account likes the post. It shows no number:
- * only the post's author sees how many like it, on its own list.
+ * Likes another account's post, or story, or takes the like back: a toggle
+ * with a heart, filled while this account likes it. It shows no number:
+ * only the author sees how many like it, on its own list.
  *
  * Until the hub said whether this account likes the post, the control shows
  * no state and takes no tap, since "not liked" would be a claim. If the read
  * failed, or a change's answer was lost, it shows the reload icon and a name
  * that says what a tap does then.
  */
-export function LikeControl({ store, postId }: { store: LikeStore; postId: string }) {
+export function LikeControl({ store, id }: { store: LikeStore; id: string }) {
   const intl = useIntl();
-  const read = useCallback(() => store.get(postId), [store, postId]);
+  const read = useCallback(() => store.get(id), [store, id]);
   const state = useSyncExternalStore(store.subscribe, read, read);
-  const toggle = () => store.toggle(postId);
+  const toggle = () => store.toggle(id);
   switch (state.kind) {
     case "gone":
       return null;
@@ -37,7 +37,7 @@ export function LikeControl({ store, postId }: { store: LikeStore; postId: strin
         <IconButton
           testID="like-control"
           icon="heart"
-          label={intl.formatMessage({ id: "like.checking" })}
+          label={intl.formatMessage({ id: store.words.checking })}
           onPress={toggle}
           disabled
         />
@@ -47,13 +47,13 @@ export function LikeControl({ store, postId }: { store: LikeStore; postId: strin
         <IconButton
           testID="like-control"
           icon="refresh"
-          label={intl.formatMessage({ id: "like.unread" })}
+          label={intl.formatMessage({ id: store.words.unread })}
           onPress={toggle}
         />
       );
     case "ready": {
       const unsure = state.held === null && state.sending === null;
-      const problem = state.problem === null ? null : likeMessageOf(state.problem);
+      const problem = state.problem === null ? null : store.messageOf(state.problem);
       const way = state.problem === null ? null : pageBehind(state.problem, intl);
       return (
         <>
@@ -88,15 +88,15 @@ export function LikeControl({ store, postId }: { store: LikeStore; postId: strin
 }
 
 /**
- * Tells `store` which posts this screen shows, as long as it shows them, so
- * the store reads what it does not know yet and lets go of what no screen
- * shows any more.
+ * Tells `store` which posts or stories this screen shows, as long as it
+ * shows them, so the store reads what it does not know yet and lets go of
+ * what no screen shows any more.
  */
-export function useShownPosts(store: LikeStore, postIds: readonly string[]): void {
+export function useShown(store: LikeStore, ids: readonly string[]): void {
   const [token] = useState(() => ({}));
-  const key = postIds.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `postIds`, which is a new array on every render.
-  useEffect(() => store.show(token, postIds), [store, token, key]);
+  const key = ids.join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `ids`, which is a new array on every render.
+  useEffect(() => store.show(token, ids), [store, token, key]);
   useEffect(() => () => store.show(token, []), [store, token]);
 }
 

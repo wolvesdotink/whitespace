@@ -11365,7 +11365,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -25790,7 +25790,7 @@
           "stories"
         ],
         "summary": "Publish a story.",
-        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nWith `project` the story is in that project and not on its account's page:\nof a member of it, or of an organisation that is one, for which its owners\nand admins ask. One sent while the project is private is for its members\nalone, also once the project is public. A retry that names another project,\nor none, changes nothing: the story stays where its first publication put it.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
+        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nWith `project` the story is in that project and not on its account's page:\nof a member of it, or of an organisation that is one, for which its owners\nand admins ask. One sent while the project is private is for its members\nalone, also once the project is public. A retry that names another project,\nor none, changes nothing: the story stays where its first publication put it.\nA story signed with a mention comes with its opening in `mention`, which the\nhub serves beside the story until the mentioned person takes their name out;\na retry does not put it back.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
         "operationId": "put_story",
         "parameters": [
           {
@@ -25876,7 +25876,7 @@
             }
           },
           "409": {
-            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
+            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26016,6 +26016,78 @@
           },
           "410": {
             "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/stories/{story_id}/mention": {
+      "delete": {
+        "tags": [
+          "stories"
+        ],
+        "summary": "Take your name out of a story.",
+        "description": "The person the story mentions takes their name out of it, for good, and the\nhub forgets it: the story stays, and names nobody. Also while a moderation\ncase about the story is open. Nobody is told, its author included.\nIdempotent: 204 also for a story that does not mention the caller and for an\nid no story has, so the answer tells nothing of a story.",
+        "operationId": "delete_story_mention",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "description": "The story id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The story does not mention the caller."
+          },
+          "400": {
+            "description": "`malformed`: the story id does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26593,6 +26665,40 @@
                 "enum": [
                   "comment_decided"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Somebody mentioned the caller in a story, which they can take their name\nout of at `DELETE /stories/{story_id}/mention`. The story is among those\nof its `account` at `GET /stories/by-account/{account}`, or with `project`\namong those of that project.",
+            "required": [
+              "story_id",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Whose story it is, 32 lowercase hex digits. Absent in the account\nexport."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "story_mentioned"
+                ]
+              },
+              "project": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The project the story is in, 32 lowercase hex digits. Absent for one\non its account's page, and in the account export."
+              },
+              "story_id": {
+                "type": "string",
+                "description": "The story id, 66 lowercase hex digits."
               }
             }
           },
@@ -27831,6 +27937,10 @@
               "null"
             ],
             "description": "The manifest envelope of a story with media in base64url without\npadding, null for a text story and when gone."
+          },
+          "mention": {
+            "type": "string",
+            "description": "The opening of the story's mention in base64url without padding, as\n`GET /stories/by-account/{account}` serves it. Absent for a story\nwithout one and once the mentioned person took their name out."
           },
           "record": {
             "type": [
@@ -32327,6 +32437,13 @@
           "story"
         ],
         "properties": {
+          "mention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a story signed with a mention, its opening (section 7.6 of\ndocs/protocol/stories.md): the 16 bytes of the mentioned account's id\nand the 32 of the opening key, in base64url without padding."
+          },
           "project": {
             "type": [
               "string",
@@ -37168,6 +37285,10 @@
               "null"
             ],
             "description": "The media manifest envelope the story names, in base64url without\npadding, or null for a text story."
+          },
+          "mention": {
+            "type": "string",
+            "description": "The opening of the story's mention, as the author's app sent it. Absent\nfor a story without one, and once the name was taken out of it: a viewer\nsays nothing about either."
           },
           "project": {
             "type": "string",

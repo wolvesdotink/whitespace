@@ -3,7 +3,7 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { organisationPageHref } from "../organisations/routes";
-import { LikeControl, useShownPosts } from "../page/LikeControl";
+import { LikeControl, useShown } from "../page/LikeControl";
 import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -101,6 +101,6 @@ function WholePost({
 
 function Like({ api, post }: { api: AccountApi; post: string }) {
   const { likes } = storesFor(api);
-  useShownPosts(likes, [post]);
-  return <LikeControl store={likes} postId={post} />;
+  useShown(likes, [post]);
+  return <LikeControl store={likes} id={post} />;
 }

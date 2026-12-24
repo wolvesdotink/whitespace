@@ -116,6 +116,8 @@ export type PlayerProps = {
     begins: (at: number) => void,
     failed: (failure: PlayerFailure | null) => void,
   ) => () => void;
+  /** Lies over the picture and the video, which stay what a tap reaches where it takes none. */
+  over?: ReactNode;
   /** Stands in place of the controls until the app takes it away, such as a question, with what starts it. */
   instead?: (start: () => void) => ReactNode;
   /** Whether it may play. Once it may not, it neither plays nor loads. */
@@ -163,6 +165,7 @@ export function Player({
   words,
   picture,
   attach,
+  over,
   instead,
   near,
   removed = false,
@@ -352,6 +355,21 @@ export function Player({
               }}
             />
           </div>
+          {over !== undefined && (
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                alignSelf: "center",
+                width: "100%",
+                ...(!full && { maxWidth: maxHeight * ratio }),
+                pointerEvents: "box-none",
+              }}
+            >
+              {over}
+            </View>
+          )}
         </View>
         <View
           style={{

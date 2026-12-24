@@ -4,7 +4,7 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     HeldManifest, HeldStory, KeyDirectory, LiveStory, LookupFuture, ManifestRecords,
-    PublishedStories, StoryStanding,
+    PublishedStories, StoryMention, StoryStanding,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -47,6 +47,10 @@ type Named = (Vec<u8>, Option<Vec<u8>>);
 
 /// A live story's id, its account and the project whose members alone read it.
 type LiveRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+/// A story that mentions somebody: its id, author and project, and whether
+/// only the project's members read it.
+type MentionRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, bool);
 
 /// Reads the [`LiveRow`]s of the stories a condition on `$1` names. `$2` is the
 /// publication time up to which they have ended.
@@ -200,6 +204,67 @@ impl PublishedStories for StoryRecords {
                 signer_key_id: key_id_from_db(&signer)?,
                 manifest,
             }))
+        })
+    }
+
+    fn mention<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        let opening = sqlx::query_scalar(
+            "SELECT mention FROM stories.stories WHERE story_id = $1 AND mention IS NOT NULL",
+        );
+        let id = story_id.to_bytes();
+        Box::pin(async move { Ok(opening.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
+    fn lock_mentioned<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async move {
+            let account: Option<Vec<u8>> = sqlx::query_scalar(
+                "SELECT substr(mention, 1, 16) FROM stories.stories
+                 WHERE story_id = $1 AND mention IS NOT NULL AND NOT taken_off
+                       AND NOT author_deleted AND NOT kept
+                 FOR SHARE",
+            )
+            .bind(&story_id.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+            Ok(account.as_deref().map(account_from_db).transpose()?)
+        })
+    }
+
+    fn mentions_of<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<StoryMention>> {
+        Box::pin(async move {
+            let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
+            let found: Vec<MentionRow> = sqlx::query_as(
+                "SELECT story_id, account, project, for_members FROM stories.stories
+                 WHERE story_id = ANY($1) AND substr(mention, 1, 16) = $2 AND NOT deleted
+                       AND withheld_by IS NULL AND NOT taken_off AND published_at > $3",
+            )
+            .bind(to_db(story_ids))
+            .bind(&account.as_bytes()[..])
+            .bind(ended)
+            .fetch_all(&mut *conn)
+            .await?;
+            let stories = found.iter().map(|(id, author, project, for_members)| {
+                Ok(StoryMention {
+                    story_id: content_id_from_db(id)?,
+                    author: account_from_db(author)?,
+                    project: project.as_deref().map(account_from_db).transpose()?,
+                    for_members: *for_members,
+                })
+            });
+            Ok(stories.collect::<Result<_, Failure>>()?)
         })
     }
 

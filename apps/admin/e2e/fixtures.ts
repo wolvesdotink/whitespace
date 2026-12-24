@@ -111,6 +111,8 @@ export interface Admin {
   reportStory(shown: Picture | Film): Promise<{
     readonly caseId: string;
     readonly author: string;
+    /** The account that reported it, which a story of a picture mentions. */
+    readonly reporter: string;
     complain(explanation: string): Promise<string>;
   }>;
   /**
@@ -147,11 +149,15 @@ export interface Notice {
   readonly email: string;
 }
 
-/** Publishes a story of `picture`, marked as advertising, and answers its id. */
+/** What lies over the picture of a reported story. */
+export const STORY_WORDS = "Look who fell over.";
+
+/** Publishes a story of `picture` with `STORY_WORDS` that mentions `mention`, marked as advertising, and answers its id. */
 async function imageStory(
   crypto: WhitespaceCrypto,
   { session, client }: Awaited<ReturnType<typeof account>>,
   { bytes, ...shape }: Picture,
+  mention: string,
 ): Promise<string> {
   const published = await publishImageStory({
     crypto,
@@ -167,6 +173,8 @@ async function imageStory(
     },
     bytes: async () => bytes,
     paidPartnership: true,
+    words: { place: "bottom", text: STORY_WORDS },
+    mention,
   });
   if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
   return published.storyId;
@@ -427,11 +435,11 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
           };
           const reportStory: Admin["reportStory"] = async (shown) => {
             const author = await account(crypto, hub);
+            const reporter = await account(crypto, hub);
             const storyId =
               "file" in shown
                 ? await filmStory(crypto, author, shown)
-                : await imageStory(crypto, author, shown);
-            const reporter = await account(crypto, hub);
+                : await imageStory(crypto, author, shown, reporter.session.accountText);
             const sent = await reporter.client.post("/moderation/reports", {
               body: {
                 story_id: storyId,
@@ -445,6 +453,7 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
             return {
               caseId,
               author: author.session.accountText,
+              reporter: reporter.session.accountText,
               complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
             };
           };

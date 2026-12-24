@@ -33,7 +33,8 @@ import { DraftStore, platformClock } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
 import { KeptWords } from "./keptWords";
-import { LikeStore } from "./likes";
+import { LikedStories } from "./likedStories";
+import { LikeStore, postLikes } from "./likes";
 import { NodeChoices } from "./nodeChoices";
 import { type Page, PagedList, type PageReader } from "./pagedList";
 import { SeenStore } from "./seen";
@@ -73,6 +74,8 @@ export type AccountStores = {
    * post, shared by the feed, the account pages and the own profile.
    */
   readonly likes: LikeStore;
+  /** Whether this account likes the story on screen, answered from what the feed's first page read. */
+  readonly storyLikes: LikeStore;
   /** The posts and stories this device showed and has not reported yet. */
   readonly seen: SeenStore;
   /** What a phone keeps of the words not sent, and what the last run did not finish. */
@@ -141,11 +144,12 @@ export function storesFor(api: AccountApi): AccountStores {
     // The row is read with the feed's first page, and at no other time: a
     // read on coming back from a viewer would tell the hub how long the
     // person looked at an account's stories (principle 3). The blocked
-    // accounts too: read beside an unsigned list, they would tell the hub
-    // who reads it.
+    // accounts and the liked stories too: read beside an unsigned list, they
+    // would tell the hub who reads it.
     if (cursor === null) {
       void storyRow.read();
       void blockStore.readAll();
+      void likedStories.readAll();
     }
     const answer = await api.readFeed(cursor);
     if (!answer.ok || cursor !== null) return answer;
@@ -174,7 +178,8 @@ export function storesFor(api: AccountApi): AccountStores {
     }
   });
   const announcer = new Announcer();
-  const likes = new LikeStore(api, announcer);
+  const likes = new LikeStore(postLikes(api), announcer);
+  const likedStories = new LikedStories(api);
   // A post the hub no longer publishes leaves the lists this tab keeps, as
   // a post deleted from the own profile does.
   likes.onGone((postId) => {
@@ -217,6 +222,7 @@ export function storesFor(api: AccountApi): AccountStores {
     followStore,
     blockStore,
     likes,
+    storyLikes: new LikeStore(likedStories, announcer),
     seen: new SeenStore(api),
     kept,
     draft,

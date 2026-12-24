@@ -28,6 +28,9 @@ export const ALT_MAX = 1500;
 /** The most grapheme clusters a comment may hold (comments protocol section 8). */
 export const COMMENT_MAX = 2000;
 
+/** The most grapheme clusters the words over a story's picture may hold (stories protocol section 7.5). */
+export const WORDS_MAX = 120;
+
 /** How much room a comment's text leaves, counted as for a post, after construction. */
 export function commentRoomOf(text: string): Room {
   return roomIn(text, COMMENT_MAX);
@@ -41,6 +44,11 @@ export function roomOf(text: string): Room {
 /** How much room an image's alt text leaves, counted as for the text, after construction. */
 export function altRoomOf(text: string): Room {
   return roomIn(text, ALT_MAX);
+}
+
+/** How much room the words over a story's picture leave, counted as for the text, after construction. */
+export function wordsRoomOf(text: string): Room {
+  return roomIn(text, WORDS_MAX);
 }
 
 /** How much room the title of a sound leaves, counted as for the text, after construction. */
