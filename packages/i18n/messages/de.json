@@ -1940,6 +1940,7 @@
   "money.goal.raised": "Leute haben {raised} von {amount} gezahlt.",
   "money.goal.hidden": "Du zeigst dieses Ziel nicht, deshalb sieht es sonst niemand.",
   "money.goal.unable": "Dieses Ziel sieht gerade sonst niemand, weil du im Moment kein Geld bekommen kannst.",
+  "money.goal.closed": "Dieses Ziel sieht gerade sonst niemand, weil Whitespace im Moment keine Ziele zeigt.",
   "money.goal.removed": "Whitespace hat entfernt, was du zu diesem Ziel geschrieben hast, deshalb sieht das Ziel sonst niemand. Du kannst etwas anderes schreiben und es wieder zeigen.",
   "money.goal.reasons": "Gründe lesen oder dich beschweren",
   "money.goal.limits": "Ab {amount}. Den Betrag kannst du später nicht ändern.",

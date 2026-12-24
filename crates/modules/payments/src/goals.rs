@@ -17,11 +17,11 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::PaymentService;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
 use crate::store::{clock, seconds};
 use crate::transfers::DAY;
+use crate::{PaymentService, SupportKind};
 
 /// The smallest goal, in cents. A tenth of a smaller one, which is a step of
 /// its bar, would say closely what one supporter gave.
@@ -66,6 +66,9 @@ struct GoalInput {
 struct Raising {
     /// The open goal.
     goal: Option<OwnGoal>,
+    /// Whether the hub is open for goals. If not, the owner sets no new one
+    /// and nobody else sees the open one.
+    goals_open: bool,
     /// Everything people gave that arrived, less what went back, in euro
     /// cents. Shares of a project's money are not in it.
     total: i64,
@@ -159,7 +162,8 @@ async fn read_own(
         (status = 422, description = "`amount_too_small`. `goal_words_invalid`: the words break \
             a rule of a bio, or there are none.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+        (status = 503, description = "`payments_off`: the hub has no payment provider, or \
+            the goal is a new one and the hub is not open for goals.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
     ),
@@ -189,7 +193,10 @@ async fn set(
     let chosen = choose.bind(input.total_public).fetch_optional(&mut *tx);
     let (payee, able) = chosen.await?.ok_or_else(not_started)?;
     match id.zip(input.goal.as_ref()) {
-        Some((id, goal)) => open(&mut tx, (payee, able), id, goal.amount, now).await?,
+        Some((id, goal)) => {
+            let is_offered = service.opens(SupportKind::Goals);
+            open(&mut tx, (payee, able, is_offered), id, goal.amount, now).await?;
+        }
         None => {
             let end = "UPDATE payments.goals SET ended_at = $2 \
                        WHERE payee = $1 AND ended_at IS NULL";
@@ -219,7 +226,7 @@ fn not_started() -> Failure {
 /// holds the row of the payee.
 async fn open(
     conn: &mut PgConnection,
-    (payee, able): (Uuid, bool),
+    (payee, able, is_offered): (Uuid, bool, bool),
     id: Uuid,
     amount: u32,
     now: i64,
@@ -230,6 +237,9 @@ async fn open(
     match open.fetch_optional(&mut *conn).await? {
         Some(open) if open == (id, amount.into()) => return Ok(()),
         Some(_) => return refuse(Code::GoalOpen, "Another goal is open."),
+        None if !is_offered => {
+            return refuse(Code::PaymentsOff, "The hub is not open for goals.");
+        }
         None if !able => return refuse(Code::CannotReceive, "No money can arrive now."),
         None if amount < SMALLEST => {
             return refuse(Code::AmountTooSmall, "A goal starts at 100.00 euros.");
@@ -347,7 +357,8 @@ impl Found {
         now: i64,
     ) -> Result<Option<ShownRaising>, Failure> {
         let words = service.goal_words.read(conn, account).await?;
-        let goal = self.goal.zip(words.filter(|words| words.shown));
+        let words = words.filter(|words| words.shown && service.opens(SupportKind::Goals));
+        let goal = self.goal.zip(words);
         let total_public = self.total_public == Some(true);
         if !self.able || goal.is_none() && !total_public {
             return Ok(None);
@@ -386,6 +397,7 @@ async fn own(
     });
     Ok(Raising {
         goal,
+        goals_open: service.opens(SupportKind::Goals),
         total,
         total_public: found.total_public,
         shown: found.shown(conn, service, account, now).await?,

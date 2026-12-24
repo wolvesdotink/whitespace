@@ -395,7 +395,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 17 | The same against a Stripe test account. The crate that asks Stripe (`crates/ws-stripe`) and the settings that turn it on are built, and so is the program that asks a test account what is open (`cargo run -p ws-stripe --example against_stripe`). No request has gone to Stripe yet | Steps 16, 16a | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
 | 19 | Monthly support (built for people: `apps/admin/e2e/whole-support.e2e.ts` starts, renews and stops one against the double) | Steps 14, 16 | Lawyer Q11 |
-| 20 | Goals (built) | Step 16 | Lawyer Q12; owner, question 17 |
+| 20 | Goals (built). `WS_PAYMENTS_ALSO` keeps them closed until it names `goals` | Step 16 | Lawyer Q12; owner, question 17 |
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on. Both come in a change of their own after the screens of step 22) | Step 4 | Nothing |
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. Before it names projects, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |

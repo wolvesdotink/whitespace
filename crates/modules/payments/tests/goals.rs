@@ -49,17 +49,21 @@ fn with(mut goal: Value, member: &str, to: Value) -> Value {
     goal
 }
 
+async fn site_of(pool: PgPool, service: &PaymentService) -> Site {
+    let service = service.clone();
+    let terms = SupportTerms::new([TERMS.to_owned()]);
+    let state = |app: ws_core::AppState| {
+        let app = app.with_reading_access(ReadableByAll);
+        app.with_extension(service).with_extension(terms)
+    };
+    Site::with_state(pool, Payments::new(), state).await
+}
+
 impl Hub {
     async fn start(pool: PgPool) -> Self {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         let service = common::service(provider.clone());
-        let state = service.clone();
-        let terms = SupportTerms::new([TERMS.to_owned()]);
-        let state = |app: ws_core::AppState| {
-            let app = app.with_reading_access(ReadableByAll);
-            app.with_extension(state).with_extension(terms)
-        };
-        let site = Site::with_state(pool, Payments::new(), state).await;
+        let site = site_of(pool, &service).await;
         for seed in 1..=2 {
             site.person(seed).await;
         }
@@ -300,4 +304,34 @@ async fn a_person_sets_one_goal_at_a_time_and_decides_what_others_see(pool: PgPo
     assert_eq!(hub.shown().await, nothing);
     let open = "SELECT count(*) FROM payments.goals WHERE ended_at IS NULL";
     assert_eq!(hub.site.count(open).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn without_the_operators_word_nobody_sets_a_goal_and_no_page_shows_one(pool: PgPool) {
+    let mut hub = Hub::start(pool.clone()).await;
+    let saddle = goal(9, "A new saddle.");
+    hub.put(BEN, saddle.clone(), true).await.assert_status(OK);
+    hub.paid(1, 2500, Some(9), -10 * DAY).await;
+    hub.transfer(-2 * DAY).await;
+
+    // The operator took the word back.
+    hub.service.also.clear();
+    hub.site = site_of(pool, &hub.service).await;
+    let shown = hub.shown().await;
+    let shown = shown.assert_status(OK);
+    assert_eq!(shown, &json!({"goal": null, "total_at_least": 2000}));
+    let own = hub.site.ask("GET", BEN, "/goal").await;
+    let own = own.assert_status(OK);
+    assert_eq!(
+        (&own["goals_open"], &own["goal"]["raised"]),
+        (&json!(false), &json!(2500))
+    );
+    let towards = hub.give(2, 1000, Some(9)).await;
+    assert_eq!(towards.body["code"], "goal_ended");
+    // The open one can still be hidden and ended, and no other one set.
+    let hide = with(saddle, "public", json!(false));
+    hub.put(BEN, hide, true).await.assert_status(OK);
+    hub.put(BEN, Value::Null, true).await.assert_status(OK);
+    let new = hub.put(BEN, goal(8, "A horse."), true).await;
+    assert_eq!(new.body["code"], "payments_off");
 }

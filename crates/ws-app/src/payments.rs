@@ -173,7 +173,7 @@ impl fmt::Debug for Payments {
     }
 }
 
-/// The kinds of support that the operator opened, by their names.
+/// What the operator opened besides one gift to a person, by its names.
 fn also(vars: &Vars<'_>) -> Result<Vec<SupportKind>, ConfigError> {
     let names = vars.get(ALSO).unwrap_or_default();
     let names = names.split(',').filter(|name| !name.is_empty());
@@ -182,7 +182,8 @@ fn also(vars: &Vars<'_>) -> Result<Vec<SupportKind>, ConfigError> {
             .into_iter()
             .find(|kind| kind.name() == name)
     };
-    let reason = "holds something else than `organisations`, `projects` and `monthly` with commas";
+    let reason = "holds something else than `organisations`, `projects`, `monthly` and `goals` \
+                  with commas";
     names
         .map(|name| kind(name).ok_or_else(|| refused(ALSO, reason)))
         .collect()

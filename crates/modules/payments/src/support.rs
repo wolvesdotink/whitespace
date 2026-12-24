@@ -362,12 +362,13 @@ async fn store(
 
     // A repeat keeps its goal. A project has none.
     let is_goal = "SELECT EXISTS (SELECT FROM payments.goals WHERE id = $1 AND payee = $2 \
-                       AND (ended_at IS NULL OR EXISTS ( \
+                       AND (ended_at IS NULL AND $4 OR EXISTS ( \
                            SELECT FROM payments.support WHERE payment = $3 AND goal = $1)))";
     let is_goal = sqlx::query_scalar(is_goal)
         .bind(goal)
         .bind(row(false))
-        .bind(id);
+        .bind(id)
+        .bind(service.opens(SupportKind::Goals));
     if goal.is_some() && !is_goal.fetch_one(&mut *tx).await? {
         let detail = "It is no open goal of theirs.";
         return Err(Failure::refuse(Code::GoalEnded, detail));
