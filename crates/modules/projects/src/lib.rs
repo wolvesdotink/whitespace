@@ -138,8 +138,8 @@ pub use money::MemberRecords;
 pub use pages::ProjectPages;
 pub use routes::{
     CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
-    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectReplacedWords,
-    ProjectSetRoleInput, ProjectViewResponse, ProjectWordsInput,
+    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectOwner, ProjectPage,
+    ProjectReplacedWords, ProjectSetRoleInput, ProjectViewResponse, ProjectWordsInput,
 };
 
 /// The projects module.

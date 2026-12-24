@@ -17156,7 +17156,7 @@
           "posts"
         ],
         "summary": "The caller's own posts, also those that nobody else reads.",
-        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read.",
+        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read, and nothing of what the\norganisation left behind in one that then went public.",
         "operationId": "list_own_posts",
         "parameters": [
           {
@@ -17809,7 +17809,7 @@
           "posts"
         ],
         "summary": "Say where a post shows.",
-        "description": "The author says where their post shows from now on: attached to one\norganisation, in one project, on their own timeline. The body is the whole\nanswer, so what it leaves out ends. A post that shows nowhere, and one in a\nproject that is not public, is read by its author alone. Its place in every\nlist stays the one of its publication.\n\nThe author must be a member of an organisation or a project they add,\nwhatever their role. A page the post is on already stays, also once they\nleft it. With `organisation` an owner or an admin of it says so for a post\nin its voice, which another organisation never takes and a project does that\nthe organisation is a member of.",
+        "description": "The author says where their post shows from now on: attached to one\norganisation, in one project, on their own timeline. The body is the whole\nanswer, so what it leaves out ends. A post that shows nowhere is read by its\nauthor alone, one in a project that is not public by the project's members too.\nIts place in every list stays the one of its publication.\n\nThe author must be a member of an organisation or a project they add,\nwhatever their role. A page the post is on already stays, also once they\nleft it. Whoever left a project while it was private says so again once it is\npublic: until then the post shows nowhere, whatever they said before.\n\nWith `organisation` an owner or an admin of it says so for a post in its\nvoice, which another organisation never takes and a project does that the\norganisation is a member of.",
         "operationId": "put_post_pages",
         "parameters": [
           {
@@ -31847,6 +31847,24 @@
           }
         }
       },
+      "ProjectOwner": {
+        "type": "object",
+        "description": "The owner of a project.",
+        "required": [
+          "account",
+          "kind"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageKind",
+            "description": "Whether the owner is a `person` or an `organisation`."
+          }
+        }
+      },
       "ProjectPage": {
         "type": "object",
         "description": "One page of the caller's projects.",
@@ -31979,6 +31997,17 @@
           "name": {
             "type": "string",
             "description": "The name."
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectOwner",
+                "description": "The owner, or null when an archived project has none, and for somebody\nwho is no member while the owner's account is closed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "public_at": {
             "type": [

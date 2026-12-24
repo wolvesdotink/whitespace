@@ -893,7 +893,8 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
 
     /// Those of `post_ids` that stand in a project that is not public and that
-    /// `person` does not read as a member, also as their author. Locks nothing.
+    /// `person` does not read as a member, also as their author, and those that
+    /// a project left behind when it went public. Locks nothing.
     fn closed_to<'a>(
         &'a self,
         _conn: &'a mut PgConnection,
@@ -901,6 +902,22 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         _post_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ContentId>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Notes on the posts of `author` in the private `project` that they `left`
+    /// it, or that they are back. Once it is public, the posts of those who left
+    /// show nowhere until their author says where. Call it in the transaction
+    /// that ends or begins the membership, with the lock of the project's row:
+    /// it writes the posts, so whoever holds one of their rows must not wait for
+    /// a project.
+    fn author_left<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _project: &'a [u8; 16],
+        _author: &'a AccountId,
+        _left: bool,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 
     /// Withholds `post_id` for the moderation decision of the case

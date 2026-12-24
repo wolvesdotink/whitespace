@@ -31,6 +31,7 @@ async fn a_creator_owns_the_project_and_a_repeat_returns_it(pool: PgPool) {
             "public_at": null,
             "archived_at": null,
             "role": "owner",
+            "owner": {"account": hex(alice.as_bytes()), "kind": "person"},
         })
     );
     let path = format!("/projects/{id}");

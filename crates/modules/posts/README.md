@@ -36,7 +36,7 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
 - `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
-- `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it.
+- `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
 - Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list) and 8 payload bytes, big-endian. Clients pass them back unchanged.
@@ -141,6 +141,7 @@ One function, `store::places::shown`, decides for every read. It asks the `Pages
 |---|---|
 | On a timeline, or on a page that everyone reads | Everyone. The answer names only such pages |
 | In a project that is not public, wherever else it stands | The members of the project now, at `GET /posts/by-project/{project}`, and moderators with a case about it. Its author at `GET /posts/own`, also once they left |
+| In a project that went public after its author left it | Its author alone, wherever else it stands, until they say again where it shows |
 | On no page, or only on one that is not public, that a moderator removed or whose organisation is no longer verified | Its author alone |
 | In the voice of an organisation whose page not everyone reads | Its members alone, wherever it stands. In a project that is not public, those below admin only if they are in it |
 
@@ -148,7 +149,7 @@ A post starts where its publication says, or on its author's timeline and nowher
 
 | Who | Can |
 |---|---|
-| The author | Say where it shows, at any time: `PUT /posts/{post_id}/pages`. To add a page they must be a member then, whatever their role: of an organisation whose page everyone reads, or of a project that is not archived. A page the post is on already stays, also after they left it or while it is not public |
+| The author | Say where it shows, at any time: `PUT /posts/{post_id}/pages`. To add a page they must be a member then, whatever their role: of an organisation whose page everyone reads, or of a project that is not archived. A page the post is on already stays, also after they left it or while it is not public, unless it ends meanwhile |
 | An owner or admin of the page, also through an organisation | Take it off that page: `DELETE /posts/{post_id}/pages/{page}`. It stays where else it shows. Off a project that is not public it shows nowhere, until its author says so |
 | Any other member, an editor included | Neither |
 | A moderator | Remove the post or the page, which leaves the columns as they are |
@@ -157,21 +158,22 @@ Both roles are asked again in the transaction that writes, under the lock of the
 
 A post in the voice of an organisation is attached to no organisation. It stands in a project that the organisation is a member of, and its owners and admins put it there and take it out, as they act for it in all of the project; an editor publishes on its page alone. The hub does not keep who placed it later, because they may delete their account while the post stays. Who published it is known to its owners and admins (`GET /posts/{post_id}/publisher`), also when the publication named the project. Rejected: the editors too, who do not learn that a private project exists.
 
-The author finds their posts at `GET /posts/own` wherever they show, and every member those in the voice of their organisation, also while its page is down. A member below admin does not find there what stands in a private project they are not in, and `GET /posts/withheld/{post_id}` tells them of no project. `GET /posts/{post_id}` does not know its reader and answers 404 for a post that shows nowhere, also to its author.
+The author finds their posts at `GET /posts/own` wherever they show, and every member those in the voice of their organisation, also while its page is down. A member below admin does not find there what stands in a private project they are not in, nor what the organisation left behind in one that then went public, and `GET /posts/withheld/{post_id}` tells them of no project. `GET /posts/{post_id}` does not know its reader and answers 404 for a post that shows nowhere, also to its author.
 
 In a project that is not public:
 
 - **Its members read, like, comment and report in their own name**, and so does an owner or admin of an organisation that is a member (`Pages::read_by`), for the owner to confirm. An organisation likes and comments on nothing. Rejected: naming the organisation in each of these requests, which would then need rules for whose name stands there.
 - **Who leaves reads nothing of it any more**, their own posts apart. The author of a post there does not see who likes it or wrote under it, neither in the lists nor in the notifications, nor who likes it in the export, and cannot close the comments. The post stays in the project until they take it out.
+- **Going public takes the posts of its present members along.** The end of a membership marks the member's posts in its own transaction (`PublishedPosts::author_left`), and joining again while the project is private takes the mark off. So does the author's request that says where the post shows, but only once the project is public: before that they may not know that it will be. Rejected: asking for the memberships when a post is read, which cannot tell who left before that day from who left after it, unless the hub keeps who was in a project. Rejected: an event that a worker handles, because the project can go public before the worker does its round.
 - **The list shows every post, also between two members who block each other**, for the owner to confirm: it is a page and not a feed, and the project's work must be complete for everyone in it. The feed and the explore sample never hold such a post.
 
 `PublishedPosts::lock_post` and `post_accounts` ask the same function for the person who acts, so nobody likes, comments on or reports a post they cannot read, and what others wrote under it is not shown. They are back with the post. The test `only_its_members_find_a_post_in_a_private_project` asks every operation of the API that names a post, and fails for a new one it does not know.
 
 What an author decides holds on a page as on their profile: their posts are not there while a moderator closed their account, and not for a reader without a pass if they show them to signed-in people only. An unsigned list does not know its reader, so it shows a post also to somebody its author blocked, as a profile does.
 
-When an organisation closes, its page comes off the posts and they stay where else they show. When a public project ends, the same. The posts of a project that never was public show nowhere afterwards, neither on a timeline nor on the page of an organisation, until their author says so.
+When an organisation closes, its page comes off the posts and they stay where else they show. When a public project ends, the same, except a post its author left behind, which then shows nowhere until they say so. The posts of a project that never was public show nowhere afterwards, neither on a timeline nor on the page of an organisation, until their author says so.
 
-One act of somebody else still makes private posts public: when the owner announces a private project, everyone reads its posts 7 days later, also those of a member who left. **The second part of step 14 of the decision ends that for former members, so projects must stay closed until then.**
+One act of somebody else still makes private posts public: when the owner announces a private project, everyone reads the posts of its present members 7 days later. **Projects stay closed until steps 14c and 14d of the decision say the same of comments and stories.**
 
 A limit: a node serves an original by its content id without asking the hub, so whoever read a post while they could, before it became private or before they left its project, can still fetch its media at the address they know.
 
@@ -416,7 +418,7 @@ An organisation's export leaves out the requests, because a member's own device 
 
 A post's envelope names its manifest. The manifest itself is in the media module's section of the export.
 
-`request` is the publication request as the first accepted request carried it: `key_id` (the device key that signed it), `signature` (the value of its `Whitespace-Signature` header, base64url), `method`, `path`, `query`, `body_hash` (BLAKE3, hex) and `body` (base64url). A post that is not on its author's timeline alone, or whose author placed it later, also has `places`: `organisation`, `project` and `on_timeline` as they are now, and in `request` the latest request after the publication that said so, or null, with `key_id`, `signature`, `method`, `path`, `query` and `body`. A post that the hub withholds because its key was revoked is in the export too: the hub still holds it.
+`request` is the publication request as the first accepted request carried it: `key_id` (the device key that signed it), `signature` (the value of its `Whitespace-Signature` header, base64url), `method`, `path`, `query`, `body_hash` (BLAKE3, hex) and `body` (base64url). A post that is not on its author's timeline alone, or whose author placed it later, also has `places`: `organisation`, `project`, `on_timeline` and `author_left`, whether they left the project while it was private, as they are now, and in `request` the latest request after the publication that said so, or null, with `key_id`, `signature`, `method`, `path`, `query` and `body`. A post that the hub withholds because its key was revoked is in the export too: the hub still holds it.
 
 ## Tests
 

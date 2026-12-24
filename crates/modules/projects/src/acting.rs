@@ -76,6 +76,21 @@ impl<'a> Acting<'a> {
         Ok(accounts.refuse_new_device(tx, device).await?)
     }
 
+    /// Tells the posts of the account in the private `project` that it `left`, or
+    /// is back. A hub without posts has none to tell.
+    pub(crate) async fn note_left(
+        &self,
+        tx: &mut Tx,
+        project: &[u8; 16],
+        account: &AccountId,
+        left: bool,
+    ) -> Result<(), Failure> {
+        if let Some(posts) = self.state.published_posts() {
+            posts.author_left(tx, project, account, left).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn blocks(&self) -> Result<&'a dyn BlockCheck, Failure> {
         let blocks = self.state.block_check();
         blocks.ok_or(Failure::Internal("the app has no block check"))

@@ -3673,7 +3673,8 @@ export interface paths {
          *     that not everyone reads now. With `organisation` every member reads what the
          *     organisation published in its voice, also while its page is not public. Of
          *     what it published in a project that is not public, those below admin read
-         *     only what the members of the project read.
+         *     only what the members of the project read, and nothing of what the
+         *     organisation left behind in one that then went public.
          */
         get: operations["list_own_posts"];
         put?: never;
@@ -3817,15 +3818,18 @@ export interface paths {
          * Say where a post shows.
          * @description The author says where their post shows from now on: attached to one
          *     organisation, in one project, on their own timeline. The body is the whole
-         *     answer, so what it leaves out ends. A post that shows nowhere, and one in a
-         *     project that is not public, is read by its author alone. Its place in every
-         *     list stays the one of its publication.
+         *     answer, so what it leaves out ends. A post that shows nowhere is read by its
+         *     author alone, one in a project that is not public by the project's members too.
+         *     Its place in every list stays the one of its publication.
          *
          *     The author must be a member of an organisation or a project they add,
          *     whatever their role. A page the post is on already stays, also once they
-         *     left it. With `organisation` an owner or an admin of it says so for a post
-         *     in its voice, which another organisation never takes and a project does that
-         *     the organisation is a member of.
+         *     left it. Whoever left a project while it was private says so again once it is
+         *     public: until then the post shows nowhere, whatever they said before.
+         *
+         *     With `organisation` an owner or an admin of it says so for a post in its
+         *     voice, which another organisation never takes and a project does that the
+         *     organisation is a member of.
          */
         put: operations["put_post_pages"];
         post?: never;
@@ -9114,6 +9118,13 @@ export interface components {
             /** @description The cursor of the next page, or null on the last page. */
             next_cursor?: string | null;
         };
+        /** @description The owner of a project. */
+        ProjectOwner: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+            /** @description Whether the owner is a `person` or an `organisation`. */
+            kind: components["schemas"]["PageKind"];
+        };
         /** @description One page of the caller's projects. */
         ProjectPage: {
             /** @description The cursor of the next page, or null on the last page. */
@@ -9168,6 +9179,7 @@ export interface components {
             links?: string[];
             /** @description The name. */
             name: string;
+            owner?: components["schemas"]["ProjectOwner"] | null;
             /**
              * Format: int64
              * @description Since when everyone may read it, or from when on, in seconds since the

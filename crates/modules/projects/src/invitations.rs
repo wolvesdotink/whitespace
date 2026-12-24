@@ -237,8 +237,9 @@ pub(crate) async fn accept(
 
     // Only a member or an invited person takes the lock, or waits for it,
     // as in `lock_for_member`. An archived project has no invitations.
-    let (project_name, announced): (String, bool) = sqlx::query_as(
-        "SELECT p.name, p.public_at IS NOT NULL FROM projects.projects p
+    let (project_name, announced, private): (String, bool, bool) = sqlx::query_as(
+        "SELECT p.name, p.public_at IS NOT NULL,
+                coalesce(p.public_at > clock_timestamp(), TRUE) FROM projects.projects p
          WHERE p.id = $1 AND (
              EXISTS (SELECT 1 FROM projects.invitations i
                      WHERE i.id = $3 AND i.project = p.id AND i.account = $2)
@@ -290,6 +291,9 @@ pub(crate) async fn accept(
         .bind(role)
         .execute(&mut *tx)
         .await?;
+        if private {
+            acting.note_left(&mut tx, project, caller, false).await?;
+        }
         if announced {
             announce(&mut tx, project, &[*caller.as_bytes()]).await?;
         }

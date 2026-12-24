@@ -4,7 +4,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{ProjectPlaces, ProjectsOpen, parse_hex};
 use ws_projects::{PlaceRecords, Projects};
@@ -89,6 +89,12 @@ async fn a_project_goes_public_for_good_a_week_after_its_members_were_told(pool:
         [&seen["name"], &seen["is_private"], &seen["role"]],
         ["Alpha".into(), false.into(), Value::Null].each_ref()
     );
+    let owner = json!({"account": hex(account(1).as_bytes()), "kind": "person"});
+    assert_eq!([&seen["owner"], &announced["owner"]], [&owner; 2]);
+    TestStanding::close(&site.pool, account(1)).await;
+    let seen = site.ask("GET", account(9), &page).await;
+    assert_eq!(seen.assert_status(StatusCode::OK)["owner"], Value::Null);
+    TestStanding::reopen(&site.pool).await;
     TestStanding::close(&site.pool, account(3)).await;
     let members = format!("{page}/members");
     let mut roles = site.ask("GET", account(9), &members).await;

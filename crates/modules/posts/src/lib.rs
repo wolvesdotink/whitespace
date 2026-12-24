@@ -324,6 +324,11 @@ impl Module for Posts {
                 "the posts on a timeline",
                 include_str!("../migrations/0011_timelines.sql"),
             ),
+            Migration::new(
+                12,
+                "posts of who left a private project",
+                include_str!("../migrations/0012_author_left.sql"),
+            ),
         ]
     }
 
@@ -500,6 +505,20 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, Vec<ContentId>> {
         Box::pin(async move {
             store::closed_to(conn, &self.pages(), person, post_ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn author_left<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        author: &'a AccountId,
+        left: bool,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::author_left(conn, project, author, left)
                 .await
                 .map_err(lookup_error)
         })

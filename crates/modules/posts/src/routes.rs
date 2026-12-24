@@ -138,6 +138,7 @@ impl PostPlaces {
             organisation: page(self.organisation)?,
             project: page(self.project)?,
             on_timeline: self.on_timeline,
+            author_left: false,
         })
     }
 }
@@ -225,7 +226,8 @@ pub enum PostReaders {
     /// The members of its project alone, and its author.
     Project,
     /// Its author alone, or the members of the organisation in whose voice it
-    /// is.
+    /// is: its owners and admins alone if it left the project of the post before
+    /// that went public.
     Author,
 }
 
@@ -1539,7 +1541,8 @@ async fn list_project_posts(
 /// that not everyone reads now. With `organisation` every member reads what the
 /// organisation published in its voice, also while its page is not public. Of
 /// what it published in a project that is not public, those below admin read
-/// only what the members of the project read.
+/// only what the members of the project read, and nothing of what the
+/// organisation left behind in one that then went public.
 #[utoipa::path(
     get,
     path = "/own",
@@ -1621,15 +1624,18 @@ async fn list_own_posts(
 ///
 /// The author says where their post shows from now on: attached to one
 /// organisation, in one project, on their own timeline. The body is the whole
-/// answer, so what it leaves out ends. A post that shows nowhere, and one in a
-/// project that is not public, is read by its author alone. Its place in every
-/// list stays the one of its publication.
+/// answer, so what it leaves out ends. A post that shows nowhere is read by its
+/// author alone, one in a project that is not public by the project's members too.
+/// Its place in every list stays the one of its publication.
 ///
 /// The author must be a member of an organisation or a project they add,
 /// whatever their role. A page the post is on already stays, also once they
-/// left it. With `organisation` an owner or an admin of it says so for a post
-/// in its voice, which another organisation never takes and a project does that
-/// the organisation is a member of.
+/// left it. Whoever left a project while it was private says so again once it is
+/// public: until then the post shows nowhere, whatever they said before.
+///
+/// With `organisation` an owner or an admin of it says so for a post in its
+/// voice, which another organisation never takes and a project does that the
+/// organisation is a member of.
 #[utoipa::path(
     put,
     path = "/{post_id}/pages",
@@ -2198,6 +2204,7 @@ mod tests {
                                     organisation: None,
                                     project: None,
                                     on_timeline: true,
+                                    author_left: false,
                                 },
                                 readers: None,
                             })

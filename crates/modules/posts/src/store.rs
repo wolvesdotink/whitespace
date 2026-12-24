@@ -328,7 +328,9 @@ mod explore;
 mod places;
 
 pub(crate) use explore::{draw_explore, explore_page};
-pub(crate) use places::{Audience, Places, closed_to, detach, leave_project, place, require_open};
+pub(crate) use places::{
+    Audience, Places, author_left, closed_to, detach, leave_project, place, require_open,
+};
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other
@@ -1212,13 +1214,15 @@ type DbRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     bool,
+    bool,
 );
 
 /// The columns of a [`DbRow`], as a literal for `concat!`.
 macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
-                signer_key_id, record, manifest_id, organisation, project, on_timeline
+                signer_key_id, record, manifest_id, organisation, project, on_timeline,
+                author_left
          FROM posts.posts"
     };
 }
@@ -1237,6 +1241,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         organisation,
         project,
         on_timeline,
+        author_left,
     ) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
     Ok(Row {
@@ -1250,7 +1255,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         record: record.ok_or_else(missing)?,
         manifest_id: manifest.map(|id| text::post_id_from_db(&id)).transpose()?,
         manifest: None,
-        places: Places::from_db((organisation, project, on_timeline))?,
+        places: Places::from_db((organisation, project, on_timeline, author_left))?,
     })
 }
 
@@ -1603,7 +1608,7 @@ macro_rules! page_sql {
         concat!(
             "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
-                p.organisation, p.project, p.on_timeline
+                p.organisation, p.project, p.on_timeline, p.author_left
          FROM (SELECT r.* FROM (",
             page_sql!(@read "$1", $of_account),
             " UNION ALL ",
@@ -1985,7 +1990,7 @@ pub(crate) async fn published_accounts(
 ) -> Result<Vec<(ContentId, AccountId)>, Failure> {
     let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
     let rows: Vec<PlacedRow> = sqlx::query_as(
-        "SELECT post_id, account, organisation, project, on_timeline FROM posts.posts
+        "SELECT post_id, account, organisation, project, on_timeline, author_left FROM posts.posts
          WHERE post_id = ANY($1) AND NOT deleted AND withheld_by IS NULL",
     )
     .bind(&ids)
@@ -1993,10 +1998,10 @@ pub(crate) async fn published_accounts(
     .await?;
     let mut found = Vec::with_capacity(rows.len());
     let mut posts = Vec::with_capacity(rows.len());
-    for (post_id, account, organisation, project, on_timeline) in rows {
+    for (post_id, account, organisation, project, on_timeline, author_left) in rows {
         let account = text::account_from_db(&account)?;
         found.push((text::post_id_from_db(&post_id)?, account));
-        let places = Places::from_db((organisation, project, on_timeline))?;
+        let places = Places::from_db((organisation, project, on_timeline, author_left))?;
         posts.push((account, places));
     }
     let shown = places::shown(conn, pages, reader, &posts).await?;
@@ -2007,7 +2012,14 @@ pub(crate) async fn published_accounts(
 }
 
 /// A post id, its account and its places.
-type PlacedRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>, bool);
+type PlacedRow = (
+    Vec<u8>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    bool,
+    bool,
+);
 
 // Moderation.
 
@@ -2273,7 +2285,8 @@ macro_rules! select_export {
                 CASE WHEN NOT kept AND NOT deleted AND (placed_with IS NOT NULL
                     OR organisation IS NOT NULL OR project IS NOT NULL OR NOT on_timeline) THEN json_build_object(
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
-                    'on_timeline', on_timeline, 'request', placed_with::json)::text END AS places
+                    'on_timeline', on_timeline, 'author_left', author_left AND project IS NOT NULL,
+                    'request', placed_with::json)::text END AS places
          FROM posts.posts"
     };
 }

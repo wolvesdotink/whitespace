@@ -2,7 +2,7 @@
 //! another owner, removal and leaving. The lock order is in
 //! [`crate::store`].
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{Page, Position, one_more};
 use ws_protocol::AccountId;
 
@@ -173,7 +173,7 @@ pub(crate) async fn remove(
             "Nobody removes the owner.",
         ));
     }
-    delete(&mut tx, project, target).await?;
+    delete(acting, &mut tx, project, target).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -193,24 +193,32 @@ pub(crate) async fn leave(acting: &Acting<'_>, project: &[u8; 16]) -> Result<(),
         }
         acting.refuse_new_device(&mut tx).await?;
     }
-    delete(&mut tx, project, caller).await?;
+    delete(acting, &mut tx, project, caller).await?;
     delete_without_members(&mut tx, &[project]).await?;
     tx.commit().await?;
     Ok(())
 }
 
+/// Ends the membership, and tells the posts of the member if the project is
+/// private now. The caller holds the project's row.
 async fn delete(
-    conn: &mut PgConnection,
+    acting: &Acting<'_>,
+    tx: &mut Transaction<'static, Postgres>,
     project: &[u8; 16],
     account: &AccountId,
 ) -> Result<(), Failure> {
-    sqlx::query(
+    let was_private: Option<bool> = sqlx::query_scalar(
         "DELETE FROM projects.members
-         WHERE project = $1 AND member = $2",
+         WHERE project = $1 AND member = $2
+         RETURNING (SELECT coalesce(public_at > clock_timestamp(), TRUE)
+                    FROM projects.projects WHERE id = $1)",
     )
     .bind(&project[..])
     .bind(id(account))
-    .execute(conn)
+    .fetch_optional(&mut **tx)
     .await?;
+    if was_private == Some(true) {
+        acting.note_left(tx, project, account, true).await?;
+    }
     Ok(())
 }
