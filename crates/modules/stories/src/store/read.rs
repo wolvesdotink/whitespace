@@ -233,7 +233,7 @@ async fn servable(
 
 /// Those of `accounts` whose stories the hub serves at all: not an account that
 /// a moderator closed, nor an organisation while its page is not public.
-async fn shown(
+pub(super) async fn shown(
     conn: &mut PgConnection,
     state: &AppState,
     standing: &dyn AccountStanding,

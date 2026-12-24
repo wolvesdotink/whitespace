@@ -234,7 +234,7 @@ Built in step 9, as posts are, with these differences:
 - Nobody is served a story of an organisation whose page is not public. Rejected: showing it to the members, as section 3 says for posts, because the read would need a signature and the story ends within a day.
 - `GET /stories/{story_id}/publisher` answers until the story ends or is deleted, and the member's export names the story for as long. For a story that a moderator removed, owners and admins read who published it for as long as its case keeps the story, since they decide whether to complain. Nothing of who published stays after that.
 - The member who published has no read of a removed story as `GET /posts/withheld/{post_id}` is for a post, only the statement.
-- Nobody reads views. The hub counts none for a person's story either, and docs/PLAN.md promises a creator one number and no names. Question 9 asks who reads that number for an organisation.
+- Editors, admins and owners read how often a story was viewed, as question 9 recommends, and nobody reads who viewed it.
 
 ### Reading and acting for an organisation
 
@@ -248,7 +248,7 @@ Rejected: routes under `/organisations/{id}/...` for each of these. The organisa
 |---|---|
 | Media | The organisation's account owns and pays for the storage: its own limit, usage and upload target. Today a manifest must name the caller's account **[code]** |
 | Comments | Editors and above hide comments and close them on posts in the voice. Version 1 has no comments in the voice |
-| Counts | Likes and counts of posts in the voice, and the organisation's follower count, are for its members |
+| Counts | Likes of posts in the voice, and the organisation's follower count, are for its members. The views of its posts and stories are for its editors and above |
 | Notifications | One row, under the organisation's account, that editors and above read. It does not record who read it |
 | Blocks | A person can block an organisation like any account. Admins and owners block for the organisation |
 | Costs | `AccountCount` counts people only, so an organisation does not count as a user |

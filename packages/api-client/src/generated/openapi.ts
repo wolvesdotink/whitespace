@@ -3733,6 +3733,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how often your posts were viewed.
+         * @description The number of each post of `ids` that is the caller's, and nothing for
+         *     any other id, whether it names a post or not. It counts views and not
+         *     viewers, and nobody can read who viewed a post: the hub does not store it.
+         *     A view shows in the number about half a minute after its report.
+         *     With `organisation`, its editors, admins and owners read the numbers of its
+         *     posts.
+         */
+        get: operations["get_views"];
+        put?: never;
+        /**
+         * Report the posts this device showed.
+         * @description Adds one to the views of each post of the list that everyone can read, but
+         *     not to a post of the caller, to one they published for an organisation, or
+         *     to one of an account with a block between the two. A post that the same
+         *     device key reported less than ten minutes ago gets no second view.
+         *
+         *     The hub stores the numbers alone. It knows the account and the device while
+         *     it handles the request, and keeps a keyed hash of the device key and the
+         *     post in memory for those ten minutes. It writes the views of all reports
+         *     together, about every half minute. The answer is the same whatever
+         *     counted, so it tells nothing about a post. An app sends a report once: a
+         *     view whose report failed is lost.
+         */
+        post: operations["count_views"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/withheld/{post_id}": {
         parameters: {
             query?: never;
@@ -4905,6 +4944,45 @@ export interface paths {
         get: operations["following_stories"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how often your stories were viewed.
+         * @description The number of each story of `ids` that is the caller's, and nothing for
+         *     any other id, whether it names a story or not. It counts views and not
+         *     viewers, and nobody can read who viewed a story: the hub does not store it.
+         *     A view shows in the number about half a minute after its report.
+         *     With `organisation`, its editors, admins and owners read the numbers of its
+         *     stories. A story that ended has no number any more.
+         */
+        get: operations["get_story_views"];
+        put?: never;
+        /**
+         * Report the stories this device showed.
+         * @description Adds one to the views of each story of the list that everyone can read, but
+         *     not to a story of the caller, to one they published for an organisation, or
+         *     to one of an account with a block between the two. A story that the same
+         *     device key reported less than ten minutes ago gets no second view.
+         *
+         *     The hub stores the numbers alone. It knows the account and the device while
+         *     it handles the request, and keeps a keyed hash of the device key and the
+         *     story in memory for those ten minutes. It writes the views of all reports
+         *     together, about every half minute. The answer is the same whatever
+         *     counted, so it tells nothing about a story. An app sends a report once: a
+         *     view whose report failed is lost.
+         */
+        post: operations["count_story_views"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10032,6 +10110,11 @@ export interface components {
             /** @description How the results are sorted, as a sentence a person can read. */
             rule: string;
         };
+        /** @description The posts or the stories that somebody saw on this device. */
+        SeenContent: {
+            /** @description 1 to 50 ids, each 66 lowercase hex digits. */
+            ids: string[];
+        };
         /** @description The body of `PUT /organisations/{id}/members/{account}`. */
         SetRoleInput: {
             /** @description The new role: `member`, `editor`, `admin` or `owner`. */
@@ -10876,6 +10959,24 @@ export interface components {
             days: components["schemas"]["UsageDay"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
+        };
+        /** @description How often one post or story was viewed. */
+        ViewCount: {
+            /** @description The id of the post or the story, 66 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Its views, not its viewers: somebody who comes back later counts again.
+             */
+            views: number;
+        };
+        /** @description How often some of the caller's posts or stories were viewed. */
+        ViewCounts: {
+            /**
+             * @description One entry for each id of the request that names a post or a story of
+             *     the caller, in the order of the request.
+             */
+            counts: components["schemas"]["ViewCount"][];
         };
         /**
          * @description Who learns that a person supported another. The README says what each
@@ -20952,6 +21053,102 @@ export interface operations {
             };
         };
     };
+    get_views: {
+        parameters: {
+            query: {
+                /** @description 1 to 50 post ids, each 66 lowercase hex digits, separated by commas. */
+                ids: string;
+                /** @description The id of the organisation whose posts they are, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The views of the caller's posts among them. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ViewCounts"];
+                };
+            };
+            /** @description `malformed`: `ids` is missing or not 1 to 50 post ids, the query has another parameter, or one twice, or the request has a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    count_views: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The ids of the posts. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenContent"];
+            };
+        };
+        responses: {
+            /** @description The views are counted, as far as they count. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the body is not a JSON object with 1 to 50 post ids, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `view`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_withheld_post: {
         parameters: {
             query?: {
@@ -24411,6 +24608,102 @@ export interface operations {
             };
             /** @description A database failure. */
             503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_story_views: {
+        parameters: {
+            query: {
+                /** @description 1 to 50 story ids, each 66 lowercase hex digits, separated by commas. */
+                ids: string;
+                /** @description The id of the organisation whose stories they are, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The views of the caller's stories among them. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ViewCounts"];
+                };
+            };
+            /** @description `malformed`: `ids` is missing or not 1 to 50 story ids, the query has another parameter, or one twice, or the request has a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    count_story_views: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The ids of the stories. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenContent"];
+            };
+        };
+        responses: {
+            /** @description The views are counted, as far as they count. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the body is not a JSON object with 1 to 50 story ids, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `view`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

@@ -33,6 +33,8 @@
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
+//! | `POST /posts/views` | yes | Counts a view of each post the caller's device showed |
+//! | `GET /posts/views` | yes | How often posts of the caller were viewed |
 //!
 //! # No key standing, for now
 //!
@@ -146,7 +148,10 @@
 //!
 //! # Who sees what
 //!
-//! No answer holds a count: not of posts, likes, views or followers. A
+//! No answer holds a count but one: `GET /posts/views` tells an author how
+//! often their posts were viewed, and an organisation's editors, admins and
+//! owners those of its posts. Nobody reads who viewed them. The hub learns it
+//! while it handles a report and does not keep it: see "Views" in the README. A
 //! creator's list is public, as posts are in version 1 of the protocol,
 //! and a list can be walked to the end, so the number of an account's
 //! public posts is not secret. The feed is the caller's own. A post that
@@ -329,6 +334,11 @@ impl Module for Posts {
                 "posts of who left a private project",
                 include_str!("../migrations/0012_author_left.sql"),
             ),
+            Migration::new(
+                13,
+                "how often a post was viewed",
+                include_str!("../migrations/0013_views.sql"),
+            ),
         ]
     }
 
@@ -371,6 +381,21 @@ pub async fn release_kept(state: &AppState) -> Result<(), String> {
         .content_cases()
         .ok_or("the app cannot tell which posts a case needs")?;
     store::release(state.pool(), cases)
+        .await
+        .map_err(|failure| export::handler_error(failure).to_string())
+}
+
+/// Writes the views of posts that wait in the memory of this process, those of
+/// all readers in one transaction. `ws-api` calls it every
+/// [`ws_core::VIEW_WRITE_INTERVAL`] and when it stops. Views it fails to write
+/// are lost: the hub cannot tell whether a commit without an answer happened,
+/// and a number that is a little low harms nobody.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no post and no account.
+pub async fn write_views(state: &AppState) -> Result<(), String> {
+    store::views::add(state.pool(), state.waiting_post_views().take())
         .await
         .map_err(|failure| export::handler_error(failure).to_string())
 }

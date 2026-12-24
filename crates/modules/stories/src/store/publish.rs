@@ -233,6 +233,10 @@ async fn decide(
     .bind(for_members)
     .execute(&mut *conn)
     .await?;
+    sqlx::query("INSERT INTO stories.views (story_id) VALUES ($1)")
+        .bind(&story_id.to_bytes()[..])
+        .execute(&mut *conn)
+        .await?;
     Ok(Outcome::Published(record))
 }
 

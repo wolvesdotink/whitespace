@@ -21,8 +21,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, ActingRole, AppState, FollowGraph, HubDirectory, HubRecordSigner,
-    KeyDirectory, LimitClass, ManifestRecords, ObjectHints, Problem, Reader, SignedRequest,
-    limited, reading_account,
+    KeyDirectory, LimitClass, ManifestRecords, ObjectHints, Problem, Reader, SeenContent,
+    SignedRequest, ViewCounts, asked_ids, limited, reading_account, seen_ids,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
@@ -63,6 +63,8 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::AccountRead,
             routes!(get_story_publisher),
         ))
+        .routes(limited(LimitClass::View, routes!(count_story_views)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_story_views)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
 }
@@ -548,6 +550,127 @@ async fn get_story_publisher(
     Ok(Json(StoryPublisher {
         published_by: person.map(|person| hex(person.as_bytes())),
     }))
+}
+
+/// Report the stories this device showed.
+///
+/// Adds one to the views of each story of the list that everyone can read, but
+/// not to a story of the caller, to one they published for an organisation, or
+/// to one of an account with a block between the two. A story that the same
+/// device key reported less than ten minutes ago gets no second view.
+///
+/// The hub stores the numbers alone. It knows the account and the device while
+/// it handles the request, and keeps a keyed hash of the device key and the
+/// story in memory for those ten minutes. It writes the views of all reports
+/// together, about every half minute. The answer is the same whatever
+/// counted, so it tells nothing about a story. An app sends a report once: a
+/// view whose report failed is lost.
+#[utoipa::path(
+    post,
+    path = "/views",
+    tag = "stories",
+    request_body(content = SeenContent, description = "The ids of the stories."),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The views are counted, as far as they count."),
+        (
+            status = 400,
+            description = "`malformed`: the body is not a JSON object with 1 to 50 story ids, or \
+                           the request has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn count_story_views(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let ids = seen_ids(&signed)
+        .ok_or_else(|| malformed("The body names 1 to 50 story ids, and there is no query."))?;
+    let caller = signed.caller();
+    let new = state.recent_views().first(caller.key_id(), ids);
+    if !new.is_empty() {
+        let blocks = wired(state.block_check(), "the app has no source of blocks")?;
+        let viewer = caller.account();
+        let (keys, standing) = (directory(&state)?, standing(&state)?);
+        let counted = store::views::counted(&state, keys, standing, blocks, &viewer, &new).await?;
+        state.waiting_story_views().add(counted);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Read how often your stories were viewed.
+///
+/// The number of each story of `ids` that is the caller's, and nothing for
+/// any other id, whether it names a story or not. It counts views and not
+/// viewers, and nobody can read who viewed a story: the hub does not store it.
+/// A view shows in the number about half a minute after its report.
+/// With `organisation`, its editors, admins and owners read the numbers of its
+/// stories. A story that ended has no number any more.
+#[utoipa::path(
+    get,
+    path = "/views",
+    tag = "stories",
+    params(
+        ("ids" = String, Query, description = "1 to 50 story ids, each 66 lowercase hex digits, separated by commas."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose stories they are, 32 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The views of the caller's stories among them.", body = ViewCounts),
+        (
+            status = 400,
+            description = "`malformed`: `ids` is missing or not 1 to 50 story ids, the query \
+                           has another parameter, or one twice, or the request has a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`organisation_not_found`: the caller is no editor, admin or owner of \
+                           an organisation with this id that has a voice key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_story_views(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<ViewCounts>, Failure> {
+    let ids = asked_ids(&signed)
+        .ok_or_else(|| malformed("The query names 1 to 50 story ids, and there is no body."))?;
+    let author = reading_account(&state, &signed, ActingRole::Editor).await?;
+    let mut conn = state.pool().acquire().await?;
+    let now = directory(&state)?.peek_hub_clock(&mut conn).await?;
+    let found = store::views::of(&mut conn, &author, &ids, Some(now)).await?;
+    Ok(Json(ViewCounts::new(&ids, &found)))
 }
 
 /// How many times a read assembles its answer at most before it gives up

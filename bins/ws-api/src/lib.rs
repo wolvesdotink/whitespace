@@ -173,7 +173,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AppState, CancellationToken, KeyDirectory, LimitClass, ModuleRegistry, Problem,
-    READING_PASS_SECURITY_SCHEME, SIGNATURE_SECURITY_SCHEME, limited,
+    READING_PASS_SECURITY_SCHEME, SIGNATURE_SECURITY_SCHEME, VIEW_WRITE_INTERVAL, limited,
 };
 use ws_crypto::VerifyingKey;
 use ws_directory::{
@@ -192,6 +192,9 @@ use crate::rate_limit::{Clock, RateLimiter, SystemClock, UnclassifiedRoute};
 
 /// How long the pool may take to close after the server stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the server may take to write the views that wait when it stops.
+const VIEW_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long the server waits after a failed accept.
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
@@ -986,8 +989,9 @@ async fn enrol_first_owner(pool: &PgPool, key: &VerifyingKey) -> Result<(), RunE
 ///
 /// On a shutdown signal while serving, the server stops accepting
 /// connections and waits up to `config.shutdown_timeout` for in-flight
-/// requests. Then it closes the pool, which takes at most 5 seconds. So
-/// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
+/// requests. Then it writes the views that wait and closes the pool, which
+/// take at most 5 seconds each. So
+/// `run` returns at most `config.shutdown_timeout` plus 10 seconds after
 /// the signal, plus 15 seconds more with hosted storage on: 5 for its
 /// metering step in flight and its last one, 5 for the release of its
 /// claim on the provider state and 5 for its pool. The tasks of requests
@@ -1138,7 +1142,9 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let node_renewal = tokio::spawn(renew_node_leases(state.clone()));
     let checks = tokio::spawn(check_nodes(state.clone()));
     let looks = tokio::spawn(look_at_websites(state.clone()));
-    let closing = tokio::spawn(close_cost_months(state));
+    let closing = tokio::spawn(close_cost_months(state.clone()));
+    let served = CancellationToken::new();
+    let writing = tokio::spawn(write_views_until(state, served.clone()));
 
     let claim_lost = hosted
         .as_ref()
@@ -1153,6 +1159,14 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     )
     .await;
 
+    // Only now, so that the last requests count too.
+    served.cancel();
+    if tokio::time::timeout(VIEW_WRITE_TIMEOUT, writing)
+        .await
+        .is_err()
+    {
+        warn!("the last views were not written in time");
+    }
     renewal.abort();
     node_renewal.abort();
     checks.abort();
@@ -1168,6 +1182,34 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     match end {
         ServeEnd::Shutdown => Ok(()),
         ServeEnd::ClaimLost => Err(RunError::ClaimLost),
+    }
+}
+
+/// Writes the views of posts and stories that wait in the memory of `state`,
+/// those of all readers together. `run` does it every
+/// [`VIEW_WRITE_INTERVAL`] and once when it stops.
+pub async fn write_views(state: &AppState) {
+    let posts = ws_posts::write_views(state).await;
+    let stories = ws_stories::write_views(state).await;
+    for (of, written) in [("posts", posts), ("stories", stories)] {
+        if let Err(why) = written {
+            warn!(of, why, "views were not written and are lost");
+        }
+    }
+}
+
+/// Calls [`write_views`] every [`VIEW_WRITE_INTERVAL`] until `stop` is
+/// cancelled, and then once more.
+async fn write_views_until(state: AppState, stop: CancellationToken) {
+    loop {
+        let last = tokio::select! {
+            () = stop.cancelled() => true,
+            () = tokio::time::sleep(VIEW_WRITE_INTERVAL) => false,
+        };
+        write_views(&state).await;
+        if last {
+            return;
+        }
     }
 }
 

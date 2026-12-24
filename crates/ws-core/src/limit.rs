@@ -132,6 +132,8 @@ classes! {
     Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",
+    /// Reporting which posts and stories a device showed.
+    View = "view",
     /// Publishing and deleting posts.
     PostWrite = "post_write",
     /// Public post reads.
@@ -223,6 +225,7 @@ impl LimitClass {
             | LimitClass::Follow
             | LimitClass::Block
             | LimitClass::Like
+            | LimitClass::View
             | LimitClass::PostWrite
             | LimitClass::Feed
             | LimitClass::MediaGrant
@@ -307,6 +310,7 @@ impl LimitClass {
             | LimitClass::AccountExport
             | LimitClass::AccountRead
             | LimitClass::Feed
+            | LimitClass::View
             | LimitClass::Report
             | LimitClass::Block
             | LimitClass::CommentHide

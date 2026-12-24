@@ -186,6 +186,7 @@ mod task;
 pub mod text;
 mod transaction;
 mod usage;
+mod views;
 
 pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
@@ -271,6 +272,10 @@ pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,
+};
+pub use views::{
+    MAX_VIEW_IDS, RecentViews, SeenContent, VIEW_MEMORY, VIEW_WRITE_INTERVAL, ViewCount,
+    ViewCounts, WaitingViews, asked_ids, seen_ids,
 };
 
 #[cfg(any(test, feature = "testing"))]

@@ -1309,6 +1309,20 @@ export const operationTable = {
       }
     }
   },
+  "/posts/views": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/posts/withheld/{post_id}": {
     "get": {
       "signed": true,
@@ -1751,6 +1765,20 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/stories/views": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

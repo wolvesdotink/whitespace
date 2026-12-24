@@ -22,10 +22,12 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
+| `POST /posts/views` | yes | Counts a view of each post the caller's device showed | 204, 400, 401, 413 |
+| `GET /posts/views` | yes | How often posts of the caller were viewed | 200, 400, 401, 404, 413 |
 
 The three unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore leaves the posts out.
 
-Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's own list, a project's list for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's own list, a project's list for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -34,6 +36,7 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints", "delisted"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
+- `POST /posts/views` takes `{"ids": ["…"]}`, 1 to 50 post ids. `GET /posts/views?ids=…,…` takes as many, and `organisation`, and answers `{"counts": [{"id", "views"}]}` for those that are posts of the caller or of the organisation. See "Views".
 - `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
 - `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
@@ -274,6 +277,51 @@ Cursors and marks are always accepted again: each one the server returns is the 
 
 The list of a page is the same query for one id of each kind. The reads of the other kinds find nothing. A run of posts that the reader may not read costs further batches, as withheld rows do.
 
+## Views
+
+An author reads one number for each post: how often it was viewed. For a post of an organisation its editors, admins and owners read it. Nobody reads who viewed a post, and the hub does not keep it.
+
+An app reports the posts it showed in lists, and the hub adds one to the number of each in `posts.views`, up to half a minute later (see "When a view is written"). The app decides when it showed a post; `apps/mobile/README.md` says when it does. The hub leaves out of a report:
+
+- a post that not everyone can read: deleted, withheld by a moderator, or on no public page,
+- a post of the caller, or one they published for an organisation,
+- a post of an account that a moderator closed,
+- a post of an account with a block between the two, in either direction,
+- a post the same device key reported less than ten minutes ago (`VIEW_MEMORY`).
+
+It answers 204 whatever it counted, so a report tells nothing about a post.
+
+**What the hub knows while it handles a report.** The request is signed, so it knows the account, the device, the address, and which posts of the list the device showed, together and within the time the app collects them. The list is in the body and not in the path, so that no proxy in front of the hub logs it. What stays:
+
+| Where | What | Until |
+|---|---|---|
+| `posts.views` | The post id and the number | The author deletes the post, or their account |
+| Memory of one process (`RecentViews` of ws-core) | A hash of the device key and the post id, under a key drawn at the start of the process | Ten minutes, or less once 500,000 are held. Later than that on a hub that gets no report, which is what forgets them |
+| Memory of one process (`WaitingViews` of ws-core) | A post id and how many views wait to be written | Half a minute (`VIEW_WRITE_INTERVAL`), or the stop of the hub |
+| Memory of one process, the rate limiter | The account, with the budget of the class `view` | As for every signed route |
+| `identity` | The replay record of the signed request: the device key, a random number and the time | As for every signed request. It names no route |
+| Row versions and the write-ahead log of the database, with the backups of the log | In which transaction a number changed, by how much, and between which signed requests | A row version until Postgres cleans it up, a log as long as the operator keeps it |
+
+Somebody who reads the memory of the running hub holds the key of the hashes too, and could test whether a device they know viewed a post they know in the last ten minutes. Nothing of it is written to disk.
+
+**When a view is written.** A report writes nothing itself. Its signature leaves the replay record in a transaction of its own, and Postgres notes with every row version and in its log which transaction wrote it. If a report changed the numbers in the next transaction, somebody with the database or the log could read which device viewed which post. So the hub collects the views in memory and writes those of all readers in one transaction, every half minute and when it stops, in the order of the post ids.
+
+What that does not hide: the log and the row versions still show which numbers grew within one half minute, and which devices sent signed requests in it. On a busy hub those are many. On a quiet one they can be few, and where one device alone sent requests in that time, they name it. Only somebody with the database, its log or their backups can look there.
+
+**Why the count has a table of its own.** Counting updates one narrow row that no other transaction locks but the deletion of the post. A publication, a like and a list never wait for it, and the author reads the last committed number without waiting. A report waits for none of it, since it only reads. The row is there from the publication, so a view that arrives after a deletion changes nothing.
+
+| Decision | Chosen | Rejected, and why |
+|---|---|---|
+| Whose table | One in `posts` and one in `stories`, with the same routes | One module for both: the number would need an event for the end of a story, and could outlive what it counts |
+| One's own view | Does not count, nor that of the member who published for an organisation. Another member's view counts | Leaving out every member: the hub would have to look up the roles of every reader |
+| The same device again | Counts again after ten minutes | Never again: the hub would have to remember who viewed what. Every time: one device could raise the number at will |
+| A second device of the account | Counts for itself | One memory per account: the plan sets the limit per device |
+| A restart, or a second process of the hub | A device may count once more | The memory in the database, or shared: it is what must not be written down |
+| When the hub writes the views | Those of all readers together, every half minute | With each report: the next transaction after a device's replay record would name what it viewed. Less often: the author waits longer, and a crash loses more |
+| A crash, or a write that fails | The views of the last half minute are lost | Writing them again: the hub cannot tell whether a commit without an answer happened, and would count some twice |
+| A report that fails | Its views are lost | Sending it again: the hub remembers the views before it counts them, and a number that is a little low harms nobody |
+| Who reads the number of a post of an organisation | Editors, admins and owners, as for its stories (question 9 of `docs/decisions/0007-organisation-voice.md`). **For the owner:** every member reads how many like it | Every member: the plan's first text. The number is for those who publish |
+
 ## Key standing
 
 Every answer that serves posts carries a `directory` member with the signed answers of the key directory a viewer needs for section 11: a key standing for each device key that signed a post of the answer, signed by the hub directory key, and the hub key certificates of each hub media key that signed a record of the answer and of the directory key. The module gets them through the `HubDirectory` of ws-core, which the directory module implements. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page. A page of 50 posts by 3 device keys asks for at most 4 standings, one more for the lookahead post's key. A viewer can verify the post from this response after it authenticates and pins the account's root key, with `DirectoryState::verify_published_post`. A viewer starting with the hub root public key first verifies the directory key certificate, then verifies and pins the account root key statement, then verifies the post's key standing. Nothing of it depends on TLS: every part is signed.
@@ -408,7 +456,7 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`. For an organisation `published_by`, the member who published it, in place of `request` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `views`. For an organisation `published_by`, the member who published it, in place of `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 
