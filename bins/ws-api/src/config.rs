@@ -57,9 +57,9 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
+use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
@@ -531,7 +531,7 @@ pub struct Config {
     /// and nothing but its own check keeps it off the private network.
     pub egress: Egress,
     /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
-    /// [`crate::legal`]. `none`: this hub publishes none. An operator writes
+    /// [`ws_app::legal`]. `none`: this hub publishes none. An operator writes
     /// that word, so nobody opens a hub to people by forgetting the texts.
     pub legal_texts: Option<LegalTexts>,
     /// `WS_API_SIGN_UP`: who can create an account. Only people with an

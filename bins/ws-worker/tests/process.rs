@@ -316,14 +316,26 @@ async fn sigterm_with_a_task_that_never_returns_still_exits(pool: PgPool) {
 }
 
 #[test]
-fn missing_database_url_fails_with_a_clear_message() {
-    let output = Command::new(env!("CARGO_BIN_EXE_ws-worker"))
-        .env_remove("DATABASE_URL")
-        .output()
-        .unwrap_or_else(|err| panic!("cannot run ws-worker: {err}"));
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        "ws-worker: invalid configuration: DATABASE_URL: is not set"
-    );
+fn a_setting_it_cannot_use_fails_with_a_clear_message() {
+    let texts = "WS_API_LEGAL_TEXTS_DIR";
+    for (set, reason) in [
+        (vec![], "DATABASE_URL: is not set"),
+        (
+            vec![
+                ("DATABASE_URL", "postgres://127.0.0.1/none"),
+                (texts, "/no/such/folder"),
+            ],
+            "WS_API_LEGAL_TEXTS_DIR: /no/such/folder: ",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ws-worker"))
+            .env_remove("DATABASE_URL")
+            .envs(set)
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run ws-worker: {err}"));
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        let expected = format!("ws-worker: invalid configuration: {reason}");
+        assert!(said.starts_with(&expected), "{said}");
+    }
 }

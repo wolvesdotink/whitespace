@@ -5,8 +5,8 @@ mod common;
 use axum::http::StatusCode;
 use common::{LEGAL_TEXTS, get, send};
 use ws_api::config::Limits;
-use ws_api::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_app::config::Vars;
+use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_core::AppState;
 
 fn state() -> AppState {

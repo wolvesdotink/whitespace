@@ -4,7 +4,7 @@ Whoever runs a hub owes its readers five texts. This page says where they go, wh
 
 ## The files
 
-`WS_API_LEGAL_TEXTS_DIR` is required: `ws-api` does not start without it. It names a folder that holds, for each document, a file in English, in German or in both:
+`WS_API_LEGAL_TEXTS_DIR` is required: `ws-api` does not start without it, and `ws-worker` needs the same texts to charge monthly support. It names a folder that holds, for each document, a file in English, in German or in both:
 
 | Document | English | German |
 |---|---|---|
@@ -34,7 +34,7 @@ in it stays, so a postal address keeps its lines.
 - A link goes to an `https://`, `mailto:` or `tel:` address in ASCII, without spaces, backslashes or a user name before the host. A `)` in it is written `%29`.
 - Everything else, HTML included, shows as it is written.
 - The app puts the document's name above the text, so a file needs no heading with it.
-- The hub reads the folder once, at start. A changed text needs a restart. Readers can see the old one for five more minutes, except the terms and the terms for supporters, which the app reads past every cache.
+- The hub reads the folder once, at start, and so does its worker. A changed text needs a restart of both. Readers can see the old one for five more minutes, except the terms and the terms for supporters, which the app reads past every cache.
 - The hub does not start when one of the first five has no file, when the name of a `.md` file is none of these, or when a file has no date, no text or a link to another kind of address. Its message names the file and the reason.
 - When a document exists in one language only, readers of the other get it with a sentence that says so. The welcome screen says the same about the terms.
 - The word `none` in place of the folder is for development and tests: the hub publishes no texts, takes new accounts without an acceptance and records none. It logs one warning at start, and the app says that this server publishes none of the five.

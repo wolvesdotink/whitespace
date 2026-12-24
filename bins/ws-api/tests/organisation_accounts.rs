@@ -17,12 +17,14 @@ use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed, text};
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
-use common::{Reply, get, hub, lock_waiters, run_outbox, stories};
+use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
 use ws_api::hosted::Hosted;
 use ws_api::metering::OutboxSink;
+use ws_app::config::Vars;
+use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId,
@@ -35,8 +37,7 @@ use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PaymentService, SupportTerms, closing_step, monthly_step, payout_step, refund_step,
-    transfer_step,
+    PaymentService, closing_step, monthly_step, payout_step, refund_step, transfer_step,
 };
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
@@ -3620,16 +3621,15 @@ const ONE_DAY: i64 = 24 * 60 * 60;
 /// How long the double's month is.
 const MONTH: i64 = 30 * ONE_DAY;
 
-/// The operator's text for supporters, and its SHA-256.
-const TERMS: &str = "Your support is a gift.";
-const TERMS_VERSION: &str = "ba266fcc3d17c7a2f92e64d7fcce955e9cf9ea453de98ea3de188b32c22eb3f8";
-
 /// A hub that takes payments, with an organisation whose page is public.
 struct Till {
     site: Site,
     provider: Arc<InMemoryProvider>,
     service: PaymentService,
-    state: AppState,
+    /// What the worker runs with.
+    worker: AppState,
+    /// The version of the terms the app shows, as the app computes it.
+    terms: String,
     org: Device,
     /// Who gets what somebody gives, and which member of the request says so.
     to: (&'static str, String),
@@ -3660,18 +3660,31 @@ impl Till {
             rate: RateLimits::off(),
             ..Limits::default()
         };
+        let vars = Vars::new(|name| (name == LEGAL_TEXTS_DIR).then(|| LEGAL_TEXTS.to_owned()));
+        let texts = LegalTexts::from_vars(&vars).unwrap().unwrap();
         let state = site.setup.state.clone().with_extension(VoicesOpen);
-        let state = state.with_extension(SupportTerms::new([TERMS.to_owned()]));
-        let state = state.with_extension(service.clone());
+        let state = texts.clone().publish(state).with_extension(service.clone());
         let registry = ws_app::registry().unwrap();
-        site.setup.app = ws_api::app(&registry, state.clone(), limits).unwrap();
+        site.setup.app = ws_api::app(&registry, state, limits).unwrap();
+        let worker = ws_app::worker_state(pool.clone(), Some(texts));
+        let worker = worker.with_extension(service.clone());
+        let mut versions = Vec::new();
+        for document in ["/legal/terms/en", "/legal/support/en"] {
+            let shown = site.setup.send(get(document)).await;
+            let version = sqlx::query_scalar("SELECT encode(sha256($1), 'hex')");
+            let version = version.bind(&shown.body[..]).fetch_one(&pool).await;
+            versions.push(version.unwrap());
+        }
+        let [account, terms]: [String; 2] = versions.try_into().unwrap();
+        site.setup.terms = Some(json!({"version": account, "minimum_age": 16}));
         let org = with_account(&site).await;
         let to = ("recipient", id(&org));
         Self {
             site,
             provider,
             service,
-            state,
+            worker,
+            terms,
             org,
             to,
             now,
@@ -3765,7 +3778,7 @@ impl Till {
         let (to, who) = &self.to;
         let body = json!({
             "id": payment.repeat(16), *to: who, "amount": 3000,
-            "visibility": "recipient", "adult": true, "words": 1, "terms": TERMS_VERSION,
+            "visibility": "recipient", "adult": true, "words": 1, "terms": self.terms,
             "monthly": monthly, "goal": goal,
         });
         self.site.send(by, "POST", "/payments/support", &body).await
@@ -3830,7 +3843,10 @@ impl Till {
     async fn renew(&self, after: i64) {
         self.provider.set_time(self.now + after);
         let now = UnixTime::from_secs((self.now + after).unsigned_abs());
-        while monthly_step(&self.state, &self.service, now).await.unwrap() {}
+        while monthly_step(&self.worker, &self.service, now)
+            .await
+            .unwrap()
+        {}
     }
 
     /// The support they began last ends before its next charge, for `cause`.

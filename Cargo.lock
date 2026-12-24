@@ -4670,10 +4670,12 @@ dependencies = [
 name = "ws-app"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",
  "tracing",
+ "utoipa",
  "ws-collaborations",
  "ws-comments",
  "ws-core",

@@ -64,6 +64,8 @@ pub struct Setup {
     pub state: ws_core::AppState,
     /// The system time of the hub, if a test sets it.
     pub clock: Option<Arc<ManualClock>>,
+    /// What a new account agrees to, on a hub that serves terms.
+    pub terms: Option<serde_json::Value>,
 }
 
 /// The modules of `ws_app::registry` these tests use, in its order, with
@@ -267,6 +269,7 @@ impl Setup {
             media_key,
             state,
             clock: None,
+            terms: None,
         };
         (setup, hosted)
     }
@@ -364,6 +367,7 @@ impl Setup {
             media_key,
             state,
             clock: Some(clock),
+            terms: None,
         })
     }
 
@@ -442,6 +446,7 @@ impl Setup {
         let body = json!({
             "account": text,
             "certificate": URL_SAFE_NO_PAD.encode(certificate.as_bytes()),
+            "terms": self.terms,
         })
         .to_string();
         let device = Device {

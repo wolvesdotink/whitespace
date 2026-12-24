@@ -4,8 +4,9 @@
 //!
 //! It reads the shared settings from `ws_app::config::CommonConfig`, the
 //! comment reviewer's and the push senders' from
-//! `ws_app::config::comment_reviewer` and `PushSenders`, and how long a
-//! reporter's contact data stays from `contact_retention`, and nothing else. At
+//! `ws_app::config::comment_reviewer` and `PushSenders`, how long a
+//! reporter's contact data stays from `contact_retention`, the operator's
+//! legal texts from `ws_app::legal`, and nothing else. At
 //! startup it migrates the database, like the API server (see the `ws_app`
 //! docs for why both do), then runs the ws-core dispatcher.
 //!
@@ -43,6 +44,7 @@ use std::time::Duration;
 
 use tracing::{error, info, warn};
 use ws_app::config::{CommonConfig, ContactRetention, PushSenders, Vars};
+use ws_app::legal::LegalTexts;
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
 use ws_reviewer_http::HttpReviewer;
 
@@ -64,9 +66,11 @@ fn main() -> ExitCode {
     let read = CommonConfig::from_vars(&vars).and_then(|config| {
         let reviewer = ws_app::config::comment_reviewer(&vars)?;
         let contacts = ws_app::config::contact_retention(&vars)?;
-        Ok((config, reviewer, PushSenders::from_vars(&vars)?, contacts))
+        let texts = LegalTexts::from_vars(&vars)?;
+        let push = PushSenders::from_vars(&vars)?;
+        Ok((config, reviewer, push, contacts, texts))
     });
-    let (config, reviewer, push, contacts) = match read {
+    let (config, reviewer, push, contacts, texts) = match read {
         Ok(read) => read,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
@@ -84,7 +88,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config, reviewer, push, contacts)) {
+    match runtime.block_on(run(config, reviewer, push, contacts, texts)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -98,6 +102,7 @@ async fn run(
     reviewer: Option<HttpReviewer>,
     push: PushSenders,
     contacts: ContactRetention,
+    texts: Option<LegalTexts>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
@@ -125,7 +130,7 @@ async fn run(
         let grace = dispatcher_config
             .handler_timeout
             .saturating_add(SHUTDOWN_MARGIN);
-        let mut state = ws_app::handler_state(pool.clone()).with_extension(contacts);
+        let mut state = ws_app::worker_state(pool.clone(), texts).with_extension(contacts);
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
         }

@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 ws-core.workspace = true
 ws-process.workspace = true
@@ -33,10 +35,10 @@ ws-reviewer-http.workspace = true
 ws-web-push.workspace = true
 ws-phone-push.workspace = true
 tracing.workspace = true
+utoipa.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

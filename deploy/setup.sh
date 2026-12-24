@@ -49,7 +49,9 @@ find /etc/whitespace -type f -exec chmod 600 {} +
 # The path to the public files is open; the secrets are root's, and systemd
 # hands each service its own.
 chmod 711 /etc/whitespace
-[ ! -d /etc/whitespace/certificates ] || chmod -R a+rX /etc/whitespace/{certificates,providers.json,legal-texts}
+for open in /etc/whitespace/{certificates,providers.json,legal-texts}; do
+  [ ! -e "$open" ] || chmod -R a+rX "$open"
+done
 
 # --- Packages: Ubuntu's, and two projects' own repositories -----------------
 packages=(nftables unattended-upgrades curl jq openssl ca-certificates)

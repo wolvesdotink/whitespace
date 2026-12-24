@@ -27808,6 +27808,7 @@
         "oneOf": [
           {
             "type": "object",
+            "description": "A line that began with `#`.",
             "required": [
               "text",
               "kind"
@@ -27820,12 +27821,14 @@
                 ]
               },
               "text": {
-                "type": "string"
+                "type": "string",
+                "description": "The line without the mark."
               }
             }
           },
           {
             "type": "object",
+            "description": "A line that began with `##`.",
             "required": [
               "text",
               "kind"
@@ -27838,12 +27841,14 @@
                 ]
               },
               "text": {
-                "type": "string"
+                "type": "string",
+                "description": "The line without the mark."
               }
             }
           },
           {
             "type": "object",
+            "description": "Lines in a row, with their breaks.",
             "required": [
               "runs",
               "kind"
@@ -27859,12 +27864,14 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/LegalRun"
-                }
+                },
+                "description": "The text, split at its links."
               }
             }
           },
           {
             "type": "object",
+            "description": "Lines that began with `-`.",
             "required": [
               "items",
               "kind"
@@ -27877,7 +27884,8 @@
                   "items": {
                     "$ref": "#/components/schemas/LegalRun"
                   }
-                }
+                },
+                "description": "Each item's text, split at its links."
               },
               "kind": {
                 "type": "string",
@@ -27948,7 +27956,8 @@
             "description": "Where the text links to, an `https://`, `mailto:` or `tel:` address,\nor null for text that is no link."
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "description": "The words."
           }
         }
       },
