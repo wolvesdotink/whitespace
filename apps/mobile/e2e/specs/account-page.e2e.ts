@@ -88,6 +88,8 @@ test("following an account found on the Explore tab brings its posts into the fe
       `GET /social/blocks/${account} signed`,
       // What the account raises money for, as everybody reads it.
       `GET /payments/goals/${account} unsigned`,
+      // And who supports it and lets everybody know.
+      `GET /payments/supporters/${account} unsigned`,
       // So is whether it can support that one.
       `GET /payments/recipients/${account} signed`,
       // So is whether it likes each post the page shows.

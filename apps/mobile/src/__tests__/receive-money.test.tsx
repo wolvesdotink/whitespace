@@ -20,7 +20,7 @@ const START = "POST /payments/onboarding DE";
 const LINK = "POST /payments/onboarding/link";
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
-const receiving = (state: string) => answer({ state, countries: ["FR", "DE"] });
+const receiving = (state: string) => answer({ state, countries: ["FR", "DE"], supporters: null });
 const own = (legal_notice: string | null, removed = false) => {
   const field = { field: "legal_notice", case_id: "1d".repeat(16) } as const;
   const removed_fields = removed ? [field] : [];
@@ -209,10 +209,10 @@ it("tells a closed hub from no statement, and opens no page but an https one", a
     });
   const none = { status: 200, body: { state: null, countries: ["DE"] } };
   expect(await asked(none).readReceiving()).toEqual(
-    answer({ state: "not_begun", countries: ["DE"] }),
+    answer({ state: "not_begun", countries: ["DE"], supporters: null }),
   );
   expect(await asked(problem(503, "payments_off")).readReceiving()).toEqual(
-    answer({ state: "closed", countries: [] }),
+    answer({ state: "closed", countries: [], supporters: null }),
   );
   expect(await asked({ status: 200, body: { url: PAGE } }).startReceiving("DE")).toEqual(
     answer(PAGE),

@@ -22,6 +22,7 @@ import { isolate } from "../i18n/isolate";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { conversationHref } from "../messages/routes";
 import { RaisedPanel } from "../money/Raised";
+import { SupportersLink } from "../money/Supporters";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ShownOrganisations } from "../organisations/FoundOrganisations";
@@ -234,7 +235,7 @@ function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile
       items={items}
       images={store}
       links={<VisitorLine page={pageHref(profile.handle)} />}
-      raised={<RaisedPanel api={api} account={profile.account} />}
+      raised={<Shown api={api} account={profile.account} />}
     />
   );
 }
@@ -301,8 +302,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       onSeen={(id) => seen.saw("posts", id)}
       links={<StoriesLink api={api} account={profile.account} />}
       raised={
-        blockState.kind === "ready" &&
-        !blocked && <RaisedPanel api={api} account={profile.account} />
+        blockState.kind === "ready" && !blocked && <Shown api={api} account={profile.account} />
       }
       below={<ShownOrganisations api={api} account={profile.account} />}
       notice={
@@ -343,6 +343,16 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         )}
       </View>
     </PostsPage>
+  );
+}
+
+/** What the account shows of the money it got: how much, and from whom. */
+function Shown(shown: { api: ReaderApi; account: string }) {
+  return (
+    <>
+      <RaisedPanel {...shown} />
+      <SupportersLink {...shown} />
+    </>
   );
 }
 

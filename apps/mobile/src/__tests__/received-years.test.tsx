@@ -32,7 +32,7 @@ async function open(
   ...answers: Parameters<ReturnType<typeof memoryApi>["queue"]>[1][]
 ) {
   const { api, queue } = memoryApi();
-  queue("readReceiving", answer({ state: "enabled", countries: ["DE"] }));
+  queue("readReceiving", answer({ state: "enabled", countries: ["DE"], supporters: null }));
   const nothing = { goal: null, goals_open: true, total: 0, total_public: null, shown: null };
   queue("readRaising", answer(nothing));
   queue("readYears", ...answers);

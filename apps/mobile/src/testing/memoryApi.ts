@@ -44,6 +44,7 @@ import {
   type ReceivedPayment,
   type ReceivedYear,
   type Receiving,
+  type Supporter,
   storedPayment,
   type Terms,
 } from "../money/api";
@@ -574,7 +575,7 @@ export function memoryApi(
       readReceiving: async () =>
         (await queued<Receiving>("readReceiving")) ?? {
           ok: true,
-          value: { state: "closed", countries: [] },
+          value: { state: "closed", countries: [], supporters: null },
         },
       readPayouts: async () =>
         (await queued<Payouts>("readPayouts")) ?? {
@@ -636,6 +637,16 @@ export function memoryApi(
       },
       readRaised: async () =>
         (await queued<Raised | null>("readRaised")) ?? { ok: true, value: null },
+      readSupporters: async () =>
+        (await queued<Page<Supporter>>("readSupporters")) ?? { ok: true, value: page([], null) },
+      showSupporters: async (account, shown) => {
+        requests.push(`PUT /payments/supporters/${account} ${shown}`);
+        return (await queued<unknown>("showSupporters")) ?? { ok: true, value: null };
+      },
+      leaveSupporters: async (account) => {
+        requests.push(`DELETE /payments/supporters/${account}`);
+        return (await queued<unknown>("leaveSupporters")) ?? { ok: true, value: null };
+      },
       underWay: payment.of(OWN).read,
       versionOf: (text) => JSON.stringify(text),
     },

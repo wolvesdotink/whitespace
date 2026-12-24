@@ -49,7 +49,8 @@ test("a person sets a goal, somebody gives towards it, and a stranger sees the b
   const goal = recipient.getByTestId("goal");
   await expect(goal).toContainText("People have paid €0.00 of €100.00.");
   await expect(goal.getByRole("heading").locator("..")).toBeFocused();
-  await press(recipient, text("money.yes"));
+  const total = recipient.getByTestId("total");
+  await total.getByRole("button", { name: text("money.yes"), exact: true }).click();
   await expect(recipient.getByTestId("raised")).toContainText("Less than 10 euros");
   await look(recipient, "a goal");
 
