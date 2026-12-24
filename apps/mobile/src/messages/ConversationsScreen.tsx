@@ -10,6 +10,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { type Byline, storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
+import { BackupAsk } from "./BackupScreen";
 import { groupTitle, namesIn } from "./group";
 import { conversationHref, groupHref, NEW_GROUP_PATH } from "./routes";
 import { type Chat, chatsOf } from "./store";
@@ -70,6 +71,7 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
           {...linkTo(NEW_GROUP_PATH)}
         />
       )}
+      {chats.length > 0 && <BackupAsk store={store.backup} />}
       {chats.length > 0 && (
         <Text variant="caption" tone="muted">
           {intl.formatMessage({ id: "messages.rule" })}

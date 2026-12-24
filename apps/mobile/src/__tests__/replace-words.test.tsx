@@ -60,7 +60,7 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
     resume: async () => stored,
     replace: async (change) => {
       changes.push(change);
-      const result = sent.shift() ?? { ok: true, at: AT };
+      const result = sent.shift() ?? { ok: true, at: AT, backups: null };
       const answer = answerOf(result);
       const wrong = !result.ok && result.step === "other_root_key" ? result.which : null;
       if (wrong === "old") counts = stored === null ? "theirs" : change.fresh;
@@ -305,7 +305,7 @@ it("says at the next start which words count, and then no more of the own replac
   let answered = false;
   const resume = async () =>
     answered
-      ? answerOf({ ok: true, at: AT })
+      ? answerOf({ ok: true, at: AT, backups: null })
       : answerOf({ ...no, step: "waiting", error: offline });
   const { api, memory } = account([], { resume });
   memory.world.devices = [device("own")];

@@ -16,6 +16,9 @@ export function groupMembersHref(group: string): Href {
   return { pathname: "/group-members/[group]", params: { group } };
 }
 
+/** The backup of the messages of this device. */
+export const MESSAGE_BACKUP_PATH = "/message-backup";
+
 /** What the account and `account` wrote to each other. */
 export function conversationHref(account: string): Href {
   return { pathname: "/conversation/[account]", params: { account } };

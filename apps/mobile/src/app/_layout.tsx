@@ -520,6 +520,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "messages.title" }) }}
         />
         <Stack.Screen
+          name="message-backup"
+          options={{ title: intl.formatMessage({ id: "messages.backup.title" }) }}
+        />
+        <Stack.Screen
           name="conversation/[account]"
           options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
         />

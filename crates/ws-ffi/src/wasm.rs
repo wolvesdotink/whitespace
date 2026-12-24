@@ -681,6 +681,23 @@ impl RootKey {
     ) -> JsResult<Vec<u8>> {
         wrap(self.0.open_backup(sealed, device_key, account, time(now)?))
     }
+
+    /// Seals the index of a backup to the key of another phrase.
+    #[wasm_bindgen(js_name = resealBackup)]
+    pub fn reseal_backup(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        account: &[u8],
+        now: f64,
+        backup_key: &[u8],
+    ) -> JsResult<Vec<u8>> {
+        let now = time(now)?;
+        wrap(
+            self.0
+                .reseal_backup(sealed, device_key, account, now, backup_key),
+        )
+    }
 }
 
 /// The root key or the voice key of an organisation.

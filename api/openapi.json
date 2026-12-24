@@ -6707,6 +6707,117 @@
         ],
         "x-whitespace-limit-class": "account_read"
       },
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Seal the backup of a device of the account to another key.",
+        "description": "The app does so when a person replaces the recovery phrase: with both\nphrases it opens each index and seals it to the new one, signed as it was,\nalso that of a device that is gone. The hub cannot tell whether the index\nsays the same. Its parts and its time stay. A device that signed in less\nthan 14 days ago seals its own backup alone. Idempotent.",
+        "operationId": "reseal_backup",
+        "parameters": [
+          {
+            "name": "device_key_id",
+            "in": "path",
+            "description": "The device that wrote it, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The index, and which one it is.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResealedBackup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub keeps the index as it is sealed now."
+          },
+          "400": {
+            "description": "`malformed`: the device key id, the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`device_too_new`: the backup is of another device, and this one signed in less than 14 days ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`backup_not_found`: the account keeps no backup of this device, or one that the device wrote since.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account while the request ran.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any backup.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "media_manifest"
+      },
       "delete": {
         "tags": [
           "media"
@@ -38867,6 +38978,27 @@
             "description": "Who may."
           }
         }
+      },
+      "ResealedBackup": {
+        "type": "object",
+        "description": "A backup that the hub has, sealed to another key.",
+        "required": [
+          "index",
+          "written_at"
+        ],
+        "properties": {
+          "index": {
+            "type": "string",
+            "description": "The same index, sealed anew, in base64url without padding."
+          },
+          "written_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The `written_at` with which the hub served the index.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "Reservation": {
         "type": "object",

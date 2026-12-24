@@ -58,7 +58,7 @@ export function isFinal(halt: Halt<UploadRefusalCode>): boolean {
   return halt.kind === "refused" && !NOT_THE_PHOTO.includes(halt.refusal.code);
 }
 
-/** Uploads `sealed` for a conversation. Gives the provider that holds it, or why none does. */
+/** Uploads `sealed` for a conversation, or with `null` as a part of a backup. Gives the provider that holds it, or why none does. */
 export async function uploadSealed(
   options: {
     readonly crypto: WhitespaceCrypto;
@@ -67,7 +67,7 @@ export async function uploadSealed(
     readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
     readonly signal?: AbortSignal;
   },
-  conversation: string,
+  conversation: string | null,
   contentId: string,
   sealed: Uint8Array,
 ): Promise<string | Halt<UploadRefusalCode>> {

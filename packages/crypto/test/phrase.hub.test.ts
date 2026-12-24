@@ -6,13 +6,16 @@ import {
   AccountRecordChangedError,
   blockDevice,
   createAccount,
+  directoryAddresses,
   finalizeAccount,
   type ListedDevice,
   loadCrypto,
   loadRootKey,
   loadSession,
   loadViewerState,
+  MemoryMessageStore,
   MemorySecretStore,
+  Messages,
   openRootKey,
   prepareReplacement,
   publishStory,
@@ -22,6 +25,7 @@ import {
   readPostComments,
   readReplacements,
   replacePhrase,
+  resealBackups,
   resumeReplacement,
   type SecretStore,
   sendComment,
@@ -32,6 +36,7 @@ import {
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { listedAsEnded } from "../src/phrase.ts";
+import { newAccount } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 
 let hub: TestHub;
@@ -62,7 +67,7 @@ async function signIn(phrase: string): Promise<MemorySecretStore | string> {
 }
 
 /** A replacement of this device that the directory shows. */
-const done = { ok: true, at: expect.any(Number) };
+const done = { ok: true, at: expect.any(Number), backups: { behind: 0, unverified: 0 } };
 
 let accounts = 0;
 
@@ -190,7 +195,11 @@ test.each([
   const resumed = await resumeReplacement(crypto, settings(store));
   const own = await readReplacements(crypto, settings(store));
   expect(own).toMatchObject({ kept: [expect.any(Number)] });
-  expect(resumed).toEqual({ ok: true, at: own.ok && own.kept[0] });
+  expect(resumed).toEqual({
+    ok: true,
+    at: own.ok && own.kept[0],
+    backups: { behind: 0, unverified: 0 },
+  });
   expect(await readAccountRecord(store)).toMatchObject({
     replacing: false,
     rootKey: "phrase_only",
@@ -425,7 +434,7 @@ test("two tabs that replace the phrase at once leave no change that cannot count
   expect(await replacePhrase(crypto, stored)).toMatchObject({ step: "waiting" });
   shared.overtake = async () => expect(await replacePhrase(crypto, last)).toEqual(done);
   const resumed = resumeReplacement(crypto, settings(shared, onChange(lost)));
-  expect(await resumed).toEqual({ ok: true, at: null });
+  expect(await resumed).toEqual({ ...done, at: null });
 });
 
 test("a stored change ends when another one was first, or when it is too old", async () => {
@@ -511,4 +520,114 @@ test("a change that cannot name every ended device names the first and the last"
   expect(listedAsEnded(ended, 5)).toEqual(ended);
   expect(listedAsEnded(ended, 3)).toEqual(["a", "d", "e"]);
   expect(listedAsEnded(ended, 0)).toEqual([]);
+});
+
+async function clientOf(store: SecretStore) {
+  const session = await loadSession(crypto, store, hub.rootKey);
+  if (session === null) throw new Error("signed out");
+  return createApiClient({ ...settings(store), signer: session.signer() });
+}
+
+/** The conversations of the device of `store`, as a start of the app opens them. */
+async function messagesOf(store: SecretStore, viewer = crypto.createViewerState(hub.rootKey)) {
+  const session = await loadSession(crypto, store, hub.rootKey);
+  if (session === null) throw new Error("signed out");
+  const client = await clientOf(store);
+  return Messages.open({ crypto, client, session, viewer, store: new MemoryMessageStore() });
+}
+
+/** Two devices of an account, each with a backup of the message that somebody sent. */
+async function backedUp() {
+  const devices = await threeDevices();
+  const { first, tablet, phrase } = devices;
+  const root = crypto.readPhrase(phrase);
+  if (!root.ok) throw new Error("no phrase");
+  const { session, client } = await newAccount(crypto, hub);
+  const store = new MemoryMessageStore();
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const friend = await Messages.open({ crypto, client, session, viewer, store });
+  const both = [await messagesOf(first), await messagesOf(tablet)] as const;
+  for (const messages of both) expect(await messages.sync()).toBeNull();
+  const account = toHex(
+    (await loadSession(crypto, first, hub.rootKey))?.account ?? new Uint8Array(),
+  );
+  const started = await friend.start(account);
+  if (!started.ok) throw new Error(String(started.error));
+  await friend.send(started.id, "Hello.");
+  expect(await friend.sync()).toBeNull();
+  for (const messages of both) {
+    expect(await messages.sync()).toBeNull();
+    expect(await messages.backup.start(root.rootKey)).toBeNull();
+    expect(await messages.backup.run()).toBeNull();
+  }
+  return { ...devices, both, chat: started.id };
+}
+
+/** What a device that signs in with `phrase` gets from the backups. */
+async function restored(phrase: string, chat: string) {
+  const store = await signIn(phrase);
+  const root = crypto.readPhrase(phrase);
+  if (typeof store === "string" || !root.ok) throw new Error("not signed in");
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const messages = await messagesOf(store, viewer);
+  const addresses = directoryAddresses(createApiClient(settings(store)), viewer);
+  const got = await messages.backup.restore(root.rootKey, { addresses });
+  if (!got.ok) throw got.error;
+  const lines = got.backups.some(({ result }) => result === "whole")
+    ? await messages.lines(chat, 1, 9)
+    : [];
+  return [got.backups.map(({ result }) => result).sort(), lines.length];
+}
+
+test("the new phrase opens the backups, also that of a device that the change signs out", async () => {
+  const { first, phrase, next, both, chat } = await backedUp();
+  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
+  expect(await replacePhrase(crypto, options)).toEqual(done);
+  expect(await restored(next, chat)).toEqual([["whole", "whole"], 1]);
+  // The device goes on with the new key, and nobody typed a phrase for it.
+  expect(await both[0].backup.run({ now: true })).toBeNull();
+  expect(await both[0].backup.start()).toBeNull();
+});
+
+test("after a stop in between each device seals its own backup anew, and the two phrases the rest", async () => {
+  const { first, tablet, phrase, next, both, chat } = await backedUp();
+  const keep = await listed(first, tablet);
+  const typed = { oldPhrase: phrase, newPhrase: next };
+  const cut = { ...settings(first, cutAtChange(fetch)), ...typed, keep };
+  expect(await replacePhrase(crypto, cut)).toMatchObject({ step: "waiting" });
+  expect(await resealBackups(crypto, { ...settings(first), ...typed })).toMatchObject({
+    step: "other_root_key",
+    which: "new",
+  });
+  expect(await resumeReplacement(crypto, settings(first))).toMatchObject({
+    ok: true,
+    backups: { behind: 2 },
+  });
+  // Nothing new came, and still the tablet writes its backup again.
+  expect(await both[1].backup.run({ now: true })).toBeNull();
+  expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
+  expect(await resealBackups(crypto, { ...settings(first), ...typed })).toEqual({
+    ok: true,
+    backups: { behind: 0, unverified: 0 },
+  });
+  expect(await restored(next, chat)).toEqual([["whole", "whole"], 1]);
+});
+
+test("a backup that its device did not write is left as it is, and counted apart", async () => {
+  const { first, tablet, phrase, next, chat } = await backedUp();
+  const [phone, other] = [await clientOf(first), await clientOf(tablet)];
+  const at = async (store: SecretStore) => ({ device_key_id: await deviceId(store) });
+  const [own, theirs] = [await at(first), await at(tablet)];
+  const index = await phone.get("/media/backups/{device_key_id}", { path: own });
+  const before = await other.get("/media/backups/{device_key_id}", { path: theirs });
+  if (!index.ok || !before.ok) throw new Error("no backups");
+  // The hub cannot read whose it is.
+  const body = { index: index.data.index, written_at: before.data.written_at };
+  expect(await other.put("/media/backups/{device_key_id}", { path: theirs, body })).toMatchObject({
+    ok: true,
+  });
+  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
+  const backups = { behind: 0, unverified: 1 };
+  expect(await replacePhrase(crypto, options)).toEqual({ ...done, backups });
+  expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
 });

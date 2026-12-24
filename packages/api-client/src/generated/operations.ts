@@ -527,6 +527,12 @@ export const operationTable = {
         "200": "json"
       }
     },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
     "delete": {
       "signed": true,
       "success": {

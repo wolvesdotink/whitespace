@@ -19,6 +19,7 @@ import type { AccountApi, NewReport } from "../session/controller";
 import { isCommentTextCode, type Problem, problemOf, problemOfThrown } from "../session/problems";
 import type { Byline } from "../state/accountStores";
 import { type DraftClock, platformClock } from "../state/draft";
+import { BackupStore } from "./backup";
 
 /** How long until the next look for messages: while something is written or comes, and otherwise. */
 const QUICK_MS = 5_000;
@@ -197,7 +198,10 @@ export function accountsIn(line: ThreadLine): readonly string[] {
   }
 }
 
-type Api = Pick<AccountApi, "account" | "openMessages" | "photos">;
+type Api = Pick<
+  AccountApi,
+  "account" | "holdsMessages" | "openMessages" | "photos" | "withRootKey"
+>;
 type Messages = Awaited<ReturnType<Api["openMessages"]>>;
 /** Who `accounts` are, as `known` has it or read anew. */
 type NamesOf = (
@@ -206,6 +210,8 @@ type NamesOf = (
 ) => Promise<Map<string, Byline>>;
 
 export class ConversationStore {
+  /** The backup of these conversations. Each look for messages writes one if it is due. */
+  readonly backup: BackupStore;
   readonly #drafts = new Map<string, string>();
   readonly #api: Api;
   readonly #namesOf: NamesOf;
@@ -239,6 +245,7 @@ export class ConversationStore {
     this.#api = api;
     this.#namesOf = namesOf;
     this.#after = after;
+    this.backup = new BackupStore(api, () => this.#open(), after);
   }
 
   getSnapshot = (): MessagesSnapshot => this.#snapshot;
@@ -311,29 +318,37 @@ export class ConversationStore {
     };
   }
 
+  /** The messages, once the first call loaded the messenger. The next call tries again if one fails. */
+  async #open(): Promise<Messages> {
+    this.#opening ??= this.#api.openMessages();
+    try {
+      this.#messages = await this.#opening;
+      return this.#messages;
+    } catch (error: unknown) {
+      this.#opening = null;
+      throw error;
+    }
+  }
+
   /** Loads the messenger if no call did, sends what waits and reads what came. */
   async look(): Promise<void> {
     try {
-      if (this.#messages === null) {
-        this.#set({ phase: "loading", problem: null });
-        this.#opening ??= this.#api.openMessages();
-        this.#messages = await this.#opening;
-      }
+      if (this.#messages === null) this.#set({ phase: "loading", problem: null });
+      const messages = await this.#open();
       const { conversations } = this.#snapshot;
       // What this device holds shows before the hub answers. That it holds
       // nothing says nothing yet.
-      if (this.#messages.conversations.length > 0) this.#tell(this.#snapshot.problem);
-      const error = await this.#messages.sync();
-      if (this.#messages.conversations !== conversations) this.#quick = QUICK_LOOKS;
+      if (messages.conversations.length > 0) this.#tell(this.#snapshot.problem);
+      const error = await messages.sync();
+      if (messages.conversations !== conversations) this.#quick = QUICK_LOOKS;
       this.#tell(error === null ? null : problemOf(error, "signed"));
     } catch (error: unknown) {
-      if (this.#messages === null) {
-        this.#opening = null;
-        this.#set({ phase: "failed" });
-      } else this.#tell(problemOfThrown(error));
+      if (this.#messages === null) this.#set({ phase: "failed" });
+      else this.#tell(problemOfThrown(error));
     }
     if (this.#messages !== null) {
       void this.#upload(this.#messages);
+      void this.backup.run(this.#messages);
       await this.#names();
     }
     this.#drop();

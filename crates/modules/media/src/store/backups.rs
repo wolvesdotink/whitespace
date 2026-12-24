@@ -101,6 +101,43 @@ pub(crate) async fn record(
     Ok(now)
 }
 
+/// Takes `index` in the place of the one that the hub got from `device` at
+/// `written_at`, for the device `key` of the same account. It is the same
+/// backup, sealed to another key, so its parts and its time stay. A new device
+/// does so with its own alone, as with the deletion.
+pub(crate) async fn reseal(
+    state: &AppState,
+    (account, key): (AccountId, KeyId),
+    device: &KeyId,
+    index: &SealedBackupIndex,
+    written_at: UnixTime,
+) -> Result<(), Failure> {
+    let mut tx = begin(state.pool()).await?;
+    lock_issuance(&mut tx, &account).await?;
+    lock_standing(&mut tx, crate::routes::standing(state)?, &account).await?;
+    if *device != key {
+        refuse_new_device(state, &mut tx, key).await?;
+    }
+    let taken = sqlx::query(
+        "UPDATE media.backups SET sealed = $4
+         WHERE account = $1 AND device_key_id = $2 AND written_at = $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&device.as_bytes()[..])
+    .bind(db_time(written_at)?)
+    .bind(index.as_bytes())
+    .execute(&mut *tx)
+    .await?;
+    if taken.rows_affected() == 0 {
+        return Err(Failure::refuse(
+            Code::BackupNotFound,
+            "The account keeps no backup of this device from this time.",
+        ));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Ends the renewals of those of `parts` that no index of `account` names.
 async fn end_unnamed(
     conn: &mut PgConnection,

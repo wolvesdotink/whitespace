@@ -110,6 +110,7 @@ import {
   type StoredProject,
 } from "./memoryPages";
 import { memoryStorage } from "./memoryStorage";
+import { noRootKey } from "./noMessages";
 
 export const OWN = "a".repeat(32);
 
@@ -794,6 +795,8 @@ export function memoryApi(
     },
     account: OWN,
     openMessages: () => Promise.reject(new Error("no messenger")),
+    holdsMessages: async () => false,
+    withRootKey: noRootKey,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
     saveProfile: async (input) => {

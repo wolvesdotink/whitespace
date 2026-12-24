@@ -39,6 +39,7 @@ const OVER = {
   refused: "messages.over.refused",
   ended: "messages.over.stopped",
   stuck: "messages.over.stopped",
+  restored: "messages.over.restored",
 } as const satisfies Record<OverState, MessageId>;
 
 /** Why a group is over on this device. */
@@ -49,6 +50,7 @@ export const GROUP_OVER = {
   refused: "messages.group.over.refused",
   ended: "messages.group.over.ended",
   stuck: "messages.group.over.stopped",
+  restored: "messages.group.over.restored",
 } as const satisfies Record<OverState, MessageId>;
 
 /** Those of a group, which name nobody. */

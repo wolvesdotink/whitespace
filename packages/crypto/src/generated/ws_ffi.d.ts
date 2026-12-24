@@ -492,6 +492,10 @@ export class RootKey {
      */
     replaceLost(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], old_root_key: Uint8Array | number[], previous_change: Uint8Array | number[] | null | undefined, keep: Uint8Array[], end: Uint8Array[], signed_at: number): Uint8Array;
     /**
+     * Seals the index of a backup to the key of another phrase.
+     */
+    resealBackup(sealed: Uint8Array | number[], device_key: Uint8Array | number[], account: Uint8Array | number[], now: number, backup_key: Uint8Array | number[]): Uint8Array;
+    /**
      * The body of `POST /identity/reservations`.
      */
     reservationBody(): string;
@@ -1374,6 +1378,7 @@ export interface InitOutput {
     readonly rootkey_openBackup: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly rootkey_phrase: (a: number) => any;
     readonly rootkey_replaceLost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
+    readonly rootkey_resealBackup: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly rootkey_reservationBody: (a: number) => [number, number];
     readonly rootkey_restore: (a: number, b: number) => [number, number, number];
     readonly rootkey_revokeDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

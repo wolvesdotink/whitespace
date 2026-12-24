@@ -656,7 +656,7 @@ When an account is deleted, its leases are not renewed, and the hosted provider 
 
 Only the recovery phrase opens a backup (plan, "Messaging"). Each device writes a backup of its own, in two kinds of object: the index (section 11.3) and the parts (section 11.4). It holds:
 
-- The conversations of the device, with their group ids and the other accounts in them.
+- The conversations of the device, with their group ids, whether each is a direct chat or a group, the other accounts in them and the name of a group.
 - Their messages: the plaintext, with the sender, the time, whether the hub took it, and for a received message what a report of it needs (section 12.2).
 - Attachment references with their keys, as part of the plaintext, without the blobs. A restored device fetches a blob again as long as its lease holds.
 
@@ -666,6 +666,7 @@ It does not hold:
 - MLS signing keys. A restored device generates new keys and rejoins its groups.
 - A message that this device sends and that the hub has neither taken nor refused yet. It goes into a later backup, once its state is final: a full part is never written again (section 11.4), so the message would stay "waiting" in it for good.
 - A message that this device could not read, of which it has no plaintext.
+- A photo that never reached a provider, such as one that the hub refused. Its reference names no place to load it from.
 - When devices joined or left a conversation. This says something about a group that the restored device is no member of.
 
 ### 11.2 The backup key
@@ -712,7 +713,7 @@ Verifying, with the account's current root key as the verifier pinned it (direct
 
 **What a device does with an older one.** It keeps the statement it holds, as received. Before a backup it reads the account's root key and changes from the directory, as before any check with the root key, and then the hub's statement:
 
-- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase has the new root key in memory then and signs it.
+- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase signs it together with the root key change, while it has the new root key in memory, and brings it once the hub recorded the change.
 - The number is lower than the held one's, or the same with another key. The device goes on sealing to the key it holds, and sends the hub the held statement again.
 - There is none. If the device holds one of the current root key, it sends that.
 
@@ -747,7 +748,20 @@ The index says what a device backed up. It is signed first and sealed then.
 | parts | part reference[] | see below |
 | extensions | extension list | storage section 6.6 |
 
-A conversation is the group id (`bytes[32]`), the number of the other accounts in it (`u8`), their account ids (`bytes[16]` each) and an extension list. The accounts are those that the device last knew. A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
+A conversation, as the device last knew it:
+
+| Field | Type | Rule |
+|---|---|---|
+| group id | `bytes[32]` | |
+| kind | `u8` | 0 direct chat, 1 group; another one is `malformed` |
+| other account | `bytes[16]` | only in a direct chat |
+| name length | `u16` | only in a group, in bytes, 0 without a name |
+| name | `bytes[name length]` | only in a group, by the rules of a group name (section 9.2) |
+| account count | `u8` | only in a group |
+| other accounts | `bytes[16]` each | only in a group |
+| extensions | extension list | storage section 6.6 |
+
+A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
 
 Verifying, with the key of the device that wrote it:
 
@@ -774,10 +788,13 @@ Opening, with the pair that the phrase gives: more bytes than the largest index 
 Decisions:
 
 - **Sign, then seal.** The device that replaces the phrase has both phrases in its hands for a moment. It opens each index of the account with the old one and seals it to the new one, and each keeps the signature of the device that wrote it, also of a device that is gone. Rejected: a signature over the sealed bytes, which that device could not renew for another one. The hub could check such a signature, but it knows from the signed request which device brings an index.
+- **It seals them after the hub recorded the change.** Until then either phrase can hold, and the person has both. If the app stops in between, each device that stays signed in writes its own backup to the new key within a day, also with no new message. For the others the person types both phrases once more, and keeps the old one until then. Rejected: before the change, after which the old phrase, if it still holds, opens nothing. Rejected: two sealed indexes for each device at the hub, which then serves one that the old phrase opens until somebody deletes it.
+- **It checks the signature of each index first, as a restore does, and leaves it on.** The index verifies after as it did before. One that does not verify stays as it is, and the result counts it apart. Rejected: sealing whatever opens, with which the new phrase opens something that no device of the account wrote.
 - **A signature at all.** The backup key is public to the hub, so without one the hub could write a history that nobody lived, and seal it.
 - **The index of a revoked device counts.** What a person restores is most often the history of a phone that is gone. So a thief who holds a signed-in device can leave false messages in its backup, as they can in the conversations themselves.
 - **At most 512 KiB**, the limit of every envelope. That is room for 7500 full parts, millions of messages. Rejected: a larger limit for this one structure, which every reader of envelopes would have to know.
 - **No sign that a newer index exists.** The hub can hand out an old one. The app says up to when the messages go, from written at. A new device has nobody else to ask.
+- **The kind and the name of a group are in the index.** A group that all others but one left would otherwise come back as a direct chat with that one, and every group without its name. Both lie inside the sealed index, so the hub learns neither. Rejected: a message with the name in a part, since the lines of a conversation are its messages, and a device may have joined after the name was sent.
 - **The hub learns** which backup key an index is sealed to, its size, and the parts, which the device names beside it so that the hub keeps them. It does not learn which conversations are in it.
 
 ### 11.4 The parts
@@ -817,11 +834,11 @@ Decisions:
 
 The parts are objects at the hub's provider, with a grant and a lease as for an attachment (sections 10.2 and 10.4) but without a conversation. `PUT /media/backups` brings the sealed index and the content ids of its parts, and the hub renews the leases of the parts while an index of the account names them. It keeps one index for each device, the last one, and returns them to the devices of the account only. `crates/modules/media/README.md` has the routes, limits and decisions.
 
-A new device that has the phrase lists the indexes, opens those it can, loads their parts and verifies all of it. Its own first backup can name their full parts again instead of uploading the same messages anew. `DELETE /media/backups/{device_key_id}` ends one backup. A device that is new (identity section 9.7) ends its own only, so the restored one deletes those it took over once it is no longer new.
+A new device that has the phrase lists the indexes, opens those it can, loads their parts and verifies all of it. Its own first backup brings all messages in parts of its own, since their places count differently there. `PUT /media/backups/{device_key_id}` brings an index sealed to another key (section 11.3), and `DELETE` ends one backup. A device that is new (identity section 9.7) ends its own only, so the restored one deletes those it took over once it is no longer new, and only those of devices that are signed out.
 
 ### 11.6 What a restored device can read
 
-A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7).
+A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7). Until then it shows them as restored and sends nothing: it is no member, and the hub refuses its messages.
 
 ## 12. Reporting abuse
 
@@ -854,7 +871,7 @@ where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 
 
 The hub keeps sender account, sender device key id, received at and tag beside the ciphertext in each queue, delivers them with it, and keeps nothing of them after. The queue entry names the group too. The epoch and the commitment are not repeated in it: they stand unencrypted in the `PrivateMessage`, and the hub has checked the epoch there against the group. Every device that gets the message gets the same tag. Commits, proposals, welcomes and notices have none.
 
-A device keeps the tag, the opening key and every tagged field with each message it receives and shows, unchanged, so that a person can report it. It keeps the plaintext too if a composer would not make the same bytes from the message, because the text breaks a rule for composers (it is over a limit, is not in NFC, has white space at an end or too many line breaks) or an extension stands behind it. A message without a tag cannot be reported, nor can one that the device cannot show, or one that it received before it kept these fields. Nothing need be kept with a message of one's own.
+A device keeps the tag, the opening key and every tagged field with each message it receives and shows, unchanged, so that a person can report it. It keeps the plaintext too if a composer would not make the same bytes from the message, because the text breaks a rule for composers (it is over a limit, is not in NFC, has white space at an end or too many line breaks) or an extension stands behind it. A message without a tag cannot be reported, nor can the name of a group, one that the device cannot show, or one that it received before it kept these fields. Nothing need be kept with a message of one's own.
 
 What a device has checked when it keeps them: the sender is the one of the MLS leaf (step 1 of section 9.2), the epoch is that of the group, and the plaintext opens the commitment (step 3). It cannot check the tag, since only the hub can make one: a hub that hands out a wrong tag, or changes the time beside it, refuses the report of its own message later.
 
@@ -896,6 +913,8 @@ It does not disclose:
 The reporter chooses which messages to include, at most 20. A message of the reporter's own cannot be among them: a report is about one other account, and the hub refuses any other. Section 1.3 of [moderation](moderation.md) has the request, and what the hub keeps of it.
 
 Decision: only a member reports, by the hub's own list: an account with a device in the group, or one of the two of a direct chat, also after it left. The tag does not say who received the message, so the evidence alone would let anybody report who got it from a member. Rejected alternative: to believe the evidence alone.
+
+Decision: the name of a group cannot be reported in this version. It is a message of its founder with a tag like any other, but a case shows texts and photos, and a warning about a name has no words yet. Rejected alternative: to take it as a text, which would show staff and the founder a message that nobody wrote.
 
 Decision: once the hub has deleted a conversation because everybody left (section 7.8), nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation.
 
@@ -1111,7 +1130,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 10. **Story replies.** Done, in `ws_protocol::message`, `Messages.send` and the story viewer of the app, behind the constant of step 7. Needs: step 7.
 
-11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them (section 11.5), done; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
+11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them (section 11.5), done; the backup in the client, done in `packages/crypto/src/messageBackup.ts`; the restore, done in `packages/crypto/src/messageRestore.ts`; what a replaced phrase does, done in `packages/crypto/src/backupPhrase.ts`; the question, the settings and the backup before a sign-out in the app, done (`apps/mobile/README.md`); the restore in the app.
 
 12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done for direct chats (`apps/mobile/README.md`). Not built: the form for messages of a group, which the hub takes from its members. `MESSAGES_OFFERED` can go once the owner opens messages.
 

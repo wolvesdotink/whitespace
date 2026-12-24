@@ -1251,8 +1251,11 @@ export interface OriginalUploadOptions
   /** Called with the provider of each new grant, before `setState`. */
   readonly setProvider: (provider: GrantProvider) => Promise<void>;
   readonly onProgress?: () => void;
-  /** The conversation that a sealed photo is for. Its grant is one of an attachment. */
-  readonly conversation?: string;
+  /**
+   * The conversation that a sealed photo is for, or `null` for a part of a
+   * backup. Its grant is one of an attachment.
+   */
+  readonly conversation?: string | null;
 }
 
 /**
@@ -1316,7 +1319,7 @@ export class OriginalUpload {
             ...aborts,
           })
         : await client.post("/media/attachments", {
-            body: { group_id: conversation, content_id: id, size },
+            body: { ...(conversation && { group_id: conversation }), content_id: id, size },
             ...aborts,
           });
     if (!answer.ok) {

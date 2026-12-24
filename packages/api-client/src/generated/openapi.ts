@@ -1508,7 +1508,15 @@ export interface paths {
          * @description Any device of the account can. Only the recovery phrase opens it.
          */
         get: operations["get_backup"];
-        put?: never;
+        /**
+         * Seal the backup of a device of the account to another key.
+         * @description The app does so when a person replaces the recovery phrase: with both
+         *     phrases it opens each index and seals it to the new one, signed as it was,
+         *     also that of a device that is gone. The hub cannot tell whether the index
+         *     says the same. Its parts and its time stay. A device that signed in less
+         *     than 14 days ago seals its own backup alone. Idempotent.
+         */
+        put: operations["reseal_backup"];
         post?: never;
         /**
          * Delete the backup of a device of the account.
@@ -11416,6 +11424,16 @@ export interface components {
             /** @description Who may. */
             requests_from: components["schemas"]["RequestsFrom"];
         };
+        /** @description A backup that the hub has, sealed to another key. */
+        ResealedBackup: {
+            /** @description The same index, sealed anew, in base64url without padding. */
+            index: string;
+            /**
+             * Format: int64
+             * @description The `written_at` with which the hub served the index.
+             */
+            written_at: number;
+        };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
             /**
@@ -16570,6 +16588,71 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reseal_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device that wrote it, 64 lowercase hex digits. */
+                device_key_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The index, and which one it is. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResealedBackup"];
+            };
+        };
+        responses: {
+            /** @description The hub keeps the index as it is sealed now. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the device key id, the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`: the backup is of another device, and this one signed in less than 14 days ago. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup_not_found`: the account keeps no backup of this device, or one that the device wrote since. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any backup. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
