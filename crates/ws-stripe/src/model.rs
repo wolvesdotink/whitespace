@@ -5,13 +5,16 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 use ws_core::{
-    BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, Charge, ChargeId,
-    ConnectedAccountId, Currency, Dispute, DisputeId, DisputeStatus, Money, ProviderError, Refund,
-    RefundId, RefundStatus, SettledCharge, Transfer, TransferId, TransferReversal,
-    TransferReversalId,
+    AccountStatus, BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, Charge,
+    ChargeId, ConnectedAccount, ConnectedAccountId, Currency, Dispute, DisputeId, DisputeStatus,
+    Money, ProviderError, Refund, RefundId, RefundStatus, SettledCharge, Transfer, TransferId,
+    TransferReversal, TransferReversalId,
 };
 
 use crate::{is_word, malformed};
+
+/// The key of the metadata that holds the hub's reference to an account.
+pub(crate) const REFERENCE: &str = "reference";
 
 /// What becomes a value of the hub, or is not what Stripe documents.
 type Read<T> = Result<T, ProviderError>;
@@ -37,6 +40,66 @@ fn unknown(word: String) -> String {
 pub(crate) struct List<T> {
     pub(crate) data: Vec<T>,
     pub(crate) has_more: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentAccount {
+    id: String,
+    #[serde(default)]
+    capabilities: HashMap<String, String>,
+    payouts_enabled: bool,
+    requirements: Requirements,
+    #[serde(default)]
+    metadata: HashMap<String, String>,
+    external_accounts: Option<List<Bank>>,
+}
+
+#[derive(Deserialize)]
+struct Requirements {
+    disabled_reason: Option<String>,
+    currently_due: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct Bank {
+    id: String,
+    #[serde(default)]
+    default_for_currency: Option<bool>,
+}
+
+impl SentAccount {
+    pub(crate) fn read(mut self) -> ConnectedAccount {
+        let needs = &self.requirements;
+        let is_active = |name| self.capabilities.get(name).is_some_and(|s| s == "active");
+        let status = if needs
+            .disabled_reason
+            .as_ref()
+            .is_some_and(|why| why.starts_with("rejected."))
+        {
+            AccountStatus::Disabled
+        } else if is_active("transfers") && self.payouts_enabled {
+            AccountStatus::Enabled
+        } else if needs
+            .currently_due
+            .as_ref()
+            .is_some_and(|due| !due.is_empty())
+        {
+            AccountStatus::Pending
+        } else {
+            AccountStatus::InReview
+        };
+        let mut banks = self
+            .external_accounts
+            .map(|list| list.data)
+            .unwrap_or_default();
+        banks.sort_by_key(|bank| bank.default_for_currency != Some(true));
+        ConnectedAccount {
+            id: ConnectedAccountId::new(self.id),
+            status,
+            reference: self.metadata.remove(REFERENCE),
+            bank: banks.into_iter().next().map(|bank| bank.id),
+        }
+    }
 }
 
 #[derive(Deserialize)]

@@ -1,16 +1,40 @@
 //! The calls that read. Each names its page under `docs.stripe.com/api/`.
 
 use ws_core::{
-    BalanceTransaction, Charge, ChargeId, Dispute, DisputeId, ProviderError, Refund, RefundId,
-    Transfer,
+    BalanceTransaction, Charge, ChargeId, ConnectedAccount, ConnectedAccountId, Dispute, DisputeId,
+    ProviderError, Refund, RefundId, Transfer,
 };
 
-use crate::model::{SentCharge, SentDispute, SentMovement, SentRefund, SentReversal, SentTransfer};
+use crate::model::{
+    SentAccount, SentCharge, SentDispute, SentMovement, SentRefund, SentReversal, SentTransfer,
+};
 use crate::{Stripe, in_time, same, word};
 
 /// Every call fails with a [`ProviderError`], as
 /// [`PaymentProvider`](ws_core::PaymentProvider) says.
 impl Stripe {
+    /// Reads a connected account (`accounts/retrieve`).
+    pub async fn read_connected_account(
+        &self,
+        id: &ConnectedAccountId,
+    ) -> Result<ConnectedAccount, ProviderError> {
+        let path = format!("/v1/accounts/{}", word(id.as_str())?);
+        let account: SentAccount = self.get(&path, in_time()).await?;
+        let account = account.read();
+        same(account.id == *id, account)
+    }
+
+    /// Lists the connected accounts created after `created_after`
+    /// (`accounts/list`).
+    pub async fn list_connected_accounts(
+        &self,
+        created_after: i64,
+    ) -> Result<Vec<ConnectedAccount>, ProviderError> {
+        let path = format!("/v1/accounts?created[gt]={created_after}&limit=100");
+        let accounts: Vec<SentAccount> = self.list(&path, in_time()).await?;
+        Ok(accounts.into_iter().map(SentAccount::read).collect())
+    }
+
     /// Reads a charge (`charges/retrieve`).
     pub async fn read_charge(&self, id: &ChargeId) -> Result<Charge, ProviderError> {
         let path = format!(

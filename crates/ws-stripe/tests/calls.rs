@@ -1,5 +1,6 @@
 //! The client against a server on 127.0.0.1 that answers with the bodies of
-//! `tests/bodies`, which are copies of the examples in Stripe's reference:
+//! `tests/bodies`, which are copies of the examples in Stripe's reference,
+//! the longest one shortened:
 //! what the hub reads out of them, what each failure means, and what leaves.
 
 mod stub;
@@ -7,8 +8,9 @@ mod stub;
 use serde_json::{Value, json};
 use stub::{SECRET, Stub, body, cut_off, example, list};
 use ws_core::{
-    BalanceTransactionKind as Kind, ChargeId, Currency, DisputeId, DisputeStatus, Money,
-    ProviderError, RefundId, RefundStatus,
+    AccountHolder, AccountStatus, BalanceTransactionKind as Kind, ChargeId, ConnectedAccount,
+    ConnectedAccountId, Currency, DisputeId, DisputeStatus, Money, ProviderError, RefundId,
+    RefundStatus,
 };
 use ws_stripe::{MAX_ANSWER_LEN, Mode, SecretKey, SetupError, Stripe};
 
@@ -314,6 +316,131 @@ async fn a_dispute_in_a_state_the_hub_does_not_know_goes_to_staff() {
     assert_eq!(listed[0].id, id);
     let line = "GET /v1/disputes?created[gt]=5&limit=10";
     assert_eq!(stub.asked().await[0].line, line);
+}
+
+#[tokio::test]
+async fn an_account_is_opened_without_payouts_and_debits_of_its_own() {
+    let id = "acct_1Nv0FGQ9RKHgCVdK";
+    for (holder, kind) in [
+        (AccountHolder::Person, "&business_type=individual"),
+        (AccountHolder::Organisation, ""),
+    ] {
+        let stub = Stub::new(vec![body(200, &example("account", |_| {}))]).await;
+        let made = stub
+            .stripe
+            .create_connected_account(holder, "DE", "a b&c=1", "key-1");
+        assert_eq!(made.await.unwrap().as_str(), id);
+        let asked = stub.asked().await;
+        assert_eq!(asked[0].line, "POST /v1/accounts");
+        assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
+        assert!(
+            asked[0]
+                .head
+                .contains("\r\ncontent-type: application/x-www-form-urlencoded\r\n")
+        );
+        let sent = "country=DE&controller[stripe_dashboard][type]=express\
+            &controller[fees][payer]=application&controller[losses][payments]=application\
+            &capabilities[transfers][requested]=true\
+            &settings[payouts][schedule][interval]=manual\
+            &settings[payouts][debit_negative_balances]=false\
+            &metadata[reference]=a%20b%26c%3D1";
+        assert_eq!(asked[0].body, format!("{sent}{kind}"));
+    }
+}
+
+/// How an account differs from the one in the example, and what it then is.
+type AccountCase<'a> = (&'a dyn Fn(&mut Value), AccountStatus);
+
+#[tokio::test]
+async fn an_account_receives_once_stripe_checked_it_and_pays_out() {
+    let account = |change: &dyn Fn(&mut Value)| {
+        example("account", |sent| {
+            sent["requirements"] = json!({"disabled_reason": null, "currently_due": []});
+            sent["capabilities"] = json!({"transfers": "active"});
+            sent["payouts_enabled"] = json!(true);
+            sent["metadata"] = json!({"reference": "1"});
+            change(sent);
+        })
+    };
+    let why = |why: &'static str| {
+        move |sent: &mut Value| sent["requirements"]["disabled_reason"] = json!(why)
+    };
+    let due =
+        |sent: &mut Value| sent["requirements"]["currently_due"] = json!(["external_account"]);
+    let waits = |sent: &mut Value| sent["capabilities"]["transfers"] = json!("pending");
+    let cases: [AccountCase<'_>; 8] = [
+        (&|_| {}, AccountStatus::Enabled),
+        // It is asked for more, but goes on until Stripe stops it.
+        (&due, AccountStatus::Enabled),
+        (&waits, AccountStatus::InReview),
+        (
+            &|sent| sent["payouts_enabled"] = json!(false),
+            AccountStatus::InReview,
+        ),
+        (
+            &|sent| {
+                waits(sent);
+                due(sent)
+            },
+            AccountStatus::Pending,
+        ),
+        (
+            &|sent| sent["capabilities"] = json!({"transfers": "new_state"}),
+            AccountStatus::InReview,
+        ),
+        (&why("rejected.fraud"), AccountStatus::Disabled),
+        (
+            &|sent| {
+                waits(sent);
+                why("under_review")(sent)
+            },
+            AccountStatus::InReview,
+        ),
+    ];
+    let banks = json!({"object": "list", "has_more": false, "data": [
+        {"id": "ba_old", "default_for_currency": false}, {"id": "ba_new", "default_for_currency": true}]});
+    for (n, (change, status)) in cases.into_iter().enumerate() {
+        let sent = account(&|sent| {
+            sent["external_accounts"] = banks.clone();
+            change(sent);
+        });
+        let stub = Stub::new(vec![body(200, &sent)]).await;
+        let id = ConnectedAccountId::new("acct_1Nv0FGQ9RKHgCVdK".to_owned());
+        let expected = ConnectedAccount {
+            id: id.clone(),
+            status,
+            reference: Some("1".to_owned()),
+            bank: Some("ba_new".to_owned()),
+        };
+        assert_eq!(
+            stub.stripe.read_connected_account(&id).await,
+            Ok(expected),
+            "{n}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_link_leads_to_a_page_of_the_web_and_nowhere_else() {
+    let id = ConnectedAccountId::new("acct_1".to_owned());
+    let link = |change: fn(&mut Value)| body(200, &example("account_link", change));
+    let stub = Stub::new(vec![
+        link(|_| {}),
+        link(|sent| sent["url"] = json!("javascript:x")),
+    ])
+    .await;
+    let back = ("https://hub.example/back?a=1", "https://hub.example/again");
+    let made = stub.stripe.create_account_link(&id, back.0, back.1).await;
+    assert!(
+        made.unwrap()
+            .starts_with("https://connect.stripe.com/setup/")
+    );
+    let made = stub.stripe.create_account_link(&id, back.0, back.1).await;
+    assert!(matches!(made, Err(ProviderError::Transient(_))));
+    let sent = "account=acct_1&type=account_onboarding\
+        &return_url=https%3A%2F%2Fhub.example%2Fback%3Fa%3D1\
+        &refresh_url=https%3A%2F%2Fhub.example%2Fagain";
+    assert_eq!(stub.asked().await[0].body, sent);
 }
 
 #[tokio::test]

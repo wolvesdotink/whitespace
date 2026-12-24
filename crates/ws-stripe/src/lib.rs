@@ -37,11 +37,12 @@
     )
 )]
 
+mod act;
 mod model;
 mod read;
 mod webhook;
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -180,18 +181,39 @@ impl Stripe {
         path: &str,
         deadline: Instant,
     ) -> Result<T, ProviderError> {
-        let headers = [
-            ("authorization", self.key.bearer.as_str()),
-            ("stripe-version", API_VERSION),
-        ];
-        let sent = self.client.send(
-            Method::GET,
-            path,
-            &headers,
-            Bytes::new(),
-            MAX_ANSWER_LEN,
-            deadline,
-        );
+        self.ask(Method::GET, path, Vec::new(), Bytes::new(), deadline)
+            .await
+    }
+
+    /// Sends `form` to `path`. Under a key, Stripe answers a repeat with its
+    /// first answer.
+    async fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        form: Form,
+        idempotency_key: Option<&str>,
+    ) -> Result<T, ProviderError> {
+        let mut headers = vec![("content-type", "application/x-www-form-urlencoded")];
+        if let Some(key) = idempotency_key {
+            headers.push(("idempotency-key", key));
+        }
+        self.ask(Method::POST, path, headers, Bytes::from(form.0), in_time())
+            .await
+    }
+
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        mut headers: Vec<(&str, &str)>,
+        body: Bytes,
+        deadline: Instant,
+    ) -> Result<T, ProviderError> {
+        headers.push(("authorization", self.key.bearer.as_str()));
+        headers.push(("stripe-version", API_VERSION));
+        let sent = self
+            .client
+            .send(method, path, &headers, body, MAX_ANSWER_LEN, deadline);
         read(sent.await)
     }
 
@@ -226,6 +248,31 @@ impl fmt::Debug for Stripe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut shown = f.debug_struct("Stripe");
         shown.field("key", &self.key).finish_non_exhaustive()
+    }
+}
+
+/// The fields of a request, in the order they are given.
+#[derive(Default)]
+struct Form(String);
+
+impl Form {
+    /// Adds a field. `name` comes from the code of this crate, `value` from
+    /// anywhere.
+    fn with(mut self, name: &str, value: &str) -> Self {
+        if !self.0.is_empty() {
+            self.0.push('&');
+        }
+        self.0.push_str(name);
+        self.0.push('=');
+        for byte in value.bytes() {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                self.0.push(char::from(byte));
+            } else {
+                // Writing to a string cannot fail.
+                let _ = write!(self.0, "%{byte:02X}");
+            }
+        }
+        self
     }
 }
 

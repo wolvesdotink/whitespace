@@ -10,6 +10,12 @@ Build a `SecretKey` and a `Stripe` from it, once, before the hub takes requests:
 
 `Stripe::verify_webhook` takes the raw body of a delivery and its `Stripe-Signature` header. It says only which object to read: the body's own account of its state is not used. The caller bounds the body before it calls. Stripe sends the platform's own events and those of connected accounts to an endpoint each, with a secret each, and signs with two secrets while one replaces another. The client takes all that are in use.
 
+## Connected accounts
+
+An account can receive (`Enabled`) once Stripe made its `transfers` active and lets it pay out. Before that it is `Pending` while Stripe asks for something, and `InReview` while its owner can only wait, a state the hub does not know included. Only an account that Stripe rejected is `Disabled`. Of its bank the hub reads Stripe's id alone.
+
+What the owner of the platform sets in Stripe's dashboard, not here: the name, the colour and the icon of the form, which Stripe requires, and that the form asks for a bank account.
+
 ## What a failure means
 
 | Stripe's answer | `ProviderError` | Why |
@@ -37,3 +43,5 @@ Stripe's pages were read on 2026-12-23.
 | The time of a signature may lie five minutes to either side of the hub's clock | Only an old one refused: Stripe's page asks for a clock that is right, and a signature from the future shows one that is not |
 | An event of the other mode is answered and does nothing | Refusing it: Stripe repeats a refused event for three days, and in live mode the endpoint for connected accounts gets test events too |
 | A transfer without a charge or a group is left out | An error: the owner can make one by hand in Stripe's dashboard, and the balance transactions show it to staff |
+| The hub asks for `transfers` alone | `card_payments` too: Stripe asks the owner for more, and no charge is ever made on their account |
+| A person is opened as `individual`; for an organisation Stripe's form asks what kind it is | The hub asks it: the kind cannot be changed after the first link, and the hub does not know the law's words for each country |
