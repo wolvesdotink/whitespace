@@ -215,6 +215,7 @@ export function SendControls<B>({
 /**
  * One choice among a few, as a group of pill buttons of which the chosen
  * one is pressed and drawn filled, as the photo frames of the composer do.
+ * An option's hint stands below its button, which screen readers read with it.
  */
 export function Choice<T extends string>({
   label,
@@ -240,36 +241,39 @@ export function Choice<T extends string>({
 }) {
   const theme = useTheme();
   const id = useId();
+  // A line for each option, so that every hint stands right below its own button.
+  const hinted = options.some(({ hint }) => hint != null);
   return (
     <View role="group" aria-label={name(label)} style={{ gap: theme.space.xs }}>
       <Text variant="label">{label}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         {options.map((option) => (
-          <PillButton
+          <View
             key={option.value}
-            label={option.label}
-            name={name(option.label)}
-            variant={option.value === chosen ? "primary" : "outline"}
-            active={option.value === chosen}
-            disabled={disabled}
-            {...(option.hint != null && { describedBy: `${id}-${option.value}` })}
-            onPress={() => onChoose(option.value)}
-          />
+            style={{
+              maxWidth: "100%",
+              alignItems: "flex-start",
+              gap: theme.space.xs,
+              ...(hinted && { width: "100%" }),
+            }}
+          >
+            <PillButton
+              label={option.label}
+              name={name(option.label)}
+              variant={option.value === chosen ? "primary" : "outline"}
+              active={option.value === chosen}
+              disabled={disabled}
+              {...(option.hint != null && { describedBy: `${id}-${option.value}` })}
+              onPress={() => onChoose(option.value)}
+            />
+            {option.hint != null && (
+              <Text variant="caption" tone="muted" nativeID={`${id}-${option.value}`}>
+                {option.hint}
+              </Text>
+            )}
+          </View>
         ))}
       </View>
-      {options.map(
-        (option) =>
-          option.hint != null && (
-            <Text
-              key={option.value}
-              variant="caption"
-              tone="muted"
-              nativeID={`${id}-${option.value}`}
-            >
-              {option.hint}
-            </Text>
-          ),
-      )}
       {error !== undefined && (
         <Text variant="caption" role="alert">
           {error}

@@ -422,15 +422,13 @@ function Suspension({
   const until = suspensionEnd(days, systemClock());
   return (
     <View style={{ gap: theme.space.md }}>
-      <View style={{ gap: theme.space.xs }}>
-        <Checkbox
-          label={t("decide.suspend", { kind })}
-          checked={draft.sanction === "suspend"}
-          onChange={(on) => change({ sanction: on ? "suspend" : null })}
-          disabled={locked}
-        />
-        <Text variant="caption">{t("decide.suspend_facts")}</Text>
-      </View>
+      <Checkbox
+        label={t("decide.suspend", { kind })}
+        hint={t("decide.suspend_facts")}
+        checked={draft.sanction === "suspend"}
+        onChange={(on) => change({ sanction: on ? "suspend" : null })}
+        disabled={locked}
+      />
       {draft.sanction === "suspend" && (
         <>
           <Choice
@@ -489,15 +487,13 @@ function AccountClosing({
   const closes = draft.sanction === "close";
   return (
     <View style={{ gap: theme.space.md }}>
-      <View style={{ gap: theme.space.xs }}>
-        <Checkbox
-          label={t("decide.close", { kind })}
-          checked={closes}
-          onChange={(on) => change({ sanction: on ? "close" : null, closing: null })}
-          disabled={locked}
-        />
-        <Text variant="caption">{t("decide.close_facts")}</Text>
-      </View>
+      <Checkbox
+        label={t("decide.close", { kind })}
+        hint={t("decide.close_facts")}
+        checked={closes}
+        onChange={(on) => change({ sanction: on ? "close" : null, closing: null })}
+        disabled={locked}
+      />
       {closes && (
         <Choice
           label={t("decide.closing")}
@@ -643,11 +639,11 @@ export function RemovalFields({
             <View style={{ gap: theme.space.xs }}>
               <Checkbox
                 label={t("decide.delist", { kind })}
+                hint={t("decide.delist_facts")}
                 checked={draft.delist}
                 onChange={(delist) => change({ delist }, "delist_media")}
                 disabled={locked}
               />
-              <Text variant="caption">{t("decide.delist_facts")}</Text>
               {unseenImages > 0 && (
                 <Text variant="caption">
                   {t("decide.delist_unseen", { kind, count: unseenImages })}
