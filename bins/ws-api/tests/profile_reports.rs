@@ -451,13 +451,15 @@ async fn the_words_of_a_goal_are_removed_and_come_back_like_a_bio(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_links_and_the_title_of_a_profile_are_removed_and_come_back(pool: PgPool) {
+async fn the_links_the_title_and_the_legal_notice_of_a_profile_are_removed_and_come_back(
+    pool: PgPool,
+) {
     let site = Site::start(pool.clone()).await;
     let owner = &site.owner;
     let shown = async || {
         let path = format!("/profiles/by-account/{}", id(owner));
         let shown = site.setup.send(common::get(&path)).await.json();
-        (shown["links"].clone(), shown["title"].clone())
+        ["links", "title", "legal_notice"].map(|field| shown[field].clone())
     };
     site.owner_says(&words("moss.eater", None)).await;
     let without = site.case().await;
@@ -466,22 +468,33 @@ async fn the_links_and_the_title_of_a_profile_are_removed_and_come_back(pool: Pg
     site.owner_says(&links).await;
     let titled = json!({"title": " Moss taster "});
     site.owner_says(&titled).await;
+    let notice = json!("Moss Eater\n1 Fern Lane");
+    let noticed = json!({"legal_notice": notice});
+    site.owner_says(&noticed).await;
     site.owner_says(&json!({"bio": "Eats moss."})).await;
-    let said = (both.clone(), json!("Moss taster"));
+    let said = [both.clone(), json!("Moss taster"), notice.clone()];
     assert_eq!(shown().await, said);
 
     let case_id = site.case().await;
     assert_ne!(case_id, without);
     let lines = "https://example.org/moss\nhttps://example.org/fern";
     let words = site.read(&case_id).await.1;
-    assert_eq!((&words["links"], &words["title"]), (&json!(lines), &said.1));
-    let fields = ["links", "title"];
+    assert_eq!(
+        (&words["links"], &words["title"]),
+        (&json!(lines), &said[1])
+    );
+    assert_eq!(words["legal_notice"], notice);
+    let fields = ["links", "title", "legal_notice"];
     let withheld = site.withholds(&case_id, removed(&fields)).await;
     assert_eq!(withheld, json!(fields));
-    assert_eq!(shown().await, (Value::Null, Value::Null));
+    assert_eq!(shown().await, [const { Value::Null }; 3]);
     let own = site.own(owner, "/profiles/me").await;
-    assert_eq!((&own["links"], &own["title"]), (&said.0, &said.1));
-    for (removed, pointer) in [(&links, "/links"), (&titled, "/title")] {
+    assert_eq!(fields.map(|field| own[field].clone()), said);
+    for (removed, pointer) in [
+        (&links, "/links"),
+        (&titled, "/title"),
+        (&noticed, "/legal_notice"),
+    ] {
         let refused = site.save(owner, removed).await;
         let problem = refused.assert_problem(StatusCode::CONFLICT);
         assert_eq!(problem["code"], "value_removed");
@@ -490,20 +503,23 @@ async fn the_links_and_the_title_of_a_profile_are_removed_and_come_back(pool: Pg
     let statements = site.own(owner, "/moderation/statements").await;
     let statement = &statements["profile_statements"][0];
     assert_eq!(statement["profile"]["links"], lines);
-    assert_eq!(statement["profile"]["title"], said.1);
+    assert_eq!(statement["profile"]["title"], said[1]);
+    assert_eq!(statement["profile"]["legal_notice"], notice);
     let log = site.staff("GET", "/staff/log", None).await.to_string();
-    for action in ["\"links_remove\"", "\"title_remove\""] {
-        assert_eq!(log.matches(action).count(), 1, "{log}");
+    for action in ["links_remove", "title_remove", "legal_notice_remove"] {
+        assert_eq!(log.matches(&format!("\"{action}\"")).count(), 1, "{log}");
     }
+    assert!(!log.contains("Fern Lane"), "{log}");
     site.reverse(owner, json!({"case_id": case_id}), None).await;
     assert_eq!(shown().await, said);
-    let nothing = json!({"links": [], "title": ""});
+    let nothing = json!({"links": [], "title": "", "legal_notice": null});
     site.owner_says(&nothing).await;
-    assert_eq!(shown().await, (Value::Null, Value::Null));
+    assert_eq!(shown().await, [const { Value::Null }; 3]);
 
     site.delete_account(owner).await;
     site.run_outbox().await;
-    let kept: i64 = sqlx::query_scalar("SELECT count(links) + count(title) FROM moderation.cases")
+    let kept = "SELECT count(links) + count(title) + count(legal_notice) FROM moderation.cases";
+    let kept: i64 = sqlx::query_scalar(kept)
         .fetch_one(&pool)
         .await
         .unwrap_or(-1);

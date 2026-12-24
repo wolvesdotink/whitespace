@@ -228,6 +228,12 @@ async fn every_field_refusal_names_its_code_and_field(pool: PgPool) {
             "too_long",
             "/title",
         ),
+        (
+            json!({"handle": "quill", "display_name": "Q", "legal_notice": "a".repeat(901)}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_long",
+            "/legal_notice",
+        ),
         // The first field at fault decides.
         (
             body("ab", "", Some("a\tb")),
@@ -463,18 +469,21 @@ async fn the_largest_valid_profile_fits_the_limit_in_any_escaping(pool: PgPool) 
     assert_eq!(cluster.chars().count(), 16);
     let name = cluster.repeat(60);
     let bio = cluster.repeat(300);
+    let notice = cluster.repeat(900);
     let raw = format!(
-        r#"{{"handle":"{}","display_name":"{}","title":"{}","bio":"{}"}}"#,
+        r#"{{"handle":"{}","display_name":"{}","title":"{}","bio":"{}","legal_notice":"{}"}}"#,
         escaped("abcdefghijklmnopqrstuvwxyz0123"),
         escaped(&name),
         escaped(&name),
-        escaped(&bio)
+        escaped(&bio),
+        escaped(&notice)
     );
     assert!(raw.len() <= BODY_LIMIT_BYTES, "{} bytes", raw.len());
     let reply = site.send(put_request(account(1), &raw)).await;
     let own = reply.assert_status(StatusCode::CREATED);
     assert_eq!(own["display_name"], name);
     assert_eq!(own["bio"], bio);
+    assert_eq!(own["legal_notice"], notice);
 }
 
 #[sqlx::test(migrations = false)]

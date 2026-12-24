@@ -124,6 +124,7 @@ async fn copy(
                     "goal": words.goal,
                     "links": words.links,
                     "title": words.title,
+                    "legal_notice": words.legal_notice,
                 }})
             })
         }

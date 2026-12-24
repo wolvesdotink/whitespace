@@ -8754,7 +8754,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal or title and removed links are shown to their owner alone, with the handle in\nplace of the name, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove` or `title_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -19143,7 +19143,7 @@
             }
           },
           "409": {
-            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name, bio or title, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`.",
+            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name, bio, title or legal notice, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio`, `/links`, `/title` or `/legal_notice`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -19181,7 +19181,7 @@
             }
           },
           "422": {
-            "description": "A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`.",
+            "description": "A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links`, `/title` or `/legal_notice`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26850,6 +26850,13 @@
             "type": "string",
             "description": "The handle, in lowercase."
           },
+          "legal_notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The legal notice. Absent when there is none."
+          },
           "links": {
             "type": [
               "string",
@@ -28708,7 +28715,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For the removal of a profile only: the fields it names, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`. Absent for every\nother decision."
+            "description": "For the removal of a profile only: the fields it names, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`,\n`legal_notice`. Absent for every other decision."
           },
           "ground": {
             "oneOf": [
@@ -30841,7 +30848,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For the removal of a profile only, and then required: the fields at\nfault. The hub withholds each that still says what the case is about,\nand with the handle the whole profile. A profile without a bio, a goal,\nlinks or a title has none to name."
+            "description": "For the removal of a profile only, and then required: the fields at\nfault. The hub withholds each that still says what the case is about,\nand with the handle the whole profile. A profile without a bio, a goal,\nlinks, a title or a legal notice has none to name."
           },
           "ground": {
             "oneOf": [
@@ -32526,6 +32533,13 @@
             },
             "description": "The handles held for this account, which it can take back, by the\nend of their hold."
           },
+          "legal_notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The legal notice. Absent when there is none."
+          },
           "links": {
             "type": "array",
             "items": {
@@ -32547,7 +32561,7 @@
             "items": {
               "$ref": "#/components/schemas/RemovedFieldView"
             },
-            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`. Only this account\nreads such a value, and with a removed handle the whole profile. Another\nvalue saved in its place is shown at once. The words of a goal are no\nmember here: `/payments/goal` answers and replaces them."
+            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`.\nOnly this account reads such a value, and with a removed handle the whole profile. Another\nvalue saved in its place is shown at once. The words of a goal are no\nmember here: `/payments/goal` answers and replaces them."
           },
           "title": {
             "type": [
@@ -33535,7 +33549,8 @@
           "bio",
           "goal",
           "links",
-          "title"
+          "title",
+          "legal_notice"
         ]
       },
       "ProfileInput": {
@@ -33558,6 +33573,13 @@
             "type": "string",
             "description": "The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30\ncharacters, starting and ending with a letter or digit, and no two\nfull stops in a row. Stored in lowercase.",
             "example": "quill.fern"
+          },
+          "legal_notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The legal notice: who answers for what the person publishes and\nreceives money for, and how to reach them. Plain text of at most 900\ncharacters and 15 line breaks. The hub does not ask for one and checks\nnothing of it. Null or empty means none."
           },
           "links": {
             "type": "array",
@@ -33616,6 +33638,13 @@
             "type": "string",
             "description": "The handle, in lowercase.",
             "example": "quill.fern"
+          },
+          "legal_notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The legal notice as the person wrote it, in NFC with LF line breaks.\nNobody checked it. Absent when there is none, and in a search, which\nwould otherwise list the addresses of many people at once."
           },
           "links": {
             "type": "array",
@@ -35630,6 +35659,7 @@
           "goal_remove",
           "links_remove",
           "title_remove",
+          "legal_notice_remove",
           "complaint_decide",
           "server_reboot",
           "costs_enter",

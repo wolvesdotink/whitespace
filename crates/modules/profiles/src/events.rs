@@ -17,14 +17,14 @@
 //! after the change, which the public routes show, or null while a decision
 //! withholds the profile. `changed` names the
 //! fields that changed, in the order `handle`, `display_name`, `bio`,
-//! `links`, `title`: for a created profile, every field it has. The topic says the kind of
-//! change. No payload names a handle the account gave up, and the deletion
+//! `links`, `title`, `legal_notice`: for a created profile, every field it
+//! has. The topic says the kind of change. No payload names a handle the account gave up, and the deletion
 //! event names no handle at all: a held handle answers 404 to everyone,
 //! and an event must not keep the link between an account and a handle
 //! the profile no longer shows. Nor does a payload carry the new values
-//! of the display name, bio, links or title, or the time: a subscriber that needs a
-//! value reads it from the public routes, and the outbox records when the
-//! event happened.
+//! of the display name, bio, links, title or legal notice, or the time: a
+//! subscriber that needs a value reads it from the public routes, and the
+//! outbox records when the event happened.
 
 use serde::{Deserialize, Serialize};
 use ws_core::{Event, ProfileField};
@@ -40,7 +40,7 @@ pub struct ProfileCreated {
     /// The profile's handle.
     pub handle: String,
     /// The fields the profile has, in the order handle, display name, bio, links,
-    /// title.
+    /// title, legal notice.
     pub changed: Vec<ProfileField>,
 }
 
@@ -61,7 +61,7 @@ pub struct ProfileUpdated {
     /// `None` while a decision withholds the profile.
     pub handle: Option<String>,
     /// The fields that changed, in the order handle, display name, bio, links,
-    /// title.
+    /// title, legal notice.
     pub changed: Vec<ProfileField>,
 }
 

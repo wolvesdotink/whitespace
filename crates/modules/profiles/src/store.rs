@@ -149,6 +149,7 @@ pub(crate) struct Profile {
     /// The links, one to a line.
     pub(crate) links: Option<String>,
     pub(crate) title: Option<String>,
+    pub(crate) legal_notice: Option<String>,
     pub(crate) created_at: u64,
     pub(crate) updated_at: u64,
 }
@@ -162,6 +163,7 @@ impl Profile {
             goal: self.goal.clone(),
             links: self.links.clone(),
             title: self.title.clone(),
+            legal_notice: self.legal_notice.clone(),
         }
     }
 
@@ -192,7 +194,8 @@ pub(crate) struct OwnProfile {
 }
 
 /// What to save, valid in every field. A field that is `None` stays as it
-/// is; a bio or title of `Some(None)` is none, and no links are an empty list.
+/// is; a bio, title or legal notice of `Some(None)` is none, and no links are an
+/// empty list.
 #[derive(Debug, Clone)]
 pub(crate) struct NewProfile {
     pub(crate) handle: Option<Handle>,
@@ -200,6 +203,7 @@ pub(crate) struct NewProfile {
     pub(crate) bio: Option<Option<Bio>>,
     pub(crate) links: Option<Vec<String>>,
     pub(crate) title: Option<Option<String>>,
+    pub(crate) legal_notice: Option<Option<String>>,
 }
 
 impl NewProfile {
@@ -228,6 +232,10 @@ impl NewProfile {
                 Some(title) => title.clone(),
                 None => current.and_then(|now| now.title.clone()),
             },
+            legal_notice: match &self.legal_notice {
+                Some(notice) => notice.clone(),
+                None => current.and_then(|now| now.legal_notice.clone()),
+            },
         })
     }
 
@@ -240,6 +248,7 @@ impl NewProfile {
             ProfileField::Goal => false,
             ProfileField::Links => self.links.is_some(),
             ProfileField::Title => self.title.is_some(),
+            ProfileField::LegalNotice => self.legal_notice.is_some(),
         }
     }
 }
@@ -394,6 +403,7 @@ type ProfileRow = (
     bool,
     Option<String>,
     Option<String>,
+    Option<String>,
     i64,
     i64,
 );
@@ -417,7 +427,7 @@ pub(crate) use removed;
 
 /// The columns of every read that shows a profile to others, from a table
 /// named `profiles`: the handle in place of a removed display name, and no
-/// bio, goal, links or title in place of removed or hidden ones.
+/// bio, goal, links, title or legal notice in place of removed or hidden ones.
 macro_rules! shown_columns {
     () => {
         concat!(
@@ -431,7 +441,9 @@ macro_rules! shown_columns {
             removed!("links"),
             " THEN profiles.links END, CASE WHEN NOT ",
             removed!("title"),
-            " THEN profiles.title END, profiles.created_at, profiles.updated_at"
+            " THEN profiles.title END, CASE WHEN NOT ",
+            removed!("legal_notice"),
+            " THEN profiles.legal_notice END, profiles.created_at, profiles.updated_at"
         )
     };
 }
@@ -470,6 +482,7 @@ fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
         goal_public,
         links,
         title,
+        legal_notice,
         created_at,
         updated_at,
     ) = row;
@@ -482,6 +495,7 @@ fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
         goal_public,
         links,
         title,
+        legal_notice,
         created_at: from_db(created_at)?,
         updated_at: from_db(updated_at)?,
     })
@@ -494,7 +508,7 @@ async fn load_profile(
 ) -> Result<Option<Profile>, Failure> {
     let row: Option<ProfileRow> = sqlx::query_as(
         "SELECT account, handle, display_name, bio, goal, goal_public, links, title,
-                created_at, updated_at
+                legal_notice, created_at, updated_at
          FROM profiles.profiles WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
@@ -516,7 +530,7 @@ async fn removed_fields(
          WHERE account = $1
            AND value = CASE field WHEN 'handle' THEN $2 WHEN 'display_name' THEN $3
                                   WHEN 'bio' THEN $4 WHEN 'goal' THEN $5
-                                  WHEN 'links' THEN $6 ELSE $7 END
+                                  WHEN 'links' THEN $6 WHEN 'title' THEN $7 ELSE $8 END
          ORDER BY field, removed_by",
     )
     .bind(&account.as_bytes()[..])
@@ -526,6 +540,7 @@ async fn removed_fields(
     .bind(&words.goal)
     .bind(&words.links)
     .bind(&words.title)
+    .bind(&words.legal_notice)
     .fetch_all(&mut *conn)
     .await?;
     let mut removed = rows
@@ -978,6 +993,11 @@ fn removed_refusal(field: ProfileField) -> Failure {
             "A moderation decision removed this title. Save another one, or none.",
             Field::Title,
         ),
+        ProfileField::LegalNotice => (
+            Code::ValueRemoved,
+            "A moderation decision removed this legal notice. Save another one, or none.",
+            Field::LegalNotice,
+        ),
     };
     Failure::refuse(code, detail).at(field.pointer())
 }
@@ -1130,8 +1150,9 @@ pub(crate) async fn put(
         None => {
             sqlx::query(
                 "INSERT INTO profiles.profiles
-                     (account, handle, display_name, bio, links, title, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $6, $7, $5, $5)",
+                     (account, handle, display_name, bio, links, title, legal_notice,
+                      created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $6, $7, $8, $5, $5)",
             )
             .bind(id)
             .bind(target)
@@ -1140,6 +1161,7 @@ pub(crate) async fn put(
             .bind(at)
             .bind(&words.links)
             .bind(&words.title)
+            .bind(&words.legal_notice)
             .execute(&mut *tx)
             .await?;
             let mut changed = vec![ProfileField::Handle, ProfileField::DisplayName];
@@ -1151,6 +1173,9 @@ pub(crate) async fn put(
             }
             if words.title.is_some() {
                 changed.push(ProfileField::Title);
+            }
+            if words.legal_notice.is_some() {
+                changed.push(ProfileField::LegalNotice);
             }
             publish(
                 &mut tx,
@@ -1181,13 +1206,16 @@ pub(crate) async fn put(
             if old.title != words.title {
                 changed.push(ProfileField::Title);
             }
+            if old.legal_notice != words.legal_notice {
+                changed.push(ProfileField::LegalNotice);
+            }
             if changed.is_empty() {
                 Saved::Unchanged
             } else {
                 sqlx::query(
                     "UPDATE profiles.profiles
                      SET handle = $2, display_name = $3, bio = $4, updated_at = $5, links = $6,
-                         title = $7
+                         title = $7, legal_notice = $8
                      WHERE account = $1",
                 )
                 .bind(id)
@@ -1197,6 +1225,7 @@ pub(crate) async fn put(
                 .bind(at)
                 .bind(&words.links)
                 .bind(&words.title)
+                .bind(&words.legal_notice)
                 .execute(&mut *tx)
                 .await?;
                 if is_change {

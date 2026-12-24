@@ -143,6 +143,9 @@ function RemovedProfile({
       {shows("goal") && words.goal != null && <Text {...UNKNOWN_LANGUAGE}>{words.goal}</Text>}
       {shows("links") && words.links != null && <Text>{words.links}</Text>}
       {shows("title") && words.title != null && <Text {...UNKNOWN_LANGUAGE}>{words.title}</Text>}
+      {shows("legal_notice") && words.legal_notice != null && (
+        <Text {...UNKNOWN_LANGUAGE}>{words.legal_notice}</Text>
+      )}
     </>
   );
 }

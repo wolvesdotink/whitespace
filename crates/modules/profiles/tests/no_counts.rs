@@ -149,6 +149,7 @@ fn no_event_member_is_named_like_a_count() {
         ProfileField::Goal,
         ProfileField::Links,
         ProfileField::Title,
+        ProfileField::LegalNotice,
     ];
     let events = [
         serde_json::to_value(ProfileCreated {

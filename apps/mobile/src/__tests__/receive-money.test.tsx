@@ -21,6 +21,11 @@ const LINK = "POST /payments/onboarding/link";
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const receiving = (state: string) => answer({ state, countries: ["FR", "DE"] });
+const own = (legal_notice: string | null, removed = false) => {
+  const field = { field: "legal_notice", case_id: "1d".repeat(16) } as const;
+  const removed_fields = removed ? [field] : [];
+  return answer({ ...profileOf(OWN, "quill", "Quill"), legal_notice, removed_fields });
+};
 const button = (name: string) => screen.findByRole("button", { name });
 const saying = (words: string) =>
   waitFor(() => expect(screen.getByTestId("receiving")).toHaveTextContent(words));
@@ -87,7 +92,7 @@ it("reads how far the account is again when the person comes back, and drops an 
   listen.mockClear();
   const memory = await open("pending", "pending", "enabled");
   memory.queue("continueReceiving", refused({ kind: "unreachable" }));
-  memory.queue("readProfile", answer(null), answer(profileOf(OWN, "quill", "Quill")));
+  memory.queue("readProfile", answer(null), own(null));
   await fireEvent.press(await button(en["money.toProvider"]));
   expect(await screen.findByTestId("money-problem")).toBeOnTheScreen();
   await act(async () => {
@@ -132,6 +137,49 @@ it.each([
   memory.queue("continueReceiving", answer(PAGE));
   await fireEvent.press(await button(en["money.toProvider"]));
   await waitFor(() => expect(opened.mock.calls).toEqual([[PAGE]]));
+});
+
+describe("the legal notice", () => {
+  const LINES = "Quill Fern\n1 Moss Lane";
+  const field = () => screen.getByTestId("own-notice-text");
+  async function at(state: string, ...profiles: ReturnType<typeof own>[]) {
+    const memory = memoryApi();
+    memory.queue("readReceiving", ...profiles.map(() => receiving(state)));
+    memory.queue("readProfile", ...profiles);
+    await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
+    await screen.findByTestId("receiving");
+    return memory;
+  }
+
+  it("says who will read it before it is written, and shows what is wrong under the field", async () => {
+    const memory = await at("not_begun", own(null), own(null), own(LINES));
+    memory.queue(
+      "saveProfile",
+      refused({ kind: "field", field: "legal_notice", code: "too_long" }),
+      own(LINES),
+    );
+    await fireEvent.press(await button(en["organisation.setNotice"]));
+    expect(screen.getByTestId("notice-warning")).toHaveTextContent(en["money.notice.shows"]);
+    await fireEvent.changeText(field(), LINES);
+    await fireEvent.press(await button(en["organisation.saveNotice"]));
+    expect(await screen.findByText(en["money.notice.error"])).toBeOnTheScreen();
+    await fireEvent.press(await button(en["organisation.saveNotice"]));
+    expect(await screen.findByText(LINES)).toBeOnTheScreen();
+    const saved = `PUT /profiles/me ${JSON.stringify({ legal_notice: LINES })}`;
+    expect(memory.requests).toEqual([saved, saved]);
+  });
+
+  it("can be taken down where no payments are possible, also after a decision removed it", async () => {
+    const memory = await at("closed", own(LINES, true), own(null));
+    memory.queue("saveProfile", own(null));
+    expect(screen.getByText(en["money.notice.removed"])).toBeOnTheScreen();
+    await fireEvent.press(await button(en["organisation.changeNotice"]));
+    expect(await button(en["organisation.saveNotice"])).toBeDisabled();
+    await fireEvent.changeText(field(), " ");
+    await fireEvent.press(await button(en["organisation.saveNotice"]));
+    await waitFor(() => expect(screen.queryByTestId("own-notice")).toBeNull());
+    expect(memory.requests).toEqual([`PUT /profiles/me {"legal_notice":null}`]);
+  });
 });
 
 it("shows no way to money on the account screen of a hub that takes no payments", async () => {

@@ -287,7 +287,7 @@ A person or organisation creates a connected account through the hub, with Strip
 
 **Payout countries.** docs.stripe.com/connect/cross-border-payouts lists 35 countries that a German platform can transfer to: AT, AU, BE, BG, CA, CH, CY, CZ, DE, DK, EE, ES, FI, FR, GB, GR, HR, HU, IE, IT, LI, LT, LU, LV, MT, NL, NO, PL, PT, RO, SE, SG, SI, SK, US. The page on separate charges and transfers names only the US, Canada, the UK, the EEA and Switzerland, so AU and SG stay closed until the live account shows otherwise. Accounts abroad need Stripe's full service agreement (docs.stripe.com/connect/service-agreement-types). Latin America, Africa and most of Asia are not covered. Posting works everywhere; receiving opens country by country.
 
-**Legal notice.** The hub shows a prompt at onboarding and stores that a notice was given and when (docs/PLAN.md, "Legal notice").
+**Legal notice.** The hub shows a prompt at onboarding and stores that a notice was given and when (docs/PLAN.md, "Legal notice"). The person can write the notice on the same page of the app; it is a field of their [profile](../../crates/modules/profiles/README.md), and nothing here asks whether there is one.
 
 **Who acts for an organisation.** Its owners alone set it up, from a device that is not new, and they alone read its payments and payouts, because docs/PLAN.md gives the handling of money to owners. Rejected: its admins read too. Nobody can support an organisation they own.
 

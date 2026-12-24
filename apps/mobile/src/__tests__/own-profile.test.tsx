@@ -198,6 +198,20 @@ describe("the header", () => {
     expect(screen).toHavePathname("/receive-money");
   });
 
+  it("shows the legal notice after a press, and leads to the form where one a decision removed is changed", async () => {
+    const legal_notice = "Quill Fern\n1 Moss Lane";
+    const removed_fields = [{ field: "legal_notice", case_id: "1d".repeat(16) }] as const;
+    const value = profile({ legal_notice, removed_fields: [...removed_fields] });
+    await renderProfile(fakeApi({ profile: [{ ok: true, value }] }).api);
+    expect(await screen.findByText(/^Whitespace removed your legal notice/)).toBeOnTheScreen();
+    expect(screen.queryByText(legal_notice)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["organisation.notice"] }));
+    expect(screen.getByText(legal_notice)).toBeOnTheScreen();
+    expect(screen.queryByRole("link", { name: en["ownProfile.removedAction"] })).toBeNull();
+    await fireEvent.press(screen.getByRole("link", { name: en["organisation.changeNotice"] }));
+    expect(screen).toHavePathname("/receive-money");
+  });
+
   it("shows the organisations that others see on the account's page", async () => {
     const studio = {
       name: "Studio North",

@@ -13,7 +13,7 @@ use ws_profiles::Code;
 use ws_profiles::fields::{
     BIO_MAX, BIO_MAX_CHARS, BIO_MAX_LINE_BREAKS, Bio, CLUSTER_MAX, DISPLAY_NAME_MAX,
     DISPLAY_NAME_MAX_CHARS, DisplayName, Field, FieldError, HANDLE_MAX, HANDLE_MIN, Handle,
-    grapheme_len, is_bidi_control, parse_title,
+    grapheme_len, is_bidi_control, parse_legal_notice, parse_title,
 };
 
 fn code<T>(result: Result<T, FieldError>) -> Option<(Field, Code)> {
@@ -504,6 +504,24 @@ fn a_check_mark_is_refused_in_a_name_and_a_title_and_stays_in_a_bio() {
         (Field::Title, Code::CheckMark)
     );
     assert!(Bio::parse(marked).is_ok());
+}
+
+#[test]
+fn a_legal_notice_has_lines_and_a_letter_and_hides_nothing() {
+    let notice = "Quill Fern\r\n1 Moss Lane\n";
+    let parsed = parse_legal_notice(notice).unwrap();
+    assert_eq!(parsed.as_deref(), Some("Quill Fern\n1 Moss Lane"));
+    assert_eq!(parse_legal_notice(" \n ").unwrap(), None);
+    let lines = "a\n".repeat(16) + "a";
+    for (refused, code) in [
+        ("\u{2713} Quill Fern", Code::CheckMark),
+        ("Quill\u{200B} Fern", Code::InvalidCharacters),
+        ("...", Code::TooShort),
+        (lines.as_str(), Code::TooManyLineBreaks),
+    ] {
+        let error = parse_legal_notice(refused).unwrap_err();
+        assert_eq!((error.field(), error.code()), (Field::LegalNotice, code));
+    }
 }
 
 #[test]

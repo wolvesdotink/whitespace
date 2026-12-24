@@ -760,6 +760,11 @@ impl Module for Moderation {
                 "cases of requests to work together",
                 include_str!("../migrations/0037_request_cases.sql"),
             ),
+            Migration::new(
+                38,
+                "the legal notice of a person",
+                include_str!("../migrations/0038_legal_notice.sql"),
+            ),
         ]
     }
 

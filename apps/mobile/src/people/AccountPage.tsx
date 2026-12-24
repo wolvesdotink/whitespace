@@ -395,6 +395,7 @@ function PostsPage({
                 profile.bio !== undefined && { description: profile.bio })}
               links={profile.links}
               title={profile.title}
+              notice={profile.legal_notice}
               actions={
                 <>
                   {links}

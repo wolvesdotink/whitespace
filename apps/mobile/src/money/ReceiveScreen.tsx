@@ -12,6 +12,7 @@ import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
 import { GoalPanel } from "./GoalPanel";
 import { leaveFor } from "./leaveFor";
+import { NoticePanel } from "./NoticePanel";
 import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
 import { useRead } from "./useRead";
 import { YearsPanel } from "./YearsPanel";
@@ -76,7 +77,9 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
   const [asking, setAsking] = useState(false);
   // What the button led to, for as long as the hub gives the same state.
   const [failed, setFailed] = useState<{ problem: Problem; at: string | null } | null>(null);
-  const { state, countries } = answer?.ok ? answer.value : { state: null, countries: [] };
+  const { state, countries, own } = answer?.ok
+    ? answer.value
+    : { state: null, countries: [], own: null };
   const problem = failed?.at === state ? failed?.problem : undefined;
   const ready = country !== null && adult && notice;
 
@@ -183,6 +186,10 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
             disabled={asking}
           />
         </Panel>
+      )}
+      {/* Who has a notice can take it down also where no payments are possible. */}
+      {own !== null && (state !== "closed" || own.legal_notice != null) && (
+        <NoticePanel api={api} own={own} again={again} />
       )}
       {state !== null && state !== "closed" && state !== "not_begun" && (
         <>

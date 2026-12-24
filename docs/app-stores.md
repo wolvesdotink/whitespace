@@ -70,7 +70,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 |---|---|---|
 | Display name | Contact info: name | Personal info: name |
 | Name and email address in a report of illegal content, optional | Contact info: name, email address | Personal info: name, email address |
-| Legal notice of an organisation, optional | Contact info: physical address, other contact info | Personal info: address |
+| Legal notice of an organisation or a person, optional | Contact info: physical address, other contact info | Personal info: address |
 | Account id, handle, public keys | Identifiers: user ID | Personal info: user IDs |
 | The push address, once the person turned notifications on | Identifiers: device ID | Device or other IDs |
 | To Google alone, on Android, while notifications are on: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |

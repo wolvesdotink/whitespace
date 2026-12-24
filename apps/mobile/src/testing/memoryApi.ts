@@ -638,7 +638,12 @@ export function memoryApi(
     openMessages: () => Promise.reject(new Error("no messenger")),
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
-    saveProfile: async () => ({ ok: false, problem: { kind: "unexpected" } }),
+    saveProfile: async (input) => {
+      requests.push(`PUT /profiles/me ${JSON.stringify(input)}`);
+      return (
+        (await queued<OwnProfile>("saveProfile")) ?? { ok: false, problem: { kind: "unexpected" } }
+      );
+    },
     readOwnNumbers: async () => ({
       ok: true,
       value: {

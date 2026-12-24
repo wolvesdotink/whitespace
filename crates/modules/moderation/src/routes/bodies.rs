@@ -458,6 +458,9 @@ pub struct CaseProfileWords {
     /// What the person says they are. Absent when they say nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The legal notice. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legal_notice: Option<String>,
 }
 
 /// Whether the hub shows the profile a case names now.
@@ -876,7 +879,7 @@ pub struct NewDecision {
     /// For the removal of a profile only, and then required: the fields at
     /// fault. The hub withholds each that still says what the case is about,
     /// and with the handle the whole profile. A profile without a bio, a goal,
-    /// links or a title has none to name.
+    /// links, a title or a legal notice has none to name.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
     /// For `no_action` only: the reports that are manifestly unfounded, by
@@ -914,8 +917,8 @@ pub struct DecisionView {
     /// delisted nothing either.
     pub withheld: bool,
     /// For the removal of a profile only: the fields it names, in the order
-    /// `handle`, `display_name`, `bio`, `goal`, `links`, `title`. Absent for every
-    /// other decision.
+    /// `handle`, `display_name`, `bio`, `goal`, `links`, `title`,
+    /// `legal_notice`. Absent for every other decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<ProfileField>,
     /// Those of `fields` it withheld: the ones the profile still had the

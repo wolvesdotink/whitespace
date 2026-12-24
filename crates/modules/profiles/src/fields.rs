@@ -35,6 +35,13 @@
 //! Then at most 300 grapheme clusters and at most 5 line breaks. A bio
 //! needs no letter: it is optional, and a bio of symbols alone is fine.
 //!
+//! # Legal notice
+//!
+//! Optional, by the rules of a description of `ws_core::text`, which are
+//! those of a bio, with at most 900 grapheme clusters and 15 line breaks. It
+//! needs a letter or a digit, and one with a character that
+//! [`has_check_mark`] finds is refused.
+//!
 //! # Size
 //!
 //! Before any character is looked at, a display name of more than
@@ -151,7 +158,7 @@ use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::canonical_combining_class;
 use unicode_segmentation::UnicodeSegmentation;
-use ws_core::text::{CHECK_MARK_RULE, has_check_mark};
+use ws_core::text::{CHECK_MARK_RULE, DescriptionError, has_check_mark, parse_text};
 
 use crate::error::Code;
 
@@ -194,6 +201,8 @@ pub enum Field {
     Links,
     /// `title`
     Title,
+    /// `legal_notice`
+    LegalNotice,
 }
 
 impl Field {
@@ -205,6 +214,7 @@ impl Field {
             Self::Bio => "bio",
             Self::Links => "links",
             Self::Title => "title",
+            Self::LegalNotice => "legal_notice",
         }
     }
 
@@ -216,6 +226,7 @@ impl Field {
             Self::Bio => "/bio",
             Self::Links => "/links",
             Self::Title => "/title",
+            Self::LegalNotice => "/legal_notice",
         }
     }
 }
@@ -252,6 +263,12 @@ impl FieldError {
         self.detail
     }
 }
+
+/// The most grapheme clusters of a legal notice.
+const LEGAL_NOTICE_MAX: usize = 900;
+
+/// The most line breaks of a legal notice.
+const LEGAL_NOTICE_MAX_LINE_BREAKS: usize = 15;
 
 /// A valid handle, in lowercase.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -338,6 +355,39 @@ pub fn parse_title(input: &str) -> Result<Option<String>, FieldError> {
         return Ok(None);
     }
     parse_name(Field::Title, input).map(Some)
+}
+
+/// Parses and normalises a legal notice by the rules of a description, with
+/// room for the three texts of an organisation's notice. `Ok(None)` means no
+/// notice: the input was empty or only white space.
+pub fn parse_legal_notice(input: &str) -> Result<Option<String>, FieldError> {
+    let refuse = |code| {
+        let rule = "A legal notice has at most 900 characters and 15 line breaks, at least 1 \
+                    letter or digit, and no control or invisible characters.";
+        FieldError::new(Field::LegalNotice, code, rule)
+    };
+    let notice = parse_text(input, LEGAL_NOTICE_MAX, LEGAL_NOTICE_MAX_LINE_BREAKS);
+    let notice = notice.map_err(|error| {
+        refuse(match error {
+            DescriptionError::TooLong => Code::TooLong,
+            DescriptionError::BadCharacters => Code::InvalidCharacters,
+            DescriptionError::TooManyLineBreaks => Code::TooManyLineBreaks,
+        })
+    })?;
+    if notice.is_empty() {
+        return Ok(None);
+    }
+    if has_check_mark(&notice) {
+        return Err(FieldError::new(
+            Field::LegalNotice,
+            Code::CheckMark,
+            CHECK_MARK_RULE,
+        ));
+    }
+    if !notice.contains(char::is_alphanumeric) {
+        return Err(refuse(Code::TooShort));
+    }
+    Ok(Some(notice))
 }
 
 fn parse_name(field: Field, input: &str) -> Result<String, FieldError> {
