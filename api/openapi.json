@@ -3224,7 +3224,7 @@
           "costs"
         ],
         "summary": "The platform's costs.",
-        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nOn a hub that takes payments each month also has its commission, the\nsupport given to the platform, what the platform bore itself and the\ndifference, and the answer has the commission rate with the numbers that\nproduced it. An amount that could show what one person gave or got waits\nfor a later month.\n\nThe share of media served from self-hosted nodes is not served yet: the\ncosts module README says why.",
+        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nOn a hub that takes payments each month also has its commission, the\nsupport given to the platform, what the platform bore itself and the\ndifference, and the answer has the commission rate with the numbers that\nproduced it. An amount that could show what one person gave or got waits\nfor a later month.\n\nThe answer also names where the platform runs and what storage and traffic\ncost it, as its operator states them.",
         "operationId": "get_months",
         "parameters": [
           {
@@ -28037,6 +28037,16 @@
             "description": "The month, `YYYY-MM`.",
             "example": "2026-11"
           },
+          "node_share_basis_points": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The share of `accounts_at_close` that had a storage node connected, in\nhundredths of a percent, rounded up. Null if the hub did not count\nthem, and when fewer than five accounts, but not none, have one or\nhave none.",
+            "example": 250,
+            "minimum": 0
+          },
           "payments": {
             "oneOf": [
               {
@@ -28137,6 +28147,17 @@
             "example": 2,
             "minimum": 0
           },
+          "hosting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Hosting",
+                "description": "Where the platform runs, the same on every page. Null if its operator\ndoes not state it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "months": {
             "type": "array",
             "items": {
@@ -28150,6 +28171,17 @@
               "null"
             ],
             "description": "The `before` of the next page, or null on the last page."
+          },
+          "prices": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnitPrices",
+                "description": "What storage and traffic cost the platform, for an estimate of what an\naccount costs. Null if its operator does not state it, or without a\n`currency`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -29191,6 +29223,26 @@
             "format": "int64",
             "description": "When the hold ends, in seconds since the Unix epoch. Until then\nonly this account can take the handle.",
             "minimum": 0
+          }
+        }
+      },
+      "Hosting": {
+        "type": "object",
+        "description": "Where the platform runs, as its operator states it.",
+        "required": [
+          "provider",
+          "energy_statement"
+        ],
+        "properties": {
+          "energy_statement": {
+            "type": "string",
+            "description": "The `https` address where the provider itself says which energy its\ndata centres run on. The hub does not check what it says.",
+            "example": "https://hosting.example/energy"
+          },
+          "provider": {
+            "type": "string",
+            "description": "The name of the hosting provider.",
+            "example": "Example Hosting"
           }
         }
       },
@@ -36302,6 +36354,26 @@
           "warned",
           "set_aside"
         ]
+      },
+      "UnitPrices": {
+        "type": "object",
+        "description": "What storage and traffic cost the platform, as its operator states it\nfrom the provider's price list. Both are decimals in units of `currency`,\nsuch as `0.044`. An account's estimate is its usage times these.",
+        "required": [
+          "stored_gb_month",
+          "served_gb"
+        ],
+        "properties": {
+          "served_gb": {
+            "type": "string",
+            "description": "Serving 10^9 bytes.",
+            "example": "0.001"
+          },
+          "stored_gb_month": {
+            "type": "string",
+            "description": "Keeping 10^9 bytes for 30 days.",
+            "example": "0.044"
+          }
+        }
       },
       "UsageDay": {
         "type": "object",

@@ -416,6 +416,15 @@ pub(crate) async fn address(
     }))
 }
 
+/// The accounts that upload to a node. Locks nothing.
+pub(crate) async fn uploading_accounts(conn: &mut PgConnection) -> Result<Vec<AccountId>, Failure> {
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM media.node_accounts WHERE provider_id IS NOT NULL")
+            .fetch_all(conn)
+            .await?;
+    rows.iter().map(|b| text::account_from_db(b)).collect()
+}
+
 /// The attempts of an account, for its export: when it last connected a
 /// node, how many attempts count against the daily limit, and since when.
 pub(crate) type Attempts = (Option<i64>, i32, i64);

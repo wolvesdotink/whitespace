@@ -66,8 +66,10 @@ Body of `GET /costs/months?limit=1` on a hub with two months of entries, whose o
       {"category": "infrastructure", "kind": "correction", "entered_on": "2026-12-03", "amount_minor": "-2000", "entries": 1}],
     "last_entered_on": "2026-12-03",
     "accounts_at_close": 1200, "accounts_counted_on": "2026-12-01",
-    "cost_per_account_minor": "449", "payments": null}],
- "next_before": "2026-11", "commission": null}
+    "cost_per_account_minor": "449", "node_share_basis_points": null, "payments": null}],
+ "next_before": "2026-11", "commission": null,
+ "hosting": {"provider": "Example Hosting", "energy_statement": "https://hosting.example/energy"},
+ "prices": {"stored_gb_month": "0.044", "served_gb": "0.001"}}
 ```
 
 On a hub that takes payments, `payments` and `commission` hold objects instead. Here the support waits, and no rate was calculated yet:
@@ -91,8 +93,11 @@ Where each number comes from:
 | `last_entered_on` | The latest `entered_on` of the month's entries: the day of the last row of `entered`. Like `entered_on`, the UTC day of the take-in by the database's clock, and never a day before an earlier take-in, so it never goes back |
 | `accounts_at_close`, `accounts_counted_on` | `month_accounts`: the accounts the hub held when it closed the month, and the day it counted them. Null if it did not close the month |
 | `cost_per_account_minor` | `total_cost_minor` divided by `accounts_at_close`, rounded to the nearest minor unit, a half up. Null without accounts |
+| `node_share_basis_points` | `month_accounts`: how many of `accounts_at_close` had a storage node connected when the hub closed the month, as a share in hundredths of a percent, rounded up. Null if the hub did not count them, and while fewer than five accounts, but not none, have a node or have none |
 | `payments` | The month's row of `month_payments`, see "The commission rate". Null without one: on a hub that took no payments by then, and on the first day after the month. An amount in it is null while it waits; zero means that nothing moved |
 | `difference_minor` in `payments` | `commission_minor` plus `support_minor`, less `borne_minor` and `total_cost_minor`. An amount that waits is left out, so the difference gives none away. It follows a late cost, as the total does |
+| `hosting` | `WS_API_HOSTING_PROVIDER` and `WS_API_HOSTING_ENERGY_URL`, the same on every page: who runs the servers, and where that provider itself says which energy they run on. The hub does not check the statement. Null without the settings |
+| `prices` | `WS_API_STORED_GB_MONTH_PRICE` and `WS_API_SERVED_GB_PRICE`, the same on every page: what keeping 10^9 bytes for 30 days and serving 10^9 bytes costs the platform, as decimals in units of `currency`. The app estimates from them what an account costs. Null without the settings, and while the ledger has no currency |
 | `commission` | The rate in force, the same on every page. Null on a hub that never took payments |
 | `calculation` in `commission` | The last row of `rates` that applies, with the day it was calculated and the day since when it applies. Null before the first applies, while the rate is the ceiling |
 | `next` in `commission` | The rate after this one: the quarter it comes from, the first of the month from which it applies, and the rate once it is calculated. Until then the day is the earliest possible, and it moves on while a month of that quarter has no cost. Null before the first calculation, since no quarter is sure to be the first |
@@ -103,7 +108,8 @@ The ledger's rules keep every cost with its corrections at zero or more, so no c
 
 What it does not serve, and why:
 
-- **The share of media served from self-hosted nodes.** No node reports to the hub, and a viewer's app fetches from a node directly, so the hub has no number for it, and a share of 0 would claim a measurement. The bytes the hub's own storage served per month, which metering totals (`ws_costs::platform_totals`), are not served either: on a small hub they come close to one creator's reads in a month, which the rule "Counts only for their owner" keeps with that creator.
+- **How much media comes from storage nodes.** No node reports to the hub, and a viewer's app fetches from a node directly, so the hub has no number for it, and a share of 0 would claim a measurement. `node_share_basis_points` counts accounts instead.
+- **What the platform stored and served.** The bytes the hub's own storage served per month, which metering totals (`ws_costs::platform_totals`): on a small hub they come close to one creator's reads in a month, which the rule "Counts only for their owner" keeps with that creator.
 - **Single entries and their notes.** See "Decisions".
 
 `accounts_at_close` counts the accounts of people. An organisation's bytes are in the platform's totals, so the people who divide the cost carry them. It is a count, and the plan's rule "Counts only for their owner" allows it: it is a platform total that belongs to no account and names none. It records nothing about what accounts did: an account counts from its creation to its deletion, used or not, so no table holds who was active when (principle 3). On a small hub it still tells something: the difference between two months shows how many accounts came and went, and with one account the cost per account is that person's share of the costs. See "Decisions".
@@ -233,7 +239,7 @@ A take-in reads only the ledger entries its file names and the sums of the costs
 
 Use the route for the monthly costs a finance member enters from the admin app. Use the command for the first installation and for large files an operator keeps beside the database.
 
-Entries arrive through the trait `CostSource`: a source reads its entries, each with its place for messages, and `ws_costs::take_in` checks them against the ledger and stores all or none. The file is the first source, `ManualFile`. An adapter for cloud invoices, Stripe or an app store implements the same trait, async so it can fetch, adds a variant to `Source` and to the migration's check, and keeps the ids of its service, so that fetching the same invoice again changes nothing.
+Entries arrive through the trait `CostSource`: a source reads its entries, each with its place for messages, and `ws_costs::take_in` checks them against the ledger and stores all or none. The file is the first source, `ManualFile`. An adapter for the invoices of a provider or an app store implements the same trait, async so it can fetch, adds a variant to `Source` and to the migration's check, and keeps the ids of its service, so that fetching the same invoice again changes nothing.
 
 ## The commission rate
 
@@ -365,7 +371,9 @@ These are the rules and defaults of the first version. The project owner may cha
 | Payments on a hub that takes none | `payments` and `commission` are null | Zeros: a client would claim that the platform earned nothing |
 | An amount that waits | Null in its month, and left out of the difference | Leaving the field out: a client could not tell it from an older hub. A difference that counts it: it would give the amount away |
 | When the next rate applies | The hub serves the quarter and the day | A client that works out the day: the rule would stand in two places. The day of the calculation alone: a reader would take it for the day of the change |
-| The share of media from self-hosted nodes | Left out | 0 percent: not measured is not zero. The hub's served bytes per month: on a small hub, about one creator's reads, which stay with that creator |
+| Storage nodes on the cost page (owner decision) | The share of accounts that have one connected, counted once as the month closes. Hidden while fewer than five accounts, but not none, are the share or the rest, the number under which the transparency report hides counts too | The share of media served from nodes, as the plan said: nobody can measure it. The number of accounts with a node: with `accounts_at_close` beside it, one more account in a month points at whoever announced theirs |
+| Where the platform runs (owner decision) | The provider's name and the address of its own statement, as settings. The page says whose statement it is, and that Whitespace does not check it | A sentence of ours about the energy: a claim we cannot prove. Hetzner as a default: another operator's hub would name a provider it does not use |
+| What an account costs (owner decision) | An estimate in the app: the account's own usage times two prices the operator states from the provider's price list | The account's share of the infrastructure costs by its share of the platform's usage: whoever divides the two learns what everybody else used, and on a new hub a gigabyte would seem to cost what all servers do. Prices in the code: they differ by provider and change |
 | A month without entries | Left out of the read | Served with zero: nobody entered its costs, which is not a cost of zero |
 | Paging | By month, with `before`, 12 a page by default, 120 at most, newest first. The database sums the entries of at most 120 months and hands the hub one row per month, category, day and kind, so the memory of a read does not grow with the number of entries or their notes | An opaque cursor: a month is a stable, public position. Reading the entries and summing them in the hub: a read of a large ledger held every entry, notes included, in memory |
 | Caching | `public, max-age=3600` | `no-store`: each open of the cost page reads the database for numbers that change a few times a month. A day: a change after the fact would stay hidden that long |
@@ -436,10 +444,9 @@ Every test runs on a manual or a fixed clock, or on Tokio's paused clock, with t
 
 ## Not here yet
 
-- The share of media served from self-hosted nodes: no node reports to the hub.
-- On the app's footprint screen (`apps/mobile`, `/footprint`): an estimated cost per account, a chart, what connecting a storage node would save, and usage on a node. The screen shows each day's storage and served bytes; the estimated cost needs a price per unit.
+- On the app's footprint screen (`apps/mobile`, `/footprint`): a chart, and usage on a node.
 - On the app's cost page (`apps/mobile`, `/platform-costs`): a chart over time and a download of the numbers.
-- Adapters of `CostSource` other than manual entries: cloud invoices, Stripe fees, app store fees.
+- Adapters of `CostSource` other than manual entries. The fees of payments need none: the payments module records them, and they count as borne by the platform. Hetzner offers no invoice by an API (see [infra/README.md](../../../infra/README.md#does-the-api-give-the-bill)). The app stores report their fees only to an account we do not have, and support is paid on the website. Until one of these changes, a program can write the file that `--enter-costs` takes in: the ids make a second run change nothing.
 - Changing the ledger's currency, and currencies with other than two minor digits.
 - A check of the system clock before a month is closed. A system clock far ahead closes a month that has not ended, with the accounts of that moment, and the count stays: the triggers keep it, and the closing in the real month after finds it. A fix: skip the closing while the system clock and the database's `now()` differ by more than an hour.
 - Validators for the cost months. A cached answer carries the `x-request-id` of the caller that first got it, and there is no `ETag`, so `If-None-Match` always gets the whole answer.

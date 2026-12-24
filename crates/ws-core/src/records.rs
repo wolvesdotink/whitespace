@@ -241,6 +241,13 @@ pub trait AccountCount: Any + Send + Sync + 'static {
     /// How many accounts of people the hub created and has not deleted, as
     /// the caller's transaction sees them. Locks nothing.
     fn count_accounts<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, u64>;
+
+    /// How many of `accounts`, each named once, are among them. Locks nothing.
+    fn count_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, u64>;
 }
 
 /// Where an account stands on this hub.
@@ -1800,6 +1807,13 @@ pub trait ConnectedNodes: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         provider: &'a ProviderId,
     ) -> LookupFuture<'a, Option<NodeAddress>>;
+
+    /// The accounts whose uploads go to a node, each once, for a count that
+    /// names none. Locks nothing.
+    fn uploading_accounts<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+    ) -> LookupFuture<'a, Vec<AccountId>>;
 }
 
 /// What a key standing answer states about its device key, as the

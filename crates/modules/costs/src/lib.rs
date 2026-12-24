@@ -75,6 +75,7 @@ mod error;
 mod handlers;
 mod ledger;
 mod routes;
+mod stated;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -91,7 +92,10 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use time::Date;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountCount, AccountExport, AppState, Migration, Module, Subscription, UsageKind};
+use ws_core::{
+    AccountCount, AccountExport, AppState, ConnectedNodes, Migration, Module, Subscription,
+    UsageKind,
+};
 use ws_protocol::UnixTime;
 
 pub use clock::{Clock, ManualClock, SystemClock};
@@ -103,6 +107,7 @@ pub use ledger::{
     Note, Refusal, RefusalKind, Source, SourceFuture, Sourced,
 };
 pub use routes::{BODY_LIMIT_BYTES, DEFAULT_DAYS, MAX_DAYS, NO_STORE, UsageDay, UsagePage};
+pub use stated::{Hosting, Stated, UnitPrices};
 
 /// The costs module.
 pub struct Costs {
@@ -155,6 +160,11 @@ impl Module for Costs {
                 "commission",
                 include_str!("../migrations/0003_commission.sql"),
             ),
+            Migration::new(
+                4,
+                "accounts with a node",
+                include_str!("../migrations/0004_nodes.sql"),
+            ),
         ]
     }
 
@@ -205,9 +215,10 @@ pub async fn take_in(pool: &PgPool, source: &dyn CostSource) -> Result<TakenIn, 
     ledger::store::take_in(pool, source).await
 }
 
-/// Stores the number of accounts, as `counter` reads it now, for the month
-/// before the month of `now`, unless that month has one. The hub calls it
-/// every minute; the first call after a month ends closes it.
+/// Stores the number of accounts, as `counter` reads it now, and how many of
+/// them have one of `nodes` connected, for the month before the month of
+/// `now`, unless that month has them. The hub calls it every minute; the
+/// first call after a month ends closes it.
 ///
 /// # Errors
 ///
@@ -215,9 +226,10 @@ pub async fn take_in(pool: &PgPool, source: &dyn CostSource) -> Result<TakenIn, 
 pub async fn close_month(
     pool: &PgPool,
     counter: &dyn AccountCount,
+    nodes: &dyn ConnectedNodes,
     now: UnixTime,
 ) -> Result<Closing, sqlx::Error> {
-    ledger::store::close_month(pool, counter, ws_core::day_of(now))
+    ledger::store::close_month(pool, counter, nodes, ws_core::day_of(now))
         .await
         .map_err(sqlx::Error::from)
 }

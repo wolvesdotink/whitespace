@@ -255,8 +255,8 @@ A `costs` module with two parts.
 
 What users see:
 
-- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of media served from self-hosted nodes. It names where the platform runs, see "Hosting".
-- A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account. It shows what connecting a storage provider would take off the platform's bill.
+- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of accounts with a storage node of their own. How much media comes from such nodes nobody can measure, since a viewer's app fetches it there directly. It names where the platform runs, see "Hosting".
+- A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account, from its storage and traffic and what the operator pays for each. It shows what connecting a storage provider would take off the platform's bill.
 - The same numbers through a public API endpoint.
 
 ### Commission at cost

@@ -312,6 +312,13 @@ impl ConnectedNodes for Node {
         let found = node.clone().filter(|(id, _)| id == provider);
         Box::pin(async move { Ok(found.map(|(_, address)| address)) })
     }
+
+    fn uploading_accounts<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// The hub names a connected node by the address its record has at that

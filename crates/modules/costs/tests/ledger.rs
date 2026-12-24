@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_costs::{Closing, TakeInError};
 
-use common::{Site, TestStanding, WAIT_LIMIT, account, day, until_statements_wait};
+use common::{Site, TestNodes, TestStanding, WAIT_LIMIT, account, day, until_statements_wait};
 
 /// 2029-12-03T00:00:00Z.
 const DEC_3: u64 = 1_890_950_400;
@@ -578,6 +578,7 @@ async fn the_ledger_tables_refuse_every_update_delete_and_truncate(pool: PgPool)
     ws_costs::close_month(
         &site.pool,
         &TestStanding,
+        &TestNodes::default(),
         ws_protocol::UnixTime::from_secs(DEC_3),
     )
     .await
@@ -608,7 +609,7 @@ async fn a_stranger_reads_finished_months_newest_first_in_pages(pool: PgPool) {
     assert_eq!(empty.header("cache-control"), Some("public, max-age=3600"));
     assert_eq!(
         *empty.assert_status(StatusCode::OK),
-        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null, "commission": null})
+        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null, "commission": null, "hosting": null, "prices": null})
     );
 
     site.clock.set(FEB_14);
@@ -702,10 +703,12 @@ async fn a_closed_month_keeps_its_number_of_accounts(pool: PgPool) {
 
     // On 3 December the hub closes November with the two accounts that
     // exist then; a second call changes nothing.
+    let nodes = TestNodes::default();
     let close = |at: u64| {
         ws_costs::close_month(
             &site.pool,
             &TestStanding,
+            &nodes,
             ws_protocol::UnixTime::from_secs(at),
         )
     };
@@ -771,6 +774,7 @@ async fn a_month_the_hub_did_not_close_has_no_number_of_accounts(pool: PgPool) {
     let closed = ws_costs::close_month(
         &site.pool,
         &TestStanding,
+        &TestNodes::default(),
         ws_protocol::UnixTime::from_secs(FEB_14),
     )
     .await
@@ -785,6 +789,63 @@ async fn a_month_the_hub_did_not_close_has_no_number_of_accounts(pool: PgPool) {
     assert_eq!(month["accounts_at_close"], Value::Null);
     assert_eq!(month["accounts_counted_on"], Value::Null);
     assert_eq!(month["cost_per_account_minor"], Value::Null);
+}
+
+/// Only the people among those with a node count: an organisation is no
+/// account of the month either.
+#[sqlx::test(migrations = false)]
+async fn a_closed_month_serves_the_share_of_its_accounts_with_a_node(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for seed in 1..=12 {
+        TestStanding::add(&site.pool, account(seed)).await;
+    }
+    let text = [
+        cost("nov", "2029-11", "other", "1.00"),
+        cost("dec", "2029-12", "other", "1.00"),
+    ];
+    site.clock.set(FEB_1);
+    assert_eq!(taken(site.take_in(&file(&text)).await), (2, 0));
+    let organisation = 99;
+    for (at, with_node) in [(DEC_3, 4), (JAN_1, 5)] {
+        let nodes = (1..=with_node).chain([organisation]).map(account);
+        let nodes = TestNodes(nodes.collect());
+        let closed = ws_costs::close_month(
+            &site.pool,
+            &TestStanding,
+            &nodes,
+            ws_protocol::UnixTime::from_secs(at),
+        );
+        assert!(matches!(closed.await, Ok(Closing::Closed { .. })));
+    }
+    let reply = site.months("").await;
+    let months = &reply.assert_status(StatusCode::OK)["months"];
+    assert_eq!(months[0]["node_share_basis_points"], 4167);
+    // Four could point at a person.
+    assert_eq!(months[1]["node_share_basis_points"], Value::Null);
+}
+
+/// Prices are in the ledger's currency, so without one there are none.
+#[sqlx::test(migrations = false)]
+async fn a_stranger_reads_what_the_operator_states_of_the_hosting(pool: PgPool) {
+    let mut site = Site::start(pool).await;
+    site.state(ws_costs::Stated {
+        hosting: ws_costs::Hosting::new("Example Hosting", "https://hosting.example/energy").ok(),
+        prices: ws_costs::UnitPrices::new("0.044", "0.001").ok(),
+    });
+    let empty = site.months("").await;
+    let body = empty.assert_status(StatusCode::OK);
+    let hosting = json!({
+        "provider": "Example Hosting", "energy_statement": "https://hosting.example/energy",
+    });
+    assert_eq!(
+        (&body["hosting"], &body["prices"]),
+        (&hosting, &Value::Null)
+    );
+    let text = cost("nov", "2029-11", "other", "1.00");
+    assert_eq!(taken(site.take_in(&text).await), (1, 0));
+    let page = site.months("").await;
+    let prices = json!({"stored_gb_month": "0.044", "served_gb": "0.001"});
+    assert_eq!(page.assert_status(StatusCode::OK)["prices"], prices);
 }
 
 /// A month whose entries sum to less than zero breaks the ledger's rules:
@@ -804,6 +865,7 @@ async fn a_month_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
     ws_costs::close_month(
         &site.pool,
         &TestStanding,
+        &TestNodes::default(),
         ws_protocol::UnixTime::from_secs(DEC_3),
     )
     .await
@@ -921,6 +983,14 @@ impl ws_core::AccountCount for HeldCount {
             Ok(count)
         })
     }
+
+    fn count_among<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [ws_protocol::AccountId],
+    ) -> ws_core::LookupFuture<'a, u64> {
+        ws_core::AccountCount::count_among(&TestStanding, conn, accounts)
+    }
 }
 
 /// Two closings of the same month at once store one count: the first
@@ -934,7 +1004,8 @@ async fn two_closings_at_once_store_one_count(pool: PgPool) {
     let close = |counter: std::sync::Arc<dyn ws_core::AccountCount>| {
         let pool = site.pool.clone();
         tokio::spawn(async move {
-            ws_costs::close_month(&pool, &*counter, ws_protocol::UnixTime::from_secs(DEC_3)).await
+            let now = ws_protocol::UnixTime::from_secs(DEC_3);
+            ws_costs::close_month(&pool, &*counter, &TestNodes::default(), now).await
         })
     };
     let first = close(held.clone());

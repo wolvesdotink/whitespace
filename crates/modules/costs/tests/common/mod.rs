@@ -166,6 +166,12 @@ impl Site {
         }
     }
 
+    /// Has the operator state `stated` about the hosting.
+    pub fn state(&mut self, stated: ws_costs::Stated) {
+        let (router, _) = self.registry.router().split_for_parts();
+        self.router = router.with_state(state(&self.pool).with_extension(stated));
+    }
+
     /// Publishes `event` through the outbox, as a source does, and returns
     /// its id.
     pub async fn publish(&self, event: &UsageRecorded) -> uuid::Uuid {
@@ -465,6 +471,45 @@ impl ws_core::AccountCount for TestStanding {
                 .await?;
             Ok(u64::try_from(count).unwrap_or_default())
         })
+    }
+
+    fn count_among<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> ws_core::LookupFuture<'a, u64> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM test_identity.accounts WHERE account = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_one(&mut *conn)
+            .await?;
+            Ok(u64::try_from(count).unwrap_or_default())
+        })
+    }
+}
+
+/// The accounts that upload to a storage node, as the media module would
+/// name them.
+#[derive(Default)]
+pub struct TestNodes(pub Vec<AccountId>);
+
+impl ws_core::ConnectedNodes for TestNodes {
+    fn node_address<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _provider: &'a ws_protocol::ProviderId,
+    ) -> ws_core::LookupFuture<'a, Option<ws_core::NodeAddress>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn uploading_accounts<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(self.0.clone()) })
     }
 }
 

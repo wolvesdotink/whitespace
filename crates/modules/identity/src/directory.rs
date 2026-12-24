@@ -255,7 +255,23 @@ impl ws_core::AccountSuspension for IdentityDirectory {
 
 impl ws_core::AccountCount for IdentityDirectory {
     fn count_accounts<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, u64> {
-        Box::pin(async move { store::count_accounts(conn).await.map_err(lookup_error) })
+        Box::pin(async move {
+            store::count_accounts(conn, None)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn count_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, u64> {
+        Box::pin(async move {
+            store::count_accounts(conn, Some(accounts))
+                .await
+                .map_err(lookup_error)
+        })
     }
 }
 

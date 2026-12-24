@@ -139,6 +139,12 @@ impl World {
         node.unwrap().map(|node| node.base_url)
     }
 
+    async fn uploading_accounts(&self) -> Vec<AccountId> {
+        let mut conn = self.site.pool.acquire().await.unwrap();
+        let accounts = ws_media::MediaRecords.uploading_accounts(&mut conn).await;
+        accounts.unwrap()
+    }
+
     async fn disconnect(&self) {
         let reply = self.site.call("DELETE", "/media/nodes", Some(account(1)));
         reply.await.assert_status(StatusCode::NO_CONTENT);
@@ -197,6 +203,10 @@ async fn a_person_connects_a_node_and_only_they_see_it(pool: PgPool) {
     assert_eq!(world.asked(), 1);
     assert_eq!(world.connected(account(1), &code).await, node);
     assert_eq!(world.asked(), 0);
+
+    assert_eq!(world.uploading_accounts().await, [account(1)]);
+    world.disconnect().await;
+    assert!(world.uploading_accounts().await.is_empty());
 }
 
 #[sqlx::test(migrations = false)]

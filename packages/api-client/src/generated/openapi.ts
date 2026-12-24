@@ -573,8 +573,8 @@ export interface paths {
          *     produced it. An amount that could show what one person gave or got waits
          *     for a later month.
          *
-         *     The share of media served from self-hosted nodes is not served yet: the
-         *     costs module README says why.
+         *     The answer also names where the platform runs and what storage and traffic
+         *     cost it, as its operator states them.
          */
         get: operations["get_months"];
         put?: never;
@@ -6534,6 +6534,15 @@ export interface components {
              * @example 2026-11
              */
             month: string;
+            /**
+             * Format: int32
+             * @description The share of `accounts_at_close` that had a storage node connected, in
+             *     hundredths of a percent, rounded up. Null if the hub did not count
+             *     them, and when fewer than five accounts, but not none, have one or
+             *     have none.
+             * @example 250
+             */
+            node_share_basis_points?: number | null;
             payments?: components["schemas"]["CostMonthPayments"] | null;
             /**
              * @description The sum of every entry of the month, corrections included, in minor
@@ -6602,10 +6611,12 @@ export interface components {
              * @example 2
              */
             currency_digits?: number | null;
+            hosting?: components["schemas"]["Hosting"] | null;
             /** @description The finished months with at least one ledger entry, newest first. */
             months: components["schemas"]["CostMonth"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
+            prices?: components["schemas"]["UnitPrices"] | null;
         };
         /** @description The response of `GET /messaging/key-packages`. */
         CountResponse: {
@@ -7223,6 +7234,20 @@ export interface components {
              *     only this account can take the handle.
              */
             held_until: number;
+        };
+        /** @description Where the platform runs, as its operator states it. */
+        Hosting: {
+            /**
+             * @description The `https` address where the provider itself says which energy its
+             *     data centres run on. The hub does not check what it says.
+             * @example https://hosting.example/energy
+             */
+            energy_statement: string;
+            /**
+             * @description The name of the hosting provider.
+             * @example Example Hosting
+             */
+            provider: string;
         };
         /** @description Every hub key certificate the hub holds. */
         HubKeysView: {
@@ -11065,6 +11090,23 @@ export interface components {
          * @enum {string}
          */
         UnfoundedMeasure: "counted" | "warned" | "set_aside";
+        /**
+         * @description What storage and traffic cost the platform, as its operator states it
+         *     from the provider's price list. Both are decimals in units of `currency`,
+         *     such as `0.044`. An account's estimate is its usage times these.
+         */
+        UnitPrices: {
+            /**
+             * @description Serving 10^9 bytes.
+             * @example 0.001
+             */
+            served_gb: string;
+            /**
+             * @description Keeping 10^9 bytes for 30 days.
+             * @example 0.044
+             */
+            stored_gb_month: string;
+        };
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
          *     decimal digits, as strings, so that large totals keep every digit in
