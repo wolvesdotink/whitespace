@@ -8,6 +8,7 @@ import { wayOut } from "../components/wayOut";
 import type { Post, PostPart } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
+import { advertisingOf } from "./advertising";
 import type { TimelineBlock, TimelineItem, TimelineMore, TimelineStatus } from "./Timeline";
 
 type Labels = { loading: MessageId; loadingMore: MessageId; loadMore: MessageId };
@@ -91,11 +92,10 @@ export function postItem(
     case "text": {
       const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
       const blocks = blocksOf(post.parts, intl);
+      const advertising = advertisingOf(post);
       const header = {
         date,
-        ...(post.paidPartnership && {
-          advertising: intl.formatMessage({ id: "advertising.label" }),
-        }),
+        ...(advertising !== null && { advertising: intl.formatMessage({ id: advertising }) }),
         ...extra,
       };
       // A post of text alone keeps the text card, which sets short text large.

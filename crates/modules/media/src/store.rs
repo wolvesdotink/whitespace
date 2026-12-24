@@ -74,11 +74,15 @@
 //!   provider, 4, 5. The grants the hub signs for derived objects take 2
 //!   and then 4.
 //! - A grant: the transaction-scoped advisory lock of the account's grant
-//!   issuance, which only a grant takes, then 2, then 4, then 5. For an
+//!   issuance, which only a grant and a backup take, then 2, then 4, then 5. For an
 //!   attachment ([`attachments`]) 1 (exclusive) of its content id comes before
 //!   them, and its lease between 2 and 4. Ending one takes 1, 2, 4, 5, and
 //!   renewing it 1, the lease, 4, 5. The messaging module's rows are read
 //!   without a lock.
+//! - A backup of messages ([`backups`]), and the deletion of all: the advisory
+//!   lock that a grant takes first, then 2, 4, 5. Under 5 a backup first takes
+//!   the rows of the parts it names, shared, in the order of the content ids.
+//!   A renewal that would end a part takes that part's row and no other.
 //! - The identity module takes reservation rows, then 3, shared or
 //!   exclusive, then 4, and nothing after 4 that another transaction holds
 //!   while it waits. A revocation takes its key's row exclusively, then
@@ -385,6 +389,7 @@
 //! stops renewing them; it learns nothing else of the deletion.
 
 pub(crate) mod attachments;
+pub(crate) mod backups;
 mod derivation;
 pub(crate) mod nodes;
 pub(crate) mod photos;
@@ -3084,8 +3089,8 @@ async fn renew_one(
 ///    database it does nothing.
 /// 3. The account's scans of videos that have no verdict, its grant rows,
 ///    its row of `media.node_accounts`, the pictures of its page, its id on
-///    those it set for other pages, and its attachments. The provider refuses
-///    a renewal of an attachment after step 2. A scan under way stores nothing
+///    those it set for other pages, its attachments, and its backups. The
+///    provider refuses a renewal of an attachment after step 2. A scan under way stores nothing
 ///    more: the standing refuses it. The record of a node the account was
 ///    connected to names no account and goes by [`nodes::drop_unused`].
 ///
@@ -3161,6 +3166,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         "DELETE FROM media.pictures WHERE page = $1",
         "UPDATE media.pictures SET set_by = NULL WHERE set_by = $1",
         "DELETE FROM media.attachments WHERE account = $1",
+        "DELETE FROM media.backups WHERE account = $1",
     ] {
         sqlx::query(sql).bind(id).execute(pool).await?;
     }

@@ -183,7 +183,7 @@ use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Event, LiveStory, PageKind, PageStanding, Pages, PublishedPosts,
+    AccountStanding, Event, FollowerBand, LiveStory, PageKind, PageStanding, Pages, PublishedPosts,
     PublishedStories, Standing, publish, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
@@ -956,6 +956,37 @@ pub(crate) async fn followers_among(
     rows.iter().map(|row| text::account_from_db(row)).collect()
 }
 
+/// The band of each of `accounts`, in the same order, as
+/// [`FollowGraph::follower_bands`](ws_core::FollowGraph::follower_bands) says.
+/// The two first bytes of a keyed hash of the account say how far above each
+/// round number its next band begins. They stay the same for good: one drawn
+/// anew each month would tell the number after enough months. Locks nothing.
+pub(crate) async fn follower_bands(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<FollowerBand>, Failure> {
+    let ids: Vec<&[u8]> = accounts.iter().map(id).collect();
+    let reached: Vec<i64> = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM UNNEST(ARRAY[1000, 10000, 100000, 1000000]) round
+                 WHERE coalesce(a.follower_count, 0) * 655360 >= round::bigint
+                     * (655360 + get_byte(h.hash, 0) * 256 + get_byte(h.hash, 1)))
+         FROM UNNEST($1::bytea[]) WITH ORDINALITY asked (account, place)
+         CROSS JOIN social.band_key k
+         CROSS JOIN LATERAL (SELECT sha256(uuid_send(k.key) || asked.account)) h (hash)
+         LEFT JOIN social.accounts a ON a.account = asked.account
+         ORDER BY asked.place",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    let band = |reached: i64| {
+        let at = usize::try_from(reached).ok();
+        at.and_then(|at| FollowerBand::ALL.get(at).copied())
+            .ok_or(Failure::Internal("more bands than there are"))
+    };
+    reached.into_iter().map(band).collect()
+}
+
 /// The counts of `account`. An account without a row has none. Refuses a
 /// deleted `account`.
 ///
@@ -1454,6 +1485,30 @@ async fn own_total(
             .await?;
     u64::try_from(total.unwrap_or(0))
         .map_err(|_| Failure::Internal("a negative total in the database"))
+}
+
+/// How many accounts like each of `post_ids` that is a post of `author`, for a
+/// caller that checked who asks. One that nobody ever liked is left out.
+pub(crate) async fn like_totals(
+    conn: &mut PgConnection,
+    author: &AccountId,
+    post_ids: &[ContentId],
+) -> Result<Vec<(ContentId, u64)>, Failure> {
+    let ids: Vec<_> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT post_id, like_total FROM social.liked_posts
+         WHERE post_id = ANY($1) AND author = $2",
+    )
+    .bind(ids)
+    .bind(id(author))
+    .fetch_all(conn)
+    .await?;
+    let total = |(post, total): (Vec<u8>, i64)| {
+        let total = u64::try_from(total)
+            .map_err(|_| Failure::Internal("a negative total in the database"))?;
+        Ok((text::post_id_from_db(&post)?, total))
+    };
+    rows.into_iter().map(total).collect()
 }
 
 /// How many likes one batch of [`remove_post_likes`] deletes at most.

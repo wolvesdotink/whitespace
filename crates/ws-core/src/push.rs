@@ -6,6 +6,11 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
+use sqlx::PgConnection;
+use ws_protocol::{AccountId, KeyId};
+
+use crate::LookupFuture;
+
 /// The kind of a push service, which says what an address of it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PushKind {
@@ -46,7 +51,8 @@ impl PushKind {
 pub enum PushText {
     /// The account gets a push for its keys alone.
     SignIn,
-    /// The account also gets pushes for something new in its list.
+    /// The account also gets pushes for something new in its list, or for
+    /// messages.
     News,
 }
 
@@ -94,4 +100,27 @@ pub trait PushProvider: Any + Send + Sync + 'static {
     /// Wakes the device at `address`, which shows `text`. A browser has its
     /// own texts, so its push carries none.
     fn wake<'a>(&'a self, address: &'a str, text: PushText) -> WakeFuture<'a>;
+}
+
+/// Wakes devices for private messages, if their account chose that.
+///
+/// The notifications module implements it, and the messaging module calls it
+/// on the connection of its own transaction. So a message that is not kept
+/// wakes nobody, and no event names who got one.
+pub trait MessagePushes: Any + Send + Sync + 'static {
+    /// The account `sender` sent an application message, which now waits in
+    /// the queues of `devices`. What wakes nobody: the sender's own devices, an
+    /// account behind a block and a closed one. Locks the push targets of the
+    /// devices it wakes.
+    fn arrived<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        sender: &'a AccountId,
+        devices: &'a [KeyId],
+    ) -> LookupFuture<'a, ()>;
+
+    /// `device` read its queue, so a push that waits for a message is not
+    /// needed, and the next message may wake it. Writes nothing for a device
+    /// that no message woke since it last read.
+    fn read<'a>(&'a self, conn: &'a mut PgConnection, device: &'a KeyId) -> LookupFuture<'a, ()>;
 }

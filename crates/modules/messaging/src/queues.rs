@@ -3,7 +3,7 @@
 //! A message that several devices get is stored once, and each queue holds
 //! an entry that points to it. Whoever writes or removes entries holds the
 //! row of the queue, so the numbers and the times of a queue only rise, and
-//! what the row says about its size holds.
+//! what the memberships of its device say about its size holds.
 
 use sqlx::PgConnection;
 use ws_core::{AppState, Caller, KeyDirectory};
@@ -18,10 +18,10 @@ const RETENTION_SECS: i64 = 30 * 24 * 3600;
 /// Most entries of one answer, and the bytes after which it takes no more.
 const PAGE_ENTRIES: i64 = 100;
 const PAGE_BYTES: i64 = 2 * 1024 * 1024;
-/// Most entries of a queue, and the most bytes of their data (messaging
-/// section 13.2).
-const QUEUE_ENTRIES: i64 = 10_000;
-const QUEUE_BYTES: i64 = 100 * 1024 * 1024;
+/// Most entries of one group in a queue, and the most bytes of their data
+/// (messaging section 13.2).
+const GROUP_ENTRIES: i64 = 10_000;
+const GROUP_BYTES: i64 = 50 * 1024 * 1024;
 
 /// What an entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
@@ -64,9 +64,9 @@ impl EntryKind {
         }
     }
 
-    /// Whether a full queue drops the entry. A welcome is the way back into a
-    /// group, and a notice makes a device remove somebody who still holds the
-    /// keys, so both always get in.
+    /// Whether the entry is dropped when its group has no room. A welcome
+    /// is the way back into a group, and a notice makes a device remove
+    /// somebody who still holds the keys, so both always get in.
     const fn needs_room(self) -> bool {
         match self {
             Self::Message | Self::Commit | Self::Leave => true,
@@ -132,9 +132,10 @@ pub async fn recipients(
 /// `tree` of its epoch, which goes with it (messaging section 8.6), and a
 /// message its `sender`. Returns the id of the message, for [`stamp`].
 ///
-/// A full queue drops the entry, and its device falls behind in the group. A
-/// device that this commit takes off the group has no row left that could say
-/// so, and it gets the commit: nothing else would tell it.
+/// An entry for which its group has no room left in a queue is dropped, and
+/// the device falls behind in the group. What waits for another group never
+/// plays a part. A device that this commit takes off the group has no row left
+/// that could say so, and it gets the commit: nothing else would tell it.
 pub async fn put(
     conn: &mut PgConnection,
     group: &[u8],
@@ -149,21 +150,26 @@ pub async fn put(
              INSERT INTO messaging.messages
                  (group_id, kind, data, tree, sender_account, sender_device)
              VALUES ($1, $2, $3, $5, $6, $7) RETURNING id
+         ), behind AS (
+             SELECT device_key_id FROM messaging.members
+             WHERE group_id = $1 AND device_key_id = ANY($4) AND $8
+                 AND (waiting >= $9 OR waiting_bytes + octet_length($3) > $10)
+         ), dropped AS (
+             UPDATE messaging.members SET fell_behind = TRUE
+             WHERE group_id = $1 AND device_key_id IN (SELECT device_key_id FROM behind)
+         ), counted AS (
+             UPDATE messaging.members SET waiting = waiting + 1,
+                 waiting_bytes = waiting_bytes + octet_length($3)
+             WHERE group_id = $1 AND device_key_id = ANY($4)
+                 AND device_key_id NOT IN (SELECT device_key_id FROM behind)
          ), taken AS (
-             UPDATE messaging.queues q SET last_number = last_number + 1,
-                 waiting = waiting + 1, waiting_bytes = waiting_bytes + octet_length($3)
-             WHERE device_key_id = ANY($4) AND (
-                 NOT $8 OR (waiting < $9 AND waiting_bytes + octet_length($3) <= $10)
-                 OR NOT EXISTS (SELECT 1 FROM messaging.members m
-                     WHERE m.group_id = $1 AND m.device_key_id = q.device_key_id))
+             UPDATE messaging.queues SET last_number = last_number + 1
+             WHERE device_key_id = ANY($4)
+                 AND device_key_id NOT IN (SELECT device_key_id FROM behind)
              RETURNING device_key_id, last_number
          ), put AS (
              INSERT INTO messaging.entries (device_key_id, number, message_id)
              SELECT device_key_id, last_number, id FROM taken, message
-         ), dropped AS (
-             UPDATE messaging.members SET fell_behind = TRUE
-             WHERE group_id = $1 AND $8 AND device_key_id = ANY($4)
-                 AND device_key_id NOT IN (SELECT device_key_id FROM taken)
          )
          SELECT id FROM message",
     )
@@ -175,8 +181,8 @@ pub async fn put(
     .bind(sender.map(|sender| sender.account().as_bytes().to_vec()))
     .bind(sender.map(|sender| sender.key_id().as_bytes().to_vec()))
     .bind(kind.needs_room())
-    .bind(QUEUE_ENTRIES)
-    .bind(QUEUE_BYTES)
+    .bind(GROUP_ENTRIES)
+    .bind(GROUP_BYTES)
     .fetch_one(conn)
     .await
 }
@@ -237,13 +243,13 @@ pub async fn remove(
              DELETE FROM messaging.entries e USING messaging.messages m
              WHERE m.id = e.message_id AND e.device_key_id = ANY($1) AND e.number <= $2
                  AND ($3::bytea IS NULL OR (m.group_id = $3 AND m.kind = 'welcome'))
-             RETURNING e.device_key_id, e.message_id, octet_length(m.data) AS bytes
+             RETURNING e.device_key_id, e.message_id, m.group_id, octet_length(m.data) AS bytes
          ), room AS (
-             UPDATE messaging.queues q
+             UPDATE messaging.members b
              SET waiting = waiting - g.entries, waiting_bytes = waiting_bytes - g.bytes
-             FROM (SELECT device_key_id, count(*) AS entries, sum(bytes) AS bytes
-                   FROM gone GROUP BY device_key_id) g
-             WHERE q.device_key_id = g.device_key_id
+             FROM (SELECT group_id, device_key_id, count(*) AS entries, sum(bytes) AS bytes
+                   FROM gone GROUP BY group_id, device_key_id) g
+             WHERE b.group_id = g.group_id AND b.device_key_id = g.device_key_id
          )
          SELECT message_id FROM gone",
     )
@@ -299,7 +305,7 @@ pub struct Entry {
 }
 
 /// The oldest entries of the queue of `device`, and the groups in which it
-/// fell behind.
+/// fell behind. A message may wake the device again from here on.
 pub async fn read(
     state: &AppState,
     account: AccountId,
@@ -333,6 +339,7 @@ pub async fn read(
     .bind(&device.as_bytes()[..])
     .fetch_all(&mut *tx)
     .await?;
+    store::pushes(state)?.read(&mut tx, &device).await?;
     tx.commit().await?;
     let entry = |row: Row| {
         let (

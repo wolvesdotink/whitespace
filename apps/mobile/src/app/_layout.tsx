@@ -520,11 +520,15 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "messages.title" }) }}
         />
         <Stack.Screen
+          name="message-backup"
+          options={{ title: intl.formatMessage({ id: "messages.backup.title" }) }}
+        />
+        <Stack.Screen
           name="conversation/[account]"
           options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
         />
         <Stack.Screen
-          name="report/messages/[account]"
+          name="report/messages/[place]"
           options={{ title: intl.formatMessage({ id: "report.messagesTitle" }) }}
         />
         <Stack.Screen
@@ -544,6 +548,14 @@ function Routes({
         <Stack.Screen
           name="working-together"
           options={{ title: intl.formatMessage({ id: "collaborations.title" }) }}
+        />
+        <Stack.Screen
+          name="open-to-work"
+          options={{ title: intl.formatMessage({ id: "collaborations.directory.title" }) }}
+        />
+        <Stack.Screen
+          name="open-to-work-entry"
+          options={{ title: intl.formatMessage({ id: "collaborations.directory.own" }) }}
         />
         <Stack.Screen
           name="request-terms/[request]"

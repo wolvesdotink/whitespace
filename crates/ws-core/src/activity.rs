@@ -344,6 +344,14 @@ pub enum CollaborationChange {
     Written,
     /// It signed a version of the terms.
     Signed,
+    /// It submitted a draft of a part.
+    DraftSubmitted,
+    /// It approved a draft, or did not answer in the agreed days.
+    DraftApproved,
+    /// It asked for changes to a draft.
+    ChangesAsked,
+    /// Its draft waits, and tomorrow the silence of `account` is a yes.
+    AnswerDue,
 }
 
 impl Event for CollaborationChanged {

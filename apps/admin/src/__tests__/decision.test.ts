@@ -46,6 +46,7 @@ import {
   type Field,
   type Format,
   type Ground,
+  lacksLabel,
   matchedDraft,
   type NewDecision,
   notFollowedFor,
@@ -114,6 +115,7 @@ const readStory = (state: string, kind: "text" | "image" | "video" | null) =>
     ok: true,
     state,
     story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
+    markedAsAd: false,
     delisted: [],
     recordings: new Map(),
   }) as CaseStoryRead;
@@ -1122,6 +1124,46 @@ test.each<[string, string, string | null, readonly string[], boolean?]>([
   expect(caseOutcomesFor(startedBy, kind, topic)).toEqual(expected);
 });
 
+test.each<[string, Partial<{ state: string; paid: boolean; markedAsAd: true }>, boolean]>([
+  ["without the label", {}, true],
+  ["with its author's label", { paid: true }, false],
+  ["with the mark", { markedAsAd: true }, false],
+  ["that ended", { state: "ended" }, false],
+])(
+  "a story %s can get the mark: %s, a post too",
+  (_, { state = "live", paid = false, ...mark }, can) => {
+    const paidPartnership = paid;
+    const story = { content: { kind: "text" }, paidPartnership } as unknown as VerifiedStory;
+    const marked = { markedAsAd: false, delisted: [], recordings: new Map(), ...mark };
+    const shown = { kind: "story", state, story, ...marked } as const;
+    expect(lacksLabel({ kind: "story", shown, seen: 0, played: 0 })).toBe(can);
+    if (state !== "live") return;
+    const post = { blocks: [], paidPartnership } as unknown as VerifiedPost;
+    const read = { kind: "verified", post, delisted: [] } as const;
+    expect(lacksLabel({ kind: "post", read, ...mark, seen: 0, played: 0 })).toBe(can);
+  },
+);
+
+test("the mark of an advertisement is a decision by its own rule, and says that the post stays", () => {
+  expect(caseOutcomesFor("report", "post", false, true)).toEqual([...REPORTED, "marked_as_ad"]);
+  const chosen = draft({ ...illegal, ...suspends, outcome: "marked_as_ad", rule: "hate" });
+  const body = {
+    outcome: "marked_as_ad",
+    ground: "guideline",
+    rule: "unlabelled_ad",
+    explanation: why,
+  } as const;
+  expect(bodyOf(chosen, aPost, NOW)).toEqual({ ok: true, body });
+  expect(outcomeHintOf(t, "marked_as_ad", aPost, false)).toMatch(
+    /^For advertising .+ The post stays/,
+  );
+  const notes = (reversed: boolean) =>
+    decisionNotes(t, decision(body), reversed, "post").map(([id]) => id);
+  expect([notes(false), notes(true)]).toEqual([["case.marked_as_ad"], ["case.mark_reversed"]]);
+  const refused = problem(422, "invalid_decision", "/outcome");
+  expect(sentOf(refused, body)).toMatchObject({ refusal: "decide.not_marked", certain: true });
+});
+
 test("a topic taken off names what the moderator saw, and says that the post stays", () => {
   const content: Shown = { kind: "post", read: null, topic: "music", seen: 0, played: 0 };
   // Whatever a removal would take is left over from before.
@@ -1553,6 +1595,13 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     caseOf("topic_removed", [null]),
     "author",
     "give_topic",
+    ["upheld", "reversed"],
+  ],
+  [
+    "the author's complaint against the mark on a story",
+    caseOf("marked_as_ad", [null], story),
+    "author",
+    "take_mark",
     ["upheld", "reversed"],
   ],
   [

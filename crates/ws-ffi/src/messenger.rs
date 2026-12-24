@@ -43,6 +43,7 @@ use crate::encoding::{self, base64url, hex};
 use crate::error::{ClientError, ErrorCode, Result};
 use crate::media::{HUB_IMAGE_MAX_BYTES, hub_accepts_media_type, media_type_code, media_type_mime};
 
+mod backup;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm;
 
@@ -488,7 +489,7 @@ impl Messenger {
     /// [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
     /// key or size.
     pub fn reveal(&self, photo: &str, sealed: &[u8]) -> Result<Vec<u8>> {
-        Ok(Photo::read(photo)?.open(sealed)?)
+        Ok(Photo::parse(photo)?.attachment()?.open(sealed)?)
     }
 
     /// Encrypts the reference to a photo that is at a provider, as
@@ -502,7 +503,7 @@ impl Messenger {
         now: u64,
     ) -> Result<String> {
         let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
-        let photo = Photo::read(photo)?;
+        let photo = Photo::parse(photo)?.attachment()?;
         self.operate(
             None,
             now,
@@ -767,31 +768,108 @@ impl Photo {
         }
     }
 
-    fn read(photo: &str) -> Result<Attachment> {
-        let photo: Self = serde_json::from_str(photo).map_err(|_| ErrorCode::InvalidInput)?;
-        let code = photo.media_type.as_deref().and_then(media_type_code);
+    fn parse(photo: &str) -> Result<Self> {
+        serde_json::from_str(photo).map_err(|_| ErrorCode::InvalidInput.into())
+    }
+
+    fn attachment(&self) -> Result<Attachment> {
+        let code = self.media_type.as_deref().and_then(media_type_code);
         let provider = |text: &String| Ok(ProviderId::from_bytes(id(text)?));
-        let locations: Result<_> = photo.locations.iter().map(provider).collect();
+        let locations: Result<_> = self.locations.iter().map(provider).collect();
         Ok(Attachment::new(
-            ContentId::from_text(&photo.content_id).map_err(|_| ErrorCode::InvalidInput)?,
-            SymmetricKey::from_random_bytes(&id(&photo.key)?),
-            photo.size,
+            ContentId::from_text(&self.content_id).map_err(|_| ErrorCode::InvalidInput)?,
+            SymmetricKey::from_random_bytes(&id(&self.key)?),
+            self.size,
             MediaType::from_code(code.ok_or(ErrorCode::UnknownMediaType)?)?,
             locations?,
         )?)
     }
 }
 
-/// The `plaintext` is `null` if it can be made again from the message.
-fn proof(evidence: &Evidence, entry: &Entry) -> Option<Value> {
-    let tag: [u8; 32] = id(entry.tag.as_ref()?).ok()?;
-    Some(json!({
-        "device": entry.sender.as_ref()?.device_key_id,
-        "epoch": evidence.epoch,
-        "tag": hex(&tag),
-        "opening_key": hex(&evidence.opening_key),
-        "plaintext": evidence.plaintext.as_deref().map(base64url),
-    }))
+/// What a text answers, as a line holds it.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Message { id: String, account: String },
+    Story { story: String },
+}
+
+impl Reply {
+    fn of(reply_to: &ReplyTo) -> Self {
+        match reply_to {
+            ReplyTo::Message(to) => Self::Message {
+                id: hex(to.id.as_bytes()),
+                account: hex(to.sender.as_bytes()),
+            },
+            ReplyTo::Story(story) => Self::Story {
+                story: story.to_text(),
+            },
+        }
+    }
+
+    fn read(&self) -> Result<ReplyTo> {
+        Ok(match self {
+            Self::Message {
+                id: message,
+                account,
+            } => ReplyTo::Message(MessageRef {
+                id: MessageId::from_bytes(id(message)?),
+                sender: AccountId::from_bytes(id(account)?),
+            }),
+            Self::Story { story } => {
+                ReplyTo::Story(ContentId::from_text(story).map_err(|_| ErrorCode::InvalidInput)?)
+            }
+        })
+    }
+}
+
+/// What a report of a message needs beside its line. The `plaintext` is `None`
+/// if it can be made again from the line.
+#[derive(Deserialize, Serialize)]
+struct Proof {
+    device: String,
+    epoch: u64,
+    tag: String,
+    opening_key: String,
+    plaintext: Option<String>,
+}
+
+impl Proof {
+    fn of(evidence: &Evidence, device: &KeyId, tag: &[u8; 32]) -> Self {
+        Self {
+            device: hex(device.as_bytes()),
+            epoch: evidence.epoch,
+            tag: hex(tag),
+            opening_key: hex(&evidence.opening_key),
+            plaintext: evidence.plaintext.as_deref().map(base64url),
+        }
+    }
+}
+
+/// The evidence of a message that `entry` brought, if the hub tagged it.
+fn proof(evidence: &Evidence, entry: &Entry) -> Option<Proof> {
+    let device = id(&entry.sender.as_ref()?.device_key_id).ok()?;
+    let tag = id(entry.tag.as_ref()?).ok()?;
+    Some(Proof::of(evidence, &KeyId::from_bytes(device), &tag))
+}
+
+/// What a line shows of a message: its text or caption, its photo and what it
+/// answers. `None` if this version cannot show it.
+fn said(content: &MessageContent) -> Option<(&str, Option<Photo>, Option<Reply>)> {
+    match content {
+        MessageContent::Text { text, reply_to } => {
+            Some((text, None, reply_to.as_ref().map(Reply::of)))
+        }
+        MessageContent::Attachment {
+            attachment,
+            caption,
+        } if hub_accepts_media_type(attachment.media_type().code()) => {
+            Some((caption, Some(Photo::of(attachment)), None))
+        }
+        MessageContent::Attachment { .. }
+        | MessageContent::GroupName(_)
+        | MessageContent::Unsupported(_) => None,
+    }
 }
 
 fn show(outcome: &Outcome, entry: &Entry) -> Value {
@@ -804,34 +882,22 @@ fn show(outcome: &Outcome, entry: &Entry) -> Value {
     };
     match outcome {
         Outcome::Message(message, evidence) => {
+            if let MessageContent::GroupName(name) = &message.content {
+                return json!({ "kind": "name", "name": name });
+            }
             let id = hex(message.id.as_bytes());
-            let evidence = evidence.as_ref().and_then(|kept| proof(kept, entry));
-            let (text, reply_to) = match &message.content {
-                MessageContent::Text { text, reply_to } => (text, reply_to),
-                MessageContent::Attachment {
-                    attachment,
-                    caption,
-                } if hub_accepts_media_type(attachment.media_type().code()) => {
-                    return json!({
-                        "kind": "message", "id": id, "text": caption, "reply_to": null,
-                        "evidence": evidence, "photo": Photo::of(attachment),
-                    });
-                }
-                MessageContent::GroupName(name) => return json!({ "kind": "name", "name": name }),
-                MessageContent::Attachment { .. } | MessageContent::Unsupported(_) => {
-                    return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
-                }
+            let Some((text, photo, reply_to)) = said(&message.content) else {
+                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
             };
-            let reply_to = reply_to.map(|to| match to {
-                ReplyTo::Message(to) => {
-                    json!({ "id": hex(to.id.as_bytes()), "account": hex(to.sender.as_bytes()) })
-                }
-                ReplyTo::Story(story) => json!({ "story": story.to_text() }),
-            });
-            json!({
+            let evidence = evidence.as_ref().and_then(|kept| proof(kept, entry));
+            let mut line = json!({
                 "kind": "message", "id": id, "text": text, "reply_to": reply_to,
                 "evidence": evidence,
-            })
+            });
+            if let (Some(photo), Some(line)) = (photo, line.as_object_mut()) {
+                line.insert("photo".into(), json!(photo));
+            }
+            line
         }
         Outcome::Unsupported => {
             json!({ "kind": "message", "id": null, "text": null, "reply_to": null, "evidence": null })

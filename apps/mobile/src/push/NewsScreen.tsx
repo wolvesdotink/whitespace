@@ -5,26 +5,27 @@ import { ActionScreen } from "../components/ActionScreen";
 import { Choice } from "../components/Choice";
 import { HeldChoice, type HeldSetting } from "../components/HeldChoice";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { hoursOfDay, utcHourOf } from "./hours";
 import { PushControl, usePushTexts } from "./PushControl";
-import type { News, PushTexts } from "./push";
+import type { News, PushChoices, PushTexts } from "./push";
 
 const EVENING = 18;
 
-function setting(texts: PushTexts): HeldSetting<News["when"]> {
-  const when = (answer: Outcome<News>): Outcome<News["when"]> =>
-    answer.ok ? { ok: true, value: answer.value.when } : answer;
+function newsSetting(texts: PushTexts): HeldSetting<News["when"]> {
+  const when = (answer: Outcome<PushChoices>): Outcome<News["when"]> =>
+    answer.ok ? { ok: true, value: answer.value.news.when } : answer;
   return {
     choices: [
       { value: "off", label: "news.off", holds: "news.offNow" },
       { value: "as_it_happens", label: "news.asItHappens", holds: "news.asItHappensNow" },
       { value: "daily", label: "news.daily", holds: "news.dailyNow" },
     ],
-    read: async (api) => when(await storesFor(api).push.readNews()),
+    read: async (api) => when(await storesFor(api).push.readChoices()),
     save: async (api, wanted) => {
       const news: News =
         wanted === "daily" ? { when: wanted, hour: utcHourOf(EVENING) } : { when: wanted };
@@ -33,14 +34,29 @@ function setting(texts: PushTexts): HeldSetting<News["when"]> {
   };
 }
 
-/** Shows and changes when the account's devices tell of something new. */
+function messagesSetting(texts: PushTexts): HeldSetting<"off" | "on"> {
+  const held = (answer: Outcome<PushChoices>): Outcome<"off" | "on"> =>
+    answer.ok ? { ok: true, value: answer.value.messages ? "on" : "off" } : answer;
+  return {
+    choices: [
+      { value: "off", label: "messagePush.off", holds: "messagePush.offNow" },
+      { value: "on", label: "messagePush.on", holds: "messagePush.onNow" },
+    ],
+    read: async (api) => held(await storesFor(api).push.readChoices()),
+    save: async (api, wanted) =>
+      held(await storesFor(api).push.chooseMessages(wanted === "on", texts)),
+  };
+}
+
+/** Shows and changes when the account's devices tell of something new, and of messages. */
 export function NewsScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const leave = useLeave("/account");
   const { push } = storesFor(api);
   const texts = usePushTexts();
-  const held = useMemo(() => setting(texts), [texts]);
-  const { news } = useSnapshot(push);
+  const news = useMemo(() => newsSetting(texts), [texts]);
+  const messages = useMemo(() => messagesSetting(texts), [texts]);
+  const chosen = useSnapshot(push).choices?.news;
   return (
     <ActionScreen testID="news" back={leave}>
       <Text variant="title" level={1}>
@@ -58,16 +74,28 @@ export function NewsScreen({ api }: { api: AccountApi }) {
         <Text>{intl.formatMessage({ id: "news.everyDevice" })}</Text>
         <HeldChoice
           api={api}
-          setting={held}
+          setting={news}
           question="news.question"
           description={["news.sameText"]}
           testID="news-choice"
         />
-        {news?.when === "daily" && <Hour api={api} hour={news.hour} texts={texts} />}
+        {chosen?.when === "daily" && <Hour api={api} hour={chosen.hour} texts={texts} />}
       </Panel>
+      {MESSAGES_OFFERED && (
+        <Panel gap="lg">
+          <HeldChoice
+            api={api}
+            setting={messages}
+            question="messagePush.question"
+            description={["messagePush.rhythm", "messagePush.sameText"]}
+            testID="message-push-choice"
+          />
+        </Panel>
+      )}
       <Panel gap="lg">
         <Text>{intl.formatMessage({ id: "news.whoLearns" })}</Text>
         <Text>{intl.formatMessage({ id: "news.noted" })}</Text>
+        {MESSAGES_OFFERED && <Text>{intl.formatMessage({ id: "messagePush.noted" })}</Text>}
       </Panel>
     </ActionScreen>
   );

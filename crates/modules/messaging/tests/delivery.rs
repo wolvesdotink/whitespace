@@ -989,6 +989,31 @@ async fn who_left_or_is_blocked_neither_sends_nor_receives(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn only_a_message_asks_for_pushes_and_only_for_the_devices_that_get_it(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
+    let left = leaving(&mut carol, &[2]);
+    leave(&site, &carol, 7, &left)
+        .await
+        .assert(StatusCode::NO_CONTENT);
+    assert_eq!(site.others.world().arrived, []);
+
+    say(&site, &mut alice, 7)
+        .await
+        .assert(StatusCode::NO_CONTENT);
+    let one = vec![(account(1), vec![bob.id])];
+    assert_eq!(site.others.world().arrived, one);
+    let refused = send(&site, &alice, 7, b"no message").await;
+    refused.assert_refused(400, "malformed");
+    assert_eq!(site.others.world().arrived, one);
+
+    site.others.world().read.clear();
+    queue(&site, &bob).await;
+    assert_eq!(site.others.world().read, [bob.id]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_message_beside_a_commit_counts_before_it_or_not_at_all(pool: PgPool) {
     let site = site(pool).await;
     let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
@@ -1050,19 +1075,21 @@ async fn a_flood_into_one_group_leaves_the_others_a_connection(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(pool: PgPool) {
+async fn a_group_that_fills_a_queue_costs_the_device_that_group_and_no_other(pool: PgPool) {
     let site = site(pool).await;
     let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
     group(&site, &mut alice, 8, &mut [&mut bob, &mut carol]).await;
     group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
-    // As if 9,999 entries waited, with room for two messages by their size.
+    // As if 9,999 entries of one group waited, with room for two messages by
+    // their size.
     let room = i64::try_from(hello(&mut alice).len() * 2).expect("a length");
     sqlx::query(
-        "UPDATE messaging.queues SET waiting = 9999, waiting_bytes = 100 * 1024 * 1024 - $1 \
-         WHERE device_key_id = $2",
+        "UPDATE messaging.members SET waiting = 9999, waiting_bytes = 50 * 1024 * 1024 - $1 \
+         WHERE device_key_id = $2 AND group_id = $3",
     )
     .bind(room)
     .bind(&bob.id.as_bytes()[..])
+    .bind(&[7_u8; 32][..])
     .execute(&site.pool)
     .await
     .expect("fill");
@@ -1081,9 +1108,15 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     // He may have missed that a device was revoked.
     let refused = say(&site, &mut bob, 7).await;
     refused.assert_refused(409, "fell_behind");
+    // The other group still reaches him.
+    open(&mut alice, 8);
+    let sent = say(&site, &mut alice, 8).await;
+    sent.assert(StatusCode::NO_CONTENT);
+    assert_eq!(kinds(&bob).await, ["message", "message"]);
 
     // The welcome that brings him back gets in, and so do a notice and the
     // commit that takes him out of the other group.
+    open(&mut alice, 7);
     let returning = change(&mut alice, &[&bob], &[&bob]);
     let returned = commit(&site, &alice, 7, &returning).await;
     returned.assert(StatusCode::OK);
@@ -1097,6 +1130,7 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     let removed = commit(&site, &alice, 8, &removal).await;
     removed.assert(StatusCode::OK);
     let all = [
+        "message",
         "message",
         "welcome",
         "device_revoked",
@@ -1114,7 +1148,7 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     assert_eq!(kinds(&bob).await, ["message"]);
 
     // The bytes count too, up to the last one.
-    sqlx::query("UPDATE messaging.queues SET waiting = 0")
+    sqlx::query("UPDATE messaging.members SET waiting = 0")
         .execute(&site.pool)
         .await
         .expect("fewer entries");
@@ -1124,4 +1158,36 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     }
     assert_eq!(kinds(&bob).await, ["message", "message"]);
     assert_eq!(queue(&site, &bob).await["fell_behind"], behind);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_that_is_added_again_finds_no_more_room_than_before(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
+    let sent = say(&site, &mut alice, 7).await;
+    sent.assert(StatusCode::NO_CONTENT);
+    let removal = change(&mut alice, &[], &[&bob]);
+    let removed = commit(&site, &alice, 7, &removal).await;
+    removed.assert(StatusCode::OK);
+    merge(&mut alice);
+    let returning = change(&mut alice, &[&bob], &[]);
+    let returned = commit(&site, &alice, 7, &returning).await;
+    returned.assert(StatusCode::OK);
+    merge(&mut alice);
+    let room = async |entries: i64| {
+        let used = "UPDATE messaging.members SET waiting = waiting + $1 WHERE device_key_id = $2";
+        let used = sqlx::query(used).bind(10_000 - entries);
+        let used = used.bind(&bob.id.as_bytes()[..]).execute(&site.pool);
+        used.await.expect("fill");
+    };
+    // The message, the commit and the welcome wait: room for one more.
+    room(4).await;
+    for _ in 0..2 {
+        let sent = say(&site, &mut alice, 7).await;
+        sent.assert(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(waiting(&site, &bob).await.len(), 4);
+    let behind = queue(&site, &bob).await["fell_behind"].clone();
+    assert_eq!(behind, json!([hex(&[7; 32])]));
 }

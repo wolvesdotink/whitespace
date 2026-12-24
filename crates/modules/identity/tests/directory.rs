@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
-use ws_core::{AccountSuspension, KeyDirectory, LookupError};
+use ws_core::{AccountStanding, AccountSuspension, KeyDirectory, LookupError};
 use ws_identity::IdentityDirectory;
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -165,9 +165,15 @@ async fn a_suspension_waits_for_a_publication_and_shows_to_no_stranger(pool: PgP
     assert!(matches!(seen.await, Ok(Some(_))));
     drop(later);
 
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    let both = [account.id, stranger];
+    let barred = directory.barred(&mut conn, &both).await;
+    assert!(matches!(barred.as_deref(), Ok([one]) if *one == account.id));
     // The hub lets a suspended account delete itself, by a layer that this
     // module does not have.
     hub.clock.advance(86_400);
+    let barred = directory.barred(&mut conn, &both).await;
+    assert!(matches!(barred.as_deref(), Ok([])));
     let deleted = hub.delete_account(&account).await;
     deleted.assert_status(StatusCode::ACCEPTED);
 }

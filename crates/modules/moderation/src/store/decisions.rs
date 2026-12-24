@@ -6,9 +6,9 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
-    CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, MessageAttachments,
-    MessagesWarned, OrganisationRemoved, PagePictures, PictureRemoved, PostRemoved,
-    PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved,
+    CollaborationRequests, CommentRemoved, ManifestRecords, MarkedAsAd, MediaDelisting,
+    MessageAttachments, MessagesWarned, OrganisationRemoved, PagePictures, PictureRemoved,
+    PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved,
     PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
     RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
     Standing, StoryRemoved,
@@ -83,6 +83,9 @@ pub(crate) enum Ruling {
     Removed(Basis, Option<Sanction>),
     /// The post stays and loses this topic, by this rule of the guidelines.
     TopicRemoved(Category, String),
+    /// The post or story stays, with the hub's mark that it is an
+    /// advertisement, by the rule [`Category::UnlabelledAd`].
+    MarkedAsAd,
     /// Messages broke the law or a rule. The hub cannot take them back, tells
     /// their author, and does this to the author's account too, if anything.
     Warned(Basis, Option<Sanction>),
@@ -105,6 +108,12 @@ impl Ruling {
                 Some(Ground::Guideline),
                 None,
                 Some(*rule),
+            ),
+            Self::MarkedAsAd => (
+                Outcome::MarkedAsAd,
+                Some(Ground::Guideline),
+                None,
+                Some(Category::UnlabelledAd),
             ),
             Self::AppealUpheld => (Outcome::AppealUpheld, None, None, None),
             Self::AppealRejected => (Outcome::AppealRejected, None, None, None),
@@ -152,6 +161,7 @@ impl Ruling {
             Self::Removed(_, sanction) | Self::Warned(_, sanction) => *sanction,
             Self::NoAction(_)
             | Self::TopicRemoved(..)
+            | Self::MarkedAsAd
             | Self::AppealUpheld
             | Self::AppealRejected => None,
         }
@@ -163,6 +173,7 @@ impl Ruling {
             Self::TopicRemoved(_, topic) => Some(topic),
             Self::NoAction(_)
             | Self::Removed(..)
+            | Self::MarkedAsAd
             | Self::Warned(..)
             | Self::AppealUpheld
             | Self::AppealRejected => None,
@@ -185,6 +196,7 @@ impl Ruling {
             Self::NoAction(reason) => *reason,
             Self::Removed(..)
             | Self::TopicRemoved(..)
+            | Self::MarkedAsAd
             | Self::Warned(..)
             | Self::AppealUpheld
             | Self::AppealRejected => None,
@@ -217,8 +229,8 @@ pub(crate) struct Decision {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Withheld {
     /// Whether it withheld the content, or a field of the profile: false for
-    /// no action, for a removal of content that was gone before it, and for one
-    /// of a topic, which leaves the post.
+    /// no action, for a removal of content that was gone before it, for one of a
+    /// topic and for the mark of an advertisement, which leave the post.
     pub(crate) any: bool,
     /// The fields of the profile it withheld, in order, or the picture of a
     /// page that it withheld alone.
@@ -341,6 +353,12 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
             let topic: Option<String> = row.try_get("topic")?;
             Ruling::TopicRemoved(rule, topic.ok_or_else(inconsistent)?)
         }
+        (
+            Some(Outcome::MarkedAsAd),
+            Some(Ground::Guideline),
+            None,
+            Some(Category::UnlabelledAd),
+        ) => Ruling::MarkedAsAd,
         (Some(Outcome::AppealUpheld), None, None, None) => Ruling::AppealUpheld,
         (Some(Outcome::AppealRejected), None, None, None) => Ruling::AppealRejected,
         _ => return Err(inconsistent()),
@@ -528,6 +546,36 @@ impl Restrictions<'_> {
         Ok(Some(Withheld { any: false, ..told }))
     }
 
+    /// Marks the post or story that `content` is as an advertisement, or with
+    /// `marked` false takes that mark off again. Returns whom to tell, or `None`
+    /// when that changes nothing. Locks as [`Self::withhold`].
+    pub(super) async fn mark_as_ad(
+        &self,
+        conn: &mut PgConnection,
+        content: &Content,
+        marked: bool,
+    ) -> Result<Option<Withheld>, Failure> {
+        let changed = match &content.named {
+            Named::Post(id) => self.posts.mark_as_ad(conn, id, marked).await?,
+            Named::Story(id) => self.stories.mark_as_ad(conn, id, marked).await?,
+            Named::Comment { .. }
+            | Named::Profile(_)
+            | Named::Page { .. }
+            | Named::Request { .. }
+            | Named::Messages(_) => {
+                return Err(Failure::invalid_decision(
+                    "/outcome",
+                    "Only a post or a story has a label to miss.",
+                ));
+            }
+        };
+        if !changed {
+            return Ok(None);
+        }
+        let told = self.published(conn, true, content.author).await?;
+        Ok(Some(Withheld { any: false, ..told }))
+    }
+
     /// Withholds the picture the case of `content` is about, if `page` still
     /// has it.
     pub(super) async fn withhold_picture(
@@ -664,12 +712,14 @@ impl Restrictions<'_> {
 
 /// Decides the case `case_id` for `caller`: takes a topic off a post, see
 /// [`Restrictions::take_topic`], and refuses one that the post does not have
-/// any more, so that nobody loses a topic no moderator saw; for a removal withholds the
+/// any more, so that nobody loses a topic no moderator saw; marks a post or story as an
+/// advertisement, see [`Restrictions::mark_as_ad`], and refuses one that cannot have the mark;
+/// for a removal withholds the
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
 /// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`], [`PictureRemoved`] or
-/// [`RequestRemoved`] for a removal that withheld the content or [`PostTopicRemoved`], and
+/// [`RequestRemoved`] for a removal that withheld the content, [`PostTopicRemoved`] or [`MarkedAsAd`], and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
@@ -718,7 +768,7 @@ pub(crate) async fn decide(
         return Ok(Written::Existing(earlier));
     }
     refuse_match(!known.is_empty(), &content, decision)?;
-    let mut topic_gone = false;
+    let mut nothing_to_do = None;
     let withheld = match (&decision.ruling, &content.named) {
         (Ruling::Removed(..), _) => {
             if !known.is_empty()
@@ -731,8 +781,25 @@ pub(crate) async fn decide(
         }
         (Ruling::TopicRemoved(_, topic), _) => {
             let taken = with.take_topic(&mut tx, &content, topic).await?;
-            topic_gone = taken.is_none();
+            if taken.is_none() {
+                nothing_to_do = Some((
+                    "/topic",
+                    "The post does not have this topic, or it is deleted or withheld. Read it \
+                     again.",
+                ));
+            }
             taken.unwrap_or_default()
+        }
+        (Ruling::MarkedAsAd, _) => {
+            let marked = with.mark_as_ad(&mut tx, &content, true).await?;
+            if marked.is_none() {
+                nothing_to_do = Some((
+                    "/outcome",
+                    "The content is gone, withheld or over, or it has the mark or its author's \
+                     label. Read it again.",
+                ));
+            }
+            marked.unwrap_or_default()
         }
         // No device gives a message back.
         (Ruling::Warned(..), _) => Withheld::default(),
@@ -799,12 +866,9 @@ pub(crate) async fn decide(
     if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
         return Err(Failure::invalid_decision(pointer, detail));
     }
-    // Only now, since a repeat finds the topic gone too.
-    if topic_gone {
-        return Err(Failure::invalid_decision(
-            "/topic",
-            "The post does not have this topic, or it is deleted or withheld. Read it again.",
-        ));
+    // Only now, since a repeat finds the topic gone or the mark there too.
+    if let Some((pointer, detail)) = nothing_to_do {
+        return Err(Failure::invalid_decision(pointer, detail));
     }
     mark(&mut tx, case_id, unfounded).await?;
     if let Ruling::Removed(..) | Ruling::Warned(..) = decision.ruling {
@@ -1075,8 +1139,8 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     if !appeal_case && appeal_outcome {
         return Err(Failure::invalid_decision(
             "/outcome",
-            "A report case takes no_action, removed, topic_removed or warned, not \
-             the outcomes of an appeal case.",
+            "A report case takes no_action, removed, topic_removed, marked_as_ad or warned, \
+             not the outcomes of an appeal case.",
         ));
     }
     Ok(())
@@ -1177,7 +1241,8 @@ pub(super) fn refuse_warning(
 /// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`],
 /// [`ProjectRemoved`] or, for its picture alone, [`PictureRemoved`] for each
 /// account it tells of a page it withheld,
-/// [`PostTopicRemoved`] for one that took a topic off a post,
+/// [`PostTopicRemoved`] for one that took a topic off a post, [`MarkedAsAd`] for one that marked
+/// a post or a story as an advertisement,
 /// [`MessagesWarned`] for a warning whose author the case still names,
 /// and [`ReportDecided`] for each report that still names its reporter. Keeps
 /// what a removal as terrorist content removes, see [`preserve`].
@@ -1255,6 +1320,13 @@ pub(super) async fn record_decision(
     let published = match (restricts, &content.named, account) {
         (false, _, Some(account)) if decision.ruling.topic().is_some() => {
             let event = PostTopicRemoved {
+                case_id: hex(&case_id),
+                account,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+        (false, _, Some(account)) if decision.ruling == Ruling::MarkedAsAd => {
+            let event = MarkedAsAd {
                 case_id: hex(&case_id),
                 account,
             };

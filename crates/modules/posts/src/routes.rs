@@ -39,10 +39,10 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::ordering::{Rule, Topic, explore_hour};
+use crate::ordering::{Rule, explore_hour};
 use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
-use ws_core::HubRecordSigner;
+use ws_core::{HubRecordSigner, Topic};
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
@@ -244,6 +244,12 @@ pub struct PostView {
     /// said. Absent if they said nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<Topic>,
+    /// Hub data, outside every signature: `true` if a moderator found that the
+    /// post is an advertisement without its author's label. A viewer shows it
+    /// as the platform's word, never as the author's. Absent for every other
+    /// post.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// Hub data, outside every signature: whether the post is a highlight of
     /// its author, which no list shows but `GET /posts/highlights/{account}` and
     /// the search. Absent for every other post.
@@ -657,6 +663,7 @@ fn post_views(served: &Served) -> Vec<PostView> {
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
             topic: post.topic,
+            marked_as_ad: post.marked_as_ad,
             highlight: post.places.highlight,
             on_timeline: post.readers.map(|_| post.places.on_timeline),
             readers: post.readers,
@@ -1035,7 +1042,7 @@ async fn put_post(
         directory(&state)?,
         hub(&state)?,
         records(&state)?,
-        media_key(&state)?,
+        Some(media_key(&state)?),
         &signed,
         &post,
         wanted,
@@ -1060,7 +1067,22 @@ async fn put_post(
                 .into_response()
         }
         Outcome::Existing(record) => (StatusCode::OK, Json(view(&record))).into_response(),
+        Outcome::Draft => return Err(Failure::Internal("a publication was a check alone")),
     })
+}
+
+/// For [`ws_core::PostDrafts::check_draft`].
+pub(crate) async fn check_draft(
+    state: &AppState,
+    asked: &SignedRequest,
+    post: &SignedPost,
+) -> Result<bool, Failure> {
+    let (directory, hub, records) = (directory(state)?, hub(state)?, records(state)?);
+    let env = Env::default();
+    let outcome = store::publish(
+        state, directory, hub, records, None, asked, post, None, None, None, &env,
+    );
+    Ok(outcome.await? == Outcome::Draft)
 }
 
 /// Read a post.
@@ -2777,6 +2799,7 @@ mod tests {
                                     author_left: false,
                                 },
                                 topic: None,
+                                marked_as_ad: false,
                                 readers: None,
                             })
                             .collect(),

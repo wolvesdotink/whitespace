@@ -35,11 +35,15 @@ use crate::text;
 use crate::video::{ScanState, VIDEO_TYPES};
 
 mod attachments;
+mod backups;
 mod nodes;
 mod pictures;
 mod relay;
 
 pub use attachments::AttachmentBody;
+pub use backups::{
+    BACKUP_BODY_LIMIT, BackupBody, BackupIndexView, BackupList, BackupReceipt, BackupView,
+};
 pub use nodes::{ConnectBody, NodeView, OwnNodeView};
 pub use pictures::PictureView;
 
@@ -76,6 +80,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
         .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .merge(backups::router())
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
 }
