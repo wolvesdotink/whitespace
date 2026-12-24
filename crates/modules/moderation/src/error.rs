@@ -46,6 +46,8 @@ pub(crate) enum Code {
     OrderUndecided,
     CaseChanged,
     KnownImage,
+    ConversationNotFound,
+    MessagesNotFound,
 }
 
 impl Code {
@@ -88,6 +90,8 @@ impl Code {
             Self::OrderUndecided => "order_undecided",
             Self::CaseChanged => "case_changed",
             Self::KnownImage => "known_image",
+            Self::ConversationNotFound => "conversation_not_found",
+            Self::MessagesNotFound => "messages_not_found",
         }
     }
 
@@ -115,6 +119,8 @@ impl Code {
             | Self::ProjectNotFound
             | Self::RequestNotFound
             | Self::ReportNotFound
+            | Self::ConversationNotFound
+            | Self::MessagesNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound
             | Self::ComplaintNotFound
@@ -186,6 +192,14 @@ impl Failure {
             detail,
             pointer: Some(pointer),
         }
+    }
+
+    /// An `invalid_report` refusal about the message at `place` of a report.
+    pub(crate) fn invalid_message(place: usize, detail: &'static str) -> Self {
+        let code = Code::InvalidReport;
+        let problem = Problem::new(code.status()).with_code(code.as_str());
+        let pointer = format!("/messages/{place}");
+        Self::Problem(problem.with_detail(detail).with_pointer(pointer))
     }
 
     /// An `invalid_decision` refusal about the body member `pointer`.

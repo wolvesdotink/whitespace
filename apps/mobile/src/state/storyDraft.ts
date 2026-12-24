@@ -641,7 +641,7 @@ export class StoryDraftStore {
       const { photo, altText } = draft;
       return this.#api.publishImageStory({ ...run, photo, altText });
     }
-    const recording = this.#recording.composed(draft.recording.words);
+    const recording = this.#recording.composed(draft.recording);
     if (recording === null) return Promise.resolve({ kind: "aborted", resumable });
     const bytes = async (contentId: string) => {
       const file = this.#recording.bytesOf(contentId);

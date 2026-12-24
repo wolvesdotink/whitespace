@@ -1,4 +1,4 @@
-import { List, Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { List, Notice, PillButton, Text, useTheme } from "@whitespace/ui";
 import {
   type ComponentRef,
   useCallback,
@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useIntl } from "react-intl";
+import { type IntlShape, useIntl } from "react-intl";
 import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -15,31 +15,118 @@ import {
   View,
 } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { type FocusTarget, focus, refocus } from "../components/focus";
+import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { commentRoomOf } from "../compose/rules";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { BylineView } from "../page/Timeline";
 import { useStateOf } from "../people/FollowControl";
-import { bylineOf, nameOf } from "../people/PeopleList";
+import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
-import { type AccountApi, constructText } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
+import type { AccountApi, Story } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import { LineView, stateMessage } from "./lines";
-import { MESSAGES_PATH } from "./routes";
-import type { ConversationStore, Thread } from "./store";
+import { useStoriesOfBoth } from "../stories/useStories";
+import { BackupAsk } from "./BackupScreen";
+import { namesIn } from "./group";
+import { type Among, LineView, stateOf } from "./lines";
+import { useAction } from "./MessageField";
+import { MessageWriter } from "./MessagePhoto";
+import { MESSAGES_PATH, reportMessagesHref } from "./routes";
+import type { ConversationStore, Thread, ThreadLine } from "./store";
 import { OpeningState, useConversations } from "./useConversations";
 
 /** How many lines show at first, and how many more each time. */
 const LINES = 50;
 /** From how close to the end, in points, the newest line stays in sight. */
 const NEAR = 40;
+
+/**
+ * What stands on the page of `place`, the account of a person or the id of a
+ * group, and marks it as seen. `account` needs a name also without a line.
+ */
+export function useThread(api: AccountApi, place: string, account: string | null) {
+  const page = useConversations(api, account);
+  const { store, front, phase, conversations } = page;
+  const [most, setMost] = useState(LINES);
+  const [thread, setThread] = useState<Thread | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another array of conversations has other lines.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let live = true;
+    store.read(place, most).then(
+      (read) => live && setThread(read),
+      // The store is gone, as after a sign-out. The next look says so.
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, place, phase, most, conversations]);
+  useEffect(() => {
+    if (front && thread !== null) store.seen(place).catch(() => {});
+  }, [store, place, front, thread]);
+  const { scroll, keep, toEnd } = useEnd();
+  const last = thread?.lines.at(-1);
+  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
+  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
+  useLayoutEffect(() => {
+    if (wroteLast !== null) toEnd();
+  }, [wroteLast, toEnd]);
+  const earlier = () => {
+    keep.current = true;
+    setMost(most + LINES);
+  };
+  return { page, thread, scroll, earlier };
+}
+
+/** The lines, with a button for older ones if there are any, and the question about a backup. */
+export function ThreadLines({
+  api,
+  page: { store, front, uploads },
+  thread,
+  earlier,
+  among,
+  stories,
+}: {
+  api: AccountApi;
+  page: ReturnType<typeof useConversations>;
+  thread: Thread;
+  earlier: () => void;
+  among: Among;
+  stories: readonly Story[];
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <>
+      {/* Above the lines, or the newest one would leave the sight of who did not answer yet. */}
+      {(thread.open !== null || thread.lines.length > 0) && <BackupAsk store={store.backup} />}
+      {thread.earlier && (
+        <PillButton label={intl.formatMessage({ id: "messages.earlier" })} onPress={earlier} />
+      )}
+      {thread.lines.length > 0 && (
+        <View role="list" style={{ gap: theme.space.md }}>
+          {thread.lines.map((line) => (
+            <LineView
+              key={line.key}
+              api={api}
+              store={store}
+              line={line}
+              among={among}
+              front={front}
+              upload={uploads.get(line.key)}
+              stories={stories}
+            />
+          ))}
+        </View>
+      )}
+    </>
+  );
+}
 
 /**
  * What the account and one person wrote to each other, oldest first, with the
@@ -52,39 +139,17 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   const theme = useTheme();
   const linkTo = useLinkTo();
   const leave = useLeave(MESSAGES_PATH);
-  const page = useConversations(api, account);
+  const { page, thread, scroll, earlier } = useThread(api, account, account);
   const { store, front, phase, conversations, people, problem } = page;
   const { blockStore } = storesFor(api);
   useEffect(() => blockStore.watch(account), [blockStore, account]);
   const block = useStateOf(blockStore, account);
-  const [most, setMost] = useState(LINES);
-  const [thread, setThread] = useState<Thread | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another array of conversations has other lines.
-  useEffect(() => {
-    if (phase !== "ready") return;
-    let live = true;
-    store.read(account, most).then(
-      (read) => live && setThread(read),
-      // The store is gone, as after a sign-out. The next look says so.
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [store, account, phase, most, conversations]);
-  useEffect(() => {
-    if (front && thread !== null) store.seen(account).catch(() => {});
-  }, [store, account, front, thread]);
   const byline = people.get(account);
-  const name = isolate(nameOf(byline ?? { kind: "unknown" }, intl));
-  useHeard(api, thread, front, name);
-  const { scroll, keep, toEnd } = useEnd();
-  const last = thread?.lines.at(-1);
-  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
-  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
-  useLayoutEffect(() => {
-    if (wroteLast !== null) toEnd();
-  }, [wroteLast, toEnd]);
+  const nameOf = namesIn(people, intl);
+  const name = nameOf(account);
+  const among = { own: api.account, nameOf, other: account, founder: null };
+  useHeard(api, thread, front, among);
+  const stories = useStoriesOfBoth(api, account);
   const ending = useConfirmation(thread?.open);
 
   if (phase !== "ready" || byline === undefined || thread === null) {
@@ -106,6 +171,7 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
       scroll={scroll}
       actions={
         <Writer
+          api={api}
           store={store}
           account={account}
           name={name}
@@ -136,6 +202,12 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
             onPress={ending.ask}
           />
         )}
+        {thread.lines.some((line) => line.kind === "message" && line.account === account) && (
+          <PillButton
+            label={intl.formatMessage({ id: "report.messagesTitle" })}
+            {...linkTo(reportMessagesHref(account))}
+          />
+        )}
       </View>
       {!wrote && !thread.earlier && (
         <View testID="messages-about">
@@ -146,35 +218,42 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
           />
         </View>
       )}
-      {thread.earlier && (
-        <PillButton
-          label={intl.formatMessage({ id: "messages.earlier" })}
-          onPress={() => {
-            keep.current = true;
-            setMost(most + LINES);
-          }}
-        />
-      )}
-      {thread.lines.length > 0 && (
-        <View role="list" style={{ gap: theme.space.md }}>
-          {thread.lines.map((line) => (
-            <LineView key={line.key} line={line} own={api.account} name={name} />
-          ))}
-        </View>
-      )}
+      <ThreadLines
+        api={api}
+        page={page}
+        thread={thread}
+        earlier={earlier}
+        among={among}
+        stories={stories}
+      />
       <OpeningState store={store} phase={phase} problem={problem} />
     </ActionScreen>
   );
+}
+
+/** What is said of a message: its text, or that it is a photo, with its description. */
+function heardOf({ text, photo }: Extract<ThreadLine, { kind: "message" }>, intl: IntlShape) {
+  if (photo === undefined) return text ?? intl.formatMessage({ id: "messages.unreadable" });
+  return text
+    ? intl.formatMessage({ id: "messages.photoOf" }, { description: isolate(text) })
+    : intl.formatMessage({ id: "timeline.imageWithoutAlt" });
 }
 
 /**
  * Says each message that comes while the page shows, once and all of one look
  * together, and else what became of the last one that this device sent.
  */
-function useHeard(api: AccountApi, thread: Thread | null, front: boolean, name: string): void {
+export function useHeard(
+  api: AccountApi,
+  thread: Thread | null,
+  front: boolean,
+  among: Among,
+): void {
   const intl = useIntl();
   const { announcer } = storesFor(api);
   const before = useRef<Thread | null>(null);
+  const names = useRef(among);
+  names.current = among;
   useEffect(() => {
     if (!front || thread === null) return;
     const { current } = before;
@@ -183,19 +262,31 @@ function useHeard(api: AccountApi, thread: Thread | null, front: boolean, name: 
     const known = new Map(current.lines.map((line) => [line.key, line]));
     // Not the older lines that a person asked for.
     const from = thread.lines.findLastIndex((line) => known.has(line.key)) + 1;
-    const texts = thread.lines.slice(from).flatMap((line) => {
-      if (line.kind !== "message" || line.account === api.account) return [];
-      return line.text ?? intl.formatMessage({ id: "messages.unreadable" });
-    });
-    if (texts.length > 0) {
-      return announcer.say("messages.heard", { name, text: isolate(texts.join("\n")) });
+    const heard: { readonly account: string; readonly texts: string[] }[] = [];
+    for (const line of thread.lines.slice(from)) {
+      if (line.kind !== "message" || line.account === api.account) continue;
+      const text = heardOf(line, intl);
+      const last = heard.at(-1);
+      if (last?.account === line.account) last.texts.push(text);
+      else heard.push({ account: line.account, texts: [text] });
+    }
+    const { nameOf } = names.current;
+    const [first, ...rest] = heard.map(({ account, texts }) => ({
+      name: nameOf(account),
+      text: isolate(texts.join("\n")),
+    }));
+    if (first !== undefined) {
+      const others = rest.map((one) => intl.formatMessage({ id: "messages.heard" }, one));
+      const text = [first.text, ...others].join("\n");
+      return announcer.say("messages.heard", { name: first.name, text });
     }
     const last = thread.lines.findLast((line) => line.kind === "message");
     const was = last === undefined ? undefined : known.get(last.key);
     if (last?.kind !== "message" || was?.kind !== "message") return;
     if (was.state === last.state) return;
-    announcer.say(stateMessage(last, api.account), { name, date: dateOf(last.at) });
-  }, [api.account, announcer, thread, front, name, intl]);
+    const { id, whose } = stateOf(last, names.current);
+    announcer.say(id, { name: nameOf(whose), date: dateOf(last.at) });
+  }, [api.account, announcer, thread, front, intl]);
 }
 
 /** Keeps the end of the content in sight, unless the person reads further up. */
@@ -246,20 +337,6 @@ export function useEnd() {
   return { scroll, keep, toEnd };
 }
 
-/** One action at a time, and why the last one did not do it. */
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<Problem | "not_reachable" | null>(null);
-  const run = async (action: () => Promise<Problem | "not_reachable" | null>) => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(null);
-    setFailed(await action().catch((): Problem => ({ kind: "unexpected" })));
-    setBusy(false);
-  };
-  return { busy, failed, setFailed, run };
-}
-
 type Ending = ReturnType<typeof useConfirmation>;
 
 /** Asks whether to end the conversation `id`. */
@@ -301,6 +378,7 @@ function EndQuestion({
  * conversation takes the place of each.
  */
 function Writer({
+  api,
   store,
   account,
   name,
@@ -308,6 +386,7 @@ function Writer({
   ending,
   blocked,
 }: {
+  api: AccountApi;
   store: ConversationStore;
   account: string;
   name: string;
@@ -316,17 +395,12 @@ function Writer({
   blocked: boolean;
 }) {
   const intl = useIntl();
-  const [text, setText] = useState(store.drafts.get(account) ?? "");
-  const write = (next: string) => {
-    store.drafts.set(account, next);
-    setText(next);
-  };
-  const { busy, failed, setFailed, run } = useAction();
-  useUnloadGuard(!blocked && (text.trim() !== "" || (busy && open !== null)));
+  const { busy, failed, run } = useAction();
   const field = useRef<FocusTarget>(null);
-  const fieldRef = useCallback((input: FocusTarget | null) => {
-    field.current = input;
-  }, []);
+  // The field guards what stands in it itself.
+  const away = open === null || ending.confirming;
+  const began = store.draftOf(account).trim() !== "" || store.photoOf(account) !== null;
+  useUnloadGuard(!blocked && away && began);
   const start = useRef<FocusTarget>(null);
   // The button or the field that had the focus is gone.
   const was = useRef(open);
@@ -367,54 +441,7 @@ function Writer({
       </>
     );
   }
-  // Messaging protocol section 9.1: as much as a comment.
-  const room = commentRoomOf(text);
-  const send = () =>
-    run(async () => {
-      // A look for messages can hold this up for seconds. What stays in the
-      // field meanwhile would go twice, and what somebody adds would be lost.
-      write("");
-      focus(field.current);
-      const answer = await store.send(open, constructText(text));
-      // What did not go comes back, before what was written since, also for
-      // the next conversation if this one is over.
-      const since = store.drafts.get(account) ?? "";
-      if (answer !== null) write(since === "" ? text : `${text}\n${since}`);
-      return answer === "over" ? null : answer;
-    });
-  const problem = failed === "not_reachable" ? null : failed;
-  const error =
-    problem?.kind === "message_text"
-      ? intl.formatMessage(messageOf(problem))
-      : room.kind === "over"
-        ? intl.formatMessage({ id: "messages.tooLong" }, { over: room.over })
-        : undefined;
   return (
-    <>
-      <TextField
-        ref={fieldRef}
-        testID="message-text"
-        label={intl.formatMessage({ id: "messages.label" })}
-        value={text}
-        onChangeText={(next) => {
-          write(next);
-          setFailed(null);
-        }}
-        multiline
-        {...(room.kind === "left" && {
-          hint: intl.formatMessage({ id: "compose.left" }, { left: room.left }),
-        })}
-        {...(error !== undefined && { error })}
-      />
-      {problem !== null && problem.kind !== "message_text" && <ProblemNotice problem={problem} />}
-      <View style={{ flexDirection: "row" }}>
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: busy ? "messages.sending" : "messages.send" })}
-          disabled={busy || room.kind === "empty" || room.kind === "over"}
-          onPress={() => void send()}
-        />
-      </View>
-    </>
+    <MessageWriter ref={field} api={api} store={store} place={account} name={name} open={open} />
   );
 }

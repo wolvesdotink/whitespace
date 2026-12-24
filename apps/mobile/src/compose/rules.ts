@@ -31,9 +31,16 @@ export const COMMENT_MAX = 2000;
 /** The most grapheme clusters the words over a story's picture may hold (stories protocol section 7.5). */
 export const WORDS_MAX = 120;
 
+export const GROUP_NAME_MAX = 50;
+
 /** How much room a comment's text leaves, counted as for a post, after construction. */
 export function commentRoomOf(text: string): Room {
   return roomIn(text, COMMENT_MAX);
+}
+
+/** How much room the name of a group leaves (messaging protocol section 9.7). */
+export function groupNameRoomOf(text: string): Room {
+  return roomIn(text, GROUP_NAME_MAX);
 }
 
 /** How much room the text leaves, counted as the hub counts it, after construction. */

@@ -12,8 +12,8 @@ use super::bodies::{
     ComplaintReceived, NewOpenComplaint, NewReport, OwnReportList, ReportCode, ReportReceived,
 };
 use super::parse::{
-    EMAIL_MAX_CHARS, EXPLANATION_MAX_CHARS, NAME_MAX_CHARS, code_of, complaint_text, parse_code,
-    parse_report, person_of, unsigned_json,
+    EMAIL_MAX_CHARS, EXPLANATION_MAX_CHARS, NAME_MAX_CHARS, code_of, complaint_text, malformed,
+    parse_code, parse_report, person_of, unsigned_json,
 };
 use super::people::{complaint_received, report_list};
 use super::{PROBLEM, answer, reporting};
@@ -58,6 +58,11 @@ pub(super) async fn post_open_report(
 ) -> Result<Response, Failure> {
     let body: NewReport = unsigned_json(&body)?;
     let code = code_of(body.request_id.as_deref())?;
+    if body.group_id.is_some() {
+        return Err(malformed(
+            "Messages are reported by a member of their conversation, signed in.",
+        ));
+    }
     let report = parse_report(body)?;
     let with = reporting(&state)?;
     let tx = begin_write(state.pool()).await?;

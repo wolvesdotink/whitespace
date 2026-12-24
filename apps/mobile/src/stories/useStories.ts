@@ -37,6 +37,26 @@ export function useShownStories(api: AccountApi, stories: readonly Story[]): rea
 }
 
 /**
+ * The stories of the signed-in account and of `account` that still show, for
+ * the lines of a conversation that answer one. Read once, as the page opens and
+ * whether or not a line answers a story: a read for such a line would tell the
+ * hub what the message is, which it cannot read.
+ */
+export function useStoriesOfBoth(api: AccountApi, account: string): readonly Story[] {
+  const [stories, setStories] = useState<readonly Story[]>([]);
+  useEffect(() => {
+    const stop = new AbortController();
+    const reads = [api.account, account].map((one) => api.readStories(one, stop.signal));
+    void Promise.all(reads).then((answers) => {
+      if (stop.signal.aborted) return;
+      setStories(answers.flatMap((answer) => (answer.ok ? answer.value.stories : [])));
+    });
+    return () => stop.abort();
+  }, [api, account]);
+  return useShownStories(api, stories);
+}
+
+/**
  * Whether `account` has a story that verified and still shows. A read
  * that fails shows nothing, as an account without stories does. Leaving
  * the screen stops the read.

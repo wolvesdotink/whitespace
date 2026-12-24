@@ -16,9 +16,11 @@ import { refusalOf } from "../staff/refusal";
 import {
   fieldValues,
   type Kind,
+  numbersOf,
   type OrderView,
   PROFILE_FIELDS,
   type ProfileField,
+  photosOf,
   postParts,
   removedKind,
   type Shown,
@@ -42,6 +44,8 @@ export type ReportView = components["schemas"]["ReportView"];
 
 /** The outcomes offered for a case that a report, an order or a list of known pictures started. */
 export const REPORT_OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
+/** The outcomes a report case of messages offers: the hub cannot take one back. */
+const MESSAGES_OUTCOMES = ["no_action", "warned"] as const satisfies readonly Outcome[];
 /** The outcomes an appeal case offers. */
 export const APPEAL_OUTCOMES = [
   "appeal_upheld",
@@ -71,6 +75,7 @@ export const RULES = [
   "intellectual_property",
   "privacy",
   "spam",
+  "unlabelled_ad",
   "other",
 ] as const satisfies readonly Rule[];
 
@@ -109,6 +114,8 @@ export interface Draft {
   readonly matched: boolean | null;
   /** The parts of a profile chosen as at fault, in any order. */
   readonly fields: readonly ProfileField[];
+  /** The places of the messages chosen as at fault, from 0, in any order. */
+  readonly messages: readonly number[];
   readonly ground: Ground | null;
   readonly law: string;
   readonly rule: Rule | null;
@@ -132,6 +139,7 @@ export const EMPTY_DRAFT: Draft = {
   known: [],
   matched: null,
   fields: [],
+  messages: [],
   ground: null,
   law: "",
   rule: null,
@@ -195,6 +203,7 @@ export type Field =
   | "matched"
   | "not_followed"
   | "fields"
+  | "messages"
   | "ground"
   | "law"
   | "rule"
@@ -210,6 +219,7 @@ export const FIELD_ERRORS = {
   matched: "decide.error.matched",
   not_followed: "decide.error.not_followed",
   fields: "decide.error.fields",
+  messages: "decide.error.messages",
   ground: "decide.error.ground",
   law: "decide.error.law",
   rule: "decide.error.rule",
@@ -236,22 +246,41 @@ export function explanationFits(text: string): boolean {
 
 /**
  * The outcomes the form offers for a case that `startedBy` started, or none
- * for an unknown kind; `topic` says that the decision can take one off.
+ * for an unknown kind; `topic` says that the decision can take one off, and
+ * `unlabelled` that it can mark the content as an advertisement.
  */
 export function caseOutcomesFor(
   startedBy: string,
   kind: string | null = null,
   topic = false,
+  unlabelled = false,
 ): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
-  if (["report", "order", "scan"].includes(startedBy))
-    return topic ? [...REPORT_OUTCOMES, "topic_removed"] : REPORT_OUTCOMES;
+  if (["report", "order", "scan"].includes(startedBy)) {
+    if (kind === "messages") return MESSAGES_OUTCOMES;
+    return [
+      ...REPORT_OUTCOMES,
+      ...(topic ? (["topic_removed"] as const) : []),
+      ...(unlabelled ? (["marked_as_ad"] as const) : []),
+    ];
+  }
   return [];
 }
 
 /** The topic of `content` that a decision can take off, or `null` for a post without one and for anything else. */
 export function topicOf(content: Shown): string | null {
   return content.kind === "post" ? (content.topic ?? null) : null;
+}
+
+/** Whether a decision can mark `content` as an advertisement: a post or a story without its author's label and without the mark. */
+export function lacksLabel(content: Shown): boolean {
+  if (content.kind === "post") {
+    const { read, markedAsAd } = content;
+    return read?.kind === "verified" && !read.post.paidPartnership && !markedAsAd;
+  }
+  if (content.kind !== "story" || content.shown?.kind !== "story") return false;
+  const { story, state, markedAsAd } = content.shown;
+  return state === "live" && !story.paidPartnership && !markedAsAd;
 }
 
 /**
@@ -261,6 +290,11 @@ export function topicOf(content: Shown): string | null {
 export function notFollowedFor(orders: readonly OrderView[], me: string): readonly NotFollowed[] {
   const own = orders.some(({ staff }) => staff === me);
   return NOT_FOLLOWED.filter((reason) => reason !== "not_an_order" || !own);
+}
+
+/** Whether `outcome` finds the content at fault, and so takes a ground and can restrict its author. */
+export function findsFault(outcome: Outcome | null): outcome is "removed" | "warned" {
+  return outcome === "removed" || outcome === "warned";
 }
 
 /**
@@ -329,6 +363,8 @@ export function outcomeHintOf(
     return t(`decide.outcome_${outcome}_hint`);
   }
   if (outcome === "topic_removed") return t("decide.outcome_topic_removed_hint");
+  if (outcome === "marked_as_ad")
+    return t("decide.outcome_marked_as_ad_hint", { kind: content.kind });
   if (outcome !== "removed" || chosen === "no_action") return null;
   if (content.kind === "profile") {
     const { shown } = content;
@@ -376,6 +412,8 @@ function takesNothing(content: Shown): boolean {
       const { shown } = content;
       return shown?.kind === "gone" || (shown?.kind === "request" && shown.state === "gone");
     }
+    case "messages":
+      return false;
   }
 }
 
@@ -395,7 +433,7 @@ export function staysInternal(draft: Draft, content: Shown): boolean {
 /**
  * Whether the form offers to delist the media of `content`, `ordered` by an
  * authority or not. Not for a comment, a profile, a page or a request, which have none,
- * nor for a post or a story the page knows to hold none, or to have ended or
+ * nor for messages without a photo, nor for a post or a story the page knows to hold none, or to have ended or
  * gone: the hub then delists nothing. Not by an order against terrorist
  * content, which can turn out wrong. A part of a post this version cannot
  * show may be media.
@@ -414,11 +452,20 @@ export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null
     case "project":
     case "request":
       return false;
+    case "messages":
+      return photosOf(content.shown) > 0;
     case "story": {
       const { shown } = content;
       return shown !== null && (shown.kind !== "story" || shown.story.content.kind !== "text");
     }
   }
+}
+
+/** Whether `draft` takes the photos of the chosen messages off the platform and none of them has one. */
+function delistsNoPhoto({ ground, delist, messages, ordered }: Draft, content: Shown): boolean {
+  if (content.kind !== "messages" || ground !== "illegal" || !delist) return false;
+  const all = content.shown?.kind === "messages" ? content.shown.messages : [];
+  return offersDelisting(content, ordered) && !messages.some((place) => all[place]?.photo != null);
 }
 
 /**
@@ -480,16 +527,19 @@ export function bodyOf(
   if (outcome === "removed" && (unnamed || (spared && !atFault.includes("picture")))) {
     fields.push("fields");
   }
-  if (outcome === "removed" && ground === null) fields.push("ground");
+  const acts = findsFault(outcome);
+  if (outcome === "warned" && draft.messages.length === 0) fields.push("messages");
+  if (acts && ground === null) fields.push("ground");
+  if (acts && delistsNoPhoto(draft, content)) fields.push("delist_media");
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
-  if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
-  if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
+  if (acts && ground === "illegal" && !lawOk) fields.push("law");
+  if (acts && ground === "guideline" && rule === null) fields.push("rule");
   const { closing } = draft;
   // A page names nobody the hub could suspend.
   const sanction =
     content.kind === "organisation" || content.kind === "project" ? null : draft.sanction;
   const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
-  if (outcome === "removed") {
+  if (acts) {
     if (sanction === "suspend" && until === null) fields.push("suspend_until");
     if (sanction === "close" && closing === null) fields.push("close_account");
   }
@@ -500,17 +550,22 @@ export function bodyOf(
     const topic = topicOf(content);
     return { ok: true, body: { outcome, topic, ground: "guideline", rule: "other", explanation } };
   }
+  if (outcome === "marked_as_ad") {
+    return { ok: true, body: { outcome, ground: "guideline", rule: "unlabelled_ad", explanation } };
+  }
   const about = known ? { known_images: [...draft.known] } : {};
-  if (outcome !== "removed") {
+  if (!acts) {
     const why = { ...about, ...(refuses && { not_followed: draft.notFollowed }) };
     const { unfounded } = draft;
     const of = outcome === "no_action" && Object.keys(unfounded).length > 0 ? { unfounded } : {};
     return { ok: true, body: { outcome, ...why, explanation, ...of } };
   }
+  const messages = draft.messages.toSorted((one, other) => one - other);
   const named = {
     ...about,
     ...(known && { matched: draft.matched }),
     ...(atFault.length > 0 && { fields: atFault }),
+    ...(outcome === "warned" && { messages }),
   };
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
@@ -543,9 +598,10 @@ export function removalOf(
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed", sanction: null }, content, 0);
+  const outcome = content.kind === "messages" ? "warned" : "removed";
+  const checked = bodyOf({ ...draft, outcome, sanction: null }, content, 0);
   if (!checked.ok) return checked;
-  const { outcome: _removed, ...removal } = checked.body;
+  const { outcome: _taken, ...removal } = checked.body;
   return { ok: true, removal };
 }
 
@@ -561,12 +617,16 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
  */
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
   const of = removedKind(kind, body.fields);
+  const rule = t(`category.${body.rule ?? "other"}`);
+  const delist = body.delist_media === true ? "yes" : "no";
+  const ground = body.ground ?? "guideline";
+  const warned = { ...numbersOf(body.messages ?? []), ground, rule, delist };
   const decision =
     body.outcome !== "removed"
-      ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "" })
+      ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "", ...warned })
       : body.ground === "guideline"
-        ? t("decide.question_guideline", { kind: of, rule: t(`category.${body.rule ?? "other"}`) })
-        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
+        ? t("decide.question_guideline", { kind: of, rule })
+        : t(delist === "yes" ? "decide.question_delist" : "decide.question_illegal", {
             kind: of,
           });
   const basis = body.close_account ?? null;
@@ -641,6 +701,7 @@ export function sentWith<F>(
 const POINTERS = new Map<string | null, Field>([
   ["/explanation", "explanation"],
   ["/fields", "fields"],
+  ["/messages", "messages"],
   ["/ground", "ground"],
   ["/matched", "matched"],
   ["/law", "law"],
@@ -666,8 +727,8 @@ const ORDERED = new Set<string | null>([
   "/delist_media",
 ]);
 
-/** What the hub's answer to a case's decision means. `case_closed` is a decision made first. */
-export function sentOf(error: ApiError): Sent<Field> {
+/** What the hub's answer to the decision `body` of a case means. `case_closed` is a decision made first. */
+export function sentOf(error: ApiError, body?: Pick<NewDecision, "outcome">): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
     if (problem.is("case_changed"))
@@ -684,6 +745,8 @@ export function sentOf(error: ApiError): Sent<Field> {
       return { kind: "refused", refusal: "decide.no_prior_suspension", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const { pointer } = problem.read();
+    if (pointer === "/outcome" && body?.outcome === "marked_as_ad")
+      return { kind: "refused", refusal: "decide.not_marked", certain: true };
     // The form keeps these rules of every order it shows, so another joined the case.
     if (ORDERED.has(pointer))
       return { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true };
@@ -716,6 +779,8 @@ export function unseenImagesOf(content: Shown): number {
     case "project":
     case "request":
       return 0;
+    case "messages":
+      return Math.max(photosOf(content.shown) - content.seen, 0);
     case "story": {
       const { shown, seen } = content;
       return shown?.kind === "story" && shown.story.content.kind === "image" && seen === 0 ? 1 : 0;
@@ -761,6 +826,10 @@ export function unseenOf(t: Format, content: Shown): string | null {
       return content.shown === null || content.shown.kind === "request"
         ? null
         : t("decide.unseen_post", { kind });
+    case "messages":
+      if (content.shown === null) return null;
+      if (content.shown.kind !== "messages") return t("decide.unseen_post", { kind });
+      break;
   }
   const images = unseenImagesOf(content);
   return images === 0 && parts === 0 ? null : t("decide.unseen_parts", { kind, images, parts });

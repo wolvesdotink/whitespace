@@ -19,10 +19,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
-use ws_core::{ManifestRecords, ManifestUse, Recording};
+use ws_core::{ManifestRecords, ManifestUse, Recording, UsageKind};
 use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Trial};
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
@@ -37,7 +37,7 @@ use ws_protocol::{
 };
 use ws_storage::{
     ByteRange, FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError,
-    ProviderOptions, Refusal, UploadPolicy,
+    ProviderOptions, Refusal, SinkFuture, UploadPolicy, UsageReport, UsageSink,
 };
 
 use common::*;
@@ -418,7 +418,8 @@ impl World {
             backend.clone(),
             PgStateStore::new(provider_pool.clone())
                 .renewed_by(PROVIDER, ws_media::renewed_objects)
-                .withheld_by(ws_media::withheld),
+                .withheld_by(ws_media::withheld)
+                .attached_by(ws_media::attached_objects),
             HubKeys::new(grant_key.verifying_key().clone()),
             clock.clone(),
             options,
@@ -635,6 +636,73 @@ async fn what_only_a_deleted_post_named_is_served_to_nobody(pool: PgPool) {
 /// What moderators alone need is served to nobody, and the sweep leaves its
 /// bytes for as long as they need it. A reversal serves it again. To its
 /// account, a manifest that only a case keeps is a deleted one.
+/// The bytes served that a metering step reports to its account and in all.
+#[derive(Default)]
+struct Served(Mutex<(u128, u128)>);
+
+impl UsageSink for Served {
+    fn record<'a>(
+        &'a self,
+        _: &'a mut Transaction<'static, Postgres>,
+        report: &'a UsageReport,
+    ) -> SinkFuture<'a> {
+        let served = UsageKind::ServedBytes;
+        let own = report.accounts.iter().filter(|row| row.2 == served);
+        let all = report.platform.iter().filter(|row| row.1 == served);
+        let sums = (own.map(|row| row.3).sum(), all.map(|row| row.2).sum());
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = sums;
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_sent_an_attachment_never_learns_that_it_was_read(pool: PgPool) {
+    let world = World::new(pool.clone()).await;
+    let creator = world.site.creator(account(1), 1).await;
+    let group = [0x77; 32];
+    sqlx::query("INSERT INTO test_posts.members VALUES ($1, $2)")
+        .bind(&group[..])
+        .bind(&REQUEST_KEY_ID[..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let attach = async |bytes: &[u8]| {
+        let id = ContentId::of(bytes).to_text();
+        let body = json!({"group_id": hex(&group), "content_id": id, "size": bytes.len()});
+        let body = body.to_string().into_bytes();
+        let caller = Some(creator.account);
+        let reply = world
+            .site
+            .call_with("POST", "/media/attachments", caller, body);
+        reply.await.assert_status(StatusCode::OK);
+    };
+    // The uploader's app also asks for a grant for a post, so the provider
+    // takes either for a photo of one.
+    let [before, after, posted] = [(1, 2_000), (2, 2_000), (3, 10)].map(|(n, len)| object(n, len));
+    let before_id = world.upload(&creator, &before).await;
+    attach(&before).await;
+    attach(&after).await;
+    let after_id = world.upload(&creator, &after).await;
+    let posted_id = world.upload(&creator, &posted).await;
+    let sink = Arc::new(Served::default());
+    let meter = async || {
+        let step = world.provider.meter(sink.clone() as Arc<dyn UsageSink>);
+        step.await.unwrap_or_else(|err| panic!("{err}"));
+    };
+    meter().await;
+    for id in [before_id, after_id, posted_id] {
+        bytes_of(&world.provider, id).await;
+    }
+    // An ended one is served until its last lease ends.
+    let path = format!("/media/attachments/{}", before_id.to_text());
+    let ended = world.site.call("DELETE", &path, Some(creator.account));
+    ended.await.assert_status(StatusCode::NO_CONTENT);
+    world.set_clock(START + 60).await;
+    meter().await;
+    let served = *sink.0.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(served, (10, 4_010));
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_photo_that_moderators_alone_need_is_served_to_nobody_and_stays(pool: PgPool) {
     let world = World::new(pool).await;

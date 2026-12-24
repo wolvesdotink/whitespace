@@ -44,7 +44,7 @@ export function AccountNotices({
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const { devices, push, replacement, kept } = storesFor(api);
+  const { devices, push, replacement, kept, newNotifications } = storesFor(api);
   const cutOff = useSnapshot(kept).length > 0;
   const { meta, first } = useSnapshot(devices);
   const { said, seen: replacements } = useSnapshot(replacement);
@@ -104,14 +104,18 @@ export function AccountNotices({
       // A page that is open already reads nothing by itself. A sign-in that it
       // finds shows above the page the press leads to.
       look();
-      void push.opens(texts).then((path) => router.navigate(path));
+      const anythingNew = async () => {
+        await newNotifications.check();
+        return newNotifications.getSnapshot();
+      };
+      void push.opens(texts, anythingNew).then((path) => router.navigate(path));
     });
     return () => {
       front.remove();
       clearInterval(daily);
       stop();
     };
-  }, [api, devices, push, replacement, router, texts]);
+  }, [api, devices, newNotifications, push, replacement, router, texts]);
   // The list of devices says the same, with the way to block one.
   const reminder =
     someone !== null &&

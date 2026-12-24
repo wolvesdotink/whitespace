@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use sqlx::PgConnection;
-use ws_core::{AppState, Caller, Standing, hex};
+use ws_core::{AppState, Caller, Conversations, LookupFuture, Standing, hex};
 use ws_mls::{CheckedCommit, CommitChange, DeviceKeyAnswer, HubError, HubGroup};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
@@ -270,7 +270,7 @@ pub async fn create(
         return Err(HubError::EpochConflict.into());
     }
     let creator = [(caller.key_id(), caller.account())];
-    add_members(&mut tx, &checked.group, &creator).await?;
+    add_members(&mut tx, &checked.group, &creator, &BTreeSet::new()).await?;
     deliver_commit(state, tx, caller, &checked, &origin).await?;
     Ok((checked.group, checked.epoch))
 }
@@ -351,22 +351,31 @@ pub async fn leave(
     Ok(tx.commit().await?)
 }
 
-/// Makes `devices` members of `group`, also those that were and come back.
+/// Makes `devices` members of `group`, also those that were and come back. What
+/// still waits for one from an earlier membership counts from the start.
 async fn add_members(
     conn: &mut PgConnection,
     group: &GroupId,
     devices: &[(KeyId, AccountId)],
+    first: &BTreeSet<AccountId>,
 ) -> Result<(), sqlx::Error> {
     let (keys, accounts) = columns(devices);
+    let invited = devices.iter().map(|(_, account)| first.contains(account));
     sqlx::query(
-        "INSERT INTO messaging.members (group_id, device_key_id, account) \
-         SELECT DISTINCT $1::bytea, d.* FROM unnest($2::bytea[], $3::bytea[]) AS d \
+        "INSERT INTO messaging.members \
+             (group_id, device_key_id, account, invited, waiting, waiting_bytes) \
+         SELECT DISTINCT $1::bytea, d.*, w.* \
+         FROM unnest($2::bytea[], $3::bytea[], $4::bool[]) AS d (device, account, invited), \
+             LATERAL (SELECT count(*), coalesce(sum(octet_length(m.data)), 0) \
+                 FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id \
+                 WHERE e.device_key_id = d.device AND m.group_id = $1) AS w \
          ON CONFLICT (group_id, device_key_id) \
-         DO UPDATE SET fell_behind = FALSE, leaving = FALSE",
+         DO UPDATE SET fell_behind = FALSE, leaving = FALSE, invited = EXCLUDED.invited",
     )
     .bind(&group[..])
     .bind(&keys)
     .bind(&accounts)
+    .bind(invited.collect::<Vec<_>>())
     .execute(conn)
     .await?;
     Ok(())
@@ -391,26 +400,19 @@ async fn deliver_commit(
     checked: &Checked,
     origin: &Origin,
 ) -> Result<(), Failure> {
-    let blocks = state
-        .block_check()
-        .ok_or(Failure::Internal("the app has no block check"))?;
-    for account in &checked.change.new_accounts {
-        let is_new = |two: &Vec<Vec<u8>>| two.iter().all(|id| id != account.as_bytes());
-        if origin.direct.as_ref().is_some_and(is_new) {
+    let group = &checked.group;
+    let (change, after) = (&checked.change, &checked.accounts);
+    if let Some(two) = &origin.direct {
+        let third = |account: &AccountId| two.iter().all(|id| id != account.as_bytes());
+        if change.new_accounts.iter().any(third) {
             return Err(Failure::refuse(
                 Code::DirectChatFull,
                 "Nobody joins the two accounts of a direct chat.",
             ));
         }
-        // Nobody blocks themselves, so the account may stand among the others.
-        let blocked = blocks.blocked_among(&mut tx, account, &checked.accounts);
-        if !blocked.await?.is_empty() {
-            return Err(not_reachable(account));
-        }
     }
-    let group = &checked.group;
-    let (change, after) = (&checked.change, &checked.accounts);
-    founder::apply(
+    // Before the blocks, of which a member that brings nobody in learns nothing.
+    let first = founder::apply(
         state,
         &mut tx,
         caller.account(),
@@ -420,6 +422,16 @@ async fn deliver_commit(
         after,
     )
     .await?;
+    let blocks = state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))?;
+    for account in &first {
+        // Nobody blocks themselves, so the account may stand among the others.
+        let blocked = blocks.blocked_among(&mut tx, account, after);
+        if !blocked.await?.is_empty() {
+            return Err(not_reachable(account));
+        }
+    }
 
     let added = checked.change.added.iter();
     let added: Vec<_> = added.map(|d| (d.key_id, d.account)).collect();
@@ -433,7 +445,7 @@ async fn deliver_commit(
         .bind(&checked.gone)
         .execute(&mut *tx)
         .await?;
-    add_members(&mut tx, group, &added).await?;
+    add_members(&mut tx, group, &added, &first).await?;
 
     // An older welcome is of no use to a device that is gone or gets a new one.
     let overtaken = [&checked.gone[..], &added_keys[..]].concat();
@@ -531,4 +543,62 @@ async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, s
     .execute(conn)
     .await?;
     Ok(dropped.rows_affected() > 0)
+}
+
+/// Who is in a conversation, for other modules.
+#[derive(Debug, Clone, Copy)]
+pub struct ConversationRecords;
+
+impl Conversations for ConversationRecords {
+    fn is_member<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a GroupId,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM messaging.members WHERE group_id = $1 AND account = $2)
+                     OR EXISTS (SELECT 1 FROM messaging.groups
+                                WHERE group_id = $1 AND direct @> ARRAY[$2])",
+            )
+            .bind(&group_id[..])
+            .bind(&account.as_bytes()[..])
+            .fetch_one(conn)
+            .await?)
+        })
+    }
+    fn can_send<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a GroupId,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM messaging.members WHERE group_id = $1
+                                AND device_key_id = $2 AND NOT revoked AND NOT leaving)",
+            )
+            .bind(&group_id[..])
+            .bind(&key_id.as_bytes()[..])
+            .fetch_one(conn)
+            .await?)
+        })
+    }
+
+    // Whatever takes the last such device deletes the group ([`drop_abandoned`]).
+    fn goes_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a GroupId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM messaging.groups WHERE group_id = $1)",
+            )
+            .bind(&group_id[..])
+            .fetch_one(conn)
+            .await?)
+        })
+    }
 }

@@ -5,7 +5,7 @@ use sqlx::{PgConnection, PgPool};
 use ws_protocol::AccountId;
 
 use super::cases::{COMPLAINT_SECS, CaseReport, case_report};
-use super::{Content, content, content_columns};
+use super::{Content, content, content_columns, messages};
 use crate::error::Failure;
 
 /// Reports a page of the export holds.
@@ -179,10 +179,12 @@ pub(crate) async fn export_owned_removals(
 }
 
 /// Takes the account off the cases about its content, with the words of its
-/// profile and those it wrote in requests to work together, off its reports, off its complaints, off the decisions about an
+/// profile, those it wrote in requests to work together and the messages it
+/// sent, off its reports, off its complaints, off the decisions about an
 /// organisation it owned and off the orders that name its profile, in batches,
 /// each its own transaction. The rows stay. A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    messages::drop_of(pool, account).await?;
     for sql in [
         "UPDATE moderation.cases
          SET author = NULL, handle = NULL, display_name = NULL, bio = NULL, goal = NULL,

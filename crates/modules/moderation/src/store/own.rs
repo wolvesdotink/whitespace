@@ -15,8 +15,8 @@ use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
 use super::unfounded::unfounded;
 use super::{
-    Content, Named, PAGE, PageSources, Person, Received, begin, content, content_columns,
-    exported_pages_of, id16, pages_of, received,
+    CaseMessage, Content, Named, PAGE, PageSources, Person, Received, begin, content,
+    content_columns, exported_pages_of, id16, messages, pages_of, received,
 };
 use crate::error::Failure;
 use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, Unfounded, hex};
@@ -28,6 +28,8 @@ pub(crate) struct Statement {
     pub(crate) content: Content,
     /// When the author sent the content, if the case knows it.
     pub(crate) sent_at: Option<i64>,
+    /// The messages a warning is about, while the hub holds them.
+    pub(crate) messages: Vec<CaseMessage>,
     pub(crate) decided: Decided,
     pub(crate) complaint: Complaint,
     /// When a moderator reversed the decision on a complaint, if one did.
@@ -80,7 +82,8 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// Up to [`PAGE`] decisions that restrict `author`, content they wrote or the
 /// page of an organisation as [`pages_of`] says, after `after`, newest first: a removal that
 /// withheld it, suspended them or closed their account, and each removal from
-/// a profile, also one that withheld nothing. A decision of no action
+/// a profile, also one that withheld nothing, and each warning for messages.
+/// A decision of no action
 /// restricts nothing, and a removal of other content
 /// that was gone before it restricted nothing the author had not removed
 /// themselves. One as terrorist content is listed all the same, since the hub
@@ -154,7 +157,7 @@ async fn listed(
                 c.sent_at, d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
-                d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
+                d.counted_removals, d.fields, d.messages, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
                 d.matched, d.untold, d.topic,
                 (SELECT coalesce(d.told_at, d.decided_at) + $7 FROM moderation.preserved p
@@ -166,6 +169,7 @@ async fn listed(
            AND NOT d.untold
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                 OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist
+                OR d.outcome IN ('warned', 'marked_as_ad')
                 OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
            AND ($6::bytea[] IS NULL OR c.content_id = ANY($6))
@@ -184,6 +188,7 @@ async fn listed(
     let case_ids = case_ids(&rows)?;
     let reversed = reversals(conn, &case_ids).await?;
     let lodged = lodged(conn, Party::Author, &Person::Account(*author), &case_ids).await?;
+    let mut warned = messages::warned(conn, &case_ids).await?;
     let statements = rows
         .iter()
         .zip(&case_ids)
@@ -202,6 +207,7 @@ async fn listed(
                 case_id: id16(case_id.clone())?,
                 content: content(row)?,
                 sent_at: row.try_get("sent_at")?,
+                messages: warned.remove(case_id).unwrap_or_default(),
                 decided,
                 complaint,
                 reversed_at: reversed.get(case_id).copied(),
@@ -344,6 +350,10 @@ pub(crate) enum Verdict {
     Removed(Ground),
     /// The post stays and lost its topic, on this ground.
     TopicRemoved(Ground),
+    /// The post or story stays, marked as an advertisement, on this ground.
+    MarkedAsAd(Ground),
+    /// The moderator warned the author of the messages, on this ground.
+    Warned(Ground),
 }
 
 impl Verdict {
@@ -357,6 +367,8 @@ impl Verdict {
             (Some(Outcome::NoAction), None) => Ok(Self::NoAction),
             (Some(Outcome::Removed), Some(ground)) => Ok(Self::Removed(ground)),
             (Some(Outcome::TopicRemoved), Some(ground)) => Ok(Self::TopicRemoved(ground)),
+            (Some(Outcome::MarkedAsAd), Some(ground)) => Ok(Self::MarkedAsAd(ground)),
+            (Some(Outcome::Warned), Some(ground)) => Ok(Self::Warned(ground)),
             _ => Err(inconsistent()),
         }
     }

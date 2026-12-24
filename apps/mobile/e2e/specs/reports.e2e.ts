@@ -6,12 +6,11 @@
 // nothing but its signed read and the complaint. A person reports the page
 // of an organisation from the page itself, and its owner reads the removal.
 
-import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
+import { loadCrypto, type StaffKey } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
-import type { Stack } from "../harness/stack";
 import {
   isolated,
   newProfile,
@@ -21,7 +20,13 @@ import {
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { createOrganisation, decideComplaint, ownAuthor, recordHubRequests } from "../support/hub";
+import {
+  createOrganisation,
+  decideComplaint,
+  ownAuthor,
+  ownerOf,
+  recordHubRequests,
+} from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -50,15 +55,6 @@ const REASONS = "The post still threatens a neighbour by name.";
 function onDay(id: MessageId, seconds: number, content = "post"): string {
   const intl = createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" });
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content });
-}
-
-/** The hub's first owner, who moderates, and how they sign. */
-function ownerOf(stack: Stack, ownerKey: StaffKey) {
-  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
-  const hubRootKey = Buffer.from(stack.hubRootKey, "base64url");
-  const signer = ownerKey.staffSigner({ hubRootKey, staffId: stack.firstOwner });
-  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
-  return { owner, signer };
 }
 
 test("a reporter reads what became of their report, with the redress, complains from the page, and reads the removal in its place @desktop", async ({

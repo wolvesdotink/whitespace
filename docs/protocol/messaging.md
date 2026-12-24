@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups, commits and application messages, puts them into the queue of each device and serves the tree for a welcome. It tags each application message for a later report (section 12.2). `ws_mls::Messenger` runs a device's conversations of two accounts, also when their devices change (section 19, step 6). `packages/crypto` runs it against the hub for the app, whose screens are behind a constant (step 7).
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, verifies credentials, and keeps a device's MLS state sealed at rest. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups, commits and application messages, puts them into the queue of each device and serves the tree for a welcome. It tags each application message for a later report (section 12.2). `ws_mls::Messenger` runs a device's direct chats and groups, also when their devices change (section 19, steps 6 and 8). `packages/crypto` runs it against the hub for the app, whose screens are behind a constant (steps 7 and 8).
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -111,7 +111,9 @@ It can:
 An attacker who holds a device and its keys can, until the owner revokes the device key and a member removes its leaves:
 
 - read and send messages in every group the device belongs to, and open attachments whose keys it received.
-- certify new MLS keys, publish key packages, join new conversations as the account, and add accounts of its own to the account's groups. Those stay after the device is removed, visible as members, until a member removes them.
+- certify new MLS keys, publish key packages and join new conversations as the account.
+- add accounts of its own to the groups that the account founded, and take people out of them (section 7.4). Added accounts stay after the device is removed, visible as members, until the founder removes them.
+- leave every conversation of the account, also the groups that it founded. Nobody brings the account back into them (section 7.4).
 
 It cannot, once a commit has removed the device:
 
@@ -136,6 +138,7 @@ It can:
 - withhold a welcome, so a new device cannot join a conversation.
 - show two members different commits for one epoch, which splits the group (section 8.8).
 - say that a device waits to be added. Section 7.7 limits what members do on its word.
+- let any member bring people into a group and take them out, name another account as the founder, and take a commit that brings back an account that left. Who may change a group is a rule of the hub alone (section 7.1). The devices show who came and went, and a device refuses a welcome into a conversation that its own account left.
 - learn the membership and traffic patterns of every conversation.
 - drain key packages of an account by fetching them without using them. Rate limits on key package requests bound this (section 6.4).
 
@@ -325,14 +328,14 @@ One neutral code, `not_reachable`, covers every refusal of this kind: a block in
 
 The messaging module asks the social module about blocks through `BlockCheck` in ws-core.
 
-In a group that is no direct chat, a device that processes a welcome into a group its account was not in, and finds an account there that its person blocks, MUST join and then leave (section 7.8). This happens when the block came after the hub accepted the Add, or with a hostile hub. The group sees a leave and no reason. In a direct chat it stays, as after a block made later: the hub takes no message in either direction, and the conversation works again after an unblock.
+In a group that is no direct chat, a device that processes a welcome into a group its account was not in, and finds an account there that its person blocks, MUST join and then leave (section 7.8). The tree does not tell whether the account was in it before, so the hub says so with the welcome, and no longer once another device of the account has acknowledged its own: a block made since then changes nothing for a member. This happens when the block came after the hub accepted the Add. The group sees a leave and no reason. In a direct chat it stays, as after a block made later: the hub takes no message in either direction, and the conversation works again after an unblock.
 
 Decision: a device stays in a direct chat across a block. Rejected alternative: it leaves there too. That ends the conversation for good and tells the other person, and it does not protect from a hostile hub, since a device knows its blocks from the hub alone.
 
 A block made after a conversation exists:
 
 - In a direct chat, the hub refuses further application messages in both directions with `not_reachable`, as it does to an account that it closed, and still accepts commits, so that a revoked device can be removed. The history stays on both devices, and both accounts stay in the group.
-- In a group, both accounts stay members. The blocker's app hides the other's messages locally. The group does not learn of the block.
+- In a group, both accounts stay members. The blocker's app says that the other wrote, and does not keep what, also for the time after an unblock. A name that a blocked founder gives the group is hidden in the same way, and the old one stays, or the founder could go on writing to the blocker in the name. The group does not learn of the block.
 
 Decision: this is the smallest rule. It limits the effect of a mid-conversation block to what the blocker's device can do alone. Rejected alternative: removing one account from the group when the other blocks it. That changes the group for every member, tells the group that a block happened, and raises the question of which account to remove.
 
@@ -383,6 +386,10 @@ Only the founder removes a device of another account that could stay. The hub re
 
 So a group goes on after its founder left. An account that the founder removed can be added again.
 
+The hub does not check that a device which a commit removes and adds again fell behind. So a hostile member can cut any device off, with a commit that adds it again and brings a broken welcome. Section 8.9 applies.
+
+The founder cannot take out an account whose devices are all revoked, only once it is back with another one. The hub sees the same commit as for the devices alone, after which any member brings the account back (section 7.7). The founder's device says so and sends nothing. For an account that the hub closed the device cannot tell, and the account can come back with a new device once the hub opens it again. Rejected for now: a field beside the commit that says what the founder means. The members' devices, which offer the account's next device to the group, would each have to learn of it too.
+
 ### 7.7 A person's new device joining their conversations
 
 A new device generates and certifies its MLS key and publishes key packages (sections 5 and 6). The hub tells the members of each group of its account that the device waits to be added. A device of any member fetches a key package for it, checks the leaf (section 5.3) and commits the Add, and the hub delivers the welcome. The new device cannot read messages sent before it joined.
@@ -432,7 +439,7 @@ A device fetches its queue with a signed request and acknowledges entries by num
 
 A sender that gets no answer encrypts the message again with the same message id (section 9.1) and sends it again. The receivers show it once.
 
-A device whose queue is full does not block the group: the hub drops further entries for that device, remembers that the device fell behind, and tells it so at its next fetch (`fell_behind`). The device comes back through section 7.7. A welcome, a notice (section 5.5) and the commit that removes the device always get in: the first is the way back, without the second the device goes on writing to a leaf that has to go, and after the third the device has no place in the group in which it could fall behind. Until then the hub refuses its application messages in the group with `fell_behind`: among what it missed may be the notice of a revoked device, for which it would still encrypt. No sender gets a refusal for another device's queue. Section 17, question 12, covers a member who fills the queue of others on purpose.
+The room in a queue counts for each group alone (section 13.2). A device for which a group has no room left does not block the group: the hub drops further entries of the group for that device, remembers that the device fell behind in it, and tells it so at its next fetch (`fell_behind`). What its other conversations send still reaches it. The device comes back through section 7.7. A welcome, a notice (section 5.5) and the commit that removes the device always get in: the first is the way back, without the second the device goes on writing to a leaf that has to go, and after the third the device has no place in the group in which it could fall behind. Until then the hub refuses its application messages in the group with `fell_behind`: among what it missed may be the notice of a revoked device, for which it would still encrypt. No sender gets a refusal for another device's queue. Section 13.3 covers a member who fills the queue of others on purpose.
 
 ### 8.4 Stale epoch for an application message
 
@@ -440,7 +447,7 @@ The hub refuses an application message of an earlier epoch than the group's curr
 
 ### 8.5 Retention
 
-Decision: the hub keeps undelivered entries for 30 days and then drops them, and the device has fallen behind, as with a full queue. Rejected alternative: 7 days, which would lose messages for anyone who leaves a secondary device at home for a week. Section 13.2 bounds the size of a queue.
+Decision: the hub keeps undelivered entries for 30 days and then drops them, and the device has fallen behind, as with a full queue. Rejected alternative: 7 days, which would lose messages for anyone who leaves a secondary device at home for a week. Section 13.2 bounds what one group may put into a queue.
 
 ### 8.6 The ratchet tree
 
@@ -462,7 +469,7 @@ The hub checks, before it accepts anything:
 4. For a `PublicMessage`: the sender leaf is the leaf of the device that signed the request, the signature verifies with that leaf's key, and the message applies to the hub's tree by RFC 9420, section 12.2.
 5. For a commit: the sender is a member, not an external joiner, and the proposals are Adds, by value and at most 32, and Removes. Anything else gives `forbidden_proposal`: an Update, a pre-shared key, a ReInit, an external init or a change of the group context extensions. One hostile member could otherwise commit an external sender, on which every honest member's guard fails. An empty commit, which updates the committer's leaf, is allowed.
 6. Every new leaf, in an Add or in the commit's path, passes sections 5.3 and 6.1, so that no hostile member can commit a leaf that the others refuse. The path keeps the account of the committer's leaf, and every key in it is an ML-KEM-1024 key (section 5.3). No two nodes of the tree the commit leads to have the same encryption key: OpenMLS refuses to join a group with such a tree.
-7. The commit respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome of our cipher suite that covers every added device, or none if it adds no device.
+7. The commit respects the founder's rule (sections 7.4 and 7.6) and brings back no account that left (`account_left`, section 7.4). It respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome of our cipher suite that covers every added device, or none if it adds no device.
 8. For an application message: the `authenticated_data` field is exactly 32 bytes (the franking commitment, section 12.2). Otherwise: `malformed`.
 
 A message that fails is refused and the epoch does not advance. The members make checks 5 and 6 as well, against a hostile hub.
@@ -502,6 +509,7 @@ Message types:
 | 2 | story reply | a reply to a story |
 | 3 | attachment | an attachment reference |
 | 128 | deletion | a request to delete a message |
+| 129 | group name | the name of the group |
 
 Code 0 is invalid. Other codes are unknown in version 1. A device that receives an unknown type MUST keep the message and show a fallback ("this message is not supported by your version"), so that a conversation does not lose messages when one device is older.
 
@@ -525,6 +533,7 @@ A receiver MUST check each received application data in this order, and shows no
    - Type 2 (story reply): story id algorithm byte other than `0x01`: `unsupported_algorithm`. Text length 0: `malformed`. Valid UTF-8 by the format rule of posts section 9.1. Same text limits.
    - Type 3 (attachment): content id algorithm byte other than `0x01`: `unsupported_algorithm`. Location count 0: `malformed`; above 4: `over_limit`. A provider id listed twice: `malformed`. Media type 0: `malformed`. Caption: valid UTF-8 by the format rule of posts section 9.1. Same text limits.
    - Type 128 (deletion): the body length MUST be exactly 32 bytes.
+   - Type 129 (group name): text length 0 or a line break: `malformed`. Valid UTF-8 by the format rule of posts section 9.1.
 
 ### 9.3 Text message (type 1)
 
@@ -552,6 +561,10 @@ The story id names the story the reply answers. The app shows the reply in the c
 
 Decision: a story reply is allowed only in a direct chat with the story's author. A story reply in a group of three or more is refused by the sender's app. The hub cannot enforce this, since it cannot read the plaintext. A receiver that sees a story reply in a group SHOULD show it as a text message.
 
+Nothing proves that the story exists or whose it is. A receiver looks for the id among the live stories of the two accounts of the chat and shows the story it finds there, unless it is one of the sender's own. For any other id it says only that the message answers a story.
+
+A device MUST NOT let the hub see which story a message answers: not in the request that sends it, and not by what it reads to show it. The hub can guess from the order of the requests that a message answers one: the first message to an account, sent right after a read of its stories, comes from the viewer. A person who reports a story reply shows the hub its plaintext, and the story id in it, which the hub does not keep (moderation section 1.3). A device that reads stories to show them beside replies reads them for every direct chat it opens, and loads no picture there, because that request names the picture.
+
 ### 9.5 Attachment reference (type 3)
 
 | Field | Type | Rule |
@@ -565,7 +578,7 @@ Decision: a story reply is allowed only in a direct chat with the story's author
 | text length | `u16` | 0 to 65535 |
 | text | `bytes[text length]` | an optional caption, UTF-8, by the format rule of posts section 9.1 |
 
-The key is inside the encrypted MLS application message, so only group members can decrypt the attachment. Section 10 defines how the blob is created and stored. The nonce is not carried separately: `SymmetricKey::seal` writes it in front of the sealed bytes, and the receiver reads it from there. The locations list the providers where the blob can be fetched, as a media manifest's entries list their locations (storage section 7.3), so a receiver on a self-hosted node can find the bytes.
+The key is inside the encrypted MLS application message, so only group members can decrypt the attachment. Section 10 defines how the blob is created and stored. The nonce is not carried separately: `SymmetricKey::seal` writes it in front of the sealed bytes, and the receiver reads it from there. The locations list the providers where the blob can be fetched, as a media manifest's entries list their locations (storage section 7.3). In this version that is the hub's own provider (section 10.2).
 
 ### 9.6 Deletion (type 128)
 
@@ -581,6 +594,19 @@ The key is inside the encrypted MLS application message, so only group members c
 Every recipient device that holds the message marks it as deleted and stops showing it.
 
 The deletion reaches every device that processes it, and nothing else: not a device that stays offline, not a copy made outside the app. The hub does not learn which message was deleted. If the message held an attachment, the sender's device also asks the hub to end the attachment (section 10.4).
+
+### 9.7 Group name (type 129)
+
+| Field | Type | Rule |
+|---|---|---|
+| text length | `u16` | 1 to 65535 |
+| text | `bytes[text length]` | UTF-8, by the format rule of posts section 9.1, without a line break |
+
+The name holds from this message on. A receiver takes it only from a device of the founder (section 7.1) and ignores any other. It shows the group by its members until it has a name. A composer allows 50 grapheme clusters and 1000 bytes.
+
+A new device has no key of the message that brought the name, so a device of the founder sends it again after each commit that added a device.
+
+Decision: the name is an encrypted message. Rejected alternative: a field at the hub, which would read what a group calls itself.
 
 ## 10. Attachments
 
@@ -606,19 +632,25 @@ Decision: media type code 32 for `application/octet-stream`, used for encrypted 
 
 No manifest is needed: the reference inside the conversation carries everything a recipient needs, and leases keep the blob (section 10.4).
 
+Decision: the grant names the hub's own provider, also for an account that uploads to a storage node of its own. Rejected alternative: the account's node. Whoever opens the conversation would show that person's computer their network address, and could not see the attachment while it is off. The hub's relay hides that address, but serves only what a post or a story names, and not every hub has it.
+
+What the hub learns from an attachment: the account that uploads it, the conversation, the content id, the size of the sealed blob, when it was granted and when the uploader ended it. It knows the uploading device for as long as it keeps the grant's row, and until the next metering step how many bytes of the content id it served, which it then adds to a total of all objects. It does not learn what the attachment is or which message names it, unless a member reports that message. Its provider sees the network address of whoever downloads a content id, as for any object.
+
 ### 10.3 Scanning
 
 Decision: the hub does not scan messaging attachments, because it cannot decrypt them. It scans public media at publication (storage section 8). The only moderation path for messages is reporting (section 12).
 
-A reported message carries the attachment's key, so a moderator can decrypt and view it. If it is illegal, the hub delists the content id (storage section 16), and providers that follow the delist feed stop serving it. The same file sealed under another key has another content id, so delisting does not catch it. The moderation protocol ties `delist_media` to a post's manifest and needs a change (section 18, item 3).
+A reported message carries the attachment's key, so a moderator can decrypt and view it. If it is illegal, the hub delists the content id (storage section 16), and providers that follow the delist feed stop serving it. The same file sealed under another key has another content id, so delisting does not catch it. Sections 1.3, 3.7 and 5 of [moderation](moderation.md) have how.
 
 ### 10.4 Lifetime and deletion
 
 The hub signs leases for an attachment's blob, as it does for any object (storage section 10.4). The lease names the uploader's account, which the hub knows from the grant request, and the blob counts in that account's footprint. The hub sends the first lease when it signs the grant, since the upload hold ends after six hours and the hub cannot see whether a message ever names the blob.
 
-Decision: attachment leases last 90 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 90 days later: no lease ends early (storage section 10.4). Rejected alternative: permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
+Decision: attachment leases last 30 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 30 days later, or once no case needs a reported message with them any more: no lease ends early, or a sender could take an attachment away from a moderator right after a report. 30 days is also how long a queue keeps a message (section 8.3), so every device that still gets the message can load its attachment, unless the hub deleted the uploader's account or delisted the content id. A conversation has members while a device in it can send. A blob that was never uploaded gets no second lease. Rejected alternatives: 90 days, which would keep a photo that was deleted for everyone for three months. Permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
 
 When an account is deleted, its leases are not renewed, and the hosted provider drops its bytes at once (storage section 10.4). What a receiver saved on its device stays there.
+
+Known limit: whoever left a group, or was taken out of it, keeps the messages they got with the keys of their attachments, and can load those while the hub renews the leases. The provider asks nobody who downloads a content id for a membership.
 
 ## 11. Backups
 
@@ -626,7 +658,7 @@ When an account is deleted, its leases are not renewed, and the hosted provider 
 
 Only the recovery phrase opens a backup (plan, "Messaging"). Each device writes a backup of its own, in two kinds of object: the index (section 11.3) and the parts (section 11.4). It holds:
 
-- The conversations of the device, with their group ids and the other accounts in them.
+- The conversations of the device, with their group ids, whether each is a direct chat or a group, the other accounts in them and the name of a group.
 - Their messages: the plaintext, with the sender, the time, whether the hub took it, and for a received message what a report of it needs (section 12.2).
 - Attachment references with their keys, as part of the plaintext, without the blobs. A restored device fetches a blob again as long as its lease holds.
 
@@ -636,6 +668,7 @@ It does not hold:
 - MLS signing keys. A restored device generates new keys and rejoins its groups.
 - A message that this device sends and that the hub has neither taken nor refused yet. It goes into a later backup, once its state is final: a full part is never written again (section 11.4), so the message would stay "waiting" in it for good.
 - A message that this device could not read, of which it has no plaintext.
+- A photo that never reached a provider, such as one that the hub refused. Its reference names no place to load it from.
 - When devices joined or left a conversation. This says something about a group that the restored device is no member of.
 
 ### 11.2 The backup key
@@ -651,8 +684,6 @@ backup key  = the ML-KEM-1024 key pair of the 64-byte seed backup_seed (d, then 
 `root_seed` is the 32-byte seed that the phrase encodes, which is the seed of the root key (identity section 6.1), and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode, over the 33 bytes of the parts. The phrase then gives two key pairs: the root key straight from the seed, and the backup key through this label, which nothing else uses. Neither tells anything about the other.
 
 A device has the seed only while the account holder creates the account or types the phrase (identity section 6.2). It then derives the pair, keeps the public half, and wipes the private half with the root key, after it opened what it wants to restore. So what a signed-in device holds opens no backup, its own included.
-
-Where the sealed data lies and its layout are to be defined before the next part of step 11 (section 19).
 
 **The statement.** The root key signs which key the devices seal to. This is an envelope of storage section 6:
 
@@ -684,7 +715,7 @@ Verifying, with the account's current root key as the verifier pinned it (direct
 
 **What a device does with an older one.** It keeps the statement it holds, as received. Before a backup it reads the account's root key and changes from the directory, as before any check with the root key, and then the hub's statement:
 
-- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase has the new root key in memory then and signs it.
+- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase signs it together with the root key change, while it has the new root key in memory, and brings it once the hub recorded the change.
 - The number is lower than the held one's, or the same with another key. The device goes on sealing to the key it holds, and sends the hub the held statement again.
 - There is none. If the device holds one of the current root key, it sends that.
 
@@ -719,7 +750,20 @@ The index says what a device backed up. It is signed first and sealed then.
 | parts | part reference[] | see below |
 | extensions | extension list | storage section 6.6 |
 
-A conversation is the group id (`bytes[32]`), the number of the other accounts in it (`u8`), their account ids (`bytes[16]` each) and an extension list. The accounts are those that the device last knew. A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
+A conversation, as the device last knew it:
+
+| Field | Type | Rule |
+|---|---|---|
+| group id | `bytes[32]` | |
+| kind | `u8` | 0 direct chat, 1 group; another one is `malformed` |
+| other account | `bytes[16]` | only in a direct chat |
+| name length | `u16` | only in a group, in bytes, 0 without a name |
+| name | `bytes[name length]` | only in a group, by the rules of a group name (section 9.2) |
+| account count | `u8` | only in a group |
+| other accounts | `bytes[16]` each | only in a group |
+| extensions | extension list | storage section 6.6 |
+
+A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
 
 Verifying, with the key of the device that wrote it:
 
@@ -746,10 +790,13 @@ Opening, with the pair that the phrase gives: more bytes than the largest index 
 Decisions:
 
 - **Sign, then seal.** The device that replaces the phrase has both phrases in its hands for a moment. It opens each index of the account with the old one and seals it to the new one, and each keeps the signature of the device that wrote it, also of a device that is gone. Rejected: a signature over the sealed bytes, which that device could not renew for another one. The hub could check such a signature, but it knows from the signed request which device brings an index.
+- **It seals them after the hub recorded the change.** Until then either phrase can hold, and the person has both. If the app stops in between, each device that stays signed in writes its own backup to the new key within a day, also with no new message. For the others the person types both phrases once more, and keeps the old one until then. Rejected: before the change, after which the old phrase, if it still holds, opens nothing. Rejected: two sealed indexes for each device at the hub, which then serves one that the old phrase opens until somebody deletes it.
+- **It checks the signature of each index first, as a restore does, and leaves it on.** The index verifies after as it did before. One that does not verify stays as it is, and the result counts it apart. Rejected: sealing whatever opens, with which the new phrase opens something that no device of the account wrote.
 - **A signature at all.** The backup key is public to the hub, so without one the hub could write a history that nobody lived, and seal it.
 - **The index of a revoked device counts.** What a person restores is most often the history of a phone that is gone. So a thief who holds a signed-in device can leave false messages in its backup, as they can in the conversations themselves.
 - **At most 512 KiB**, the limit of every envelope. That is room for 7500 full parts, millions of messages. Rejected: a larger limit for this one structure, which every reader of envelopes would have to know.
 - **No sign that a newer index exists.** The hub can hand out an old one. The app says up to when the messages go, from written at. A new device has nobody else to ask.
+- **The kind and the name of a group are in the index.** A group that all others but one left would otherwise come back as a direct chat with that one, and every group without its name. Both lie inside the sealed index, so the hub learns neither. Rejected: a message with the name in a part, since the lines of a conversation are its messages, and a device may have joined after the name was sent.
 - **The hub learns** which backup key an index is sealed to, its size, and the parts, which the device names beside it so that the hub keeps them. It does not learn which conversations are in it.
 
 ### 11.4 The parts
@@ -785,9 +832,15 @@ Decisions:
 - **The group id in each line.** Rejected: a number into the list of the index, which would name another conversation once the list changes, while the part stays.
 - **The place beside the time.** The time of a sent message comes from the clock of the device and that of a received one from the hub. Sorted by time alone, an answer could stand above its question. With two backups of one conversation the reader sorts by time across them, because their places count differently.
 
-### 11.5 What a restored device can read
+### 11.5 Where a backup lies
 
-A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7).
+The parts are objects at the hub's provider, with a grant and a lease as for an attachment (sections 10.2 and 10.4) but without a conversation. `PUT /media/backups` brings the sealed index and the content ids of its parts, and the hub renews the leases of the parts while an index of the account names them. It keeps one index for each device, the last one, and returns them to the devices of the account only. `crates/modules/media/README.md` has the routes, limits and decisions.
+
+A new device that has the phrase lists the indexes, opens those it can, loads their parts and verifies all of it. Its own first backup brings all messages in parts of its own, since their places count differently there. `PUT /media/backups/{device_key_id}` brings an index sealed to another key (section 11.3), and `DELETE` ends one backup. A device that is new (identity section 9.7) ends its own only, so the restored one deletes those it took over once it is no longer new, and only those of devices that are signed out.
+
+### 11.6 What a restored device can read
+
+A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7). Until then it shows them as restored and sends nothing: it is no member, and the hub refuses its messages.
 
 ## 12. Reporting abuse
 
@@ -820,7 +873,11 @@ where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 
 
 The hub keeps sender account, sender device key id, received at and tag beside the ciphertext in each queue, delivers them with it, and keeps nothing of them after. The queue entry names the group too. The epoch and the commitment are not repeated in it: they stand unencrypted in the `PrivateMessage`, and the hub has checked the epoch there against the group. Every device that gets the message gets the same tag. Commits, proposals, welcomes and notices have none.
 
-A device that wants to be able to report the message keeps the tag, the opening key and every tagged field with it, unchanged. A message without a tag cannot be reported.
+A device keeps the tag, the opening key and every tagged field with each message it receives and shows, unchanged, so that a person can report it. It keeps the plaintext too if a composer would not make the same bytes from the message, because the text breaks a rule for composers (it is over a limit, is not in NFC, has white space at an end or too many line breaks) or an extension stands behind it. A message without a tag cannot be reported, nor can the name of a group, one that the device cannot show, or one that it received before it kept these fields. Nothing need be kept with a message of one's own.
+
+What a device has checked when it keeps them: the sender is the one of the MLS leaf (step 1 of section 9.2), the epoch is that of the group, and the plaintext opens the commitment (step 3). It cannot check the tag, since only the hub can make one: a hub that hands out a wrong tag, or changes the time beside it, refuses the report of its own message later.
+
+Decision: a device keeps the plaintext only where it differs. Rejected alternative: with each message, which would store each text twice.
 
 **The franking key.** Only the hub's server process holds it. When the hub changes the key, it keeps the old ones, as many as there are, for as long as it accepts reports of messages from their time, and the check of section 12.4 tries each. A key that leaked is accepted no longer.
 
@@ -835,6 +892,8 @@ Decision: no time limits an old key. Rejected alternative: a key accepts only ti
 **What a hostile receiver can do.** It cannot forge a tag for another sender or change the sender in a report, because it does not hold the franking key.
 
 **What a hostile hub can do.** It cannot test guesses of a short plaintext against the commitment or link equal plaintexts, because each commitment uses a fresh key that travels encrypted. It can forge a tag for any sender, since it holds the franking key. This is acceptable: moderation is the hub's own, and the tag convinces nobody else.
+
+**What the hub's answer tells.** Whether it takes a report or refuses it says whether the messages are genuine. So the hub checks them for a member of the conversation alone (section 12.4): somebody to whom a member passed a message on, with its evidence, learns nothing from it. A member learns it, also about a message that their own device did not keep.
 
 For the external crypto review: that one commitment opens to one plaintext, also when the sender picks the key, relies on keyed BLAKE3 resisting collisions under keys the adversary chooses. That is more than its use as a MAC. The BLAKE3 paper targets 128-bit collision resistance for all its modes (its section 4.1) and does not treat this use by name.
 
@@ -851,22 +910,35 @@ It does not disclose:
 
 - Other messages in the conversation.
 - The group's secrets or other members' keys.
-- Other members' identities, unless they appear in the reported message text.
+- Other members' identities, unless they appear in the reported message text or a reported message answers one of theirs: the plaintext then names their account, which the hub does not keep.
 
-The reporter chooses which messages to include.
+The reporter chooses which messages to include, at most 20. A message of the reporter's own cannot be among them: a report is about one other account, and the hub refuses any other. Section 1.3 of [moderation](moderation.md) has the request, and what the hub keeps of it.
+
+Decision: only a member reports, by the hub's own list: an account with a device in the group, or one of the two of a direct chat, also after it left. The tag does not say who received the message, so the evidence alone would let anybody report who got it from a member. Rejected alternative: to believe the evidence alone.
+
+Decision: the name of a group cannot be reported in this version. It is a message of its founder with a tag like any other, but a case shows texts and photos, and a warning about a name has no words yet. Rejected alternative: to take it as a text, which would show staff and the founder a message that nobody wrote.
+
+Decision: once the hub has deleted a conversation because everybody left (section 7.8), nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation or leaves a group.
 
 ### 12.4 Moderation checks
 
 The hub, which holds the franking key, checks each reported message before a moderator sees it:
 
+Before the first step it asks whether the reporter is a member (section 12.3), and answers anybody else `conversation_not_found`, whatever the messages are.
+
 1. It recomputes the commitment from the opening key and the plaintext in the report: `BLAKE3_keyed(opening_key, plaintext)`. The report carries no commitment of its own.
 2. It recomputes the tag from the franking key, the tagged fields and that commitment. It compares in constant time, and does so with every franking key it accepts. If none gives the tag in the report, the hub refuses the report: the plaintext is not the one the sender committed to, a tagged field was changed, or the key of that time is gone.
+3. It reads the plaintext by section 9.2, and refuses anything but a text or a photo.
 
-If it matches, the plaintext is what the account and device in the tag sent to the group at that time.
+If all three hold, the plaintext is what the account and device in the tag sent to the group at that time.
+
+What the check cannot tell, such as whether messages are missing between the reported ones, stands in section 3.8 of [moderation](moderation.md).
+
+Decision: the hub keeps the text, the time and what the message says of its photo, and drops the evidence once the check passed. Rejected alternative: to keep the evidence for a second check, which would need the old franking keys for as long as a case stays and would hold the conversation's id beside it.
 
 ### 12.5 What the reported person is told
 
-The statement of reasons of moderation section 6, which never says who reported. For a message, the hub can delist an attachment by its content id, and suspend or close the account. It cannot delete the message from the members' devices.
+The statement of reasons of moderation section 6: the messages the decision is about with their times, the reasons, and that a report led to it, never who reported or in which conversation. The hub can warn the person, and suspend or close the account. It cannot delete the message from the members' devices. It can delist the photos of these messages by their content ids (section 10.3), and the statement says so.
 
 ## 13. Limits and abuse
 
@@ -876,10 +948,12 @@ The statement of reasons of moderation section 6, which never says who reported.
 |---|---|
 | Sending messages (application messages) | 60 per minute per account per group, 300 per minute per account across all groups |
 | Sending commits | 10 per minute per account per group |
+| What messages, commits and new groups bring into queues | 32 MiB per day per account in all groups together, as base64url in the requests, and nothing counts as less than 6 KiB |
 | Publishing key packages | 100 per hour per device |
 | Fetching key packages | 50 requests per hour per account; 2 packages per day per source account per target device (section 6.4) |
-| Queue fetch (pulling messages) | 120 per minute per device |
+| The queue | 240 requests per minute per account, fetches, trees and acknowledgements of all its devices together |
 | Creating groups | 10 per hour per account |
+| Attachments | a grant for at most 200 new ones in 24 hours per account |
 
 ### 13.2 Size limits
 
@@ -895,15 +969,15 @@ The statement of reasons of moderation section 6, which never says who reported.
 | Attachment blob (encrypted) | 100 MiB |
 | Part of a backup, sealed (section 11.4) | 1 MiB |
 | Index of a backup (section 11.3) | 512 KiB of payload, 542318 bytes sealed |
-| Queue per device | 10000 entries, or 100 MiB of them without the trees, whichever is reached first (section 8.3 names what gets in regardless) |
+| Room of one group in the queue of a device | 10000 entries, or 50 MiB of them without the trees, whichever is reached first (section 8.3 names what gets in regardless) |
 
 ### 13.3 What a hostile member can do to a group
 
 - **Commit floods.** Every commit forces the others to process it and makes messages in flight stale. The limit of 10 per minute bounds this.
 - **Broken commits.** Section 8.9.
 - **Huge groups.** The founder can fill the group with accounts, and each member with devices of its own. The limit of 100 leaves bounds the tree, and 10 devices per account (section 13.4) mean that 10 accounts can fill it.
-- **Full queues.** 60 messages a minute of 256 KiB fill the queue of an offline device in 7 minutes, in one group. Section 17, question 12.
-- **Removing others.** Only the founder can (section 7.6). A hostile founder can throw everybody out, and they start another group.
+- **Full queues.** One account can use up the room of its group in the queues of offline devices in about a day. These devices fall behind in that group. Their direct chats and other groups keep their own room, however many groups the account shares with them. Such a device still reads everything that waits, in order, before it is up to date: at most 24 MiB from one account, and 24 MiB for each day more. Section 17, question 12, gives the reasons and the costs.
+- **Removing others.** The founder alone takes an account out (section 7.6). A hostile founder can throw everybody out, and they start another group. Any member can cut off a single device, by adding it again with a broken welcome (sections 7.6 and 8.9).
 
 ### 13.4 Devices per account
 
@@ -957,7 +1031,7 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 
 ## 16. Test vectors to produce
 
-`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` and `messaging-backup-contents-v1.json` hold those of backups (items 5 and 6). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
+`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message, of a story reply and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` and `messaging-backup-contents-v1.json` hold those of backups (items 5 and 6). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
 
 1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
 2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.
@@ -1001,7 +1075,16 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 11. **A group that cannot go on.** A commit that members refuse (section 8.9), or the loss of every device's state (section 7.7), leaves a group in which nobody can commit. Recommendation: any member device starts a replacement group. It names the old group id, takes the members from its own last good state, and leaves out the device whose commit it refused. The hub checks that the sender had a leaf in the old group, links the new one to it and tells the other members. The old group stays open until it is empty (section 7.8), since otherwise one hostile member could close a healthy group. A member that refused the same commit follows at once; any other follows after its person confirms, and its app then shows both as one conversation. The alternative is that the hub holds a commit as provisional until enough members acknowledge it (RFC 9420, section 16.12) and otherwise goes back an epoch. It repairs the group in place, but every change then waits for members who may be offline.
 
-12. **A member who fills others' queues.** The limit of section 13.2 is per device, so a hostile member of one group makes an offline device lose what all its other conversations send, and fall out of them. Recommendation: count the limit per device and group, at 2000 entries or 20 MiB, so that the damage stays in that group, with a byte budget per sender beside the message budget. The alternative is one shared limit from which the hub drops the largest group's application messages first and never commits. It stores less, and needs a rule for the messages that are missing.
+12. **A member who fills others' queues.** Decided: the limit counts per device and group, at 10000 entries or 50 MiB, and each account has one byte budget for all it sends into groups (sections 13.1 and 13.2). A text message is about 4,800 bytes, nearly all of it the signature, so 10000 of them take about 46 MiB.
+
+    There is no limit for a device as a whole. Any sum over groups is room that one group can take from another, which is the hole this closes. What the hub stores is bounded where it comes in: a message is stored once for all its recipients, so 32 MiB a day in requests is at most 24 MiB a day of data, and about 750 MiB in the 30 days that the hub keeps it. Each entry of a queue costs about 210 bytes with its indexes, which adds up only for many messages that no device can read: the smallest ones to 99 offline devices are at most 110 MiB a day, and that is why nothing counts as less than 6 KiB. Before, one account could send more than 100 GB a day. The trees of waiting welcomes count nowhere, as before: at most 2 MiB for each commit that adds a device.
+
+    Rejected:
+
+    - 2000 entries or 20 MiB. That is 66 messages a day over 30 days, and a lively group would shut out everybody who goes on a long holiday.
+    - A limit per device and sending account. An honest member would lose what another device of the same account sends, and the hub would have to keep who sent each commit.
+    - One shared limit from which the hub drops the largest group's application messages first and never commits. It stores less, needs a rule for the messages that are missing, and an account with many groups pushes the share of each down.
+    - A budget for messages alone. Commits of 1 MiB would fill what messages may not.
 
 13. **The fetch limit for devices that join or return.** Two packages a day per source account and target device (section 6.4) also bind a friend who adds a new device back to the five groups they share. A new device in 50 conversations needs 50 packages and has 11. Recommendation: do not count a package for an account that already has a leaf in the group named, or may come back by section 7.7, and allow one of those per group and device a day. The alternative is that only the person's own devices add a new device while one of them is online. It takes no exception, and leaves the person with one device waiting. The hub cannot check the claim well enough today: its tables show that a device has no leaf in a group, not that the caller left it out on purpose. One package, the last-resort one too, starts any number of groups, so an account that starts 10 groups an hour without a device could take one more package of it for each. Until this is decided there is no exception, which is enough for direct chats: each friend adds the device to one.
 
@@ -1011,11 +1094,11 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 These are changes in other protocol documents that this document assumes but does not make. Each is a task for a separate change.
 
-1. **Storage protocol, section 7.1.** Media type code 32 for `application/octet-stream` is not in the table, and a grant with an unknown code is refused. The storage protocol must add it.
+1. **Storage protocol, section 7.1.** Done: media type code 32 for `application/octet-stream`.
 
-2. **Storage protocol, section 10.4.** A lease's reference is `bytes[33]`: the algorithm byte and the manifest id of the manifest the lease serves. A messaging attachment has no manifest. The provider does not check the reference, so the storage protocol only has to say what it holds here. Recommendation: the content id of the attachment, which fits the field and tells the provider nothing new. The alternative, the group id, would tell a provider which attachments belong to one conversation, which section 3 rules out.
+2. **Storage protocol, section 10.4.** Done: the reference of the lease of an attachment is its content id. Rejected alternative: the group id, which would tell a provider which attachments belong to one conversation, and section 3 rules that out.
 
-3. **Moderation protocol, sections 1 and 5.** It takes reports of posts and comments. It must also take a report of messages: the plaintext, the opening key, the tag and the tagged fields. `delist_media` must work without a manifest.
+3. **Moderation protocol, section 5.** Done: `delist_media` works without a manifest, for the photo of a reported message. Rejected alternative: a manifest for each attachment, which would tell the hub what a sealed file is before anybody reports it.
 
 4. **`crates/ws-crypto`: keyed BLAKE3.** Done: `keyed_hash`, for the franking commitment.
 
@@ -1034,29 +1117,34 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the bound of a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. The hub's tag (section 12.2) is part of step 6.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the room of a group in a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. The hub's tag (section 12.2) is part of step 6.
 
 6. **A conversation of two.** Needs: steps 4 and 5. In two halves:
 
-   1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it reads a story reply, an attachment and a deletion as a type it does not know.
+   1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it writes and reads a text, a story reply (step 10) and an attachment (step 9), and reads a deletion as a type it does not know.
    2. **When the devices change.** Done. `ws_mls::Messenger` marks a leaf by section 5.3, in a commit, in a tree it joins, and after the notice of a revoked device or a deleted account (section 5.5), and sends nothing until the leaf is gone. `change` makes the commit that removes the marked leaves and adds the devices whose key packages it gets (section 7.7), or the leave that a person asked for with `leave` (section 7.8). `request` gives the bytes to send, the same ones after a restart, and `answered` takes the hub's answer. Of two commits for one epoch the one in the queue counts, and the other is made again. `devices` says who is in the conversation, so that the app can compare it with the directory. Not built: the hub does not tell the members that a device waits to be added (step 13). A device that fell behind keeps its leaf, so no member asks for a package of it and it does not come back; `change` takes its package and replaces the leaf once a member asks. A person's only device that was revoked comes back only if the other account is online (section 17, question 11).
 
-   The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys::check` there makes the check of section 12.4, which no route calls yet. Not built: a device that keeps the tag, the opening key and the tagged fields with each message.
+   The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys` there makes the check of section 12.4 for a report (step 12). A device keeps with each message it receives what a report needs: `Messages` of `packages/crypto` stores it in the sealed row of the message, on the web and on phones.
 
 7. **The app's messaging core.** Needs: step 6. In two halves:
 
    1. **The client.** Done. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts and ends conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. For a device that fell behind the conversation is over, and the person starts a new one; the other account is not told, and what it writes in the old one shows as sent. A block between the two ends nothing (section 7.2): the hub takes no message until an unblock.
-   2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until step 12. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. Not built: a push for a queue entry, so a person learns of a message only on these pages.
+   2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until step 12. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. The hub can wake a device for a message (`crates/modules/notifications/README.md`).
 
-8. **Groups.** Groups of three or more, up to 100 leaves. Adding and removing members, the group size limit, and the way out of a broken group (section 17, question 11). Needs: step 6.
+8. **Groups.** Groups of three or more, up to 100 leaves. Needs: step 6. In parts:
 
-9. **Attachments.** Encrypted attachment upload and download, the attachment reference message type, leases for attachment blobs and their end. Needs: step 6 and the storage protocol's changes (section 18, items 1 and 2).
+   1. **The core and the hub.** Done. `ws_mls::Messenger` starts a group with several accounts, joins one, and makes the commits that bring an account in (`invite`) and take one out (`expel`), and the message with the group's name. The hub keeps the founder and who left, and refuses by sections 7.4 and 7.6.
+   2. **The client.** Done. `Messages` in `packages/crypto` starts and changes groups, tells the members the name again after somebody came, and keeps the rules for blocks of section 7.2.
+   3. **The screens.** Done, behind the constant of step 7.
+   4. **The way out of a broken group** (section 17, question 11). Not built.
 
-10. **Story replies.** The story reply message type. Opening a direct chat from a story. Needs: step 7.
+9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, in direct chats and groups, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).
 
-11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
+10. **Story replies.** Done, in `ws_protocol::message`, `Messages.send` and the story viewer of the app, behind the constant of step 7. Needs: step 7.
 
-12. **Reports.** The reporting flow, the moderation endpoint for messages, and the call of the check that step 6 built. Needs: step 6 and the moderation protocol's change (section 18, item 3).
+11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them (section 11.5), done; the backup in the client, done in `packages/crypto/src/messageBackup.ts`; the restore, done in `packages/crypto/src/messageRestore.ts`; what a replaced phrase does, done in `packages/crypto/src/backupPhrase.ts`; the question, the settings, the backup before a sign-out and the restore in the app, done (`apps/mobile/README.md`).
+
+12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done (`apps/mobile/README.md`). Known limit: whoever left a group, or was taken out of it, can no longer report its messages (section 12.3). `MESSAGES_OFFERED` can go once the owner opens messages.
 
 13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8.
 

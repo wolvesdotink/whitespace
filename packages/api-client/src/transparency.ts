@@ -2,7 +2,7 @@
 // numbers (docs/protocol/moderation.md, section 9).
 
 /** The kinds that name a category, a rule or a reason after a prefix. */
-const NAMED = /^(illegal|guideline|removed_guideline|rephrase|held)_(.+)$/;
+const NAMED = /^(illegal|guideline|removed_guideline|warned_guideline|rephrase|held)_(.+)$/;
 
 /** A tally's kinds, the largest first, each apart from the category, rule or reason it names. */
 export function kindsOf(kinds: Readonly<Record<string, number>>) {

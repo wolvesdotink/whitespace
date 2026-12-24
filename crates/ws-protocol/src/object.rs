@@ -41,6 +41,9 @@ pub enum MediaType {
     /// `audio/mp4`, code 20: a file of sound alone. Also used for the
     /// fragmented MP4 HLS segments of one.
     AudioMp4,
+    /// `application/octet-stream`, code 32: the sealed attachment of a private
+    /// message. Its type travels inside the message. No manifest lists one.
+    Sealed,
     /// A code this version does not know. Never 0 and never a known code.
     Unknown(u16),
 }
@@ -59,6 +62,7 @@ impl MediaType {
             Self::Mp2t => 18,
             Self::HlsPlaylist => 19,
             Self::AudioMp4 => 20,
+            Self::Sealed => 32,
             Self::Unknown(code) => code,
         }
     }
@@ -81,6 +85,7 @@ impl MediaType {
             18 => Self::Mp2t,
             19 => Self::HlsPlaylist,
             20 => Self::AudioMp4,
+            32 => Self::Sealed,
             other => Self::Unknown(other),
         })
     }
@@ -98,6 +103,7 @@ impl MediaType {
             Self::Mp2t => "video/mp2t",
             Self::HlsPlaylist => "application/vnd.apple.mpegurl",
             Self::AudioMp4 => "audio/mp4",
+            Self::Sealed => "application/octet-stream",
             Self::Unknown(_) => return None,
         })
     }
@@ -465,15 +471,7 @@ impl ObjectEntry {
         let media_type = MediaType::from_code(r.u16()?)?;
         let role = ObjectRole::from_code(r.u8()?)?;
         check_size(size, role)?;
-        let count = usize::from(r.u8()?);
-        if count > MAX_LOCATIONS {
-            return Err(Error::OverLimit);
-        }
-        let mut locations = Vec::with_capacity(count);
-        for _ in 0..count {
-            locations.push(ProviderId::from_bytes(r.array()?));
-        }
-        check_locations(&locations)?;
+        let locations = read_locations(r)?;
         let extensions = read_extensions(r)?;
         Ok(Self {
             id,
@@ -490,10 +488,7 @@ impl ObjectEntry {
         w.u64(self.size);
         w.u16(self.media_type.code());
         w.u8(self.role.code());
-        w.u8(narrow(self.locations.len())?);
-        for location in &self.locations {
-            w.bytes(location.as_bytes());
-        }
+        write_locations(&self.locations, w)?;
         write_extensions(&self.extensions, w)
     }
 }
@@ -508,7 +503,29 @@ fn check_size(size: u64, role: ObjectRole) -> Result<(), Error> {
     }
 }
 
-fn check_locations(locations: &[ProviderId]) -> Result<(), Error> {
+/// The providers that hold an object, after their count (storage section 7.3).
+pub(crate) fn read_locations(r: &mut Reader<'_>) -> Result<Vec<ProviderId>, Error> {
+    let count = usize::from(r.u8()?);
+    if count > MAX_LOCATIONS {
+        return Err(Error::OverLimit);
+    }
+    let mut locations = Vec::with_capacity(count);
+    for _ in 0..count {
+        locations.push(ProviderId::from_bytes(r.array()?));
+    }
+    check_locations(&locations)?;
+    Ok(locations)
+}
+
+pub(crate) fn write_locations(locations: &[ProviderId], w: &mut Writer) -> Result<(), Error> {
+    w.u8(narrow(locations.len())?);
+    for location in locations {
+        w.bytes(location.as_bytes());
+    }
+    Ok(())
+}
+
+pub(crate) fn check_locations(locations: &[ProviderId]) -> Result<(), Error> {
     if locations.len() > MAX_LOCATIONS {
         return Err(Error::OverLimit);
     }

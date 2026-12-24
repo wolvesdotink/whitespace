@@ -27,8 +27,8 @@ use crate::{
 /// The limits of messaging sections 7.5, 8.7 and 13.2. `MAX_OTHER_LEN` is for
 /// a welcome, an application message, and the group info and the tree of
 /// epoch 0.
-const MAX_LEAVES: usize = 100;
-const MAX_ADDS: usize = 32;
+pub(crate) const MAX_LEAVES: usize = 100;
+pub(crate) const MAX_ADDS: usize = 32;
 const MAX_COMMIT_LEN: usize = 1024 * 1024;
 const MAX_OTHER_LEN: usize = 256 * 1024;
 const MAX_PROPOSAL_LEN: usize = 32 * 1024;

@@ -1,5 +1,5 @@
 // One case: its reports, its decision, the post, comment, story, profile,
-// page or request it names, and the complaints against the decision. Every
+// page, request or messages it names, and the complaints against the decision. Every
 // string of the hub's answers is other people's words and, for an illegal
 // report, a name and an email address: this screen shows them as plain text
 // and keeps them in its own state only, which goes with the screen.
@@ -27,12 +27,14 @@ import {
   pictureOpener,
   Quoted,
   ReportedComment,
+  ReportedMessages,
   ReportedPage,
   ReportedPost,
   ReportedProfile,
   ReportedRequest,
   ReportedStory,
   useComment,
+  useMessages,
   usePage,
   usePost,
   usePostUnder,
@@ -222,7 +224,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     content === null ||
                     read.decision == null ||
                     complaint.decision != null ||
-                    outcomesFor(reversal).length === 0
+                    outcomesFor(reversal, content).length === 0
                       ? null
                       : (who) => (
                           <ComplaintForm
@@ -310,14 +312,15 @@ function CaseBody({
   const paged = kind === "organisation" || kind === "project" ? kind : null;
   const page = usePage(client, hub, paged !== null ? view : null, reversed);
   const request = useRequest(client, hub, kind === "request" ? view : null, reversed);
-  // A case shows the images of a post or of a story, never of both.
+  const messages = useMessages(client, hub, kind === "messages" ? view : null);
+  // A case shows the images of a post, of a story or of messages, never of two of them.
   const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
-  const pictured = kind === "story" ? story.shown : read;
+  const pictured = kind === "story" ? story.shown : kind === "messages" ? messages.shown : read;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
+  const source =
+    kind === "story" ? story : kind === "comment" ? under : kind === "messages" ? messages : post;
   const frames = useImageFrames(
-    kind === "profile" || paged !== null
-      ? pictureOpener(client, view)
-      : (kind === "story" ? story : kind === "comment" ? under : post).open,
+    kind === "profile" || paged !== null ? pictureOpener(client, view) : source.open,
     delisted,
   );
   const { seen } = frames;
@@ -332,7 +335,10 @@ function CaseBody({
       case null:
         return null;
       case "post":
-        return { kind, read, topic: post.shown?.topic, seen, played: played.size };
+        return {
+          ...{ kind, read, topic: post.shown?.topic, markedAsAd: post.shown?.markedAsAd },
+          ...{ seen, played: played.size },
+        };
       case "comment":
         return { kind, shown: comment.shown };
       case "story":
@@ -344,6 +350,8 @@ function CaseBody({
         return { kind, shown: page.shown };
       case "request":
         return { kind, shown: request.shown };
+      case "messages":
+        return { kind, shown: messages.shown, seen };
     }
   })();
   return (
@@ -428,6 +436,7 @@ function CaseBody({
         <SuspensionEndForm
           client={client}
           caseId={view.case_id}
+          kind={kind}
           onEnded={(decision) => onChanged(decision, "suspension.done")}
         />
       )}
@@ -446,6 +455,7 @@ function CaseBody({
           post={read}
           state={post.shown?.state ?? null}
           topic={post.shown?.topic}
+          markedAsAd={post.shown?.markedAsAd}
           outdated={post.outdated}
           frames={frames}
           playing={{
@@ -486,6 +496,7 @@ function CaseBody({
       {kind === "profile" && <ReportedProfile view={view} profile={profile} frames={frames} />}
       {paged !== null && <ReportedPage kind={paged} view={view} page={page} frames={frames} />}
       {kind === "request" && <ReportedRequest view={view} request={request} />}
+      {kind === "messages" && <ReportedMessages view={view} messages={messages} frames={frames} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}
@@ -628,7 +639,7 @@ function RemovalCase({ caseId, kind }: { caseId: string; kind: Kind | "other" })
           role="link"
           href={`/moderation/${caseId}`}
           onPress={() => router.navigate({ pathname: "/moderation/[caseId]", params: { caseId } })}
-          label={t("complaint.removal_case")}
+          label={t("complaint.removal_case", { kind })}
         />
       </View>
     </>

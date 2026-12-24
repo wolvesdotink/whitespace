@@ -110,6 +110,7 @@ import {
   type StoredProject,
 } from "./memoryPages";
 import { memoryStorage } from "./memoryStorage";
+import { noRootKey } from "./noMessages";
 
 export const OWN = "a".repeat(32);
 
@@ -504,6 +505,7 @@ export function memoryApi(
   const released_: string[] = [];
   let readers: Readers = "everybody";
   let news: News = { when: "off" };
+  let messagePushes = false;
   let node: OwnNode | null = null;
   let signed = 0;
   let runs = 0;
@@ -794,6 +796,10 @@ export function memoryApi(
     },
     account: OWN,
     openMessages: () => Promise.reject(new Error("no messenger")),
+    holdsMessages: async () => false,
+    newestBackup: async () => ({ ok: true, value: null }),
+    restoreMessages: async () => ({ ok: true, value: [] }),
+    withRootKey: noRootKey,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
     saveProfile: async (input) => {
@@ -840,6 +846,7 @@ export function memoryApi(
           requestStatements: of("request"),
           reviewStatements:
             cursor === null && organisation === undefined ? state.reviewStatements : [],
+          messageStatements: of("messages"),
           nextCursor,
         },
       };
@@ -865,6 +872,7 @@ export function memoryApi(
           organisationReports: of("organisation"),
           projectReports: of("project"),
           requestReports: of("request"),
+          messageReports: of("messages"),
           nextCursor,
         },
       };
@@ -1670,10 +1678,11 @@ export function memoryApi(
       fresh: () => "new ".repeat(24).trim(),
       replace: async () => ({ kind: "replaced", at: null }),
       resume: async () => null,
+      reseal: async () => ({ behind: false }),
     },
     dismissedStorage: () => dismissed.of(OWN),
     // A hub that sends no push. The push tests bring their own.
-    readPush: async () => ({ ok: true, value: { kinds: [], news } }),
+    readPush: async () => ({ ok: true, value: { kinds: [], news, messages: messagePushes } }),
     registerPush: async () => ({ ok: true, value: false }),
     removePush: async () => ({ ok: true, value: null }),
     chooseNews: async (wanted) => {
@@ -1682,6 +1691,11 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       news = wanted;
       return { ok: true, value: news };
+    },
+    chooseMessages: async (on) => {
+      requests.push(`PUT /notifications/push/messages ${JSON.stringify({ on })}`);
+      messagePushes = on;
+      return { ok: true, value: on };
     },
     pushChoice: () => pushChoice.of(OWN),
     keptWords: () => options.kept ?? null,

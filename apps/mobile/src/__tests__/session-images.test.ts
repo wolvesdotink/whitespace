@@ -213,9 +213,17 @@ it.each([
     const { api } = await signedIn(OTHER);
     const image = firstImage(await api.readPostsOf(AUTHOR, null));
     expect(image.account).toBe(AUTHOR);
-    const gate = jest.fn(open);
-    await api.readImage({ ...image, locations: [PROVIDER_ID] }, new AbortController().signal, gate);
-    expect(gate.mock.calls).toEqual([[PROVIDER_ID, node, expect.anything()]]);
+    const stored = { ...image, locations: [PROVIDER_ID] };
+    const sealed: PostImage = {
+      ...stored,
+      open: (options) => downloadImage({ ...options, crypto, image: stored }),
+    };
+    // The photo of a post and that of a private message.
+    for (const one of [stored, sealed]) {
+      const gate = jest.fn(open);
+      expect(await api.readImage(one, new AbortController().signal, gate)).toMatchObject(SHOWN);
+      expect(gate.mock.calls).toEqual([[PROVIDER_ID, node, expect.anything()]]);
+    }
   },
 );
 
@@ -282,7 +290,7 @@ it("mentions in a picture story whom the person chose, and nobody otherwise", as
   ]);
 });
 
-it("gives a story its signed label, and says that another is of an unknown kind, not that it failed", async () => {
+it("gives a story its signed label or the hub's mark, and says that another is of an unknown kind, not that it failed", async () => {
   const kept = {
     story: {
       storyIdText: "s1",
@@ -309,6 +317,7 @@ it("gives a story its signed label, and says that another is of an unknown kind,
   };
   const laid = {
     ...kept,
+    markedAsAd: true,
     story: { ...kept.story, storyIdText: "s0", content, words, mentioned: OTHER },
   };
   const list = { ok: true, stories: [kept, laid], failed: 0, delisted: 1, unsupported: ["s2"] };
@@ -318,7 +327,7 @@ it("gives a story its signed label, and says that another is of an unknown kind,
     ok: true,
     value: {
       stories: [
-        { id: "s0", content: { kind: "image", words }, mentioned: OTHER },
+        { id: "s0", content: { kind: "image", words }, mentioned: OTHER, markedAsAd: true },
         { id: "s1", paidPartnership: true, mentioned: null },
       ],
       failed: false,
@@ -356,13 +365,15 @@ describe("a photo through the hub's relay", () => {
     );
     const image = firstImage(await api.readPostsOf(AUTHOR, null));
     const original = crypto.contentIdText(JPEG);
+    const { shownBy } = image;
+    if (shownBy === null) throw new Error("no post shows it");
     const read = await api.relayImage(
       {
         ...image,
         original,
         size: JPEG.length,
         mediaType: "image/jpeg",
-        shownBy: { ...image.shownBy, inProject },
+        shownBy: { ...shownBy, inProject },
       },
       PROVIDER_ID,
       new AbortController().signal,

@@ -62,10 +62,19 @@ impl<'a> Acting<'a> {
         let account = acting_account(self.state, conn, self.signed, self.role).await?;
         let caller = self.signed.caller();
         if self.role == ActingRole::Owner && account != caller.account() {
-            let accounts = self.state.organisation_accounts();
-            let accounts = accounts.ok_or(Failure::Internal("the app has no organisations"))?;
-            accounts.refuse_new_device(conn, caller.key_id()).await?;
+            refuse_new_device(self.state, conn, caller.key_id()).await?;
         }
         lock_standing(conn, standing(self.state)?, &account).await
     }
+}
+
+/// Refuses with `device_too_new` the device key `key` while it is new.
+pub(crate) async fn refuse_new_device(
+    state: &AppState,
+    conn: &mut PgConnection,
+    key: KeyId,
+) -> Result<(), Failure> {
+    let accounts = state.organisation_accounts();
+    let accounts = accounts.ok_or(Failure::Internal("the app has no organisations"))?;
+    Ok(accounts.refuse_new_device(conn, key).await?)
 }

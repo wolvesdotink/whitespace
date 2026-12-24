@@ -31,7 +31,8 @@ export type Kind =
   | "profile"
   | "organisation"
   | "project"
-  | "request";
+  | "request"
+  | "messages";
 
 /**
  * What a case names, or `null` for a kind this version does not know, and
@@ -43,6 +44,7 @@ export function kindOf(content: ContentRef): Kind | null {
   switch (kind) {
     case "post":
     case "profile":
+    case "messages":
       return kind;
     case "comment":
       return content.comment_id == null ? null : kind;
@@ -275,6 +277,7 @@ export type StoryShown =
       readonly story: VerifiedStory;
       /** Read as a string, as a comment's. */
       readonly state: string;
+      readonly markedAsAd: boolean;
       readonly delisted: readonly string[];
       readonly recordings: CasePostRead["recordings"];
     }
@@ -284,9 +287,9 @@ export type StoryShown =
 
 export function storyShown(read: CaseStoryRead): StoryShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
-  const { state, story, delisted, recordings } = read;
+  const { state, story, ...beside } = read;
   if (state === "gone") return { kind: "gone" };
-  if (story !== null) return { kind: "story", story, state, delisted, recordings };
+  if (story !== null) return { kind: "story", story, state, ...beside };
   return { kind: "unverified" };
 }
 
@@ -423,6 +426,74 @@ export function profileSentence(
   }
 }
 
+/** A reported message, as the hub's staff read gives it. */
+export type CaseMessage = components["schemas"]["CaseMessage"];
+
+/** What the page shows of the reported messages, from the hub's staff read of them, or why it shows none. */
+export type MessagesShown =
+  | { readonly kind: "messages"; readonly messages: readonly CaseMessage[] }
+  /** The hub holds them no more. */
+  | { readonly kind: "gone" }
+  | { readonly kind: "failed"; readonly refusal: Refusal };
+
+export function messagesShown(
+  read: Awaited<ReturnType<StaffClient["caseMessages"]>>,
+): MessagesShown {
+  if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
+  const { messages } = read.data;
+  return messages.length === 0 ? { kind: "gone" } : { kind: "messages", messages };
+}
+
+/** How many of the messages of `shown` have a photo. */
+export function photosOf(shown: MessagesShown | null): number {
+  return shown?.kind === "messages"
+    ? shown.messages.filter(({ photo }) => photo != null).length
+    : 0;
+}
+
+/** The numbers of the messages at `places`, which count from 0, as the page numbers them. */
+export function numbersOf(places: readonly number[]): {
+  readonly count: number;
+  readonly numbers: string;
+} {
+  return { count: places.length, numbers: places.map((place) => place + 1).join(", ") };
+}
+
+/** Whether nobody can be warned for the messages of `content`: the hub holds them no more, or the read failed. */
+export function lacksMessages(content: Shown): boolean {
+  return content.kind === "messages" && content.shown !== null && content.shown.kind !== "messages";
+}
+
+/**
+ * The hint under reasons that `reader` reads about content of `kind`. Who was
+ * warned for messages must not learn from them who reported.
+ */
+export function reasonsHintOf(kind: Kind | null, reader: "author" | "reporter"): AdminMessageId {
+  return kind === "messages" && reader === "author"
+    ? "decide.explanation_hint_warned"
+    : "decide.explanation_hint";
+}
+
+/**
+ * The sentence, with its values, on what the message at `place` answers, or
+ * `null` for one that answers none.
+ */
+export function answersOf(
+  messages: readonly CaseMessage[],
+  place: number,
+): readonly [AdminMessageId, Record<string, number>] | null {
+  const message = messages[place];
+  if (message === undefined) return null;
+  if (message.replies_to_other) return ["case.message_answers_other", {}];
+  if (message.replies_to_story) return ["case.message_answers_story", {}];
+  if (message.replies_to == null) return null;
+  const named = messages.findIndex(
+    ({ message_id }, at) => at !== place && message_id === message.replies_to,
+  );
+  if (named === -1) return ["case.message_answers_missing", {}];
+  return ["case.message_answers", { number: named + 1 }];
+}
+
 /** What has a page of words that its owners write and nobody signs. */
 export type PageKind = "organisation" | "project";
 
@@ -553,6 +624,8 @@ export type Shown =
       readonly read: PostRead | null;
       /** The topic a decision can take off it, for a post with one. */
       readonly topic?: string | undefined;
+      /** Set where it has the mark of an advertisement already. */
+      readonly markedAsAd?: true | undefined;
       readonly seen: number;
       readonly played: number;
     }
@@ -565,7 +638,8 @@ export type Shown =
     }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null }
   | { readonly kind: PageKind; readonly shown: PageShown | null }
-  | { readonly kind: "request"; readonly shown: RequestShown | null };
+  | { readonly kind: "request"; readonly shown: RequestShown | null }
+  | { readonly kind: "messages"; readonly shown: MessagesShown | null; readonly seen: number };
 
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
@@ -577,8 +651,9 @@ export function reversedOf(view: CaseView): boolean {
  * `kind`: whether its pictures are those that a list knows, and until when at
  * the latest the author reads nothing of it; for no action, that a complaint reversed it with a removal
  * (`reversed`), and why an order was not followed; for a topic taken off,
- * which, and that the post stays or that a complaint reversed it; for a removal, that it withholds the content, or that a
- * complaint reversed it, and that it orders its media delisted,
+ * which, and that the post stays or that a complaint reversed it; for the mark of an advertisement the same; for a warning, the messages it is
+ * about, or that a complaint reversed it; for a removal, that it withholds the content, or that a
+ * complaint reversed it; for both, that it orders the media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
  * chose. Then that it is terrorist content. Last, until when it suspended the author, or that it closed their
@@ -607,17 +682,24 @@ export function decisionNotes(
     const id = reversed ? "case.topic_reversed" : "case.topic_removed";
     return [[id, { topic: decision.topic ?? "" }]];
   }
-  if (outcome !== "removed") return [];
+  if (outcome === "marked_as_ad") {
+    return [[reversed ? "case.mark_reversed" : "case.marked_as_ad", { kind }]];
+  }
+  if (outcome !== "removed" && outcome !== "warned") return [];
   const basis = decision.account_closed ?? null;
   const of = removedKind(kind, decision.fields);
-  if (!decision.withheld) {
+  if (outcome === "warned") {
+    const warned = numbersOf(decision.messages ?? []);
+    notes.push(reversed ? ["case.reversed", { kind }] : ["case.warned", warned]);
+  } else if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind: of, delist: decision.delist_media ? "yes" : "no" }]);
   } else {
     const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);
     notes.push([reversed ? "case.reversed" : "case.withheld", { kind: of, ...hidden, closed }]);
-    if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
+  if (decision.delist_media && (decision.withheld || outcome === "warned"))
+    notes.push(["case.delist_media", { kind }]);
   if (decision.terrorist) notes.push(["case.terrorist", {}]);
   const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
   if (kept.length > 0 && of !== "picture") notes.push(["case.fields_kept", fieldValues(t, kept)]);

@@ -289,13 +289,15 @@ jobs:
     # A cold Rust cache takes most of it. The browser suite has a limit of
     # its own below.
     timeout-minutes: 40
-    # Two machines, because this job is the longest of a run. Each runs half
-    # of the browser suite, and the other steps are shared out so that both
-    # take about as long. Both build the same, and the first saves the cache.
+    # Three machines, because this job is the longest of a run. Each runs a
+    # third of the tests of the browser suite. The later the third, the
+    # longer it takes, and the other steps are shared out so that all three
+    # take about as long. All build the same, and the second, which adds the
+    # native client core, saves the cache.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -324,7 +326,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ matrix.part == 1 && github.ref == 'refs/heads/main' }}
+          save-if: ${{ matrix.part == 2 && github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -341,11 +343,11 @@ jobs:
           cargo build --locked -p ws-node
           cargo build --locked -p ws-ops --example test_ops
       # The unit tests once more, against the native library of the phone app.
-      - if: ${{ matrix.part == 1 }}
+      - if: ${{ matrix.part == 2 }}
         run: pnpm --filter @whitespace/crypto test:native
-      - if: ${{ matrix.part == 1 }}
+      - if: ${{ matrix.part == 3 }}
         run: pnpm --filter @whitespace/crypto test:hub
-      - if: ${{ matrix.part == 1 }}
+      - if: ${{ matrix.part == 2 }}
         run: pnpm --filter @whitespace/crypto test:node
       - if: ${{ matrix.part == 1 }}
         run: pnpm --filter @whitespace/mobile test:hub
@@ -371,18 +373,18 @@ jobs:
           else
             pnpm exec playwright install --with-deps chromium-headless-shell
           fi
-      - name: Run half of the browser suite
+      - name: Run a third of the browser suite
         timeout-minutes: 20
-        run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/2
+        run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/3
         env:
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
       # The admin app's tests, through the same harness. Their screenshots
       # land with the suite's, under apps/mobile/e2e/output/screens/setup.
-      # On the first machine, whose half of the suite is the faster one.
+      # On the first machine, whose third of the suite is the fastest one.
       - name: Run the admin app's browser test
         if: ${{ matrix.part == 1 }}
-        timeout-minutes: 10
+        timeout-minutes: 14
         run: pnpm --filter @whitespace/admin test:e2e
         env:
           EXPO_NO_TELEMETRY: "1"

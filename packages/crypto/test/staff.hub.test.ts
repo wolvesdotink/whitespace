@@ -152,8 +152,8 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
     resource: caseId,
   });
 
-  const readAs = (author: string) =>
-    owners.casePost({
+  const readAs = (author: string, staff = owners) =>
+    staff.casePost({
       caseId,
       postId: post.postIdText,
       author,
@@ -164,8 +164,18 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
   if (shown.read.kind !== "verified") throw new Error(`the post read as ${shown.read.kind}`);
   const text = shown.read.post.blocks.map((block) => block.text);
   expect([shown.state, shown.topic, text]).toEqual(["published", "music", ["A post to report."]]);
+  expect("markedAsAd" in shown).toBe(false);
+  const marking = new StaffClient({
+    baseUrl: hub.url,
+    signer: ownerKey.staffSigner({ hubRootKey: hub.rootKey, staffId: owner }),
+    allowCleartextSigning: true,
+    fetch: async (url, init) =>
+      Response.json({ ...(await (await fetch(url, init)).json()), marked_as_ad: true }),
+  });
+  expect((await readAs(content.author, marking)).markedAsAd).toBe(true);
   // The hub's refusal of an image is an answer with its status.
   expect((await owners.caseImage(caseId, post.postIdText)).status).toBe(404);
+  expect((await owners.caseMessagePhoto(caseId, "0".repeat(32))).status).toBe(404);
   // The same answer, read for a case that names another author, shows no post.
   expect(await readAs(reporter.session.accountText)).toEqual({
     state: "published",

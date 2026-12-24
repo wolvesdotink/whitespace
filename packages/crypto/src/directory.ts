@@ -3,8 +3,9 @@
 // key of the account it is about.
 
 import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
+import { Halt, need } from "./answers.ts";
 import { fromBase64, fromHex, toHex } from "./bytes.ts";
-import type { UnixSeconds, ViewerState } from "./core.ts";
+import type { UnixSeconds, ViewerState, WhitespaceCrypto } from "./core.ts";
 import { CryptoError } from "./errors.ts";
 
 /**
@@ -185,3 +186,56 @@ export async function checkWithPins<T>(
   await readRootKeys(client, viewer, accounts, signal, 0, "reload");
   return pins() === before ? first : check(() => {});
 }
+
+/**
+ * The keys that act or acted for `account` (hex) by the directory's answers,
+ * verified, for `Messenger.learn` and `deviceKeys`. Throws a `Halt` if the
+ * hub did not answer.
+ */
+export async function accountStandings(
+  client: ApiClient,
+  viewer: ViewerState,
+  account: string,
+): Promise<string> {
+  addCertificates(viewer, need(await client.get("/directory/hub-keys")).certificates);
+  const read = { path: { account }, cache: "reload" } as const;
+  const answer = await client.get("/directory/accounts/{account}/key-standings", read);
+  const standings = need(answer, "unknown_account")?.answers ?? [];
+  if (standings.length > 0) {
+    const error = await pinAccounts(client, viewer, [account], undefined);
+    if (error !== null) throw new Halt(error);
+  }
+  let verified = "";
+  const failure = await checkWithPins(client, viewer, undefined, (failed) => {
+    try {
+      verified = viewer.keyStandings(fromHex(account), standings.map(fromBase64));
+      return null;
+    } catch (error) {
+      failed(account, error);
+      return error;
+    }
+  });
+  if (failure !== null) throw failure;
+  return verified;
+}
+
+/** A key that acts or acted for an account. */
+export interface DeviceKey {
+  readonly key: Uint8Array;
+  readonly active: boolean;
+}
+
+/** The keys in `standings` by their ids, also those that are revoked. */
+export function deviceKeys(crypto: WhitespaceCrypto, standings: string): Map<string, DeviceKey> {
+  const listed: (readonly [key: string, revokedAt: number | null])[] = JSON.parse(standings);
+  return new Map(
+    listed.map(([text, revokedAt]) => {
+      const key = fromBase64(text);
+      return [keyHash(crypto, key), { key, active: revokedAt === null }];
+    }),
+  );
+}
+
+/** The id of a key: its hash without the tag that a content id has in front. */
+export const keyHash = (crypto: WhitespaceCrypto, key: Uint8Array): string =>
+  crypto.contentIdText(key).slice(2);

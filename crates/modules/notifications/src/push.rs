@@ -23,6 +23,7 @@ use ws_core::{
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure};
+use crate::messages;
 use crate::news::{self, News};
 
 /// The longest address of a target, as the table checks it. Microsoft's
@@ -88,6 +89,8 @@ pub struct PushSettings {
     pub registered: Option<String>,
     /// When the account's devices are woken for something new in its list.
     pub news: News,
+    /// Whether they are woken when somebody writes to the account.
+    pub messages: bool,
 }
 
 fn kinds(state: &AppState) -> impl Iterator<Item = &'static str> {
@@ -158,12 +161,17 @@ pub(crate) async fn read_push(
             .bind(signed.caller().key_id().as_bytes().as_slice())
             .fetch_optional(state.pool())
             .await?;
+    let account = signed.caller().account();
+    let mut conn = state.pool().acquire().await?;
+    let messages = messages::chosen(&mut conn, &account).await?;
+    drop(conn);
     let web = state.push_provider(PushKind::Web);
     Ok(Json(PushSettings {
         kinds: kinds(&state).map(str::to_owned).collect(),
         application_server_key: web.and_then(|web| web.public_key()).map(str::to_owned),
         registered,
-        news: news::chosen(state.pool(), &signed.caller().account()).await?,
+        news: news::chosen(state.pool(), &account).await?,
+        messages,
     }))
 }
 
@@ -284,8 +292,8 @@ pub(crate) async fn remove_push(
 
 /// Marks every target of `account` to be woken, except that of the device
 /// `except` and those of revoked devices. A redelivery can wake a device
-/// once more, never once less. It takes the place of a wake-up for news, and
-/// does not wait for the next try of one. It locks the rows in the order of
+/// once more, never once less. It takes the place of a wake-up for news or a
+/// message, and does not wait for the next try of one. It locks the rows in the order of
 /// [`register_push`].
 pub(crate) async fn mark(
     pool: &PgPool,
@@ -294,7 +302,7 @@ pub(crate) async fn mark(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE notifications.push_targets
-         SET wake = gen_random_uuid(), news_until = NULL,
+         SET wake = gen_random_uuid(), news_until = NULL, for_message = false,
              tries = CASE WHEN news_until IS NULL THEN tries ELSE 0 END,
              not_before = CASE WHEN news_until IS NULL OR tries = 0 THEN not_before
                                ELSE '-infinity' END
@@ -311,7 +319,8 @@ pub(crate) async fn mark(
 }
 
 /// Marks every target of `account` to be woken for news, except those that
-/// a wake-up waits for already and those of revoked devices. A target in the
+/// a wake-up waits for already and those of revoked devices. It takes the
+/// place of one for a message, which would go when the device reads its queue. A target in the
 /// hour after a sign-in waits for its end. What is not sent within an hour of
 /// the first try is not sent any more.
 pub(crate) async fn mark_news(
@@ -320,11 +329,11 @@ pub(crate) async fn mark_news(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE notifications.push_targets
-         SET wake = gen_random_uuid(),
+         SET wake = gen_random_uuid(), for_message = false,
              news_until = greatest(now(), not_before) + interval '1 hour'
          WHERE device IN (
              SELECT device FROM notifications.push_targets
-             WHERE account = $1 AND wake IS NULL AND NOT ending
+             WHERE account = $1 AND (wake IS NULL OR for_message) AND NOT ending
              ORDER BY device FOR UPDATE)",
     )
     .bind(account.as_bytes().as_slice())
@@ -353,7 +362,7 @@ pub(crate) async fn end(
     .await?;
     sqlx::query(
         "UPDATE notifications.push_targets
-         SET ending = true, wake = gen_random_uuid(), news_until = NULL, tries = 0,
+         SET ending = true, wake = gen_random_uuid(), news_until = NULL, for_message = false, tries = 0,
              not_before = '-infinity'
          WHERE device = $1 AND NOT ending",
     )
@@ -380,8 +389,8 @@ pub(crate) async fn registered(
 
 /// A target with a wake-up that this round sends: the device, the kind, the
 /// address, the wake-up, how often it was tried, this time included, whether
-/// the time of a wake-up for news is over, null for a sign-in, and whether the
-/// account gets pushes for news.
+/// the time of a wake-up for news or a message is over, null for a sign-in, and
+/// whether the account gets pushes for either.
 type Claim = (Vec<u8>, String, String, Uuid, i32, Option<bool>, bool);
 
 /// Takes due targets, and keeps each from being taken again before the
@@ -399,7 +408,9 @@ SET tries = t.tries + 1,
     not_before = now() + make_interval(mins => least(power(2, least(t.tries, 9)), 360)::integer)
 FROM due WHERE t.device = due.device
 RETURNING t.device, t.kind, t.address, t.wake, t.tries, t.news_until <= now() AS expired,
-    EXISTS (SELECT FROM notifications.push_choices c WHERE c.account = t.account) AS has_news
+    EXISTS (SELECT FROM notifications.push_choices c WHERE c.account = t.account)
+        OR EXISTS (SELECT FROM notifications.message_choices c WHERE c.account = t.account)
+        AS has_news
 ";
 
 /// Removes a target whose address is gone (`$4`), or whose last push, the
@@ -421,8 +432,8 @@ SET wake = nullif(wake, $3), tries = 0,
 WHERE device = $1 AND address = $2 AND NOT ending
 ";
 
-/// Ends the wake-up `$3` for news, unless a sign-in took its place. It holds
-/// nothing back: how often news may wake is counted for the account.
+/// Ends the wake-up `$3` for news or a message, unless another took its place.
+/// It holds nothing back: how often either may wake is counted elsewhere.
 const SETTLE_NEWS: &str = "
 UPDATE notifications.push_targets
 SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity'

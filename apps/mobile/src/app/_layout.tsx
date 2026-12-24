@@ -520,8 +520,28 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "messages.title" }) }}
         />
         <Stack.Screen
+          name="message-backup"
+          options={{ title: intl.formatMessage({ id: "messages.backup.title" }) }}
+        />
+        <Stack.Screen
           name="conversation/[account]"
           options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="report/messages/[place]"
+          options={{ title: intl.formatMessage({ id: "report.messagesTitle" }) }}
+        />
+        <Stack.Screen
+          name="group/[group]"
+          options={{ title: intl.formatMessage({ id: "messages.group.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="group-members/[group]"
+          options={{ title: intl.formatMessage({ id: "messages.group.people" }) }}
+        />
+        <Stack.Screen
+          name="new-group"
+          options={{ title: intl.formatMessage({ id: "messages.group.new" }) }}
         />
       </Stack.Protected>
       <Stack.Protected guard={!onboarding && COLLABORATIONS_OFFERED}>

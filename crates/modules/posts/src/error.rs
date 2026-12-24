@@ -410,6 +410,37 @@ impl From<LookupError> for Failure {
     }
 }
 
+impl Failure {
+    /// The refusal as another module passes it on, or what that module treats
+    /// as a failed lookup.
+    pub(crate) fn answered(self) -> Result<Box<Problem>, LookupError> {
+        match self {
+            Self::Refused {
+                code,
+                detail,
+                block,
+            } => Ok(Box::new(refusal(code, detail, block))),
+            Self::Problem(problem) => Ok(Box::new(problem)),
+            Self::RateLimited(refused) => Ok(Box::new(refused.problem())),
+            Self::Database(err) => Err(LookupError::Database(err)),
+            Self::HubKeyUnusable(why) => Err(LookupError::HubKeyUnusable(why)),
+            Self::Busy => Err(LookupError::Busy),
+            Self::Internal(what) => Err(LookupError::Internal(what)),
+            Self::SignInRequired => Err(LookupError::Internal("a signed request has no caller")),
+        }
+    }
+}
+
+fn refusal(code: Code, detail: &'static str, block: Option<u32>) -> Problem {
+    let problem = Problem::new(code.status())
+        .with_code(code.as_str())
+        .with_detail(detail);
+    match block {
+        Some(block) => problem.with_block(block),
+        None => problem,
+    }
+}
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
@@ -417,15 +448,7 @@ impl IntoResponse for Failure {
                 code,
                 detail,
                 block,
-            } => {
-                let mut problem = Problem::new(code.status())
-                    .with_code(code.as_str())
-                    .with_detail(detail);
-                if let Some(block) = block {
-                    problem = problem.with_block(block);
-                }
-                problem.into_response()
-            }
+            } => refusal(code, detail, block).into_response(),
             Self::Problem(problem) => problem.into_response(),
             Self::RateLimited(refused) => refused.into_response(),
             Self::SignInRequired => ws_core::sign_in_required(),

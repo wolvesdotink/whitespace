@@ -5,7 +5,7 @@
 import { type StaffClient, systemClock } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Checkbox, Panel, Text, TextField, useTheme } from "@whitespace/ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
 import {
@@ -17,8 +17,10 @@ import {
   draftFor,
   FIELD_ERRORS,
   type Field,
+  findsFault,
   GROUNDS,
   type Ground,
+  lacksLabel,
   matchedDraft,
   notFollowedFor,
   offeredFields,
@@ -43,6 +45,8 @@ import {
   type Decision,
   FIELD_LABELS,
   type Kind,
+  lacksMessages,
+  type MessagesShown,
   type OrderView,
   plain,
   type Shown,
@@ -118,19 +122,20 @@ export function DecisionForm({
 
   const hasTopic = topicOf(content) !== null;
   const ordered = draft.ordered !== null;
-  const outcomes = caseOutcomesFor(startedBy, kind, hasTopic && !ordered);
+  const outcomes = caseOutcomesFor(
+    startedBy,
+    kind,
+    hasTopic && !ordered,
+    lacksLabel(content) && !ordered,
+  ).filter((value) => value !== "warned" || !lacksMessages(content));
   const reasons = notFollowedFor(orders, me);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
   const unseen = unseenOf(t, content);
   const { outcome } = draft;
-  const removes = outcome === "removed";
-  const { suspend, closings } = offeredSanctions(
-    removes ? draft.ground : null,
-    record,
-    draft.fields,
-  );
+  const acts = findsFault(outcome);
+  const { suspend, closings } = offeredSanctions(acts ? draft.ground : null, record, draft.fields);
   const wayOut = (refusal: AdminMessageId) => {
     const label = WITHOUT_SANCTION.get(refusal);
     if (label === undefined) return null;
@@ -181,7 +186,7 @@ export function DecisionForm({
               {!reasons.includes("not_an_order") && <Text>{t("decide.not_followed_second")}</Text>}
             </>
           )}
-          {removes && known.length > 0 && (
+          {outcome === "removed" && known.length > 0 && (
             <Choice
               label={t("decide.matched")}
               options={(["yes", "no"] as const).map((value) => ({
@@ -197,7 +202,7 @@ export function DecisionForm({
               disabled={locked}
             />
           )}
-          {removes && (
+          {acts && (
             <RemovalFields
               content={content}
               draft={draft}
@@ -214,10 +219,10 @@ export function DecisionForm({
               locked={locked}
             />
           )}
-          {removes && draft.ground !== null && record !== null && (
+          {acts && draft.ground !== null && record !== null && (
             <EarlierDecisions record={record} ground={draft.ground} fields={draft.fields} />
           )}
-          {removes && draft.ground !== null && ownerRemovals > 0 && (
+          {acts && draft.ground !== null && ownerRemovals > 0 && (
             <Text>{t("decide.owner_removals", { count: ownerRemovals })}</Text>
           )}
           {suspend && draft.sanction !== "close" && (
@@ -264,7 +269,7 @@ export function DecisionForm({
             words={{
               submit: "decide.submit",
               confirm:
-                removes && draft.sanction === "close" ? "decide.confirm_close" : "decide.confirm",
+                acts && draft.sanction === "close" ? "decide.confirm_close" : "decide.confirm",
               sending: "decide.sending",
               lost: "decide.lost",
             }}
@@ -549,9 +554,8 @@ function ProfileParts({
   content,
   chosen,
   onChoose,
-  error,
   locked,
-  name,
+  ...group
 }: {
   content: Shown;
   chosen: Draft["fields"];
@@ -566,8 +570,7 @@ function ProfileParts({
     content.kind === "profile" && content.shown?.kind === "profile" ? content.shown : null;
   const heading = t(content.kind === "profile" ? "decide.fields" : "decide.page_fields");
   return (
-    <View role="group" aria-label={name(heading)} style={{ gap: theme.space.sm }}>
-      <Text variant="label">{heading}</Text>
+    <Faults label={heading} {...group}>
       {offeredFields(content).map((field) => (
         <View key={field} style={{ gap: theme.space.xs }}>
           <Checkbox
@@ -586,6 +589,61 @@ function ProfileParts({
           )}
         </View>
       ))}
+    </Faults>
+  );
+}
+
+/** The reported messages, by the numbers the page gives them, of which the moderator chooses those at fault. */
+function MessagesAtFault({
+  shown,
+  chosen,
+  onChoose,
+  locked,
+  ...group
+}: {
+  shown: MessagesShown | null;
+  chosen: Draft["messages"];
+  onChoose: (messages: Draft["messages"]) => void;
+  error: string | undefined;
+  locked: boolean;
+  name: (text: string) => string;
+}) {
+  const t = useText();
+  const messages = shown?.kind === "messages" ? shown.messages : [];
+  return (
+    <Faults label={t("decide.messages")} {...group}>
+      <Text variant="caption">{t("decide.messages_hint")}</Text>
+      {messages.map(({ message_id, received_at }, place) => (
+        <Checkbox
+          key={message_id}
+          label={t("case.message", { number: place + 1, at: received_at * 1000 })}
+          checked={chosen.includes(place)}
+          onChange={(on) => onChoose(on ? [...chosen, place] : chosen.filter((p) => p !== place))}
+          disabled={locked}
+        />
+      ))}
+    </Faults>
+  );
+}
+
+/** The choices of what is at fault under `label`, with the sentence on a missing one. */
+function Faults({
+  label,
+  name,
+  error,
+  children,
+}: {
+  label: string;
+  /** Gives the group the name screen readers hear. */
+  name: (text: string) => string;
+  error: string | undefined;
+  children: ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View role="group" aria-label={name(label)} style={{ gap: theme.space.sm }}>
+      <Text variant="label">{label}</Text>
+      {children}
       {error !== undefined && (
         <Text variant="caption" role="alert">
           {error}
@@ -596,8 +654,8 @@ function ProfileParts({
 }
 
 /**
- * What a removal of `content` takes beyond its explanation: for a profile
- * the parts at fault, the ground, then the law, whether it is terrorist
+ * What a removal of `content`, or a warning, takes beyond its explanation: for a profile
+ * the parts at fault, or the messages at fault, the ground, then the law, whether it is terrorist
  * content and, where there is media to delist, whether it goes, or the rule. The case's form and a complaint's reversal with a removal ask for
  * it alike; each holds `draft` and its errors. `name` gives each choice
  * the name screen readers hear.
@@ -635,6 +693,16 @@ export function RemovalFields({
           name={name}
         />
       )}
+      {kind === "messages" && (
+        <MessagesAtFault
+          shown={content.shown}
+          chosen={draft.messages}
+          onChoose={(messages) => change({ messages }, "messages")}
+          error={errorOf("messages")}
+          locked={locked}
+          name={name}
+        />
+      )}
       <Choice
         label={t("decide.ground")}
         options={GROUNDS.filter(
@@ -657,20 +725,20 @@ export function RemovalFields({
             disabled={locked}
           />
           {draft.ordered !== null && <Text>{t("decide.ordered_removal")}</Text>}
-          <View style={{ gap: theme.space.xs }}>
+          {kind !== "messages" && (
             <Checkbox
               label={t("decide.terrorist")}
+              hint={t("decide.terrorist_facts")}
               checked={draft.terrorist}
               onChange={(terrorist) => change({ terrorist }, "ground")}
               disabled={locked || draft.ordered === "terrorist"}
             />
-            <Text variant="caption">{t("decide.terrorist_facts")}</Text>
-          </View>
+          )}
           {offersDelisting(content, draft.ordered) && (
             <View style={{ gap: theme.space.xs }}>
               <Checkbox
                 label={t("decide.delist", { kind })}
-                hint={t("decide.delist_facts")}
+                hint={t("decide.delist_facts", { kind })}
                 checked={draft.delist}
                 onChange={(delist) => change({ delist }, "delist_media")}
                 disabled={locked}

@@ -30,11 +30,12 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
-import { openImage, openPicture } from "./images";
-import { type ImageFrames, type Open, PostImages } from "./PostImages";
+import { openImage, openPhoto, openPicture } from "./images";
+import { type ImageFrames, type Open, PhotoOfMessage, PostImages } from "./PostImages";
 import { PostRecording, type PostRecordingProps } from "./PostRecording";
 import {
   accountOf,
+  answersOf,
   appealCommentNotice,
   authorOf,
   type CaseView,
@@ -44,6 +45,8 @@ import {
   commentSentence,
   commentShown,
   fieldValues,
+  type MessagesShown,
+  messagesShown,
   type PageKind,
   type PageShown,
   type PageWords,
@@ -215,6 +218,7 @@ export function ReportedPost({
   post,
   state,
   topic,
+  markedAsAd,
   outdated = false,
   frames,
   playing,
@@ -225,6 +229,7 @@ export function ReportedPost({
   post: PostRead | null;
   state: string | null;
   topic?: string | undefined;
+  markedAsAd?: true | undefined;
   outdated?: boolean;
   frames: ImageFrames;
   /** What plays its videos and recordings. Without it they count as parts not shown. */
@@ -273,6 +278,7 @@ export function ReportedPost({
             {t("case.advertising", { kind: "post", marked: `${post.post.paidPartnership}` })}
           </Text>
         )}
+        {markedAsAd && !outdated && <Text>{t("case.has_mark")}</Text>}
         {texts.length > 0 && (
           <View>
             <Text variant="caption" tone="muted">
@@ -324,15 +330,15 @@ interface CaseRead<S> extends Reading<S> {
 /**
  * What the case `view` names, through a staff read of the hub, signed, and,
  * for signed content, verified as the case's; nothing is read for a `view` of `null`. It is
- * read when the case opens, again after a complaint's reversal
- * (`reversed`), which serves the content again or removes it, and on "Try
- * again" after a failed read. The hub writes each read to the staff log as
+ * read when the case opens, whenever `turned` changes after that, and on "Try
+ * again" after a failed read. For signed content and pages it turns with a
+ * complaint's reversal, which serves the content again or removes it. The hub writes each read to the staff log as
  * `case_read`.
  */
 function useCaseRead<S>(
   hub: Hub,
   view: CaseView | null,
-  reversed: boolean,
+  turned: boolean,
   read: (view: CaseView, tools: Tools) => Promise<S>,
   staff?: StaffClient,
 ): CaseRead<S> {
@@ -342,7 +348,7 @@ function useCaseRead<S>(
   const [readOpen, setReadOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const known = new Set(view?.known_images?.map(({ content_id }) => content_id));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `reversed` and `attempt` start a new read.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `turned` and `attempt` start a new read.
   useEffect(() => {
     if (view === null) return;
     setState(UNREAD);
@@ -358,7 +364,7 @@ function useCaseRead<S>(
         known,
       },
     );
-  }, [hub, caseId, author, reversed, attempt]);
+  }, [hub, caseId, author, turned, attempt]);
   const outdated = readOpen && view !== null && closed(view);
   return { ...state, known, outdated, retry: () => setAttempt((n) => n + 1) };
 }
@@ -475,6 +481,32 @@ export function useRequest(
 }
 
 /**
+ * The reported messages of `view`, a case of messages, as `useCaseRead` reads
+ * them, and again once the case closes: the decision names them by the order
+ * the hub gives then, which a complaint's reversal elsewhere may have set.
+ */
+export function useMessages(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+): CaseRead<MessagesShown> {
+  const caseId = view?.case_id ?? null;
+  const turned = view !== null && closed(view);
+  const read = useCaseRead(hub, view, turned, async ({ case_id }, { signal }) =>
+    messagesShown(await staff.caseMessages(case_id, signal)),
+  );
+  // Not by the content id of the read's own `open`: the hub opens a photo that it keeps sealed.
+  const open: Open | null =
+    caseId === null
+      ? null
+      : ({ original, mediaType }, signal) => {
+          const load = (stop: AbortSignal) => staff.caseMessagePhoto(caseId, original, stop);
+          return openPhoto(webDecoder, load, mediaType ?? "", signal);
+        };
+  return { ...read, open };
+}
+
+/**
  * The reported comment as the hub's staff read gave it: its text with the
  * hub's state, or why it shows none.
  */
@@ -569,6 +601,7 @@ export function ReportedStory({
             <Text>
               {t("case.advertising", { kind: "story", marked: `${shown.story.paidPartnership}` })}
             </Text>
+            {shown.markedAsAd && !story.outdated && <Text>{t("case.has_mark")}</Text>}
             {shown.story.content.kind === "text" && (
               <Quoted label={t("case.story_text")} text={shown.story.content.text} />
             )}
@@ -687,6 +720,66 @@ function Words({ words }: { words: ProfileWords }) {
       {words.legal_notice != null && (
         <Quoted label={t("case.profile_legal_notice")} text={words.legal_notice} />
       )}
+    </>
+  );
+}
+
+/**
+ * The reported messages as the hub's staff read gave them, by number: when
+ * each was sent, its text, its photo behind a press and what it answers; then what the hub proved of
+ * them and what it cannot know. It names no conversation and nobody but who
+ * wrote them. Or why it shows none.
+ */
+export function ReportedMessages({
+  view,
+  messages: { shown, retry },
+  frames,
+}: {
+  view: CaseView;
+  messages: CaseRead<MessagesShown>;
+  frames: ImageFrames;
+}) {
+  const t = useText();
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.messages")}
+      </Text>
+      <Panel>
+        <Text>{t("case.writer", { author: accountOf(view) })}</Text>
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "messages" && (
+          <>
+            {shown.messages.map(({ message_id, received_at, text, photo }, place) => {
+              const answers = answersOf(shown.messages, place);
+              const label = t("case.message", { number: place + 1, at: received_at * 1000 });
+              return (
+                <View key={message_id}>
+                  <Quoted label={label} text={text} />
+                  {photo != null && (
+                    <PhotoOfMessage
+                      id={message_id}
+                      mediaType={photo}
+                      number={place + 1}
+                      frames={frames}
+                    />
+                  )}
+                  {answers !== null && <Text variant="caption">{t(...answers)}</Text>}
+                </View>
+              );
+            })}
+            <Text>{t("case.messages_proven")}</Text>
+            <Text>{t("case.messages_unproven")}</Text>
+          </>
+        )}
+        {shown?.kind === "gone" && <Notice text={t("case.messages_absent")} />}
+        {shown?.kind === "failed" && (
+          <Notice
+            text={t(shown.refusal)}
+            action={{ label: t("moderation.retry"), onPress: retry }}
+          />
+        )}
+      </Panel>
     </>
   );
 }

@@ -27,7 +27,7 @@ export type ReportEntry = {
   /** The report id. */
   readonly id: string;
   readonly report: OwnReport;
-  /** The reported profile as it is now, while the hub shows one. */
+  /** The profile that was reported, or of who sent the reported messages, as it is now, while the hub shows one. */
   readonly profile?: { readonly account: string; readonly byline: Byline };
 };
 
@@ -40,6 +40,9 @@ export function withComplaint(entry: ReportEntry, complaint: LodgedComplaint): R
 
 /** What `report` names. */
 export function subjectOf(report: OwnReport): Subject {
+  if ("about" in report) {
+    return { kind: "messages", account: report.account ?? "", conversation: null };
+  }
   if ("story_id" in report) return { kind: "story", story: report.story_id };
   if ("organisation_id" in report) {
     return { kind: "organisation", organisation: report.organisation_id };
@@ -65,8 +68,8 @@ function isRemoved({ decision }: OwnReport): boolean {
 
 /**
  * The way to what `report` named, or null once Whitespace removed it. A story
- * and a request to work together have no address of their own, and a profile's
- * name is its link. If its author
+ * and a request to work together have no address of their own, and the name of a person is the link to
+ * a profile and to who sent messages. If its author
  * deleted it, the page says so: asking the hub first would take one request
  * for each report.
  */
@@ -88,14 +91,15 @@ export function linkOf(report: OwnReport): { label: MessageId; href: Href } | nu
     case "story":
     case "profile":
     case "request":
+    case "messages":
       return null;
   }
 }
 
 /**
  * Reads one page of the reports of the account, or of `organisation`, of posts, comments, stories,
- * profiles, organisations, projects and requests to work together, as one list
- * in the hub's order, newest first and by report id within a second, each profile with its name.
+ * profiles, organisations, projects, requests to work together and messages, as one list
+ * in the hub's order, newest first and by report id within a second, each account with its name.
  */
 export async function readReportsPage(
   api: AccountApi,
@@ -105,31 +109,15 @@ export async function readReportsPage(
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor, organisation);
   if (!answer.ok) return answer;
-  const {
-    reports,
-    commentReports,
-    storyReports,
-    profileReports,
-    organisationReports,
-    projectReports,
-    requestReports,
-    nextCursor,
-  } = answer.value;
-  const bylines = await bylinesOf(profileReports.flatMap((report) => profileIn(report) ?? []));
+  const { nextCursor, ...lists } = answer.value;
+  const all = Object.values(lists);
+  const bylines = await bylinesOf(all.flat().flatMap((report) => accountIn(report) ?? []));
   const items = newestFirst(
-    [
-      reports,
-      commentReports,
-      storyReports,
-      profileReports,
-      organisationReports,
-      projectReports,
-      requestReports,
-    ],
+    all,
     (report) => report.received_at,
     (report) => report.report_id,
   ).map((report): ReportEntry => {
-    const account = profileIn(report);
+    const account = accountIn(report);
     const byline = bylines.get(account ?? "");
     return {
       id: report.report_id,
@@ -140,10 +128,10 @@ export async function readReportsPage(
   return { ok: true, value: { items, nextCursor } };
 }
 
-/** The account whose profile `report` named, or null for other content and a deleted account. */
-function profileIn(report: OwnReport): string | null {
+/** The account whose profile or messages `report` named, or null for other content and a deleted account. */
+function accountIn(report: OwnReport): string | null {
   const subject = subjectOf(report);
-  return subject.kind === "profile" && subject.account !== "" ? subject.account : null;
+  return "account" in subject && subject.account !== "" ? subject.account : null;
 }
 
 export type ReportText = {
@@ -176,6 +164,9 @@ const KNOWN_MEMBERS: ReadonlySet<string> = new Set([
   "unfounded",
 ]);
 
+/** The outcome that finds `content` at fault: nobody takes messages back, so their sender is warned. */
+const faultOf = (content: Subject["kind"]) => (content === "messages" ? "warned" : "removed");
+
 /** The members of the removal that replaced a decision (section 7, `replaced_by`). */
 const REPLACING_MEMBERS: ReadonlySet<string> = new Set([
   "outcome",
@@ -185,8 +176,8 @@ const REPLACING_MEMBERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Adds the sentence for the ground of a removal; false for a ground without
- * words. The removal in place of a reversed decision has sentences of its
+ * Adds the sentence for the ground of a removal or a warning; false for a ground without
+ * words. The one in place of a reversed decision has sentences of its
  * own, which say "the removal": "the decision" in that entry is the one
  * that was reversed. `content` names what was removed.
  */
@@ -241,7 +232,7 @@ export function reportText(report: OwnReport, now: number): ReportText {
   if (replacing !== null) {
     known.push(onlyKnownMembers(replacing, REPLACING_MEMBERS));
     const replacingOutcome: string = replacing.outcome;
-    if (replacingOutcome === "removed") {
+    if (replacingOutcome === faultOf(content)) {
       status.push({
         id: "reports.replaced",
         values: { date: dateOf(replacing.decided_at), content },
@@ -251,7 +242,7 @@ export function reportText(report: OwnReport, now: number): ReportText {
       if (replacingReversedAt !== null) {
         status.push({
           id: "reports.replacedReversed",
-          values: { date: dateOf(replacingReversedAt) },
+          values: { date: dateOf(replacingReversedAt), content },
         });
       }
     } else {
@@ -263,7 +254,10 @@ export function reportText(report: OwnReport, now: number): ReportText {
   } else if (outcome === "topic_removed") {
     status.push({ id: "reports.topicRemoved", values: { date } });
     status.push({ id: "reports.guideline", values: { content: "topic" } });
-  } else if (outcome === "removed") {
+  } else if (outcome === "marked_as_ad") {
+    status.push({ id: "reports.markedAsAd", values: { date, content } });
+    status.push({ id: "reports.guideline", values: { content } });
+  } else if (outcome === faultOf(content)) {
     status.push({ id: "reports.removed", values: { date, content } });
     known.push(sayGround(status, ground, false, content));
   } else {

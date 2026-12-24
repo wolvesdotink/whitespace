@@ -11,21 +11,23 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::activity::{CollaborationRequests, OpenInvitations, ProjectPlaces};
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
+use crate::drafts::{CollaborationDrafts, PostDrafts};
 use crate::export::{AccountExport, ExportHeaderSigner};
-use crate::message_tagger::MessageTagger;
+use crate::message_tagger::{MessageChecker, MessageTagger};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::organisations::{ActsFor, OrganisationAccounts, VoicesOpen};
 use crate::pages::{PageKind, Pages};
 use crate::pictures::PagePictures;
 use crate::project_members::ProjectFounding;
-use crate::push::{PushKind, PushProvider};
+use crate::push::{MessagePushes, PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
-    AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, FollowGraph,
-    HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting,
-    PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories,
+    AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, Conversations,
+    FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers,
+    MediaDelisting, MessageAttachments, PublishedComments, PublishedPages, PublishedPosts,
+    PublishedProfiles, PublishedStories,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -56,6 +58,8 @@ pub struct AppState {
     open_invitations: Option<Arc<dyn OpenInvitations>>,
     project_places: Option<Arc<dyn ProjectPlaces>>,
     project_founding: Option<Arc<dyn ProjectFounding>>,
+    post_drafts: Option<Arc<dyn PostDrafts>>,
+    collaboration_drafts: Option<Arc<dyn CollaborationDrafts>>,
     collaboration_requests: Option<Arc<dyn CollaborationRequests>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
@@ -68,6 +72,10 @@ pub struct AppState {
     record_signer: Option<Arc<dyn HubRecordSigner>>,
     derivation_signer: Option<Arc<dyn DerivationSigner>>,
     message_tagger: Option<Arc<dyn MessageTagger>>,
+    message_checker: Option<Arc<dyn MessageChecker>>,
+    conversations: Option<Arc<dyn Conversations>>,
+    message_pushes: Option<Arc<dyn MessagePushes>>,
+    message_attachments: Option<Arc<dyn MessageAttachments>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
@@ -105,6 +113,8 @@ impl AppState {
             open_invitations: None,
             project_places: None,
             project_founding: None,
+            post_drafts: None,
+            collaboration_drafts: None,
             collaboration_requests: None,
             account_standing: None,
             reading_access: None,
@@ -117,6 +127,10 @@ impl AppState {
             record_signer: None,
             derivation_signer: None,
             message_tagger: None,
+            message_checker: None,
+            conversations: None,
+            message_pushes: None,
+            message_attachments: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
@@ -205,6 +219,18 @@ impl AppState {
         self
     }
 
+    /// Sets what checks a draft of a post.
+    pub fn with_post_drafts(mut self, drafts: impl PostDrafts) -> Self {
+        self.post_drafts = Some(Arc::new(drafts));
+        self
+    }
+
+    /// Sets the source of the drafts that two sides look at.
+    pub fn with_collaboration_drafts(mut self, drafts: impl CollaborationDrafts) -> Self {
+        self.collaboration_drafts = Some(Arc::new(drafts));
+        self
+    }
+
     /// Sets the source of account standings.
     pub fn with_account_standing(mut self, standing: impl AccountStanding) -> Self {
         self.account_standing = Some(Arc::new(standing));
@@ -276,6 +302,32 @@ impl AppState {
     /// key. Without one, the messaging module takes no message.
     pub fn with_message_tagger(mut self, tagger: impl MessageTagger) -> Self {
         self.message_tagger = Some(Arc::new(tagger));
+        self
+    }
+
+    /// Sets the check of reported messages, which holds the hub's franking
+    /// keys. Without one, the moderation module takes no report of messages.
+    pub fn with_message_checker(mut self, checker: impl MessageChecker) -> Self {
+        self.message_checker = Some(Arc::new(checker));
+        self
+    }
+
+    /// Sets the source of who is in a conversation.
+    pub fn with_conversations(mut self, conversations: impl Conversations) -> Self {
+        self.conversations = Some(Arc::new(conversations));
+        self
+    }
+
+    /// Sets who wakes devices for private messages. Without it, the messaging
+    /// module takes no message and hands out no queue.
+    pub fn with_message_pushes(mut self, pushes: impl MessagePushes) -> Self {
+        self.message_pushes = Some(Arc::new(pushes));
+        self
+    }
+
+    /// Sets the source of the attachments of private messages.
+    pub fn with_message_attachments(mut self, attachments: impl MessageAttachments) -> Self {
+        self.message_attachments = Some(Arc::new(attachments));
         self
     }
 
@@ -439,6 +491,16 @@ impl AppState {
         self.project_founding.as_deref()
     }
 
+    /// What checks a draft of a post, if it is set.
+    pub fn post_drafts(&self) -> Option<&dyn PostDrafts> {
+        self.post_drafts.as_deref()
+    }
+
+    /// The source of the drafts that two sides look at, if one is set.
+    pub fn collaboration_drafts(&self) -> Option<&dyn CollaborationDrafts> {
+        self.collaboration_drafts.as_deref()
+    }
+
     /// The source of account standings, if one is set.
     pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
         self.account_standing.as_deref()
@@ -502,6 +564,26 @@ impl AppState {
     /// The tagger of encrypted messages, if one is set.
     pub fn message_tagger(&self) -> Option<&dyn MessageTagger> {
         self.message_tagger.as_deref()
+    }
+
+    /// The check of reported messages, if one is set.
+    pub fn message_checker(&self) -> Option<&dyn MessageChecker> {
+        self.message_checker.as_deref()
+    }
+
+    /// The source of who is in a conversation, if one is set.
+    pub fn conversations(&self) -> Option<&dyn Conversations> {
+        self.conversations.as_deref()
+    }
+
+    /// Who wakes devices for private messages, if one is set.
+    pub fn message_pushes(&self) -> Option<&dyn MessagePushes> {
+        self.message_pushes.as_deref()
+    }
+
+    /// The source of the attachments of private messages, if one is set.
+    pub fn message_attachments(&self) -> Option<&dyn MessageAttachments> {
+        self.message_attachments.as_deref()
     }
 
     /// The records of media manifests, if they are set.
@@ -616,6 +698,8 @@ impl fmt::Debug for AppState {
             .field("open_invitations", &self.open_invitations.is_some())
             .field("project_places", &self.project_places.is_some())
             .field("project_founding", &self.project_founding.is_some())
+            .field("post_drafts", &self.post_drafts.is_some())
+            .field("collaboration_drafts", &self.collaboration_drafts.is_some())
             .field(
                 "collaboration_requests",
                 &self.collaboration_requests.is_some(),

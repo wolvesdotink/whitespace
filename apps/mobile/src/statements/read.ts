@@ -124,10 +124,10 @@ const placeOf = (entry: StatementEntry) =>
 
 /**
  * Reads one page of statements about posts, comments, stories, the profile,
- * organisations, projects and requests to work together, and of the comments
+ * organisations, projects, requests to work together and messages, and of the comments
  * the review did not publish, as one list in the
  * hub's order, newest first and by case id within a second; then the content of each that is still withheld, a few
- * at once. The statement about a profile, a page or a request holds its words,
+ * at once. The statement about a profile, a page, a request or messages holds the words,
  * so there is nothing to read. With `organisation`, those about it.
  */
 export async function readStatementsPage(
@@ -145,6 +145,7 @@ export async function readStatementsPage(
     organisationStatements,
     projectStatements,
     requestStatements,
+    messageStatements,
     reviewStatements,
     nextCursor,
   } = answer.value;
@@ -156,6 +157,7 @@ export async function readStatementsPage(
     ...organisationStatements,
     ...projectStatements,
     ...requestStatements,
+    ...messageStatements,
   ];
   const toRead = new Map<string, Withheld>();
   for (const statement of decisions) {

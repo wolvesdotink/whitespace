@@ -185,6 +185,14 @@ pub const MAX_MESSAGE_TEXT_CLUSTERS: usize = 2000;
 /// [`MAX_MESSAGE_TEXT_CLUSTERS`].
 pub const MAX_MESSAGE_TEXT_BYTES: usize = 10_000;
 
+/// Most grapheme clusters in the name of a group, as in a display name. Not a
+/// parser limit, like [`MAX_MESSAGE_TEXT_CLUSTERS`].
+pub const MAX_GROUP_NAME_CLUSTERS: usize = 50;
+
+/// Most bytes of UTF-8 in the name of a group. Not a parser limit, like
+/// [`MAX_MESSAGE_TEXT_CLUSTERS`].
+pub const MAX_GROUP_NAME_BYTES: usize = 1000;
+
 /// Most code points in one grapheme cluster of a post's text. Not a parser
 /// limit, like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_CLUSTER_CHARS: usize = 16;
@@ -296,6 +304,14 @@ pub const MAX_PROVIDER_ADDRESSES: usize = 4;
 
 /// Longest address in a provider entry, in bytes.
 pub const MAX_PROVIDER_ADDRESS_LEN: usize = 2048;
+
+/// Largest sealed attachment of a private message in bytes: 100 MiB
+/// (messaging section 13.2).
+pub const MAX_ATTACHMENT_SIZE: u64 = 100 * 1024 * 1024;
+
+/// How long a lease keeps a sealed attachment, in seconds: 30 days (messaging
+/// section 10.4).
+pub const ATTACHMENT_LEASE_SECS: u64 = 30 * 86_400;
 
 /// Largest part of a message backup, sealed, in bytes: 1 MiB (messaging
 /// section 13.2).

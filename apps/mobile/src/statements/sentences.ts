@@ -86,6 +86,7 @@ export const RULES: Readonly<Record<Rule, MessageId>> = {
   intellectual_property: "statements.rule.intellectual_property",
   privacy: "statements.rule.privacy",
   spam: "statements.rule.spam",
+  unlabelled_ad: "statements.rule.unlabelled_ad",
   other: "statements.rule.other",
 };
 
@@ -232,6 +233,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "organisation",
   "project",
   "request",
+  "messages",
   "complaint",
   "reversed_at",
   "review",
@@ -338,7 +340,9 @@ function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]
  * The page of an organisation or a project has none either, and no change of
  * its owners brings it back. A decision about its picture alone leaves the page
  * as it is, and it can have another one. Nor has a request to work together, whose removal
- * ends the writing for both sides.
+ * ends the writing for both sides. A warning for messages removed no message, and
+ * its statement says so while it stands. It can have delisted their photos, as a
+ * removal does.
  * A suspension of the author has a sentence of its own, with its end, which a
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
@@ -381,25 +385,29 @@ export function statementText(statement: Statement): StatementText {
   }
 
   if (outcome === "topic_removed") return topicText(statement, known.every(Boolean));
+  if (outcome === "marked_as_ad") return markText(statement, known.every(Boolean));
 
-  const removal = removedContent(statement);
-  known.push(removal !== null);
+  const warned = outcome === "warned" && statement.content.kind === "messages";
+  const at = warned ? "messages" : removedContent(statement);
+  known.push(at !== null);
   known.push(startedBy === "report" || startedBy === "scan");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
   if (startedBy === "scan") facts.push({ id: "statements.startedByScan" });
-  // Every other sentence of the decision speaks of removed content, so none
+  // Every other sentence of the decision speaks of the content at fault, so none
   // of them stands for a content without words or another outcome.
-  if (removal !== null) {
-    const content = removal;
+  if (at !== null) {
+    const content = at;
     const parts: readonly string[] = statement.withheld_fields ?? [];
-    const removedSome =
-      content === "profile" ? parts.length > 0 : statement.withheld_nothing !== true;
+    const nothing = warned || statement.withheld_nothing === true;
+    const removedSome = content === "profile" ? parts.length > 0 : !nothing;
     if (reversedAt !== null) {
-      decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
+      decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt), content } });
       if (removedSome) decision.push({ id: "statements.reversedPost", values: { content } });
     }
     const date = dateOf(statement.decided_at);
-    if (content !== "profile") {
+    if (content === "messages") {
+      decision.push({ id: "statements.warned", values: { date } });
+    } else if (content !== "profile") {
       const id = removedSome ? "statements.removed" : "statements.removedGone";
       decision.push({ id, values: { date, content } });
       const published = statement.published_at ?? null;
@@ -466,6 +474,9 @@ export function statementText(statement: Statement): StatementText {
         values: { basis: closed },
       });
     }
+    if (warned && reversedAt === null && suspendedUntil === null && closed === null) {
+      decision.push({ id: "statements.warningCounts" });
+    }
     const law = statement.law ?? null;
     const rule: string | null = statement.rule ?? null;
     if (ground === "illegal" && law !== null) {
@@ -480,7 +491,12 @@ export function statementText(statement: Statement): StatementText {
       id: statement.automated ? "statements.automated" : "statements.byPerson",
       values: { content },
     });
-    if (content !== "post" && content !== "story") {
+    if (warned) {
+      if (statement.media_delisted) {
+        facts.push({ id: "statements.messagePhotosDelisted" });
+        if (reversedAt !== null) facts.push({ id: "statements.messagePhotosStayOff" });
+      }
+    } else if (content !== "post" && content !== "story") {
       known.push(!statement.media_delisted);
       if (content === "profile" && removedSome && reversedAt === null && closed === null) {
         const handle = parts.includes("handle") ? "yes" : "no";
@@ -530,21 +546,43 @@ export function statementText(statement: Statement): StatementText {
  * it has members without words: that the post stays, and what the author can
  * do. The page shows which topic it was and the way to the post.
  */
-function topicText(statement: Statement, whole: boolean): StatementText {
+const topicText = (statement: Statement, whole: boolean) =>
+  stayingText(statement, whole && isTopic(statement.topic), "topic", {
+    reversed: "statements.topicReversed",
+    decided: "statements.topicRemoved",
+    stays: "statements.topicStays",
+  });
+
+/** The same about the platform's mark on a post or a story that lacks its author's label. */
+function markText(statement: Statement, whole: boolean): StatementText {
+  const { kind } = statement.content;
+  return stayingText(statement, whole && (kind === "post" || kind === "story"), kind, {
+    reversed: "statements.markReversed",
+    decided: "statements.markedAsAd",
+    stays: "statements.markStays",
+  });
+}
+
+/** The sentences of a statement about `content` of a post or a story that stays, `whole` unless a part has no words. */
+function stayingText(
+  statement: Statement,
+  whole: boolean,
+  content: string,
+  words: Readonly<Record<"reversed" | "decided" | "stays", MessageId>>,
+): StatementText {
   const reversedAt = statement.reversed_at ?? null;
   const rule = statement.rule ?? null;
-  const content = "topic";
   const complaint = complaintText(statement.complaint, reversedAt);
-  const known = [whole, complaint !== null, rule !== null, isTopic(statement.topic)];
+  const known = [whole, complaint !== null, rule !== null];
   known.push(statement.started_by === "report", statement.reach === "platform");
   return {
     decision: [
       ...(reversedAt === null
         ? []
-        : [{ id: "statements.topicReversed", values: { date: dateOf(reversedAt) } } as const]),
-      { id: "statements.topicRemoved", values: { date: dateOf(statement.decided_at) } },
+        : [{ id: words.reversed, values: { date: dateOf(reversedAt), content } }]),
+      { id: words.decided, values: { date: dateOf(statement.decided_at), content } },
       ...(reversedAt === null
-        ? ([{ id: "statements.topicStays" }, { id: "statements.topicReach" }] as const)
+        ? [{ id: words.stays, values: { content } }, { id: "statements.topicReach" } as const]
         : []),
       ...(rule === null ? [] : [{ id: RULES[rule], values: { content } }]),
     ],
@@ -566,6 +604,7 @@ function topicText(statement: Statement, whole: boolean): StatementText {
 const IN_VOICE: Partial<Record<MessageId, MessageId>> = {
   "statements.removed": "statements.voice.removed",
   "statements.topicRemoved": "statements.voice.topicRemoved",
+  "statements.markedAsAd": "statements.voice.markedAsAd",
   "statements.removedGone": "statements.voice.removedGone",
   "statements.reversedPost": "statements.voice.reversed",
   "statements.requestWayBack": "statements.voice.requestWayBack",

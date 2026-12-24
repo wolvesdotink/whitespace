@@ -1,5 +1,5 @@
 // What one press of "Show" ends in, for each answer of the download and
-// each check after it, which images count as delisted, and what plays of a video.
+// each check after it, alike for the photo of a message, which images count as delisted, and what plays of a video.
 
 import type {
   DownloadAttempt,
@@ -11,8 +11,15 @@ import type {
 } from "@whitespace/crypto";
 import { png, pngClaiming } from "@whitespace/crypto/test-png";
 import type { DecodedImage } from "@whitespace/crypto/web-decoder";
-import { delistedOf, type Frame, openImage, openPicture, readOriginal } from "../moderation/images";
-import type { Decision, StoryShown } from "../moderation/words";
+import {
+  delistedOf,
+  type Frame,
+  openImage,
+  openPhoto,
+  openPicture,
+  readOriginal,
+} from "../moderation/images";
+import type { Decision, MessagesShown, StoryShown } from "../moderation/words";
 
 const HUB = "http://127.0.0.1:4000";
 const image: VerifiedImage = {
@@ -243,6 +250,50 @@ test("the picture of a page that a list knows is marked too", async () => {
   expect(await open(false)).toEqual({ kind: "shown", image: decoded });
 });
 
+test.each<[string, string, () => Promise<Response>, Frame]>([
+  [
+    "a photo",
+    "image/png",
+    async () => new Response(png(4, 4, 1)),
+    { kind: "shown", image: decoded },
+  ],
+  [
+    "a type the hub does not scan",
+    "image/gif",
+    async () => new Response(png(4, 4, 1)),
+    failed("unshowable"),
+  ],
+  [
+    "bytes that are no image of the type its sender gave",
+    "image/png",
+    async () => new Response(new Uint8Array(40)),
+    failed("unshowable"),
+  ],
+  [
+    "a header above the hub's pixel limit",
+    "image/png",
+    async () => new Response(pngClaiming(9000, 9000)),
+    failed("too_large"),
+  ],
+  [
+    "one the hub does not hold",
+    "image/png",
+    async () => new Response(null, { status: 404 }),
+    failed("missing"),
+  ],
+  [
+    "a refusal of the hub",
+    "image/png",
+    async () => new Response(null, { status: 503 }),
+    failed("unreachable"),
+  ],
+  ["no answer", "image/png", () => Promise.reject(new Error()), failed("unreachable")],
+])("the photo of a message, %s, shows as this frame", async (_, mediaType, load, expected) => {
+  const decode = async () => decoded;
+  const { signal } = new AbortController();
+  expect(await openPhoto(decode, load, mediaType, signal)).toEqual(expected);
+});
+
 const post = (delisted: string[]): PostRead => ({
   kind: "verified",
   post: {
@@ -264,7 +315,14 @@ const story = {
   delisted: [],
 } as unknown as StoryShown;
 
-test.each<[string, PostRead | StoryShown | null, Decision | null, string[]]>([
+const messages = {
+  kind: "messages",
+  messages: [{ message_id: "one" }, { message_id: "two" }],
+} as unknown as MessagesShown;
+const warning = (delist: boolean) =>
+  ({ ...decision(delist, false), messages: [1] }) as unknown as Decision;
+
+test.each<[string, Parameters<typeof delistedOf>[0], Decision | null, string[]]>([
   ["a post the hub delisted nothing of", post([]), null, []],
   ["a post one of whose images the hub delisted", post(["b"]), null, ["b"]],
   [
@@ -276,6 +334,8 @@ test.each<[string, PostRead | StoryShown | null, Decision | null, string[]]>([
   ["a post a decision withheld without delisting", post([]), decision(false, true), []],
   ["a post that was gone when the decision delisted", post([]), decision(true, false), []],
   ["a story this case's decision delisted", story, decision(true, true), ["a"]],
+  ["messages a warning delisted the photos of one of", messages, warning(true), ["two"]],
+  ["messages a warning delisted nothing of", messages, warning(false), []],
   ["a post not read yet", null, null, []],
 ])("the delisted images of %s", (_, read, decided, expected) => {
   expect([...delistedOf(read, decided)]).toEqual(expected);

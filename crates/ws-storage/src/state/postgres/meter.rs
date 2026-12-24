@@ -114,7 +114,15 @@ impl PgStateStore {
         // count of accounts and the uploaders.
         let from = interval.map_or(clock, |(from, _)| from);
         let ids: BTreeSet<ContentId> = served.objects.keys().map(|(_, id)| *id).collect();
-        let read = read_holds_within(&mut tx, from, clock, &ids, read_timeout).await?;
+        let mut read = read_holds_within(&mut tx, from, clock, &ids, read_timeout).await?;
+        if let Some(attached) = self.attached
+            && !read.uploaders.is_empty()
+        {
+            let uploaded: Vec<ContentId> = read.uploaders.keys().copied().collect();
+            for id in attached(&mut tx, &uploaded).await? {
+                read.uploaders.remove(&id);
+            }
+        }
         // The reading at which a group of holds stops being charged.
         let end = |ended: Option<UnixTime>| {
             ended

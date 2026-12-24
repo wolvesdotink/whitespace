@@ -5,9 +5,9 @@
 //! draft-ietf-mls-pq-ciphersuites-08) and ties MLS credentials to the
 //! identity protocol through the MLS key certificate (messaging section
 //! 5.2). [`DeviceState`] keeps a device's groups and private keys sealed in
-//! a store of the platform, and [`Messenger`] runs its conversations of two
-//! accounts, also when their devices change. The crate has no delivery service
-//! and no bindings.
+//! a store of the platform, and [`Messenger`] runs its conversations, also
+//! when the devices in them change. The crate has no delivery service and no
+//! bindings.
 //!
 //! # What code beside the messenger must call and in which order
 //!

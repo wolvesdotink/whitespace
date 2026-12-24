@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. Step 20, the report of a missing label and the platform's mark, is built. Of step 11 joining the directory is built, in the hub. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -132,7 +132,7 @@ The second signature creates the project in the same transaction, with the owner
 | `objected` | A side objected, with a reason | Staff decide, for a paid part. See section 8 |
 | `ended` | Both agreed to end it, or it ran out | Money that is there goes back |
 
-**A draft is the signed post.** Its id covers the text, the pictures and the label ([posts protocol](../protocol/posts.md), section 13). The other side approves that id, and the posts module asks through a trait, in the transaction of the publication, whether the id is approved. A post under another id is a normal post and not the part. A paid part without the paid-partnership label is refused when it is submitted, so nobody approves something that cannot go live. The media of a draft need a lease that names it, since an upload is otherwise held for 6 hours ([storage protocol](../protocol/storage.md), section 10).
+**A draft is the signed post.** Its id covers the text, the pictures and the label ([posts protocol](../protocol/posts.md), section 13). The other side approves that id, and the posts module asks through a trait, in the transaction of the publication, whether the id is approved. A post under another id is a normal post and not the part. A paid part without the paid-partnership label is refused when it is submitted, so nobody approves something that cannot go live. The media of a draft need no lease of their own. The registration of a manifest already gives its originals one of 7 days, and the hub renews it while something it holds names the manifest, which a draft does.
 
 **A story** is signed when it runs, so its id differs from the draft's. The other side approves its text, its label and the content ids of its originals, and the hub compares these. The mention is not signed and is compared as the hub stores it. The published version stays in the record for both sides for 184 days after the part is done, the time for which other modules keep what a case needs. The protocol cannot yet keep former viewers from fetching those bytes (storage, section 17.3), and the app says so before the creator signs terms with a story.
 
@@ -183,19 +183,21 @@ The terms name a monthly fee, up to 10 posts or stories a month, and an end or n
 
 **On the pages.** Each side chooses whether its own page shows the partnership while it runs. It starts hidden. A page names the other side even if that one hides it, because each speaks only for its own page and every marked post names the partner anyway. The fee is never shown.
 
-**A missing label.** Reports get a category "Advertising without a label", for any post or story. If a moderator agrees, the hub adds the platform's mark that the posts protocol allows, and the creator gets the reasons. Rejected: removing the post at the first time.
+**A missing label.** Reports get a category "Advertising without a label", for any post or story. If a moderator agrees, the hub adds the platform's mark that the posts protocol allows, and the creator gets the reasons and can contest them. The creator cannot add the label to what they signed. They publish it again with the label and delete the first, and the mark goes with it. The [moderation module](../../crates/modules/moderation/README.md) holds the decisions. Rejected: removing the post at the first time.
 
 ## 10. The directory
 
-A person joins it and leaves it at any time. An entry holds up to three topics from a fixed list, the languages they work in, a sentence of up to 200 characters, whether they want paid work, unpaid work or both, and the **band**: under 1,000 followers, 1,000 to 10,000, up to 100,000, up to 1 million, or above.
+A person joins it and leaves it at any time. An entry holds up to three topics from a fixed list, the languages they work in, whether they want paid work, unpaid work or both, and the **band**: under 1,000 followers, 1,000 to 10,000, up to 100,000, up to 1 million, or above.
 
-- **The band is taken once a month**, on the same day for everybody, and stored as a band. Rejected: working it out at each read. Whoever looks every hour would see the moment of the thousandth follower and know the exact number.
+- **The band is taken once a month**, on the same day for everybody, and stored as a band. Whoever joins gets their first one at once. Rejected: working it out at each read. Whoever looks every hour would see the moment of the thousandth follower and know the exact number.
+- **A band begins up to a tenth above its round number.** How far is secret, different for each account and always the same for it. This replaces the round numbers themselves: whoever adds and removes followers of their own around the turn of a month would find the exact number. The price: somebody with 1,050 followers may still read as "under 1,000". A band is never too high (question 14).
+- **No sentence.** It replaces "a sentence of up to 200 characters", because nobody could report it. The app shows the profile's bio, which has its own report. The price: somebody cannot say in the directory what they look for, only in their bio, for everybody (question 15).
 - The form shows the band before the person joins and says that this is the one place where others learn something about their followers.
 - **Who reads it:** signed-in people, and nobody finds an account with a block between them. A closed or suspended account is not in it.
 - **Order:** shuffled anew each day, the same for everybody. Filters are topic, language, kind of work and band. Rejected: the largest first, which is a ranking by reach.
-- Organisations are found through their search, which exists [code]. The directory lists people only, as the plan says "creator".
+- Organisations are found through their search, which exists [code]. The directory lists people only, as the plan says "creator". The price: an organisation cannot say that it looks for work together, or on which topic (question 16).
 
-It needs one trait of the social module that answers a band for an account, never a number. `no_counts.rs` and the table in `AGENTS.md` get the exception.
+It needs one trait of the social module that answers a band for an account, never a number. The table in `AGENTS.md` names the exception. `no_counts.rs` needs none, because no profile shows the band.
 
 ## 11. When somebody goes
 
@@ -238,12 +240,12 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 4 | Protocol: the signed terms, with test vectors and the client core | Nothing | 1,000 |
 | 5 | Terms: versions, notes, signing, and the project that the second signature creates. Built | 1, 4, step 13b of 0007 | 1,000 |
 | 6 | App, behind a switch of the build that is off: the lists of requests and answering them, reading terms, what changed, signing, verifying the other signature, writing terms, and the notifications of all this. With a test that the app refuses a signature for a person's side by somebody else (`forItself: false`), and one for an organisation's side by its own account (`forItself: true`). The client core cannot refuse them, because it does not know which side is an organisation | 5 | 1,950 |
-| 7 | Parts that are posts: drafts, their leases, approval, silence, publishing only what was approved. While a part is open, neither side leaves the project, and nobody archives it | 5, step 14 of 0007 | 1,000 |
+| 7 | Parts that are posts: drafts, approval, silence, publishing only what was approved. While a part is open, neither side leaves the project, and nobody archives it | 5, step 14 of 0007 | 1,000 |
 | 8 | App: submitting, reading a draft, approving, publishing | 6, 7 | 500 |
 | 9 | Stories as parts, and the kept version | 7 | 600 |
 | 10 | Shared figures: the signed report, for posts and stories, with the app | 7, 9, view counts | 800 |
 | | **Work without a price is complete and can open** | step 16 of 0007 | |
-| 11 | The directory in the hub, with the monthly band | 1 | 900 |
+| 11 | The directory in the hub: joining it with the monthly band, built. Then the list that others read | 1 | 900 |
 | 12 | The directory in the app | 3, 11 | 400 |
 | 13 | The thread | 2, steps 8 and 12 of messaging | 700 |
 | 14 | Payments: a charge that waits for its part, its release and its return, the project that goes public | 7 | 1,000 |
@@ -252,7 +254,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
 | 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
-| 20 | The report category for a missing label, and the platform's mark | Nothing | 300 |
+| 20 | The report category for a missing label, and the platform's mark, in the hub (500) and in both apps (250). Built | Nothing | 750 |
 | 22 | Figures attached to a request (section 2) | 2 | 300 |
 | 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |
 | | **`PaidWorkOpen` can be set** | the answers of section 12, step 17 of 0006 | |
@@ -275,6 +277,12 @@ For the owner to confirm, built as section 2 says under "Reports":
 11. **Does one report cover the request and the newest terms of the other side?** Recommendation: yes (B).
 12. **May somebody read and report a request for 60 days, also after its sender took it back?** Recommendation: yes (C).
 13. **Is it right that the sender can tell who reported, and that the form says so before?** Recommendation: yes (D).
+
+For the owner to confirm, built as section 10 says:
+
+14. **May a band begin up to a tenth above its round number, so that nobody can work out the number?** Recommendation: yes. Some people then read one band too low.
+15. **Does the directory go without a sentence of its own?** Recommendation: yes, until a field of the profile with its own report carries it.
+16. **Does the directory list people only, so that an organisation cannot say in it that it looks for work together?** Recommendation: yes.
 
 ## What this changes elsewhere
 
