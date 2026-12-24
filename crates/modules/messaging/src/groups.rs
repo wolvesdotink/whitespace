@@ -14,6 +14,7 @@ use ws_mls::{CheckedCommit, CommitChange, DeviceKeyAnswer, HubError, HubGroup};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
 use crate::error::{Code, Failure};
+use crate::founder::{self, Origin};
 use crate::queues::{self, EntryKind};
 use crate::store::{self, Tx};
 
@@ -202,15 +203,14 @@ pub async fn begin(
 }
 
 /// Locks `group`, which must still be at `revision`, until the transaction
-/// ends, so that its commits and leaves go one after the other. Returns the two accounts of a
-/// direct chat.
+/// ends, so that its commits and leaves go one after the other.
 async fn lock_at(
     conn: &mut PgConnection,
     group: &GroupId,
     revision: i64,
-) -> Result<Option<Vec<Vec<u8>>>, Failure> {
-    let (now_at, direct): (i64, _) = sqlx::query_as(
-        "SELECT revision, direct FROM messaging.groups WHERE group_id = $1 FOR UPDATE",
+) -> Result<Origin, Failure> {
+    let (now_at, direct, founder): (i64, _, _) = sqlx::query_as(
+        "SELECT revision, direct, founder FROM messaging.groups WHERE group_id = $1 FOR UPDATE",
     )
     .bind(&group[..])
     .fetch_optional(conn)
@@ -219,7 +219,7 @@ async fn lock_at(
     if revision != now_at {
         return Err(HubError::EpochConflict.into());
     }
-    Ok(direct)
+    Ok(Origin { direct, founder })
 }
 
 /// Creates a group from its epoch 0 and its first commit (messaging section
@@ -247,17 +247,22 @@ pub async fn create(
         move |sender: &DeviceKeyAnswer<'_>| HubGroup::create(sender, &group_info, &tree, now);
     let checked = check(state, caller, base, sent, now).await?;
     let mut tx = begin(state, caller, &checked.change.added).await?;
-    let direct = match checked.accounts[..] {
-        [a, b] => Some(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()]),
-        _ => None,
+    let (direct, founder) = match checked.accounts[..] {
+        [a, b] => (
+            Some(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()]),
+            None,
+        ),
+        _ => (None, Some(caller.account().as_bytes().to_vec())),
     };
+    let origin = Origin { direct, founder };
     let created = sqlx::query(
-        "INSERT INTO messaging.groups (group_id, epoch, direct, state) VALUES ($1, $2, $3, $4) \
-         ON CONFLICT DO NOTHING",
+        "INSERT INTO messaging.groups (group_id, epoch, direct, founder, state) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
     )
     .bind(&checked.group[..])
     .bind(checked.epoch)
-    .bind(&direct)
+    .bind(&origin.direct)
+    .bind(&origin.founder)
     .bind(&checked.state)
     .execute(&mut *tx)
     .await?;
@@ -266,7 +271,7 @@ pub async fn create(
     }
     let creator = [(caller.key_id(), caller.account())];
     add_members(&mut tx, &checked.group, &creator).await?;
-    deliver_commit(state, tx, caller, &checked, direct).await?;
+    deliver_commit(state, tx, caller, &checked, &origin).await?;
     Ok((checked.group, checked.epoch))
 }
 
@@ -286,7 +291,7 @@ pub async fn commit(
         caller.refuse_suspended()?;
     }
     let mut tx = begin(state, caller, &checked.change.added).await?;
-    let direct = lock_at(&mut tx, &group, revision).await?;
+    let origin = lock_at(&mut tx, &group, revision).await?;
     sqlx::query(
         "UPDATE messaging.groups SET epoch = $2, state = $3, revision = revision + 1 \
          WHERE group_id = $1",
@@ -296,7 +301,7 @@ pub async fn commit(
     .bind(&checked.state)
     .execute(&mut *tx)
     .await?;
-    deliver_commit(state, tx, caller, &checked, direct).await?;
+    deliver_commit(state, tx, caller, &checked, &origin).await?;
     Ok(checked.epoch)
 }
 
@@ -375,22 +380,23 @@ pub fn columns(devices: &[(KeyId, AccountId)]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     devices.iter().map(bytes).unzip()
 }
 
-/// Applies the rules for the accounts a commit brings in (messaging sections
-/// 7.2 and 7.5), moves the members along, and puts the commit and its
-/// welcome into the queues. The caller stored the state. Commits `tx`.
+/// Applies the rules for the accounts a commit brings in and takes out
+/// (messaging sections 7.2 and 7.4 to 7.8), moves the members along, and puts
+/// the commit and its welcome into the queues. The caller stored the state.
+/// Commits `tx`.
 async fn deliver_commit(
     state: &AppState,
     mut tx: Tx,
     caller: Caller,
     checked: &Checked,
-    direct: Option<Vec<Vec<u8>>>,
+    origin: &Origin,
 ) -> Result<(), Failure> {
     let blocks = state
         .block_check()
         .ok_or(Failure::Internal("the app has no block check"))?;
     for account in &checked.change.new_accounts {
         let is_new = |two: &Vec<Vec<u8>>| two.iter().all(|id| id != account.as_bytes());
-        if direct.as_ref().is_some_and(is_new) {
+        if origin.direct.as_ref().is_some_and(is_new) {
             return Err(Failure::refuse(
                 Code::DirectChatFull,
                 "Nobody joins the two accounts of a direct chat.",
@@ -402,8 +408,19 @@ async fn deliver_commit(
             return Err(not_reachable(account));
         }
     }
-
     let group = &checked.group;
+    let (change, after) = (&checked.change, &checked.accounts);
+    founder::apply(
+        state,
+        &mut tx,
+        caller.account(),
+        group,
+        origin,
+        change,
+        after,
+    )
+    .await?;
+
     let added = checked.change.added.iter();
     let added: Vec<_> = added.map(|d| (d.key_id, d.account)).collect();
     let (added_keys, _) = columns(&added);
@@ -447,7 +464,9 @@ pub async fn end_delivery(
     let groups: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT group_id FROM messaging.members \
          WHERE account = $1 AND ($2::bytea IS NULL OR (device_key_id = $2 AND NOT revoked)) \
-         UNION SELECT group_id FROM messaging.groups WHERE $2 IS NULL AND direct @> ARRAY[$1]",
+         UNION SELECT group_id FROM messaging.groups \
+         WHERE $2 IS NULL AND (direct @> ARRAY[$1] OR founder = $1) \
+         UNION SELECT group_id FROM messaging.former WHERE $2 IS NULL AND account = $1",
     )
     .bind(id)
     .bind(key)
@@ -484,6 +503,7 @@ pub async fn end_delivery(
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                founder::forget(&mut tx, &group, id).await?;
                 let end = "DELETE FROM messaging.members WHERE group_id = $1 AND account = $2";
                 (EntryKind::AccountDeleted, id, end)
             }

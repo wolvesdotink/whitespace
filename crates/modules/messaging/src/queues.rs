@@ -273,6 +273,8 @@ type Row = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    bool,
+    Option<Vec<u8>>,
 );
 
 /// An entry of a queue as the device reads it.
@@ -286,6 +288,10 @@ pub struct Entry {
     pub sender: Option<(Vec<u8>, Vec<u8>)>,
     /// The hub's tag on a message.
     pub tag: Option<Vec<u8>>,
+    /// Whether it is the welcome of a group that is no direct chat, and the
+    /// account that started the group, unless that was deleted.
+    pub of_group: bool,
+    pub founder: Option<Vec<u8>>,
 }
 
 /// The oldest entries of the queue of `device`, and the groups in which it
@@ -297,11 +303,14 @@ pub async fn read(
 ) -> Result<(Vec<Entry>, Vec<Vec<u8>>), Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT number, kind, group_id, data, received_at, sender_account, sender_device, tag FROM (
+        "SELECT number, kind, group_id, data, received_at, sender_account, sender_device, tag,
+             of_group, founder FROM (
              SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
                  m.sender_account, m.sender_device, m.tag,
+                 g.group_id IS NOT NULL AND g.direct IS NULL AS of_group, g.founder,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
+                 LEFT JOIN messaging.groups g ON g.group_id = m.group_id AND m.kind = 'welcome'
              WHERE e.device_key_id = $1 ORDER BY e.number LIMIT $2
          ) page WHERE before < $3 ORDER BY number",
     )
@@ -318,7 +327,9 @@ pub async fn read(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    let entry = |(number, kind, group_id, data, received_at, account, device, tag): Row| {
+    let entry = |row: Row| {
+        let (number, kind, group_id, data, received_at, account, device, tag, of_group, founder) =
+            row;
         let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
         Ok(Entry {
             number,
@@ -328,6 +339,8 @@ pub async fn read(
             received_at,
             sender: account.zip(device),
             tag,
+            of_group,
+            founder,
         })
     };
     let entries = rows

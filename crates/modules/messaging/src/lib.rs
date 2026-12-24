@@ -33,6 +33,7 @@
 
 mod error;
 mod export;
+mod founder;
 mod group_routes;
 mod groups;
 mod messages;
@@ -102,6 +103,7 @@ impl Module for Messaging {
                 include_str!("../migrations/0007_message_tags.sql"),
             ),
             Migration::new(8, "fetches", include_str!("../migrations/0008_fetches.sql")),
+            Migration::new(9, "founder", include_str!("../migrations/0009_founder.sql")),
         ]
     }
 

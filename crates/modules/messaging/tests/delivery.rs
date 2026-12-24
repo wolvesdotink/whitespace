@@ -217,7 +217,8 @@ async fn notices(site: &Site, device: &Device) -> Vec<(String, Option<String>)> 
 /// The rows that name account 2, apart from the states of its groups.
 const TRACES: &str = "SELECT (SELECT count(*) FROM messaging.members WHERE account = b)
         + (SELECT count(*) FROM messaging.queues WHERE account = b)
-        + (SELECT count(*) FROM messaging.groups WHERE direct @> ARRAY[b])
+        + (SELECT count(*) FROM messaging.groups WHERE direct @> ARRAY[b] OR founder = b)
+        + (SELECT count(*) FROM messaging.former WHERE account = b)
     FROM decode(repeat('02', 16), 'hex') b";
 /// The groups whose state names it.
 const TREES: &str = "SELECT count(*) FROM messaging.groups \
@@ -375,6 +376,161 @@ async fn blocks_and_the_two_of_a_direct_chat_bound_who_joins(pool: PgPool) {
     commit(&site, &alice, 7, &new_device)
         .await
         .assert(StatusCode::OK);
+}
+
+/// Processes every commit and leave that waits for `device` in the group it is
+/// in, and acknowledges them.
+async fn follow(site: &Site, device: &mut Device) {
+    let page = queue(site, device).await;
+    for entry in page["entries"].as_array().expect("a list") {
+        if entry["kind"] == "commit" || entry["kind"] == "leave" {
+            let data = bytes(&entry["data"]);
+            device
+                .client
+                .receive(&data)
+                .expect("a commit or a proposal");
+        }
+        let number = entry["number"].as_i64().expect("a number");
+        acknowledge(site, device, number).await;
+    }
+}
+
+/// `sender` changes the group 7, and the others in it follow.
+async fn takes(
+    site: &Site,
+    sender: &mut Device,
+    add: &[&Device],
+    remove: &[&Device],
+    others: &mut [&mut Device],
+) {
+    let body = change(sender, add, remove);
+    commit(site, sender, 7, &body).await.assert(StatusCode::OK);
+    merge(sender);
+    let own = waiting(site, sender).await;
+    acknowledge(site, sender, own.last().expect("the commit").0).await;
+    for device in others {
+        follow(site, device).await;
+    }
+}
+
+async fn refuses(site: &Site, sender: &mut Device, add: &[&Device], remove: &[&Device]) -> Reply {
+    let body = change(sender, add, remove);
+    let refused = commit(site, sender, 7, &body).await;
+    hub::drop_pending(&mut sender.client);
+    refused
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_founder_brings_people_in_and_takes_them_out(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol, mut dave] = [1, 2, 3, 4].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
+
+    let refused = refuses(&site, &mut bob, &[&dave], &[]).await;
+    refused.assert_refused(403, "not_founder");
+    let refused = refuses(&site, &mut bob, &[], &[&carol]).await;
+    refused.assert_refused(403, "not_founder");
+
+    takes(
+        &site,
+        &mut alice,
+        &[&dave],
+        &[],
+        &mut [&mut bob, &mut carol],
+    )
+    .await;
+    let welcome = &queue(&site, &dave).await["entries"][0];
+    assert_eq!(welcome["group"], json!({"founder": hex(&[1; 16])}));
+    join(&site, &mut dave).await;
+    takes(
+        &site,
+        &mut alice,
+        &[],
+        &[&dave],
+        &mut [&mut bob, &mut carol],
+    )
+    .await;
+    // The founder can bring back whom they took out, and nobody can who left.
+    let refused = refuses(&site, &mut bob, &[&dave], &[]).await;
+    refused.assert_refused(403, "not_founder");
+    takes(
+        &site,
+        &mut alice,
+        &[&dave],
+        &[],
+        &mut [&mut bob, &mut carol],
+    )
+    .await;
+
+    let left = leaving(&mut carol, &[2]);
+    let left = leave(&site, &carol, 7, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    follow(&site, &mut alice).await;
+    let tablet = site.device(account(3));
+    let refused = refuses(&site, &mut alice, &[&tablet], &[]).await;
+    refused.assert_refused(409, "account_left");
+    takes(&site, &mut alice, &[], &[&carol], &mut []).await;
+    let refused = refuses(&site, &mut alice, &[&tablet], &[]).await;
+    refused.assert_refused(409, "account_left");
+    let left = json!({
+        "group_id": hex(&[7; 32]), "device_key_ids": [], "founder": false, "other_accounts": [],
+    });
+    assert_eq!(site.exported_groups(account(3)).await, [left]);
+    let founded = &site.exported_groups(account(1)).await[0];
+    assert_eq!(founded["founder"], true);
+
+    // The two of a direct chat have no founder.
+    let page = site.device(account(9));
+    let body = creation(&mut alice, 9, &[&page]);
+    post(&site, &alice, "/groups", &body)
+        .await
+        .assert(StatusCode::CREATED);
+    let entry = &queue(&site, &page).await["entries"][0];
+    assert_eq!(entry["kind"], "welcome");
+    assert!(entry.get("group").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_member_does_what_has_to_be_done_after_the_founder_left(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol, mut erin, mut finn] =
+        [2, 1, 3, 5, 6].map(|n| site.device(account(n)));
+    let members = &mut [&mut bob, &mut carol, &mut erin, &mut finn];
+    group(&site, &mut alice, 7, members).await;
+    let left = leaving(&mut alice, &[0]);
+    let left = leave(&site, &alice, 7, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    follow(&site, &mut bob).await;
+
+    // The founder goes, who asked for it, and a device of bob comes and goes.
+    let mut tablet = site.device(account(1));
+    takes(&site, &mut bob, &[&tablet], &[], &mut []).await;
+    join(&site, &mut tablet).await;
+    takes(&site, &mut bob, &[], &[&tablet], &mut []).await;
+    // A revoked device, whose person comes back with the next one.
+    revoke(&site, &carol);
+    takes(&site, &mut bob, &[], &[&carol], &mut []).await;
+    let next = site.device(account(3));
+    takes(&site, &mut bob, &[&next], &[], &mut []).await;
+    // A closed account and a deleted one.
+    site.others.world().closed.insert(account(5));
+    let tx = site.lock_for_deletion(account(6)).await;
+    site.delete(tx, account(6)).await;
+    site.deliver(&AccountDeleted::new(&account(6))).await;
+    takes(&site, &mut bob, &[], &[&erin, &finn], &mut []).await;
+    // And nobody else.
+    let dave = site.device(account(4));
+    let refused = refuses(&site, &mut bob, &[&dave], &[]).await;
+    refused.assert_refused(403, "not_founder");
+    let refused = refuses(&site, &mut bob, &[&alice], &[]).await;
+    refused.assert_refused(409, "account_left");
+
+    // Nothing names the founder once the account is deleted.
+    let tx = site.lock_for_deletion(account(2)).await;
+    site.delete(tx, account(2)).await;
+    assert_eq!(site.number(TRACES).await, 3);
+    site.deliver(&AccountDeleted::new(&account(2))).await;
+    assert_eq!(site.number(TRACES).await, 0);
 }
 
 #[sqlx::test(migrations = false)]

@@ -7306,7 +7306,7 @@
             }
           },
           "403": {
-            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account.",
+            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7316,7 +7316,7 @@
             }
           },
           "409": {
-            "description": "`epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`.",
+            "description": "`epoch_conflict`, `future_epoch`, `group_full`, `direct_chat_full` or `account_left`: nobody brings back an account that left.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27871,6 +27871,19 @@
           }
         }
       },
+      "GroupOrigin": {
+        "type": "object",
+        "description": "What the hub knows of a group that is no direct chat.",
+        "properties": {
+          "founder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account that started it, 32 hex digits, which alone brings people\nin and takes them out. Absent once that account is deleted."
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "description": "The body of a successful health check.",
@@ -32411,6 +32424,17 @@
           "data": {
             "type": "string",
             "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding."
+          },
+          "group": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupOrigin",
+                "description": "For a `welcome` only, and absent for that of a direct chat (messaging\nsection 7.1)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "group_id": {
             "type": "string",

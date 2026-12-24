@@ -914,6 +914,8 @@ export const messagingProblemCodes = [
   "not_reachable",
   "fell_behind",
   "welcome_not_found",
+  "not_founder",
+  "account_left",
   "over_limit",
   "epoch_conflict",
   "forbidden_proposal",
