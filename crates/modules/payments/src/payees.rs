@@ -53,6 +53,9 @@ pub(crate) struct Payee {
     /// All goals, the oldest first. Only [`find`] reads them.
     #[serde(default)]
     goals: serde_json::Value,
+    /// Whether everybody may read who supports them. Only [`find`] reads it.
+    #[serde(default)]
+    pub(crate) supporters_shown: bool,
 }
 
 /// The row of `account`, if somebody made the statement.
@@ -62,7 +65,10 @@ pub(crate) async fn find(
 ) -> Result<Option<Payee>, Error> {
     let row = "SELECT to_jsonb(p) || jsonb_build_object('goals', ( \
                    SELECT coalesce(jsonb_agg(to_jsonb(g) - 'payee' ORDER BY set_at, id), '[]') \
-                   FROM payments.goals g WHERE g.payee = p.payee)) FROM payments.payees p \
+                   FROM payments.goals g WHERE g.payee = p.payee), \
+                   'supporters_shown', EXISTS ( \
+                       SELECT FROM payments.supporter_lists WHERE recipient = p.payee)) \
+               FROM payments.payees p \
                WHERE account = $1 AND stated_at IS NOT NULL";
     let row = sqlx::query_scalar(row).bind(&account.as_bytes()[..]);
     Ok(row.fetch_optional(conn).await?.map(|Json(payee)| payee))
@@ -206,6 +212,8 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                          WHERE account = $1 RETURNING payee), \
                      goal AS (UPDATE payments.goals SET ended_at = $2 \
                          WHERE ended_at IS NULL AND payee IN (SELECT payee FROM gone)), \
+                     list AS (DELETE FROM payments.supporter_lists \
+                         WHERE recipient IN (SELECT payee FROM gone)), \
                      open AS (SELECT payment FROM payments.support s \
                          JOIN payments.payments p ON p.id = payment \
                          WHERE charge_id IS NULL AND NOT ended AND payment IN ( \
@@ -248,6 +256,7 @@ impl AccountExport for PaymentsExport {
                     "stated_at": payee.stated_at, "words": payee.words, "country": payee.country,
                     "connected_account": payee.connected_account, "state": payee.state,
                     "total_public": payee.total_public, "goals": payee.goals,
+                    "supporters_shown": payee.supporters_shown,
                 });
                 sink.record("recipient", &data).await?;
             }

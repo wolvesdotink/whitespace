@@ -50,6 +50,7 @@ mod share;
 mod split;
 mod store;
 mod support;
+mod supporters;
 mod terms;
 mod totals;
 mod transfers;
@@ -140,16 +141,19 @@ pub enum SupportKind {
     Goals,
     /// To the platform itself, once.
     Platform,
+    /// Lists that show everybody who supports a recipient.
+    Supporters,
 }
 
 impl SupportKind {
     /// Every kind.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Organisations,
         Self::Projects,
         Self::Monthly,
         Self::Goals,
         Self::Platform,
+        Self::Supporters,
     ];
 
     /// Its name in the operator's settings.
@@ -160,6 +164,7 @@ impl SupportKind {
             Self::Monthly => "monthly",
             Self::Goals => "goals",
             Self::Platform => "platform",
+            Self::Supporters => "supporters",
         }
     }
 }
@@ -221,6 +226,11 @@ impl Module for Payments {
                 include_str!("../migrations/0017_project_holds.sql"),
             ),
             Migration::new(18, "years", include_str!("../migrations/0018_years.sql")),
+            Migration::new(
+                19,
+                "supporters",
+                include_str!("../migrations/0019_supporters.sql"),
+            ),
         ]
     }
 

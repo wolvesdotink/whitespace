@@ -223,7 +223,8 @@ async fn each_member_gets_their_accepted_share_and_the_owner_the_fund(pool: PgPo
     let agreed = hub.agree().await;
     let share = |n: u8, share| json!({"member": hex(&[n; 16]), "share": share, "accepted": true});
     let shares = [share(2, 30), share(3, 20)];
-    let split = json!({"fund": 50, "of": 100, "shares": shares, "hidden": false, "held": false});
+    let split = json!({"fund": 50, "of": 100, "shares": shares, "hidden": false, "held": false,
+                       "supporters_shown": false});
     assert_eq!(*agreed.assert_status(StatusCode::OK), split);
     let (first, charge) = hub.pay().await;
     hub.declare(1, 40, &[(2, 30), (3, 30)]).await;

@@ -16920,7 +16920,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support or for support to the platform. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
+            "description": "`payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support, for support to the platform or for public support. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17045,6 +17045,333 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/payments/supporters/{recipient}": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read who supports an account or a project.",
+        "description": "Those who chose `public` and whose money arrived in an earlier month in\nUTC. The list says no amount, no time and not how many they are, and its\norder says nothing. Whoever shows what they publish only to people who are\nsigned in is left out without a reading pass.",
+        "operationId": "read_supporters",
+        "parameters": [
+          {
+            "name": "recipient",
+            "in": "path",
+            "description": "The account or the project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many accounts at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the supporters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupporterList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows what it publishes only to people who are signed in. `reading_pass_refused`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`nothing_shown`: the list is not shown, there is no such recipient, or it can receive no money now. The hub does not say which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider, or is not open for lists of supporters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "handle_lookup"
+      },
+      "put": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Choose whether everybody reads who supports a recipient.",
+        "description": "The caller chooses for themself, for an organisation they own or for a\nproject they own.",
+        "operationId": "show_supporters",
+        "parameters": [
+          {
+            "name": "recipient",
+            "in": "path",
+            "description": "The account or the project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupporterListSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupporterListSetting"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_the_owner`: it is not the caller's, or there is no such recipient.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_started`: nobody has set up how it receives money.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider, or is not open for lists of supporters. A list can be hidden all the same.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
+      },
+      "delete": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Take the caller's name off the list of a recipient.",
+        "description": "At once, and for everything they gave this recipient so far: each payment\nbecomes one of which the recipient alone learns, and so do the further\nmonths of monthly support. A repeat changes nothing.",
+        "operationId": "leave_supporters",
+        "parameters": [
+          {
+            "name": "recipient",
+            "in": "path",
+            "description": "The account or the project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The name is not on it."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
       }
     },
     "/payments/webhook": {
@@ -31929,6 +32256,13 @@
                 "type": "null"
               }
             ]
+          },
+          "supporters_shown": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether everybody reads who supports them, of those who chose it. `null`\nbefore the statement, and on a hub that is not open for such lists."
           }
         }
       },
@@ -34931,7 +35265,8 @@
           "minimum",
           "maximum",
           "commission_basis_points",
-          "monthly"
+          "monthly",
+          "supporters_shown"
         ],
         "properties": {
           "can_receive": {
@@ -34959,6 +35294,10 @@
           "monthly": {
             "type": "boolean",
             "description": "Whether the hub lets the caller give the same amount each month."
+          },
+          "supporters_shown": {
+            "type": "boolean",
+            "description": "Whether everybody reads who supports this recipient, of those who\nchoose `public`. Without it a client does not offer that choice."
           }
         }
       },
@@ -35778,6 +36117,13 @@
             "items": {
               "$ref": "#/components/schemas/ShareView"
             }
+          },
+          "supporters_shown": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether everybody reads who supports the project, of those who chose it.\n`null` on a hub that is not open for such lists."
           }
         }
       },
@@ -36834,6 +37180,41 @@
             "$ref": "#/components/schemas/Visibility"
           }
         }
+      },
+      "SupporterList": {
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The accounts, 32 lowercase hex digits each, by their id."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or `null` on the last one."
+          }
+        }
+      },
+      "SupporterListSetting": {
+        "type": "object",
+        "description": "Whether everybody reads who supports a recipient.",
+        "required": [
+          "shown"
+        ],
+        "properties": {
+          "shown": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "SuspensionEnd": {
         "type": "object",

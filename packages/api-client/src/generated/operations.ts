@@ -1283,6 +1283,27 @@ export const operationTable = {
       }
     }
   },
+  "/payments/supporters/{recipient}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/payments/webhook": {
     "post": {
       "signed": false,

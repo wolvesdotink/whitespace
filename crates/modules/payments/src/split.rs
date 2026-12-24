@@ -25,7 +25,7 @@ use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, opened, standing};
 use crate::payees::payees_of;
 use crate::store::Error;
-use crate::{PaymentService, SupportKind};
+use crate::{PaymentService, Recipient, SupportKind, supporters};
 
 /// The largest share, so that whole percents and finer ones fit.
 const LARGEST: i64 = 10_000;
@@ -87,6 +87,9 @@ struct SplitView {
     /// Whether staff hold back the project's money. Then nobody gets any of it,
     /// and nobody can support the project.
     held: bool,
+    /// Whether everybody reads who supports the project, of those who chose it.
+    /// `null` on a hub that is not open for such lists.
+    supporters_shown: Option<bool>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -168,7 +171,13 @@ impl Declared {
         counts.collect()
     }
 
-    fn view(&self, members: &[Member], held: bool) -> SplitView {
+    async fn view(
+        &self,
+        conn: &mut PgConnection,
+        service: &PaymentService,
+        project: Uuid,
+        members: &[Member],
+    ) -> Result<SplitView, sqlx::Error> {
         let accepted = self.accepted(members);
         let mut left = self.shares.clone();
         let shares = members.iter().filter_map(|(member, payee)| {
@@ -185,13 +194,15 @@ impl Declared {
             share: share.share,
             accepted: false,
         }));
-        SplitView {
+        let recipient = Recipient::Project(*project.as_bytes());
+        Ok(SplitView {
             fund: self.fund,
             of: self.of(),
             shares,
             hidden: self.hidden,
-            held,
-        }
+            held: is_held(conn, project).await?,
+            supporters_shown: supporters::is_shown(conn, service, recipient).await?,
+        })
     }
 }
 
@@ -302,8 +313,8 @@ async fn read_split(
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
     let (_, members) = member(&mut tx, service, project, &caller).await?;
     let split = load(&mut tx, project, None).await?;
-    let held = is_held(&mut tx, project).await?;
-    Ok(Json(split.view(&members, held)))
+    let view = split.view(&mut tx, service, project, &members).await?;
+    Ok(Json(view))
 }
 
 /// Declare a project's split.
@@ -373,9 +384,9 @@ async fn set_split(
     };
     store(&mut tx, project, &split).await?;
     let team = members(&mut tx, service, project).await?;
-    let held = is_held(&mut tx, project).await?;
+    let view = split.view(&mut tx, service, project, &team).await?;
     tx.commit().await?;
-    Ok(Json(split.view(&team, held)))
+    Ok(Json(view))
 }
 
 /// Accept the caller's share of a project's money.
@@ -428,9 +439,9 @@ async fn accept_share(
     }
     mine.accepted_at = Some(now);
     store(&mut tx, project, &split).await?;
-    let held = is_held(&mut tx, project).await?;
+    let view = split.view(&mut tx, service, project, &members).await?;
     tx.commit().await?;
-    Ok(Json(split.view(&members, held)))
+    Ok(Json(view))
 }
 
 fn project_id(path: PathId, signed: &SignedRequest) -> Result<Uuid, Failure> {
