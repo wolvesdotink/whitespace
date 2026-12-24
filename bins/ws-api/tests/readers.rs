@@ -52,6 +52,8 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "POST /moderation/open-reports/state",
     // Counts of a published year, without any person or content.
     "GET /moderation/transparency",
+    // Whether the platform itself takes support, and its limits.
+    "GET /payments/platform",
     "POST /payments/webhook",
     "GET /storage/v1/providers/{provider_id}/delistings",
 ];

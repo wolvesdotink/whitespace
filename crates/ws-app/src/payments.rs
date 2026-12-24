@@ -182,8 +182,8 @@ fn also(vars: &Vars<'_>) -> Result<Vec<SupportKind>, ConfigError> {
             .into_iter()
             .find(|kind| kind.name() == name)
     };
-    let reason = "holds something else than `organisations`, `projects`, `monthly` and `goals` \
-                  with commas";
+    let reason = "holds something else than `organisations`, `projects`, `monthly`, `goals` and \
+                  `platform` with commas";
     names
         .map(|name| kind(name).ok_or_else(|| refused(ALSO, reason)))
         .collect()
@@ -244,12 +244,13 @@ mod tests {
                 (WEBHOOK_SECRETS, SECRETS),
                 (APP_URL, APP),
                 (GIVER_CAP, "300"),
+                (ALSO, "platform,monthly"),
             ];
             let on = read(&all).unwrap().install(state());
             let service = on.extension::<PaymentService>().unwrap();
             assert_eq!(service.support_page, format!("{APP}/from-provider/support"));
             assert_eq!((service.giver_cap, service.payout_from), (300, 2_500));
-            assert_eq!(service.also, []);
+            assert_eq!(service.also, [SupportKind::Platform, SupportKind::Monthly]);
         }
     }
 

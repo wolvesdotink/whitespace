@@ -3389,6 +3389,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/platform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read whether the platform itself can be supported.
+         * @description The same for everybody and without a signature, as the cost page is, which
+         *     shows it. Such a payment carries no commission.
+         */
+        get: operations["read_platform"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/projects/{id}/received": {
         parameters: {
             query?: never;
@@ -3559,7 +3580,7 @@ export interface paths {
         get: operations["list_given"];
         put?: never;
         /**
-         * Support a person, an organisation or a project.
+         * Support a person, an organisation, a project or the platform.
          * @description Stores the payment and answers the provider's page to pay it on. A repeat
          *     with the same id and content answers the same page, so nobody pays twice.
          */
@@ -9264,6 +9285,19 @@ export interface components {
          * @enum {string}
          */
         Permission: "manage_staff" | "moderate" | "operate_infrastructure" | "enter_costs" | "read_staff_log";
+        /** @description On which terms anybody with an account can support the platform. */
+        PlatformTermsView: {
+            /**
+             * Format: int32
+             * @description The most an account can give in 24 hours, in euro cents.
+             */
+            maximum: number;
+            /**
+             * Format: int32
+             * @description The smallest amount in euro cents.
+             */
+            minimum: number;
+        };
         /**
          * @description One post with its record, the directory answers that verify it, and what
          *     a viewer plays its videos and sound from.
@@ -10962,13 +10996,18 @@ export interface components {
              */
             monthly?: boolean;
             /**
+             * @description Whether the platform itself gets it. Then `visibility` is `unnamed`,
+             *     and neither `monthly` nor `goal` is there. `false` without it.
+             */
+            platform?: boolean;
+            /**
              * @description The project whose members get the money by its split, 32 lowercase hex
              *     digits.
              */
             project?: string | null;
             /**
              * @description The account of the person or the organisation who gets the money, 32
-             *     lowercase hex digits. It names either this or `project`.
+             *     lowercase hex digits. It names this, `project` or `platform`.
              */
             recipient?: string | null;
             /**
@@ -11125,11 +11164,13 @@ export interface components {
              *     which can be a short time after the giver paid.
              */
             paid_at?: number | null;
+            /** @description Whether it is for the platform itself. */
+            platform: boolean;
             /** @description The project it is for, 32 lowercase hex digits, also one that is gone. */
             project?: string | null;
             /**
              * @description The account it is for, 32 lowercase hex digits, or `null` if it is
-             *     deleted or if the payment is for a project.
+             *     deleted or if the payment is for a project or the platform.
              */
             recipient?: string | null;
             state: components["schemas"]["SupportState"];
@@ -20451,6 +20492,35 @@ export interface operations {
             };
         };
     };
+    read_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It can, on these terms. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PlatformTermsView"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for support to the platform. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_project_received: {
         parameters: {
             query?: {
@@ -21113,7 +21183,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
+            /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support or for support to the platform. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

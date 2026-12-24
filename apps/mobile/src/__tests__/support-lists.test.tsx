@@ -74,6 +74,7 @@ it("saves a receipt with the words it shows, for a payment that arrived and no o
   const given = {
     ...{ id: ID, recipient: MIRA, visibility: "recipient", amount: 1000, commission: 100 },
     ...{ state: "paid", terms: "t", opened_at: NOON, expires_at: NOON, paid_at: NOON },
+    platform: false,
   } satisfies GivenPayment;
   queue(
     "readGiven",

@@ -15730,6 +15730,49 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/payments/platform": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read whether the platform itself can be supported.",
+        "description": "The same for everybody and without a signature, as the cost page is, which\nshows it. Such a payment carries no commission.",
+        "operationId": "read_platform",
+        "responses": {
+          "200": {
+            "description": "It can, on these terms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformTermsView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider or no terms for supporters, or is not open for support to the platform.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "cost_read"
+      }
+    },
     "/payments/projects/{id}/received": {
       "get": {
         "tags": [
@@ -16782,7 +16825,7 @@
         "tags": [
           "payments"
         ],
-        "summary": "Support a person, an organisation or a project.",
+        "summary": "Support a person, an organisation, a project or the platform.",
         "description": "Stores the payment and answers the provider's page to pay it on. A repeat\nwith the same id and content answers the same page, so nobody pays twice.",
         "operationId": "give",
         "requestBody": {
@@ -16877,7 +16920,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
+            "description": "`payments_off`: the hub has no payment provider or no terms for supporters, or is not open for monthly support or for support to the platform. `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -33184,6 +33227,28 @@
           "read_staff_log"
         ]
       },
+      "PlatformTermsView": {
+        "type": "object",
+        "description": "On which terms anybody with an account can support the platform.",
+        "required": [
+          "minimum",
+          "maximum"
+        ],
+        "properties": {
+          "maximum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most an account can give in 24 hours, in euro cents.",
+            "minimum": 0
+          },
+          "minimum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The smallest amount in euro cents.",
+            "minimum": 0
+          }
+        }
+      },
       "PostAnswer": {
         "allOf": [
           {
@@ -36253,6 +36318,10 @@
             "type": "boolean",
             "description": "Whether to give the same again each month until the giver stops, see\n`DELETE /payments/monthly/{id}`. `false` without it."
           },
+          "platform": {
+            "type": "boolean",
+            "description": "Whether the platform itself gets it. Then `visibility` is `unnamed`,\nand neither `monthly` nor `goal` is there. `false` without it."
+          },
           "project": {
             "type": [
               "string",
@@ -36265,7 +36334,7 @@
               "string",
               "null"
             ],
-            "description": "The account of the person or the organisation who gets the money, 32\nlowercase hex digits. It names either this or `project`."
+            "description": "The account of the person or the organisation who gets the money, 32\nlowercase hex digits. It names this, `project` or `platform`."
           },
           "terms": {
             "type": "string",
@@ -36480,6 +36549,7 @@
         "description": "A payment as its giver reads it.",
         "required": [
           "id",
+          "platform",
           "visibility",
           "amount",
           "state",
@@ -36559,6 +36629,10 @@
             "format": "int64",
             "description": "When the hub entered the payment, in Unix seconds. `null` until then,\nwhich can be a short time after the giver paid."
           },
+          "platform": {
+            "type": "boolean",
+            "description": "Whether it is for the platform itself."
+          },
           "project": {
             "type": [
               "string",
@@ -36571,7 +36645,7 @@
               "string",
               "null"
             ],
-            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is\ndeleted or if the payment is for a project."
+            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is\ndeleted or if the payment is for a project or the platform."
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"

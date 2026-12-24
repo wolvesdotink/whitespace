@@ -1,7 +1,8 @@
-//! How a person gives money to another, to an organisation or to a project. The
-//! hub stores the payment before it asks the provider for a checkout session, holds no transaction during a
-//! call, and answers the address of one session only. The README says why
-//! nobody pays twice for one payment.
+//! How a person gives money to another, to an organisation, to a project or to
+//! the platform. The hub stores the payment before it asks the provider for a
+//! checkout session, holds no transaction during a call, and answers the
+//! address of one session only. The README says why nobody pays twice for one
+//! payment.
 
 use axum::Json;
 use axum::extract::State;
@@ -56,11 +57,15 @@ struct SupportInput {
     /// random one, and the same one for a repeat.
     id: String,
     /// The account of the person or the organisation who gets the money, 32
-    /// lowercase hex digits. It names either this or `project`.
+    /// lowercase hex digits. It names this, `project` or `platform`.
     recipient: Option<String>,
     /// The project whose members get the money by its split, 32 lowercase hex
     /// digits.
     project: Option<String>,
+    /// Whether the platform itself gets it. Then `visibility` is `unnamed`,
+    /// and neither `monthly` nor `goal` is there. `false` without it.
+    #[serde(default)]
+    platform: bool,
     /// The amount in euro cents, at least 200.
     amount: u32,
     visibility: Visibility,
@@ -96,10 +101,12 @@ pub(crate) struct SupportView {
     /// The payment, 32 lowercase hex digits.
     id: String,
     /// The account it is for, 32 lowercase hex digits, or `null` if it is
-    /// deleted or if the payment is for a project.
+    /// deleted or if the payment is for a project or the platform.
     recipient: Option<String>,
     /// The project it is for, 32 lowercase hex digits, also one that is gone.
     project: Option<String>,
+    /// Whether it is for the platform itself.
+    platform: bool,
     visibility: Visibility,
     /// The amount in euro cents.
     amount: i64,
@@ -140,6 +147,7 @@ impl SupportView {
             gone_back: book.and_then(Book::gone_back),
             recipient: support.other,
             project: support.project.map(|id| hex(id.as_bytes())),
+            platform: support.platform,
             visibility: support.visibility,
             amount: support.amount,
             terms: support.terms,
@@ -153,7 +161,7 @@ impl SupportView {
     }
 }
 
-/// Support a person, an organisation or a project.
+/// Support a person, an organisation, a project or the platform.
 ///
 /// Stores the payment and answers the provider's page to pay it on. A repeat
 /// with the same id and content answers the same page, so nobody pays twice.
@@ -174,7 +182,8 @@ impl SupportView {
         (status = 422, description = "`amount_too_small`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`payments_off`: the hub has no payment provider or no \
-            terms for supporters, or is not open for monthly support. \
+            terms for supporters, or is not open for monthly support or for support to the \
+            platform. \
             `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
@@ -190,11 +199,13 @@ async fn give(
     let input = serde_json::from_slice::<SupportInput>(signed.body()).ok();
     let input = input.filter(|input| input.adult).and_then(|input| {
         let id = Uuid::from_bytes(parse_hex(input.id.as_bytes())?);
-        let recipient = match (&input.recipient, &input.project) {
-            (Some(account), None) => {
+        let one_unnamed = input.visibility == Visibility::Unnamed && !input.monthly;
+        let recipient = match (&input.recipient, &input.project, input.platform) {
+            (Some(account), None, false) => {
                 Recipient::Account(AccountId::from_bytes(parse_hex(account.as_bytes())?))
             }
-            (None, Some(project)) => Recipient::Project(parse_hex(project.as_bytes())?),
+            (None, Some(project), false) => Recipient::Project(parse_hex(project.as_bytes())?),
+            (None, None, true) if one_unnamed && input.goal.is_none() => Recipient::Platform,
             _ => return None,
         };
         let goal = input.goal.as_ref();
@@ -206,6 +217,9 @@ async fn give(
     };
     if input.monthly {
         opened(&state, SupportKind::Monthly)?;
+    }
+    if input.platform {
+        opened(&state, SupportKind::Platform)?;
     }
     if input.words != WORDS {
         return refuse(Code::WordsOutdated, "Show the current words first.");
@@ -344,7 +358,10 @@ async fn store(
             split::lock(&mut tx, project).await?;
             (tx, vec![*giver], Some(project))
         }
-        Recipient::Platform => return Err(refused()),
+        Recipient::Platform => {
+            let tx = begin_write_as::<Code>(pool, standing, giver).await?;
+            (tx, vec![*giver], None)
+        }
     };
     let rows = payees_of(&mut tx, &accounts).await?;
     let row = |is_giver: bool| {
@@ -352,7 +369,9 @@ async fn store(
         rows.find(|(account, _)| (account == giver) == is_giver)
             .map(|(_, payee)| *payee)
     };
-    let (Some(giver_row), Some(got_by)) = (row(true), project.or(row(false))) else {
+    let got_by = project.or(row(false));
+    let is_known = got_by.is_some() || to == Recipient::Platform;
+    let Some(giver_row) = row(true).filter(|_| is_known) else {
         return Err(Failure::Internal("an account has no row"));
     };
     let (is_open, able) = takes(state, service, &mut tx, giver, to).await?;
@@ -425,7 +444,8 @@ async fn store(
     }
 
     // What was paid, and what can still be paid: a session until the
-    // provider says that it ended, and a call that may be under way.
+    // provider says that it ended, and a call that may be under way. The
+    // platform has no cap.
     let (given, received): (bool, bool) = sqlx::query_as(
         "SELECT coalesce(sum(p.amount) FILTER (WHERE s.giver = $1), 0) <= $3, \
                 coalesce(sum(p.amount) FILTER (WHERE $2 IN (p.payee, p.project)), 0) <= $4 \
@@ -477,6 +497,8 @@ pub(crate) struct Support {
     pub(crate) id: Uuid,
     /// The project it is for, if it is for one.
     pub(crate) project: Option<Uuid>,
+    /// Whether it is for the platform itself.
+    platform: bool,
     /// The payee that the account of the list is, if it is one.
     pub(crate) reader: Option<Uuid>,
     /// The account on the other side in hex, or `None` if it is deleted or
@@ -553,6 +575,7 @@ pub(crate) async fn list(
         "WITH me AS (SELECT payee FROM payments.payees WHERE account = $1) \
          SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
              'paid_at', charge.entered_at, 'listed_at', listed.at, 'reader', (TABLE me), \
+             'platform', p.payee IS NULL AND p.project IS NULL, \
              'goal_state', (SELECT CASE WHEN ended_at IS NULL THEN 'open' ELSE 'ended' END \
                  FROM payments.goals WHERE id = s.goal), \
              'other', CASE WHEN $2 THEN encode(r.account, 'hex') \

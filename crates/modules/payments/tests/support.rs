@@ -15,14 +15,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
+use time::{Duration, OffsetDateTime};
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
     AccountHolder, AccountStatus, AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId,
-    CheckoutId, CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund,
-    RefundStatus, WebhookEvent,
+    CheckoutId, CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentCosts,
+    PaymentProvider, Refund, RefundStatus, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, Payments, SupportTerms, closing_step, refund_step, transfer_step,
+    LedgerTotals, PaymentService, Payments, SupportTerms, closing_step, refund_step, transfer_step,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -53,6 +54,16 @@ fn gift(id: u8) -> Value {
         "id": hex(&[id; 16]), "recipient": hex(BEN.as_bytes()), "amount": 1000,
         "visibility": "recipient", "adult": true, "words": 1, "terms": version(TERMS),
     })
+}
+
+/// Ada gives the platform 10.00 euros in the payment `id`.
+fn to_platform(id: u8) -> Value {
+    let unnamed = with(gift(id), "visibility", json!("unnamed"));
+    with(
+        with(unnamed, "recipient", Value::Null),
+        "platform",
+        json!(true),
+    )
 }
 
 fn with(mut gift: Value, member: &str, value: Value) -> Value {
@@ -823,4 +834,77 @@ async fn a_hub_without_a_provider_or_without_terms_takes_no_support(pool: PgPool
     ] {
         off(site.clone(), "GET", path).await;
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_gift_to_the_platform_stays_with_it_and_its_giver_reads_it(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let terms = hub.site.ask("GET", ADA, "/platform").await;
+    let expected = json!({"minimum": 200, "maximum": 2500});
+    assert_eq!(terms.assert_status(OK), &expected);
+    // It is once, unnamed, and for nobody else.
+    for (member, value) in [
+        ("visibility", json!("recipient")),
+        ("visibility", json!("public")),
+        ("monthly", json!(true)),
+        ("goal", json!(hex(&[7; 16]))),
+        ("recipient", json!(hex(BEN.as_bytes()))),
+        ("project", json!(hex(&[7; 16]))),
+    ] {
+        let refused = hub.give(ADA, &with(to_platform(1), member, value)).await;
+        is(&refused, 400, "malformed");
+    }
+    assert_eq!(hub.stored().await, 0);
+
+    hub.paid(ADA, &to_platform(1)).await;
+    let read = hub.read(ADA, 1).await;
+    let read = read.assert_status(OK);
+    let of = ["platform", "recipient", "commission", "state"].map(|member| read[member].clone());
+    assert_eq!(of, [json!(true), Value::Null, json!(0), json!("paid")]);
+    let intents = "SELECT count(*) FROM payments.transfer_intents";
+    assert_eq!(hub.site.count(intents).await, 0);
+    let more = with(to_platform(2), "amount", json!(1501));
+    is(&hub.give(ADA, &more).await, 409, "support_limit_reached");
+}
+
+#[sqlx::test(migrations = false)]
+async fn without_the_operators_word_nobody_gives_to_the_platform(pool: PgPool) {
+    let mut service = Hub::start(pool.clone()).await.service;
+    service.also.clear();
+    let terms = SupportTerms::new([TERMS.to_owned()]);
+    let state = |app: ws_core::AppState| app.with_extension(service).with_extension(terms);
+    let site = Site::with_state(pool, Payments::new(), state).await;
+    let given = site.tell("POST", ADA, "/support", to_platform(1)).await;
+    is(&given, 503, "payments_off");
+    is(
+        &site.ask("GET", ADA, "/platform").await,
+        503,
+        "payments_off",
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn ten_gifts_of_one_person_to_the_platform_are_one_part_of_its_totals(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let today = OffsetDateTime::from_unix_timestamp(hub.now).unwrap().date();
+    let (from, until) = (today - Duration::DAY, today + Duration::days(2));
+    let totals = async || {
+        let mut conn = hub.site.pool.acquire().await.unwrap();
+        let totals = LedgerTotals.totals(&mut conn, Currency::Eur, from, until);
+        let totals = totals.await.unwrap();
+        (totals.support, totals.borne)
+    };
+    for id in 1..=10 {
+        let small = with(to_platform(id), "amount", json!(200));
+        hub.paid(ADA, &small).await;
+    }
+    assert_eq!(totals().await, (None, None), "one person");
+    for seed in 2..=11 {
+        if seed > 3 {
+            hub.site.person(seed).await;
+        }
+        let other = with(to_platform(seed + 10), "amount", json!(300));
+        hub.paid(account(seed), &other).await;
+    }
+    assert_eq!(totals().await, (Some(5000), Some(20 * 50)));
 }
