@@ -4,7 +4,7 @@
 
 import type { ProviderHeard } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
-import { type ImageState, ImageStore, NODE_PAUSE_MS } from "../state/images";
+import { type ImageState, ImageStore, NODE_PAUSE_MS, type RelayImage } from "../state/images";
 import { NodeChoices, storedNodes } from "../state/nodeChoices";
 import { NODE, photo } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
@@ -21,7 +21,7 @@ afterEach(() => jest.useRealTimers());
 const settle = () => jest.advanceTimersByTimeAsync(0);
 
 /** A store that reads through its gate, and the requests that got past it, which the test answers. */
-function harness(nodes = new NodeChoices(OWN)) {
+function harness(nodes = new NodeChoices(OWN), relay?: RelayImage) {
   const sent: string[] = [];
   const answers = new Map<string, (heard: ProviderHeard) => void>();
   const failed: ImageRead = { kind: "failed", failure: "unreachable" };
@@ -36,7 +36,7 @@ function harness(nodes = new NodeChoices(OWN)) {
       const image = { uri: original, width: 1, height: 1, bytes: 1, release: () => {} };
       return { kind: "shown", image, hintsFit: false };
     },
-    { nodes },
+    { nodes, ...(relay !== undefined && { relay }) },
   );
   const answer = async (original: string, heard: ProviderHeard) => {
     answers.get(original)?.(heard);
@@ -147,4 +147,61 @@ it("leaves the hub's storage its downloads however many people's computers are s
   await settle();
   expect(sent).toEqual(expect.arrayContaining(["h1", "h2"]));
   expect(sent).toHaveLength(6);
+});
+
+it("brings photos through the hub's relay without a question, and directly only after a yes", async () => {
+  const relayed: string[] = [];
+  const answers: ((read: ImageRead) => void)[] = [];
+  const relay: RelayImage = ({ original }, provider) => {
+    relayed.push(`${original} of ${provider}`);
+    return new Promise((resolve) => answers.push(resolve));
+  };
+  const { store, nodes, sent, answer } = harness(undefined, relay);
+  const photos = ["p1", "p2", "p3"].map((id) => at(id));
+  for (const image of [...photos, at("own", OWN, "f".repeat(64))]) store.want(image);
+  await settle();
+  // Two at a time from one computer, also this way. The own one needs no relay.
+  expect(sent).toEqual(["own"]);
+  expect(relayed).toEqual([`p1 of ${NODE}`, `p2 of ${NODE}`]);
+  await answer("own", "answered");
+  const image = { uri: "p1", width: 1, height: 1, bytes: 1, release: () => {} };
+  answers[0]?.({ kind: "shown", image, hintsFit: false });
+  answers[1]?.({ kind: "failed", failure: "not_relayed" });
+  await settle();
+  expect(store.stateOf(at("p1")).kind).toBe("shown");
+  expect(store.stateOf(at("p2"))).toEqual({ kind: "failed", failure: "not_relayed", retry: true });
+  // Another post with the same photo can have another answer.
+  const elsewhere = { ...at("p2"), shownBy: { id: "another", inProject: false } };
+  expect(store.stateOf(elsewhere).kind).toBe("waiting");
+  // Nothing goes to the computer because the relay failed.
+  expect(sent).toEqual(["own"]);
+  answers[2]?.({ kind: "failed", failure: "not_relayed" });
+  await settle();
+  expect(["b".repeat(32), OWN].map((account) => store.wayOf(account, NODE))).toEqual([
+    "relay",
+    null,
+  ]);
+
+  // A yes loads what the relay did not bring, and nothing that is here.
+  nodes.allow("b".repeat(32), NODE, false);
+  await settle();
+  expect(sent).toEqual(["own", "p2", "p3"]);
+  expect(store.wayOf("b".repeat(32), NODE)).toBe("direct");
+  await answer("p2", "failed");
+  nodes.forget("b".repeat(32));
+  await settle();
+  expect(relayed.slice(3)).toEqual([`p2 of ${NODE}`]);
+});
+
+it("asks as before at a hub without a relay, and asks that hub for it once", async () => {
+  const relay = jest.fn<ReturnType<RelayImage>, Parameters<RelayImage>>(async () => null);
+  const { store, sent } = harness(undefined, relay);
+  store.want(at("p1"));
+  await settle();
+  store.want(at("p2"));
+  await settle();
+  expect(["p1", "p2"].map((id) => store.stateOf(at(id)).kind)).toEqual(["asks", "asks"]);
+  expect(relay).toHaveBeenCalledTimes(1);
+  expect(store.wayOf("b".repeat(32), NODE)).toBeNull();
+  expect(sent).toEqual([]);
 });

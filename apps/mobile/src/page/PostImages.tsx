@@ -47,6 +47,7 @@ import { useNodeQuestion } from "./NodeQuestion";
 const FAILURES: Record<ImageFailure, MessageId> = {
   unreachable: "image.failed.unreachable",
   away: "image.failed.away",
+  not_relayed: "image.failed.notRelayed",
   altered: "image.failed.altered",
   unlisted: "image.failed.unlisted",
   format: "image.failed.format",
@@ -113,7 +114,7 @@ type PhotoProps = {
  * arrive and stay behind them only while they agree with the decoded size;
  * a failure drops them and says what happened, with "Try again" where
  * another try can help. For a photo on somebody's own computer that may
- * not be asked, or does not answer now, they stay under the words.
+ * not be asked, or did not bring it now, they stay under the words.
  */
 export function PostPhoto({
   store,
@@ -160,7 +161,7 @@ export function PostPhoto({
       {...(state.kind === "failed" && {
         message: {
           text: intl.formatMessage({ id: FAILURES[state.failure] }),
-          overPlaceholder: state.failure === "away",
+          overPlaceholder: state.failure === "away" || state.failure === "not_relayed",
           ...(state.retry && {
             action: {
               label: intl.formatMessage({ id: "common.tryAgain" }),
@@ -463,7 +464,8 @@ function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
 
 /**
  * One image alone, the original, as large as the screen allows, with its description
- * below and, in a set, the way to the others. The button, Escape and Back
+ * below and, in a set, the way to the others. For a photo from a computer its
+ * author chose it says how it loads. The button, Escape and Back
  * close it, and the page behind stays where it was.
  */
 function PhotoViewer({
@@ -484,7 +486,7 @@ function PhotoViewer({
   const top = Math.max(insets.top, initialWindowMetrics?.insets.top ?? 0);
   const label = useLabel(image);
   useWanted(store, image, true);
-  const { question, ...asking } = useNodeQuestion(store, image);
+  const { question, ...asking } = useNodeQuestion(store, image, true);
   const [height, setHeight] = useState(0);
   const closing = useRef(false);
   const back = useEffectEvent(onClose);

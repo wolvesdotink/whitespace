@@ -698,6 +698,8 @@ async fn every_route_is_described(pool: PgPool) {
             "/media/nodes",
             "/media/pictures/{page}",
             "/media/pictures/{page}/{content_id}",
+            "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
+            "/media/relay/{post_or_story_id}/v1/objects/{object_id}",
             "/media/scans/{media_type}/{content_id}",
             "/storage/v1/providers/{provider_id}/delistings",
         ],

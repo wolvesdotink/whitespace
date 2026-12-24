@@ -571,6 +571,23 @@ export const operationTable = {
       }
     }
   },
+  "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
+  "/media/relay/{post_or_story_id}/v1/objects/{object_id}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
   "/media/scans/{media_type}/{content_id}": {
     "get": {
       "signed": true,

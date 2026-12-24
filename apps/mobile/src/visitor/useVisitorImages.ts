@@ -4,7 +4,7 @@ import { ImageStore } from "../state/images";
 
 /** The images of one visitor's page, in memory and released with the page. */
 export function useVisitorImages(api: VisitorApi): ImageStore {
-  const [images] = useState(() => new ImageStore(api.readImage));
+  const [images] = useState(() => new ImageStore(api.readImage, { relay: api.relayImage }));
   useEffect(() => () => images.end(), [images]);
   return images;
 }

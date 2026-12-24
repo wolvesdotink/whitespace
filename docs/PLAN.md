@@ -130,7 +130,7 @@ Media is content-addressed by BLAKE3 hash.
 
 Two constraints we accept:
 
-1. Node operators can see the IP addresses of people who load media from them. The app tells users this when they follow someone who self-hosts, and offers a setting to route such media through our proxy.
+1. Node operators can see the IP addresses of people who load media from them directly. So the app loads media from a self-hosted node through Whitespace. A person can choose for each account to load directly, and the app first says what the operator then sees.
 2. We remain legally responsible for what the app displays. The hub fetches and scans media at publish time, and can delist any hash.
 
 A story's manifest carries an expiry time. Expiry ends that reference, not the bytes behind it: the same content hash can also belong to a post, a highlight or another story. A storage provider deletes an object once no live reference to it remains, and the conformance suite checks that it does. See "Stories" for what expiry can and cannot promise.

@@ -3,7 +3,7 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use tracing::error;
-use ws_core::{LookupError, Problem};
+use ws_core::{LookupError, Problem, sign_in_required};
 use ws_protocol::ContentId;
 
 /// The `Retry-After` of a refusal that sending again later can fix:
@@ -84,7 +84,8 @@ pub enum Code {
     ManifestNotFound,
     /// `not_found`: the hub keeps no delist list for this provider, or the
     /// list has no entry with this sequence number. Or the page does not show
-    /// this picture, or the caller does not edit the page.
+    /// this picture, or the caller does not edit the page. Or the hub relays no
+    /// such photo to this viewer.
     NotFound,
     /// `manifest_in_use`: a post the hub published and the account has not
     /// deleted names the manifest, so the hub keeps it. The caller deletes
@@ -93,8 +94,10 @@ pub enum Code {
     /// `hosted_storage_off`: this hub runs without hosted storage.
     HostedStorageOff,
     /// `unavailable`: the hosted provider is not ready yet, such as before
-    /// its restart recovery.
+    /// its restart recovery. Or the hub cannot bring a photo from a node now.
     Unavailable,
+    /// `relay_off`: this hub brings no photos from storage nodes to viewers.
+    RelayOff,
     /// `account_deleted`: the hub deleted the caller's account while the
     /// request ran.
     AccountDeleted,
@@ -191,7 +194,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -218,6 +221,7 @@ impl Code {
         Self::ManifestInUse,
         Self::HostedStorageOff,
         Self::Unavailable,
+        Self::RelayOff,
         Self::AccountDeleted,
         Self::Delisted,
         Self::MediaTypeNotSupported,
@@ -310,6 +314,7 @@ impl Code {
             Self::ManifestInUse => "manifest_in_use",
             Self::HostedStorageOff => "hosted_storage_off",
             Self::Unavailable => "unavailable",
+            Self::RelayOff => "relay_off",
             Self::AccountDeleted => "account_deleted",
             Self::Delisted => "delisted",
             Self::MediaTypeNotSupported => "media_type_not_supported",
@@ -354,7 +359,8 @@ impl Code {
     /// check. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes, and so does a scan that has not ended. Too many
-    /// uploads at once is 429, an unknown manifest, scan or delist list 404, a
+    /// uploads at once is 429, an unknown manifest, scan, delist list or relayed
+    /// photo 404, and so is a hub without the relay, a
     /// hub without hosted storage or a provider that is not ready 503, as is a
     /// scan the hub gave up, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
@@ -408,7 +414,9 @@ impl Code {
             | Self::PictureRemoved
             | Self::ScanPending => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::ManifestNotFound | Self::ScanNotFound | Self::NotFound => StatusCode::NOT_FOUND,
+            Self::ManifestNotFound | Self::ScanNotFound | Self::NotFound | Self::RelayOff => {
+                StatusCode::NOT_FOUND
+            }
             Self::HostedStorageOff | Self::Unavailable | Self::ScanFailed => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -456,6 +464,9 @@ pub(crate) enum Failure {
     },
     /// A refusal that another module worded.
     Problem(Problem),
+    /// A reader without a reading pass asked for what an account shows only
+    /// to people who are signed in.
+    SignInRequired,
     /// The database failed.
     Database(sqlx::Error),
     /// The hosted provider failed, or refused what the hub sent it.
@@ -572,6 +583,7 @@ impl IntoResponse for Failure {
                 }
             }
             Self::Problem(problem) => problem.into_response(),
+            Self::SignInRequired => sign_in_required(),
             Self::Database(err) => {
                 error!(error = %err, "media: database error");
                 with_retry_after(

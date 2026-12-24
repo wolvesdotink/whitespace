@@ -436,6 +436,7 @@ export const mediaProblemCodes = [
   "manifest_in_use",
   "hosted_storage_off",
   "unavailable",
+  "relay_off",
   "account_deleted",
   "delisted",
   "media_type_not_supported",
@@ -468,7 +469,7 @@ export const mediaProblemCodes = [
   "picture_removed",
 ] as const;
 
-/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...` and `/media/nodes`. */
+/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes` and the relay. */
 export type MediaProblemCode = (typeof mediaProblemCodes)[number];
 
 /**

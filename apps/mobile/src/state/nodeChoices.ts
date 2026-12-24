@@ -1,5 +1,5 @@
-// From whose own computers this device loads media (decision 0005,
-// "Viewers and privacy"). A yes holds for one account at one storage node:
+// From whose own computers this device loads media directly (decision 0005,
+// "Viewers and privacy" and "The relay"). A yes holds for one account at one storage node:
 // when the account moves to another node, another operator would see this
 // device's network address, so the app asks again.
 
@@ -50,8 +50,13 @@ export class NodeChoices {
     return () => this.#listeners.delete(listener);
   };
 
+  /** Whether `account` is the reader's, whose computer is their own choice. */
+  isOwn(account: string): boolean {
+    return account === this.#own;
+  }
+
   allows(account: string, provider: string): boolean {
-    return account === this.#own || this.#keys().includes(keyOf(account, provider));
+    return this.isOwn(account) || this.#keys().includes(keyOf(account, provider));
   }
 
   /** The person said yes, for good with `always` where the storage takes it. */

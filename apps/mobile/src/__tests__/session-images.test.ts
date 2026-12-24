@@ -4,6 +4,7 @@
 // account's own or another's. A feed or a list without posts brings no hub
 // key certificate, so a state that read only such pages verifies no entry.
 
+import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
 import { type DownloadResult, loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import recordings from "@whitespace/crypto/test-recordings-fixture";
@@ -16,6 +17,7 @@ import {
   AUTHOR,
   AUTHOR_ROOT_KEY,
   HUB_ROOT_KEY,
+  IMAGE_POST_ID,
   PROVIDER_ADDRESSES,
   PROVIDER_ENTRY,
   PROVIDER_ID,
@@ -74,7 +76,11 @@ const downloadImage: typeof core.downloadImage = async ({ addresses, signal, gat
  * serves the author's image post on the author's list, an empty feed, and
  * an empty list for any other account.
  */
-async function signedIn(own: string, replaced: Partial<typeof core> = {}) {
+async function signedIn(
+  own: string,
+  replaced: Partial<typeof core> = {},
+  fetchOf: (hub: ReturnType<typeof fakeHub>) => FetchFunction = (hub) => hub.fetch,
+) {
   const device = newDevice();
   const hub = fakeHub(crypto, SIGNED_AT, { accounts: [own] });
   hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -82,7 +88,7 @@ async function signedIn(own: string, replaced: Partial<typeof core> = {}) {
   hub.pages.set(AUTHOR, signedPage({ entries: ["image"] }));
   const environment = environmentFor(
     device,
-    { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
+    { fetch: fetchOf(hub), hubRootKey: HUB_ROOT_KEY },
     {
       now: () => SIGNED_AT * 1000,
       loadCore: async () => ({ ...core, downloadImage, ...replaced }),
@@ -318,5 +324,74 @@ it("gives a story its signed label, and says that another is of an unknown kind,
       failed: false,
       unsupported: ["s2"],
     },
+  });
+});
+
+describe("a photo through the hub's relay", () => {
+  const PUBLIC = `/media/relay/${IMAGE_POST_ID}/v1/objects/`;
+  const MEMBERS = `/media/relay-for-members/${IMAGE_POST_ID}/v1/objects/`;
+  const refusal = (status: number, code: string) =>
+    new Response(JSON.stringify({ type: "about:blank", title: code, status, code }), {
+      status,
+      headers: { "content-type": "application/problem+json" },
+    });
+
+  /**
+   * What the relay read of the fixture's photo gives and what it sent, at a
+   * hub that answers the unsigned path with `open` and the signed one with
+   * the photo.
+   */
+  async function relayed(open: () => Response, inProject = false) {
+    const sent: { path: string; signed: boolean }[] = [];
+    const { api } = await signedIn(
+      OTHER,
+      { downloadImage: core.downloadImage },
+      (hub) => async (input, init) => {
+        const { pathname } = new URL(input);
+        if (!pathname.startsWith("/media/relay")) return hub.fetch(input, init);
+        const signed = new Headers(init.headers).has("Whitespace-Signature");
+        sent.push({ path: pathname, signed });
+        return signed ? new Response(JPEG) : open();
+      },
+    );
+    const image = firstImage(await api.readPostsOf(AUTHOR, null));
+    const original = crypto.contentIdText(JPEG);
+    const read = await api.relayImage(
+      {
+        ...image,
+        original,
+        size: JPEG.length,
+        mediaType: "image/jpeg",
+        shownBy: { ...image.shownBy, inProject },
+      },
+      PROVIDER_ID,
+      new AbortController().signal,
+    );
+    const paths = sent.map(({ path, signed }) => ({ path: path.replace(original, ""), signed }));
+    return { read, paths };
+  }
+
+  it("is asked by its post without saying who asks, and checked like a provider's", async () => {
+    const whole = await relayed(() => new Response(JPEG));
+    expect(whole).toMatchObject({ read: SHOWN, paths: [{ path: PUBLIC, signed: false }] });
+    const other = await relayed(() => new Response(JPEG.toReversed()));
+    expect(other.read).toEqual({ kind: "failed", failure: "altered" });
+  });
+
+  it("is asked with a signature only for a post in a project that the open path does not give", async () => {
+    const missing = () => refusal(404, "not_found");
+    const shown = await relayed(missing, true);
+    expect(shown.read).toMatchObject(SHOWN);
+    expect(shown.paths).toEqual([
+      { path: PUBLIC, signed: false },
+      { path: MEMBERS, signed: true },
+    ]);
+    const gone = await relayed(missing);
+    expect(gone.read).toEqual({ kind: "failed", failure: "not_relayed" });
+    expect(gone.paths).toEqual([{ path: PUBLIC, signed: false }]);
+  });
+
+  it("says that a hub has no relay", async () => {
+    expect((await relayed(() => refusal(404, "relay_off"), true)).read).toBeNull();
   });
 });

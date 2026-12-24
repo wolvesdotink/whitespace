@@ -24,7 +24,9 @@ fn handler_error(failure: Failure) -> HandlerError {
         // The provider's own errors name no account: a database error of
         // the provider arrives as `Failure::Database` above.
         Failure::Storage(what) => what.into(),
-        Failure::Refused { .. } | Failure::Problem(_) => "a refusal".into(),
+        Failure::Refused { .. } | Failure::Problem(_) | Failure::SignInRequired => {
+            "a refusal".into()
+        }
     }
 }
 

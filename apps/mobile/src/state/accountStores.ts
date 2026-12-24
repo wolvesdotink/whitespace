@@ -213,7 +213,7 @@ export function storesFor(api: AccountApi): AccountStores {
     kept,
   );
   const nodes = new NodeChoices(api.account, api.nodeStorage());
-  const images = new ImageStore(api.readImage, { nodes });
+  const images = new ImageStore(api.readImage, { nodes, relay: api.relayImage });
   const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept);
   const markOf = (organisation?: string) =>
     new NewNotifications(api.seenStorage(organisation), async (newerThan) => {

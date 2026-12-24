@@ -4,7 +4,7 @@ Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`,
 
 ## Decision
 
-A person connects one `ws-node` to their account. The node's operator runs a command that names the account and the hub and prints a signed connection statement. The person pastes it into the app, which sends it to the hub. The hub verifies the statement and the address, runs one upload check, and records the connection. Version 1 allows one node per account, photos only, direct loading only after the viewer agreed, and no proxy. The media module owns the connection record, the directory module reads connected nodes through a `ws-core` trait to sign their provider entries, and no module depends on another.
+A person connects one `ws-node` to their account. The node's operator runs a command that names the account and the hub and prints a signed connection statement. The person pastes it into the app, which sends it to the hub. The hub verifies the statement and the address, runs one upload check, and records the connection. Version 1 allows one node per account, photos only, and direct loading only after the viewer agreed. Where the operator turns the relay on, photos come through Whitespace without a question (see "The relay"). The media module owns the connection record, the directory module reads connected nodes through a `ws-core` trait to sign their provider entries, and no module depends on another.
 
 **The provider record.** One per provider id: the node's verifying key, its base URL, the last accepted `issued_at`, and whether the node is suspended (see "Abuse and limits"). It holds no account id. It lives while an account has this provider as its upload target, or a live manifest names it, or the last accepted `issued_at` is younger than the replay window (3600 plus 300 seconds). Every step that relies on the record (a connect, a registration that names the node, the drop itself) takes the record's row lock first, so a record is never dropped under a manifest that is being registered. The provider's delist list is not part of the record and stays for good: a node that connects again later asks with its saved cursor, which must still exist (HTTP binding section 7.1).
 
@@ -122,9 +122,48 @@ A node's operator sees the network address of everyone who loads media from it, 
 | What the platform pays | Nothing | Nothing | The traffic of every node viewer |
 | What must be built | Nothing | The ask | A proxy with the fetcher rules |
 
-Rejected: direct by default (no notice to the viewer); proxy first (its cost from the start). Rejected for the ask: a dialog, or a question that opens by itself, which a feed of twenty such pictures would repeat; and a yes for one picture, which asks again at the next. The cost of the ask falls on the person who self-hosts: each new viewer must answer once. When a proxy exists it becomes the default.
+Rejected: direct by default (no notice to the viewer); proxy first (its cost from the start). Rejected for the ask: a dialog, or a question that opens by itself, which a feed of twenty such pictures would repeat; and a yes for one picture, which asks again at the next. The cost of the ask falls on the person who self-hosts: each new viewer must answer once. Where the operator turns the relay on, it is the default and the ask is the way around it (see "The relay").
 
-**Plan change.** "The app tells users this when they follow someone who self-hosts, and offers a setting to route such media through our proxy" becomes: "When a viewer first sees a post whose media is on a self-hosted node, the app asks whether to load media from that account's server, and says what the operator sees. Version 1 has no proxy; it comes later as the default."
+**Plan change.** "The app tells users this when they follow someone who self-hosts, and offers a setting to route such media through our proxy" becomes: "When a viewer first sees a post whose media is on a self-hosted node, the app asks whether to load media from that account's server, and says what the operator sees. Version 1 has no proxy; it comes later as the default." With the relay it becomes: "The app loads media from a self-hosted node through Whitespace, so its operator does not see who looks. A person can choose for each account to load directly, and the app first says what the operator then sees."
+
+## The relay
+
+Step 15. A photo on a node reaches the viewer through the hub. The node's operator sees the hub's address and never the viewer's. A switch of the operator turns it on, `WS_API_MEDIA_RELAY`, off by default as nodes are. While it is off, everything above holds unchanged.
+
+**The way of a photo.** `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` names a post or a story and one image of it. The hub
+
+1. asks the module that published the content whether this reader reads it, and the account's setting for signed-in readers;
+2. finds the manifest the content names, and in it the image, its size and its node. A delisted image, one the node lost and one at a suspended node are not served;
+3. gives its database connection back, and fetches the photo through the fetcher, in the fetch process, with every rule of "Fetcher rules for the hub";
+4. checks size and content id, and only then answers with the bytes.
+
+The path after the post or the story is that of a storage provider, so for the app the relay is one more address of the node. It checks the bytes as always.
+
+| Question | Chosen | Rejected |
+|---|---|---|
+| Pass the bytes on as they come, or whole | Whole, checked, then sent. The hub sends nothing it has not scanned, so a node cannot use the relay to pass on anything else. The app draws a photo only once it is whole and checked, so nobody sees a difference but the wait | Passing on as they come: the first byte is sooner, but a node could send strangers any bytes from the hub's address, up to the last one, which fails the check |
+| Which process | The hub asks, `ws-fetch` connects, as for a scan. No new process and no new way out | A relay process with a public address of its own: it needs the hub's answer on who may read, over a new interface |
+| What a request names | The post or story, so that its own rules decide each time | The photo alone, as hosted storage does: whoever once saw the content id would read on after the post closed. A ticket the hub adds to every post: no signature for private projects, but a new secret, and a field in every read of posts and stories |
+| Who asks | Public content: unsigned, with the reading pass, so the hub does not learn who looks. A post or story in a private project: the same path under `/media/relay-for-members`, signed, and the hub asks for the membership. The app asks unsigned first | Signed always: tells the hub who looks at what. Private projects without the relay: the members' addresses are worth as much |
+| One slow node | 20 seconds for a photo, inside the request timeout. 64 fetches at once and 4 from one node, in slots of their own, so publication, leases and the daily check never wait for a viewer, and a few slow nodes do not hold up the others | The deadline by size of a scan, 557 seconds: it holds a slot and the viewer that long |
+| Many viewers at once | The hub asks for each of them whether they read the post or the story. Those who may and ask while a photo is on its way get the same copy, so a home connection sends it once | A cache: it is a store, and a removed photo would have to leave it |
+| Memory | 256 MiB of its own for photos that are fetched or on their way to a viewer. A viewer who takes nothing for 30 seconds, or less than 64 KiB a second in all, is left. When it is full the hub answers 503 with `Retry-After` | The room of the scans: viewers would stop publications |
+| What is kept | Nothing of the photo. No log line names it, and no table says who loaded what | |
+| What a browser or a proxy on the way may keep | Nothing: `Cache-Control: no-store` on every answer, public or signed, as hosted storage sends it. The app keeps its own copies by the rules for all media | A year for the public photos, whose bytes never change: a copy would go on after a removal, and the hub cannot call it back. For the signed ones a shared copy would reach people outside the project |
+| What the relay does not serve | One answer, `not_found`, whether the post, the story or the photo does not exist, does not belong together, or is not for this reader. The photo is looked up only in the manifest of the content the path names, by one query with and without a match, and the node is not asked | A reason: it tells strangers what exists |
+| Whose traffic | The author's, as `served_bytes`, like that of hosted storage. The hub adds up the bytes of each author in memory and writes those of all authors together every half minute, as it does with views, without the photo | One event for each photo: the outbox would say when each was looked at |
+| Rate limit | A class of its own, `media_relay`, for each client, and for each account where the request is signed | `post_read`: photos would use up the budget for reading |
+
+**What a viewer meets.** A photo loads without a question and without a sentence. The photo opened alone says how it loads and offers the other way, for this account at this node, as before: through Whitespace, whoever runs the computer does not see your address; directly, it is quicker and they do. A yes given before stays a yes, and those photos load directly. The author's own app always loads directly. When the relay cannot bring a photo, the blurred preview stays with "Try again" and the offer to load directly, and the app does not go to the node by itself. Rejected: the offer in the menu of a post, which a visitor does not have and which every list of posts would have to fill.
+
+**What it cannot do.** The operator still sees that somebody looks, when and at what, and with few viewers may guess who. A photo that takes longer than 20 seconds does not come: 4 MiB need about 1.7 Mbit/s from the node. Somebody who opens many slow downloads can fill the relay's memory; then photos on nodes wait, and nothing else of the hub does.
+
+**For the owner to confirm:**
+
+- **The relay as the default, without a question.** The viewer is told that the photo lies elsewhere only where they open it alone, or where it does not load.
+- **The cost.** The hub pays for each view, as for a hosted photo. The 20 TB a month that a server includes are about 6.7 million views of a photo of 3 MB, shared with everything else it sends. The author's footprint shows the traffic, and nobody is charged for it.
+- **Photos of private nodes pass through our computers,** in memory and readable by the hub. It has read each of them once already, to scan it.
+- **For legal review:** whether passing a photo on, instead of naming its address, changes the platform's duties for it. A removal ends the relay at once, apart from a photo already on its way, which no node guarantees.
 
 ## Viewers' requests to third parties
 
@@ -171,12 +210,12 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 12. **The app's connect screen.** Done, hidden until step 11 (`/photo-computer`).
 13. **The node on the footprint screen.** Done for what the hub knows today, hidden like step 12.
 14. **Conformance checks that need the provider's clock.** Done: the end of an upload nobody leased, of a story, and that a lease brings back nothing that ended. The suite asks the operator's own program to set the clock, and `ws-node` has no setting for it. A grant that is over needs no clock: the suite signs an old one.
-15. **The proxy.**
+15. **The relay.** See "The relay". Done, with the switch `WS_API_MEDIA_RELAY` off. The app asks the relay for each photo on a node and falls back to the ask where the hub answers `relay_off`.
 16. **The node reads the hub's key certificates.** Done. A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on `GET /directory/hub-root-key`; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it (`bins/ws-node/README.md`, "The hub's keys"). A rotation of the hub grant key asks nothing of an operator. Rejected: a setting for the root key, a text of about 3,500 characters to copy by hand; and a setting for the grant key, with which a node whose operator did nothing after a rotation would refuse every lease and lose all its media within seven days.
 
 ## The connect flow and the footprint screen
 
-1. The account screen leads to "Photos on a computer you choose". The screen says what goes there, what the platform still does, what happens when the computer is off, that viewers are asked first, and that the address of the computer is public (`GET /directory/providers/{id}` needs no signature). It gives the hub's address, the full command with the hub root key id and the account id filled in, and both ids alone, each with a button to copy it, and one field for the code.
+1. The account screen leads to "Photos on a computer you choose". The screen says what goes there, what the platform still does, what happens when the computer is off, that viewers get the photos through Whitespace or are asked first, and that the address of the computer is public (`GET /directory/providers/{id}` needs no signature). It gives the hub's address, the full command with the hub root key id and the account id filled in, and both ids alone, each with a button to copy it, and one field for the code.
 2. The app finds the code in what was pasted, since a terminal shows the code and the sentence of `ws-node` together, sends the code alone, and shows the address and the start of the provider id before anything is sent. It refuses a code that is not whole, or that names another account or another hub, by itself. Rejected: sending the code at once. A code can name a computer the person did not mean, and they would learn where their new photos go only once it is connected.
 3. While the hub checks, one sentence says so. Rejected: "Checking address", "Verifying provider" and "Running upload check" in turn, since the hub gives one answer at the end.
 4. On success the screen shows the address, the start of the key id, the day of the connection and when the node last answered. A disconnect asks first and says what happens to photos that are there.
@@ -204,7 +243,7 @@ Rejected: entering only the base URL (nothing would prove that the operator agre
 
 ## Metering and money
 
-Storage at a node is the person's own, and the hub charges nothing for it. The hub still pays for the fetch and the scan, leases, the delist feed, the preview, and later the proxy. Commission at cost (plan, "Commission at cost") accounts for the lower costs in phase 7.
+Storage at a node is the person's own, and the hub charges nothing for it. The hub still pays for the fetch and the scan, leases, the delist feed, the preview, and the relay's traffic, which counts for the author (see "The relay"). Commission at cost (plan, "Commission at cost") accounts for the lower costs in phase 7.
 
 ## Changes needed in the plan and the protocols
 

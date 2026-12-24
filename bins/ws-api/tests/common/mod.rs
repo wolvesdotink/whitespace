@@ -8,6 +8,7 @@ pub mod hub;
 pub mod images;
 pub mod notifications;
 pub mod recordings;
+pub mod relay;
 pub mod reports;
 pub mod scan;
 pub mod staff;

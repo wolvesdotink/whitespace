@@ -478,6 +478,7 @@ function previewOf({ contentId, size, mediaType, aspect, uri, width, height }: P
       ratio: ratioOf(aspect),
       hints: null,
       addresses: async () => [],
+      shownBy: { id: "", inProject: false },
     },
   };
 }

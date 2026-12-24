@@ -65,7 +65,7 @@ import { collaborationsApi, type OwnCollaborationsApi } from "../collaborations/
 import { problemOfMediaStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
-import { type DecodedImage, type PostImage, readImage } from "../images/read";
+import { type DecodedImage, type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId, type MembershipsApi } from "../members/api";
@@ -92,7 +92,7 @@ import {
 } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
-import type { ImageGate, ReadImage } from "../state/images";
+import type { ImageGate, ReadImage, RelayImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { PagePicture } from "../state/pictures";
 import type { OpenedStorage } from "../stories/opened";
@@ -1132,6 +1132,8 @@ export interface AccountApi extends BlocksApi {
   setPicture(page: string, copy: PreparedPhoto): Promise<Outcome<string>>;
   /** Takes the picture off such a page. Doing it twice is safe. */
   removePicture(page: string): Promise<Outcome<null>>;
+  /** Downloads an image as `readImage` does, through the hub's relay. The image store is its one caller. */
+  relayImage: RelayImage;
 }
 
 /**
@@ -1148,6 +1150,7 @@ export type VisitorApi = Pick<
   | "readPost"
   | "readComments"
   | "readImage"
+  | "relayImage"
   | "readPicture"
 > & { readonly account: null; readonly money: Pick<MoneyApi, "readRaised" | "readSupporters"> };
 
@@ -2702,6 +2705,24 @@ export class SessionController {
     const voice = async (organisation: string) =>
       (await organisationKeys())?.voice(organisation) ?? null;
     const organisations = organisationsApi(hub);
+    const readThrough = (
+      image: PostImage,
+      signal: AbortSignal,
+      way: Pick<DownloadOptions, "addresses" | "gate" | "fetch">,
+    ): Promise<ImageRead> => {
+      if (!live()) return Promise.resolve({ kind: "aborted" });
+      return readImage(
+        {
+          download: (shown, stop) =>
+            env.core.downloadImage({ crypto, image: shown, signal: stop, ...way }),
+          decode: env.decodeImage,
+          types: crypto.hubImageTypes(),
+          hintsFit: env.core.hintsFit,
+        },
+        image,
+        signal,
+      );
+    };
     const api: AccountApi = {
       organisations,
       voice: voiceApi(organisationKeys, organisations),
@@ -3919,26 +3940,46 @@ export class SessionController {
           photos: photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
         }),
       ...(env.recordings !== undefined && { recordings: env.recordings(crypto) }),
-      readImage: (image, signal, gate) => {
-        if (!live()) return Promise.resolve({ kind: "aborted" });
-        return readImage(
-          {
-            download: (shown, stop) =>
-              env.core.downloadImage({
-                crypto,
-                image: shown,
-                addresses: shown.addresses,
-                signal: stop,
-                gate: gateOf(gate),
-                fetch: platformFetch,
-              }),
-            decode: env.decodeImage,
-            types: crypto.hubImageTypes(),
-            hintsFit: env.core.hintsFit,
+      readImage: (image, signal, gate) =>
+        readThrough(image, signal, {
+          addresses: image.addresses,
+          gate: gateOf(gate),
+          fetch: platformFetch,
+        }),
+      relayImage: async (image, provider, signal) => {
+        const { id, inProject } = image.shownBy;
+        let off = false;
+        const read = await readThrough({ ...image, locations: [provider] }, signal, {
+          addresses: async () => [env.hub.baseUrl],
+          // The relay's path is that of a provider below the post, so the
+          // download checks its bytes as it checks a provider's.
+          fetch: async (_, init) => {
+            const request = {
+              path: { post_or_story_id: id, object_id: image.original },
+              ...(init.signal != null && { signal: init.signal }),
+            };
+            const answer = await hub.get(
+              "/media/relay/{post_or_story_id}/v1/objects/{object_id}",
+              request,
+            );
+            if (answer.ok) return answer.data;
+            const { error } = answer;
+            off = error.kind === "problem" && error.is("relay_off");
+            if (!inProject || error.kind !== "problem" || !error.is("not_found")) throw error;
+            // Only a member reads what a private project shows, so this
+            // request alone says who asks.
+            const forMembers = await hub.get(
+              "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
+              request,
+            );
+            if (forMembers.ok) return forMembers.data;
+            throw forMembers.error;
           },
-          image,
-          signal,
-        );
+        });
+        if (off) return null;
+        return read.kind === "failed" && read.failure === "unreachable"
+          ? { kind: "failed", failure: "not_relayed" }
+          : read;
       },
       readPicture: async ({ page, id, member }, signal) => {
         if (!live() || env.decodeImage === undefined) return null;
@@ -4111,6 +4152,8 @@ export class SessionController {
       const stories = list.stories
         .map((shown): Story => {
           const { content, words } = shown.story;
+          // The list of an account names none that a project shows.
+          const kept = { addresses, shownBy: { id: shown.story.storyIdText, inProject: false } };
           const { displayHints: hints, playback } = shown;
           let storyContent: StoryContent;
           if (content.kind === "image") {
@@ -4126,7 +4169,7 @@ export class SessionController {
                 ratio: ratioOf(content.aspectRatio),
                 altText: content.altText ?? "",
                 hints,
-                addresses,
+                ...kept,
               },
             };
           } else if (content.kind === "video") {
@@ -4138,7 +4181,7 @@ export class SessionController {
               picture && { ...picture, hub: hints },
               () => [],
               [],
-              addresses,
+              kept,
               {
                 account: shown.story.accountText,
                 read: (stop, gate) =>
@@ -4655,6 +4698,10 @@ function verifyPage(
       });
       const versionsOf = versionsIn(core, viewer, input, view);
       const images = core.imagesOf(post, view.display_hints);
+      const kept = {
+        addresses: media.addresses,
+        shownBy: { id: post.postIdText, inProject: view.project != null },
+      };
       const parts = post.blocks.map((block, index): PostPart => {
         if (block.kind === "text" && block.text !== null) return { kind: "text", text: block.text };
         if (block.kind === "video" || block.kind === "audio") {
@@ -4665,7 +4712,7 @@ function verifyPage(
               core.pictureOf(block, view.display_hints),
               versionsOf,
               view.delisted,
-              media.addresses,
+              kept,
               {
                 account: post.accountText,
                 read: (signal, gate) =>
@@ -4691,7 +4738,7 @@ function verifyPage(
             ratio: ratioOf(image.aspectRatio),
             altText: image.altText ?? "",
             hints: image.hub,
-            addresses: media.addresses,
+            ...kept,
             versions: versionsOf(image.original),
           },
         };
@@ -4787,7 +4834,7 @@ function recordingOf(
   picture: ReturnType<CryptoCore["pictureOf"]>,
   versionsOf: ReturnType<typeof versionsIn>,
   delisted: readonly string[],
-  addresses: ProviderAddresses,
+  kept: Pick<PostImage, "addresses" | "shownBy">,
   open: Exclude<PostRecording["open"], string>,
 ): PostRecording {
   const { recordingOriginal: original, durationMs, width, height } = block;
@@ -4809,7 +4856,7 @@ function recordingOf(
             ratio,
             altText,
             hints: picture.hub,
-            addresses,
+            ...kept,
             versions: versionsOf(picture.original),
           },
     ratio,
