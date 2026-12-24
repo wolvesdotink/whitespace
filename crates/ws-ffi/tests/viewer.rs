@@ -628,6 +628,42 @@ fn a_derivation_says_what_to_play_only_for_its_own_original_and_signer() {
     }
 }
 
+#[test]
+fn an_image_has_the_versions_of_the_derivations_that_verify() {
+    let r = Recordings::build();
+    let state = ready(&Fixture::build());
+    let mut altered = r.of_poster.clone();
+    altered[200] ^= 1;
+    let versions = |derivations: &[&Vec<u8>]| {
+        let derivations = derivations.iter().map(|d| (*d).clone()).collect();
+        let versions = state.verify_image_versions(
+            &r.published.record,
+            &r.published.post,
+            r.published.manifest.as_ref().unwrap(),
+            vec![r.published.standing.clone()],
+            &r.published.post_id.to_bytes(),
+            derivations,
+            NOW,
+        );
+        versions.unwrap()
+    };
+    let [of_video, ..] = &r.derivations;
+    assert_eq!(versions(&[&altered, of_video]), []);
+    let version = |bytes: &[u8], width, height| ws_ffi::ImageVersion {
+        original: ContentId::of(&r.objects[0]).to_text(),
+        content_id: ContentId::of(bytes).to_text(),
+        size: bytes.len() as u64,
+        media_type: 1,
+        width,
+        height,
+        locations: Vec::new(),
+    };
+    assert_eq!(
+        versions(&[&altered, &r.of_poster]),
+        [version(b"larger", 240, 180), version(b"small", 120, 90)]
+    );
+}
+
 /// One case of the record vectors of the comments protocol: what the hub
 /// served and what a viewer must conclude.
 struct CommentCase {

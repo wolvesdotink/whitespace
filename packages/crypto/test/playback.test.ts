@@ -20,6 +20,7 @@ const recordings: {
   post: Record<"post" | "post_id" | "record" | "standing" | "manifest", string>;
   derivations: [string, string, string];
   converted: string;
+  of_poster: string;
   objects: string[];
 } = JSON.parse(readFileSync(join(__dirname, "fixtures", "recordings.json"), "utf8"));
 
@@ -50,7 +51,8 @@ async function opened() {
     if (bytes === undefined) throw new Error(`nothing stored for ${contentId}`);
     return { ok: true as const, bytes, mediaType: null };
   };
-  return { blocks, objectsOf, load };
+  const versions = (derivation: string) => viewer.verifyImageVersions(input, [fromHex(derivation)]);
+  return { blocks, objectsOf, load, versions };
 }
 
 test("a post says what a video and a recording show, and its derivations what they play", async () => {
@@ -82,6 +84,16 @@ test("a post says what a video and a recording show, and its derivations what th
   const long = await readPlayback(objectsOf(2), load);
   const starts = long.kind === "ready" && long.versions[0].segments.map(({ start }) => start);
   expect(starts).toEqual([0, 6, 12, 18, 24, 30, 36, 42, 48, 54]);
+});
+
+test("the poster has the smaller versions of its derivation", async () => {
+  const { blocks, versions } = await opened();
+  const version = { original: blocks[0]?.imageOriginal, mediaType: 1, locations: [] };
+  expect(versions(recordings.of_poster)).toEqual([
+    { ...version, contentId: expect.any(String), size: 6, width: 240, height: 180 },
+    { ...version, contentId: expect.any(String), size: 5, width: 120, height: 90 },
+  ]);
+  expect(versions(recordings.derivations[0])).toEqual([]);
 });
 
 test.each<[string, "media" | "variants", (text: string, other: string) => string]>([

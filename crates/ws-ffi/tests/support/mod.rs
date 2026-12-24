@@ -742,6 +742,8 @@ pub struct Recordings {
     pub derivations: [Vec<u8>; 3],
     /// The one of the long video once it has three smaller versions.
     pub converted: Vec<u8>,
+    /// The one of the poster: two smaller versions, and one that states no size.
+    pub of_poster: Vec<u8>,
     /// As the first, signed by the hub directory key.
     pub by_another_key: Vec<u8>,
     /// Every object a provider holds: the poster and the derived ones.
@@ -885,10 +887,25 @@ impl Recordings {
             derive(long_id, &long, MediaType::Mp4, &[]),
         ];
         let converted = derive(long_id, &long, MediaType::Mp4, &renditions);
+        // The bytes of the versions stay with the hub: a viewer checks what the
+        // derivation says of them first.
+        let version = |bytes: &[u8]| entry(bytes, MediaType::Jpeg, ObjectRole::Rendition);
+        let versions = vec![
+            version(b"larger")
+                .with_pixel_size(size([240, 180]))
+                .unwrap(),
+            version(b"small").with_pixel_size(size([120, 90])).unwrap(),
+            version(b"of no size"),
+        ];
+        let of_poster = Derivation::new(manifest, poster, at(NOW, -640), versions)
+            .unwrap()
+            .to_payload_bytes()
+            .unwrap();
         let sign = |payload: &Vec<u8>, key| envelope(StructureType::Derivation, payload, key);
         Self {
             derivations: payloads.each_ref().map(|payload| sign(payload, &k.media)),
             converted: sign(&converted, &k.media),
+            of_poster: sign(&of_poster, &k.media),
             by_another_key: sign(&payloads[0], &k.directory),
             published,
             video: video_id,
@@ -900,10 +917,11 @@ impl Recordings {
     /// The fixture as JSON, every byte string in hex.
     pub fn to_json(&self) -> Value {
         json!({
-            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, the one of the last video with three smaller versions, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
+            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, the one of the last video with three smaller versions, the one of the poster, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
             "post": published(&self.published),
             "derivations": self.derivations.each_ref().map(|d| hex(d)),
             "converted": hex(&self.converted),
+            "of_poster": hex(&self.of_poster),
             "objects": self.objects.iter().map(|o| hex(o)).collect::<Vec<_>>(),
         })
     }

@@ -1235,6 +1235,95 @@ const FfiConverterTypeDraftVideo = (() => {
 })();
 
 /**
+ * A smaller version of an image of a post (storage section 9.4), from a
+ * derivation that passed its checks.
+ */
+export type ImageVersion = {
+    /**
+     * The content id of the original it was made of, 66 hex digits: the
+     * `image_original` of a block.
+     */
+    original: string,
+    /**
+     * The content id, 66 hex digits.
+     */
+    contentId: string,
+    /**
+     * The exact size in bytes.
+     */
+    size: bigint,
+    /**
+     * The media type code to decode it as.
+     */
+    mediaType: number,
+    /**
+     * The width in pixels.
+     */
+    width: number,
+    /**
+     * The height in pixels.
+     */
+    height: number,
+    /**
+     * The provider ids to fetch it from, 64 hex digits each, in order.
+     */
+    locations: Array<string>
+}
+
+/**
+ * Generated factory for {@link ImageVersion} record objects.
+ */
+export const ImageVersion = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ImageVersion, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ImageVersion>,
+    });
+})();
+
+const FfiConverterTypeImageVersion = (() => {
+    type TypeName = ImageVersion;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                original: FfiConverterString.readFromCursor(c), 
+                contentId: FfiConverterString.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                mediaType: FfiConverterUInt16.readFromCursor(c), 
+                width: FfiConverterUInt16.readFromCursor(c), 
+                height: FfiConverterUInt16.readFromCursor(c), 
+                locations: FfiConverterSequenceString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterString.writeIntoCursor(value.original, c);
+            FfiConverterString.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterUInt16.writeIntoCursor(value.mediaType, c);
+            FfiConverterUInt16.writeIntoCursor(value.width, c);
+            FfiConverterUInt16.writeIntoCursor(value.height, c);
+            FfiConverterSequenceString.writeIntoCursor(value.locations, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.original) +
+             FfiConverterString.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterUInt16.allocationSize(value.mediaType) +
+             FfiConverterUInt16.allocationSize(value.width) +
+             FfiConverterUInt16.allocationSize(value.height) +
+             FfiConverterSequenceString.allocationSize(value.locations);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * What a block of a verified post is.
  */
 export enum BlockKind {
@@ -5707,6 +5796,45 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the derivations the hub signed for the images of the post
+ * `requested_post`, and returns the smaller versions they list (storage
+ * section 9.4), those of one derivation in its order. A derivation that
+ * fails a check gives none, so its image shows as its original.
+ *
+ * It verifies the post again, once for all of them, as
+ * [`verify_derivation`](Self::verify_derivation) does and for the same
+ * reason.
+ *
+ * # Errors
+ *
+ * Those of [`verify_post`](Self::verify_post), then
+ * [`UnknownSource`](ErrorCode::UnknownSource) for a post without media.
+ */
+    verifyImageVersions(record: Uint8Array, post: Uint8Array, manifest: Uint8Array, standings: Array<Uint8Array>, requestedPost: Uint8Array, derivations: Array<Uint8Array>, systemTime: bigint): Array<ImageVersion> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_image_versions(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(record, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(post, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedPost, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(derivations, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeImageVersion.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies a comment of the viewer's own `account`, 16 bytes, which
  * the hub serves without a record (comments section 9.1).
  * `received_at` is the hub's unsigned word. Pin the root key with
@@ -6455,6 +6583,9 @@ const FfiConverterSequenceUInt64 = new FfiConverterArray(FfiConverterUInt64);
 // FfiConverter for Array<DerivedObject>
 const FfiConverterSequenceTypeDerivedObject = new FfiConverterArray(FfiConverterTypeDerivedObject);
 
+// FfiConverter for Array<ImageVersion>
+const FfiConverterSequenceTypeImageVersion = new FfiConverterArray(FfiConverterTypeImageVersion);
+
 // FfiConverter for DraftFault | undefined
 const FfiConverterOptionalTypeDraftFault = new FfiConverterOptional(FfiConverterTypeDraftFault);
 
@@ -6753,6 +6884,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation() !== 64398) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment() !== 61229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment");
     }
@@ -6795,6 +6929,7 @@ export default Object.freeze({
     FfiConverterTypeDraftVideo,
     FfiConverterTypeErrorCode,
     FfiConverterTypeExportRequest,
+    FfiConverterTypeImageVersion,
     FfiConverterTypeMessenger,
     FfiConverterTypeObjectCheck,
     FfiConverterTypeOrganisationKey,

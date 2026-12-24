@@ -76,14 +76,18 @@ fn extensions_json(list: &[Extension]) -> Value {
 }
 
 fn entry_json(e: &ObjectEntry) -> Value {
-    json!({
+    let mut value = json!({
         "content_id": e.id().to_text(),
         "size": e.size(),
         "media_type": e.media_type().code(),
         "role": e.role().code(),
         "locations": e.locations().iter().map(|l| hex(l.as_bytes())).collect::<Vec<_>>(),
         "extensions": extensions_json(e.extensions()),
-    })
+    });
+    if let Some(size) = e.pixel_size() {
+        value["pixel_size"] = json!(size);
+    }
+    value
 }
 
 fn manifest_json(m: &Manifest) -> Value {
@@ -491,6 +495,30 @@ fn hand_derivation() -> Vec<u8> {
     p
 }
 
+/// The payload of derivation-pixel-sizes, by sections 7.4 and 9.2: a version of
+/// 1440 by 1080 pixels, two whose extension states no size, and a playlist.
+fn hand_pixel_sizes() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(MANIFEST_FULL_ID));
+    p.extend(unhex(SOURCE_ID));
+    p.extend(1_800_000_000u64.to_be_bytes());
+    p.extend(4u16.to_be_bytes());
+    let good = [5, 160, 4, 56];
+    for (id, size, media_type, role, value) in [
+        (RENDITION_ID, 400, 1, 2, &good[..]),
+        (SEGMENT_1_ID, 300, 1, 2, &[5, 160, 0, 0]),
+        (SEGMENT_2_ID, 301, 1, 2, &[5, 160, 4, 56, 0]),
+        (PLAYLIST_ID, 200, 19, 4, &good),
+    ] {
+        hand_entry(&mut p, id, size, media_type, role, &[]);
+        p.pop();
+        p.extend([1, 0, 1, 0, value.len() as u8]);
+        p.extend(value);
+    }
+    p.push(0);
+    p
+}
+
 /// Checks every field of a verified entry against literals.
 fn assert_entry(e: &ObjectEntry, id: &str, size: u64, media_type: u16, role: u8) {
     assert_eq!(e.id().to_text(), id);
@@ -648,6 +676,14 @@ fn cases() -> Vec<Case> {
             "A playlist, two segments and a rendition derived from the original of manifest-full.",
             D,
             d(derivation.clone()),
+            "hub-media",
+            None,
+        ),
+        Case::new(
+            "derivation-pixel-sizes",
+            "Extension type 1 on four entries: only the first, a JPEG rendition, states a pixel size. The second has a height of 0, the third a value of 5 bytes, and the fourth is a playlist.",
+            D,
+            d(hand_pixel_sizes()),
             "hub-media",
             None,
         ),

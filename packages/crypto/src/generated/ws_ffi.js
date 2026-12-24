@@ -504,6 +504,103 @@ export class ExportRequest {
 if (Symbol.dispose) ExportRequest.prototype[Symbol.dispose] = ExportRequest.prototype.free;
 
 /**
+ * A smaller version of an image.
+ */
+export class ImageVersion {
+    static __wrap(ptr) {
+        const obj = Object.create(ImageVersion.prototype);
+        obj.__wbg_ptr = ptr;
+        ImageVersionFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ImageVersionFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_imageversion_free(ptr, 0);
+    }
+    /**
+     * The content id in hex.
+     * @returns {string}
+     */
+    get contentId() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.imageversion_contentId(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The height in pixels.
+     * @returns {number}
+     */
+    get height() {
+        const ret = wasm.imageversion_height(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The provider ids, in hex.
+     * @returns {string[]}
+     */
+    get locations() {
+        const ret = wasm.imageversion_locations(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The media type code.
+     * @returns {number}
+     */
+    get mediaType() {
+        const ret = wasm.imageversion_mediaType(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The content id of the original in hex.
+     * @returns {string}
+     */
+    get original() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.imageversion_original(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The size in bytes.
+     * @returns {number}
+     */
+    get size() {
+        const ret = wasm.imageversion_size(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The width in pixels.
+     * @returns {number}
+     */
+    get width() {
+        const ret = wasm.imageversion_width(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) ImageVersion.prototype[Symbol.dispose] = ImageVersion.prototype.free;
+
+/**
  * The keys of the messenger. They stay in the memory of this module until
  * `free` wipes them.
  */
@@ -3500,6 +3597,50 @@ export class ViewerState {
         return v9;
     }
     /**
+     * Verifies the derivations of the images of a post.
+     * @param {Uint8Array | number[]} record
+     * @param {Uint8Array | number[]} post
+     * @param {Uint8Array | number[]} manifest
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_post
+     * @param {Uint8Array[]} derivations
+     * @param {number} system_time
+     * @returns {ImageVersion[]}
+     */
+    verifyImageVersions(record, post, manifest, standings, requested_post, derivations, system_time) {
+        const val7 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
+        try {
+            ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(post, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(requested_post, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = passArrayJsValueToWasm0(derivations, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr5) { wasm.__externref_drop_slice(ptr5, len5); wasm.__wbindgen_free(ptr5, len5 * 4, 4); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyImageVersions(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val7);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v8 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v8;
+    }
+    /**
      * Verifies a comment of the viewer's own account.
      * @param {Uint8Array | number[]} comment
      * @param {Uint8Array[]} standings
@@ -4036,6 +4177,10 @@ function __wbg_get_imports() {
         __wbg_getRandomValues_2dd18d196cda08aa: function() { return handleError(function (arg0, arg1) {
             globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
         }, arguments); },
+        __wbg_imageversion_new: function(arg0) {
+            const ret = ImageVersion.__wrap(arg0);
+            return ret;
+        },
         __wbg_length_186163212ffe79c3: function(arg0) {
             const ret = arg0.length;
             return ret;
@@ -4112,6 +4257,9 @@ const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
 const ExportRequestFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_exportrequest_free(ptr, 1));
+const ImageVersionFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_imageversion_free(ptr, 1));
 const MessengerKeysFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_messengerkeys_free(ptr, 1));

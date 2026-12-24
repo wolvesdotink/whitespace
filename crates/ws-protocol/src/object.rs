@@ -1,5 +1,7 @@
 //! Object entries: what a manifest or a derivation says about one object.
 
+use core::num::NonZeroU16;
+
 use crate::{
     ContentId, Error, ProviderId,
     codec::{Reader, Writer, narrow},
@@ -189,8 +191,9 @@ impl ObjectRole {
 /// [`MAX_EXTENSION_LEN`] bytes. An even type is critical: a parser that does
 /// not know it must reject the whole structure. An odd type is optional: a
 /// parser that does not know it keeps it, and it stays covered by the
-/// signature. Version 1 defines no extension types, so every critical
-/// extension is unknown, and [`Extension::new`] refuses to build one.
+/// signature. Version 1 defines no critical type, so every critical extension
+/// is unknown, and [`Extension::new`] refuses to build one. The one type it
+/// defines is the pixel size of a rendition, see [`ObjectEntry::pixel_size`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Extension {
     kind: u16,
@@ -227,6 +230,10 @@ impl Extension {
         &self.value
     }
 }
+
+/// The extension type of an object entry that holds a pixel size: width and
+/// height, a `u16` each (section 7.4).
+const PIXEL_SIZE: u16 = 1;
 
 const fn is_critical(kind: u16) -> bool {
     kind.is_multiple_of(2)
@@ -396,6 +403,36 @@ impl ObjectEntry {
     /// The extensions, sorted by type.
     pub fn extensions(&self) -> &[Extension] {
         &self.extensions
+    }
+
+    /// States the width and height of a rendition that is an image, in place
+    /// of what the entry stated before.
+    ///
+    /// # Errors
+    ///
+    /// As for [`with_extensions`](Self::with_extensions).
+    pub fn with_pixel_size(self, [width, height]: [NonZeroU16; 2]) -> Result<Self, Error> {
+        let [a, b] = width.get().to_be_bytes();
+        let [c, d] = height.get().to_be_bytes();
+        let mut extensions = self.extensions.clone();
+        extensions.retain(|extension| extension.kind != PIXEL_SIZE);
+        extensions.push(Extension::new(PIXEL_SIZE, &[a, b, c, d])?);
+        self.with_extensions(extensions)
+    }
+
+    /// The width and height the entry states. `None` for one that is no
+    /// rendition or no image, that states none, or states something else than
+    /// two sides: a viewer then shows the original.
+    pub fn pixel_size(&self) -> Option<[NonZeroU16; 2]> {
+        if self.role != ObjectRole::Rendition || !self.media_type.is_image() {
+            return None;
+        }
+        let stated = self.extensions.iter().find(|e| e.kind == PIXEL_SIZE)?;
+        let [a, b, c, d] = *stated.value.as_array()?;
+        Some([
+            NonZeroU16::new(u16::from_be_bytes([a, b]))?,
+            NonZeroU16::new(u16::from_be_bytes([c, d]))?,
+        ])
     }
 
     /// Whether a viewer should use this object: both its media type and

@@ -324,6 +324,55 @@ impl DerivedObject {
     }
 }
 
+/// A smaller version of an image.
+#[wasm_bindgen]
+pub struct ImageVersion(pub(super) crate::ImageVersion);
+
+#[wasm_bindgen]
+impl ImageVersion {
+    /// The content id of the original in hex.
+    #[wasm_bindgen(getter)]
+    pub fn original(&self) -> String {
+        self.0.original.clone()
+    }
+
+    /// The content id in hex.
+    #[wasm_bindgen(getter, js_name = contentId)]
+    pub fn content_id(&self) -> String {
+        self.0.content_id.clone()
+    }
+
+    /// The size in bytes.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> f64 {
+        byte_number(self.0.size)
+    }
+
+    /// The media type code.
+    #[wasm_bindgen(getter, js_name = mediaType)]
+    pub fn media_type(&self) -> u16 {
+        self.0.media_type
+    }
+
+    /// The width in pixels.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u16 {
+        self.0.width
+    }
+
+    /// The height in pixels.
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u16 {
+        self.0.height
+    }
+
+    /// The provider ids, in hex.
+    #[wasm_bindgen(getter)]
+    pub fn locations(&self) -> Vec<String> {
+        self.0.locations.clone()
+    }
+}
+
 /// A signed comment.
 #[wasm_bindgen]
 pub struct SignedComment(pub(super) crate::SignedComment);

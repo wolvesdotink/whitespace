@@ -374,6 +374,28 @@ pub struct DerivedObject {
     pub locations: Vec<String>,
 }
 
+/// A smaller version of an image of a post (storage section 9.4), from a
+/// derivation that passed its checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct ImageVersion {
+    /// The content id of the original it was made of, 66 hex digits: the
+    /// `image_original` of a block.
+    pub original: String,
+    /// The content id, 66 hex digits.
+    pub content_id: String,
+    /// The exact size in bytes.
+    pub size: u64,
+    /// The media type code to decode it as.
+    pub media_type: u16,
+    /// The width in pixels.
+    pub width: u16,
+    /// The height in pixels.
+    pub height: u16,
+    /// The provider ids to fetch it from, 64 hex digits each, in order.
+    pub locations: Vec<String>,
+}
+
 /// A post that passed every check of posts section 11, with what a viewer
 /// shows.
 #[derive(Debug, Clone, PartialEq, Eq)]

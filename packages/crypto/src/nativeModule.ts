@@ -472,6 +472,16 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
   }
 
+  verifyImageVersions(
+    ...given: Given<Parameters<wasm.ViewerState["verifyImageVersions"]>>
+  ): wasm.ImageVersion[] {
+    const [record, envelope, media, standings, id, derivations, at] = given;
+    const time = BigInt(at);
+    const verify = () =>
+      this.#state.verifyImageVersions(record, envelope, media, standings, id, derivations, time);
+    return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
+  }
+
   verifyComment(
     ...given: Given<Parameters<wasm.ViewerState["verifyComment"]>>
   ): wasm.VerifiedComment {
