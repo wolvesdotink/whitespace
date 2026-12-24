@@ -38,6 +38,16 @@ In Stripe's dashboard, for a test account and for the live one:
 
 The hub answers any other event and does nothing.
 
+## Against a test account
+
+`against_stripe` shows with a Stripe test account what decision 0006 leaves open for step 17. It does what the hub does, asks a person to fill in Stripe's forms, and prints one page: each open point is shown or not shown, with what Stripe answered. The points that no test account can show say who can.
+
+```sh
+WS_STRIPE_KEY=sk_test_... cargo run -p ws-stripe --example against_stripe
+```
+
+It asks three times for a person: to fill in Stripe's form for a recipient, to pay on a page, and to change the recipient's bank. It takes a test key alone, needs no hub and no webhook endpoint, and leaves what it made in the test account.
+
 ## Transfers and payouts
 
 Every answer is held against what was asked: the sum, the account, the charge. One that differs counts as unknown, and the hub's lists then show what exists. A payout and an available balance are of the platform or of one connected account, on which the call then runs.

@@ -1,0 +1,298 @@
+//! Shows with a Stripe test account what `docs/decisions/0006-money.md`
+//! leaves open for step 17: it does what the hub does, through [`Stripe`],
+//! asks a person to fill in Stripe's forms, and prints one page. The README
+//! says how to run it.
+//!
+//! It takes a test key alone, so no money moves.
+
+#![expect(
+    clippy::print_stdout,
+    reason = "a command that prints its result to the terminal"
+)]
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use time::OffsetDateTime;
+use tokio::time::{Instant, sleep};
+use ws_core::{
+    AccountHolder, AccountStatus, Checkout, CheckoutState, ConnectedAccountId, CreateCheckout,
+    Currency, Money,
+};
+use ws_stripe::{API_VERSION, Mode, SecretKey, Stripe};
+use zeroize::Zeroizing;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+const KEY: &str = "WS_STRIPE_KEY";
+/// Where Stripe's pages lead back to. Nothing has to answer there.
+const BACK: &str = "https://example.org/";
+const COUNTRY: &str = "DE";
+
+/// The open points that a run can show: a name for the code, and the point.
+const POINTS: [(&str, &str); 4] = [
+    ("form", "Stripe's form makes an account that can receive"),
+    (
+        "bank",
+        "The form lets an account correct its bank, which gets another id",
+    ),
+    ("declined", "A declined card leaves the page open"),
+    (
+        "confirmed",
+        "A payment that the bank has to confirm is paid",
+    ),
+];
+
+/// The open points that no run can show, and what can.
+const OUT_OF_REACH: [(&str, &str); 5] = [
+    (
+        "The login of a former owner can be ended",
+        "no call does it. Ask Stripe before support opens to organisations",
+    ),
+    (
+        "A charge with a lost dispute below it takes a transfer of the rest",
+        "no test card makes a dispute below its charge. Ask Stripe",
+    ),
+    (
+        "How late a payout that was reported paid can fail",
+        "a test bank answers at once. Ask Stripe",
+    ),
+    (
+        "Which fees reach the balance outside a charge",
+        "a test account is billed none. The first month of a live one shows it",
+    ),
+    (
+        "The total fee is enough on interchange-plus pricing",
+        "it needs an account with that pricing",
+    ),
+];
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let key = Zeroizing::new(std::env::var(KEY).unwrap_or_default());
+    match run(&key).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            println!("against_stripe: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The key, if no money moves with it.
+fn test_key(text: &str) -> Result<SecretKey, Error> {
+    let key = SecretKey::new(text).map_err(|err| format!("{KEY}: {err}"))?;
+    match key.mode() {
+        Mode::Test => Ok(key),
+        Mode::Live => {
+            Err(format!("{KEY} is a live key: this program takes a test key alone").into())
+        }
+    }
+}
+
+async fn run(key: &str) -> Result<(), Error> {
+    let stripe = Stripe::new(test_key(key)?, Vec::new())?;
+    let run = Run {
+        stripe,
+        began: now(),
+    };
+    let mut page = Page::default();
+    let account = run.account(&mut page).await;
+    let account = page.reached("the form", account);
+    let done = run.pages(&mut page).await;
+    page.reached("the payment pages", done);
+    if let Some(account) = account {
+        let done = run.bank(&account, &mut page).await;
+        page.reached("the bank", done);
+    }
+    page.print();
+    Ok(())
+}
+
+/// What the run found, by the names in [`POINTS`].
+#[derive(Default)]
+struct Page {
+    found: BTreeMap<&'static str, (bool, String)>,
+    stops: Vec<String>,
+}
+
+impl Page {
+    fn put(&mut self, point: &'static str, is_shown: bool, what: impl Into<String>) {
+        self.found.insert(point, (is_shown, what.into()));
+    }
+
+    /// Keeps why a part stopped, so the parts after it still run.
+    fn reached<T>(&mut self, part: &str, done: Result<T, Error>) -> Option<T> {
+        done.map_err(|err| self.stops.push(format!("{part} stopped: {err}")))
+            .ok()
+    }
+
+    fn print(&self) {
+        println!("\nAgainst a Stripe test account, version {API_VERSION}\n");
+        for (name, point) in POINTS {
+            let (mark, what) = match self.found.get(name) {
+                Some((true, what)) => ("shown    ", what.as_str()),
+                Some((false, what)) => ("NOT SHOWN", what.as_str()),
+                None => ("NOT SHOWN", "this run did not get there"),
+            };
+            println!("{mark}  {point}\n             {what}");
+        }
+        for (point, what) in OUT_OF_REACH {
+            println!("NOT SHOWN  {point}\n             {what}");
+        }
+        for stop in &self.stops {
+            println!("\n{stop}");
+        }
+    }
+}
+
+struct Run {
+    stripe: Stripe,
+    began: i64,
+}
+
+impl Run {
+    /// A connected account that its owner filled in.
+    async fn account(&self, page: &mut Page) -> Result<ConnectedAccountId, Error> {
+        let name = self.name("account");
+        let made =
+            self.stripe
+                .create_connected_account(AccountHolder::Person, COUNTRY, &name, &name);
+        let id = made.await?;
+        self.form(&id, "Fill in the form with Stripe's test data, to its end")
+            .await?;
+        // Stripe can take some moments to look at what the form got.
+        let read = until(60, async || {
+            let read = self.stripe.read_connected_account(&id).await?;
+            Ok((read.status == AccountStatus::Enabled).then_some(read))
+        });
+        let Some(read) = read.await? else {
+            let read = self.stripe.read_connected_account(&id).await?;
+            page.put("form", false, format!("it is {:?}", read.status));
+            return Err("the account cannot receive, see the first point".into());
+        };
+        let is_whole = read.reference == Some(name) && read.bank.is_some();
+        let bank = read.bank.map_or("no bank", |_| "a bank");
+        page.put("form", is_whole, format!("it is enabled, with {bank}"));
+        Ok(id)
+    }
+
+    async fn form(&self, id: &ConnectedAccountId, what: &str) -> Result<(), Error> {
+        let link = self.stripe.create_account_link(id, BACK, BACK).await?;
+        ask(&format!("{what}:\n{link}"))
+    }
+
+    async fn bank(&self, id: &ConnectedAccountId, page: &mut Page) -> Result<(), Error> {
+        let before = self.stripe.read_connected_account(id).await?.bank;
+        self.form(id, "Change the bank account to another test IBAN")
+            .await?;
+        let after = self.stripe.read_connected_account(id).await?.bank;
+        let is_new = after.is_some() && before != after;
+        let what = if is_new {
+            "it has another id"
+        } else {
+            "it has the id it had"
+        };
+        page.put("bank", is_new, what);
+        Ok(())
+    }
+
+    /// What a supporter does on Stripe's page.
+    async fn pages(&self, page: &mut Page) -> Result<(), Error> {
+        let (group, session) = self.checkout("page").await?;
+        ask("Try the card 4000 0000 0000 0002, which is declined. Leave the page open")?;
+        let read = self.stripe.read_checkout(&session.id).await?;
+        let is_open = matches!(read.state, CheckoutState::Open { .. });
+        page.put("declined", is_open, state(&read));
+        ask("Now pay with the card 4000 0027 6000 3184, and confirm")?;
+        let read = self.stripe.read_checkout(&session.id).await?;
+        let CheckoutState::Paid { charge_id, .. } = &read.state else {
+            page.put("confirmed", false, state(&read));
+            return Ok(());
+        };
+        let charge = self.stripe.read_charge(charge_id).await?;
+        let is_ours = charge.transfer_group == Some(group) && charge.amount == euros(12);
+        let what = format!("{}, group {:?}", charge.amount, charge.transfer_group);
+        page.put("confirmed", is_ours, what);
+        Ok(())
+    }
+
+    async fn checkout(&self, name: &str) -> Result<(String, Checkout), Error> {
+        let group = self.name(name);
+        let session = CreateCheckout {
+            amount: euros(12),
+            transfer_group: group.clone(),
+            expires_at: now() + 12 * 60 * 60,
+            success_url: BACK.to_owned(),
+            cancel_url: BACK.to_owned(),
+            monthly: false,
+        };
+        let session = self.stripe.create_checkout(&session).await?;
+        let CheckoutState::Open { url } = &session.state else {
+            return Err("a new page is not open".into());
+        };
+        println!("\nOpen this page:\n{url}");
+        Ok((group, session))
+    }
+
+    /// An id for something of this run alone.
+    fn name(&self, of: &str) -> String {
+        format!("run-{}-{}", self.began, of.replace(' ', "-"))
+    }
+}
+
+/// Asks every two seconds, for `secs` seconds at most, until there is an answer.
+async fn until<T>(
+    secs: u64,
+    ask: impl AsyncFn() -> Result<Option<T>, Error>,
+) -> Result<Option<T>, Error> {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let answer = ask().await?;
+        if answer.is_some() || Instant::now() > end {
+            return Ok(answer);
+        }
+        sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// Waits for the person at the terminal.
+fn ask(what: &str) -> Result<(), Error> {
+    print!("\n{what}\nThen press Enter. ");
+    std::io::stdout().flush()?;
+    std::io::stdin().read_line(&mut String::new())?;
+    Ok(())
+}
+
+fn state(of: &Checkout) -> &'static str {
+    match of.state {
+        CheckoutState::Open { .. } => "the page is open",
+        CheckoutState::Unpaid => "the page is done and not paid",
+        CheckoutState::Paid { .. } => "the page is paid",
+        CheckoutState::Expired => "the page has expired",
+    }
+}
+
+fn now() -> i64 {
+    OffsetDateTime::now_utc().unix_timestamp()
+}
+
+fn euros(amount: u64) -> Money {
+    Money::new(amount * 100, Currency::Eur)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_live_key_ends_the_program_before_it_asks_anything() {
+        for key in ["sk_live_made_up", "rk_live_made_up"] {
+            let error = run(key).await.unwrap_err().to_string();
+            assert!(error.contains("is a live key"), "{error}");
+            assert!(!error.contains("made_up"), "{error}");
+        }
+    }
+}

@@ -392,7 +392,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 15 | Export and deletion (built for people and one-off support; what was not due at a deletion is refunded) | Steps 4, 10, 11 | Nothing |
 | 16 | One-off support end to end against the double, with refund and dispute (built for people: `apps/admin/e2e/whole-payment.e2e.ts` in both apps against one hub) | Steps 9 to 15 | Nothing |
 | 16a | The payout from a recipient's account at the provider to their bank, section 8 and question 14 (built for people and for the members of a project, against the double) | Steps 11, 12, 16 | Nothing |
-| 17 | The same against a Stripe test account. The crate that asks Stripe (`crates/ws-stripe`) and the settings that turn it on are built, and no request has gone to Stripe yet | Steps 16, 16a | A Stripe account (owner) |
+| 17 | The same against a Stripe test account. The crate that asks Stripe (`crates/ws-stripe`) and the settings that turn it on are built, and so is the program that asks a test account what is open (`cargo run -p ws-stripe --example against_stripe`). No request has gone to Stripe yet | Steps 16, 16a | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
 | 19 | Monthly support (built for people: `apps/admin/e2e/whole-support.e2e.ts` starts, renews and stops one against the double) | Steps 14, 16 | Lawyer Q11 |
 | 20 | Goals (built) | Step 16 | Lawyer Q12; owner, question 17 |

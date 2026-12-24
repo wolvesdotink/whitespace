@@ -25,5 +25,10 @@ zeroize.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
+[[example]]
+name = "against_stripe"
+# Its test needs no network: a live key ends the program first.
+test = true
+
 [lints]
 workspace = true
