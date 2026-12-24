@@ -29,7 +29,6 @@ import {
   Dimensions,
   I18nManager,
   Modal,
-  PanResponder,
   PixelRatio,
   Platform,
   ScrollView,
@@ -39,6 +38,7 @@ import {
 import { initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
+import { useSwipe } from "../components/swipe";
 import type { ImageFailure, PostImage } from "../images/read";
 import { filesFor } from "../images/versions";
 import type { ImageState, ImageStore } from "../state/images";
@@ -54,23 +54,6 @@ const FAILURES: Record<ImageFailure, MessageId> = {
   too_large: "image.failed.tooLarge",
   platform: "image.failed.platform",
 };
-
-/**
- * How far a finger moves sideways before a set turns to the next image:
- * far enough that a scroll of the list that drifts sideways does not.
- */
-const SWIPE_DISTANCE = 40;
-
-/**
- * Where a set turns when a finger lifts after moving `dx` sideways: 1 to
- * the next image, -1 to the previous one, 0 for a move shorter than
- * `SWIPE_DISTANCE`. A swipe towards the start of the line shows the next
- * image, so in a layout from right to left it goes the other way.
- */
-export function swipeStep(dx: number, rightToLeft: boolean): -1 | 0 | 1 {
-  if (Math.abs(dx) < SWIPE_DISTANCE) return 0;
-  return (rightToLeft ? dx > 0 : dx < 0) ? 1 : -1;
-}
 
 function useImageState(store: ImageStore, image: PostImage): ImageState {
   const get = () => store.stateOf(image);
@@ -315,9 +298,6 @@ function PhotoSet({
   const length = images.length;
   const at = Math.min(index, length - 1);
   const turn = (step: number) => setIndex((current) => (current + step + length) % length);
-  const turnRef = useRef(turn);
-  turnRef.current = turn;
-  const swiped = useRef(false);
   const place = useRef<FocusTarget>(null);
   const wasOpen = useRef(false);
   // The viewer gives focus back to the photo it opened from. If it closes at
@@ -331,21 +311,7 @@ function PhotoSet({
   const frame = images[0];
   const shown = images[at] ?? null;
   const { question, ...asking } = useNodeQuestion(store, shown);
-  const swipe = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, { dx, dy }) =>
-          Math.abs(dx) > 10 && Math.abs(dx) > 2 * Math.abs(dy),
-        onPanResponderGrant: () => {
-          swiped.current = true;
-        },
-        onPanResponderRelease: (_, { dx }) => {
-          const step = swipeStep(dx, I18nManager.isRTL);
-          if (step !== 0) turnRef.current(step);
-        },
-      }),
-    [],
-  );
+  const { panHandlers, swiped } = useSwipe({ onTurn: turn }, I18nManager.isRTL);
   if (frame === undefined || shown === null) return null;
   // They stand here and in the viewer, and one of the two says the place.
   const turns = (live: "polite" | "off") => (
@@ -392,7 +358,7 @@ function PhotoSet({
         );
       })}
       <View
-        {...swipe.panHandlers}
+        {...panHandlers}
         {...(testID !== undefined && { testID: `${testID}-swipe` })}
         style={{
           width: "100%",
@@ -450,10 +416,7 @@ type OpeningPhotoProps = Omit<PhotoProps, "maxHeight" | "press"> & {
   /** The way to the other images of a set. */
   turns?: ReactNode;
   onOpen?: (open: boolean) => void;
-  /**
-   * Whether the last press became a swipe: a browser clicks where the mouse
-   * lets go, and that click opens nothing.
-   */
+  /** As `useSwipe` hands it out. */
   swiped?: RefObject<boolean>;
 };
 
@@ -473,12 +436,8 @@ function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
         press={{
           label: intl.formatMessage({ id: "image.enlarge" }),
           ref: button,
-          onPressIn: () => {
-            if (swiped !== undefined) swiped.current = false;
-          },
           onPress: () => {
             if (swiped?.current === true) {
-              // A screen reader's click comes without a press before it.
               swiped.current = false;
               return;
             }

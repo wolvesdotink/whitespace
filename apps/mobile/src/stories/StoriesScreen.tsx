@@ -52,7 +52,7 @@ const web = Platform.OS === "web";
  * only those the client core verified, and each only until it stops by
  * the protocol's rule, also while it is on screen. Next, previous and
  * close are buttons; a tap on the end half of the story goes on, on the
- * start half back. Each story also moves on by itself after its time,
+ * start half back, and swipes on the frame do the same (`StoryFrame`). Each story also moves on by itself after its time,
  * unless paused. An image story's time starts when its picture shows
  * and stands still while it loads or after it failed. A video story
  * starts without sound, as the text and image stories start their time,
@@ -280,6 +280,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
               { ago: agoOf(api, story, intl) },
             )}
             label={intl.formatMessage({ id: "stories.story" }, { name: isolate(read.name) })}
+            onClose={leave}
           />
         );
       break;

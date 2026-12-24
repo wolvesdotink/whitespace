@@ -17,6 +17,7 @@ import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+import { swipe } from "../testing/swipe";
 
 const en = MESSAGES.en;
 const B = "b".repeat(32);
@@ -152,6 +153,44 @@ it("shows the stories oldest first, steps both ways by button and by tap, sends 
     `GET /profiles/by-account/${B}`,
     `GET /stories/by-account/${B}`,
   ]);
+});
+
+it("steps by a swipe to the side, and closes by one down and by one past the last story", async () => {
+  await renderStories(memoryApi(world()));
+  await screen.findByText(textOf(FIRST));
+  const over = (dx: number, dy = 0) => swipe(screen.getByTestId("story-swipe"), dx, dy);
+  await over(60);
+  expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+  await over(-60);
+  expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
+  await over(60);
+  // Up, and too short to mean it.
+  await over(0, -60);
+  await over(0, 30);
+  // Two fingers zoom.
+  await swipe(screen.getByTestId("story-swipe"), 0, 60, 2);
+  expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+  await over(0, 60);
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
+  await act(() => router.push(`/account-stories/${B}`));
+  await screen.findByText(textOf(FIRST));
+  await over(-60);
+  await over(-60);
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
+});
+
+it("scrolls a text longer than the frame by a swipe down, and closes only one that fits", async () => {
+  await renderStories(memoryApi(world()));
+  const words = await screen.findByText(textOf(FIRST));
+  const frame = screen.getByTestId("story");
+  const holds = (height: number) => fireEvent(words, "contentSizeChange", 300, height);
+  await fireEvent(frame, "layout", { nativeEvent: { layout: { width: 300, height: 533 } } });
+  await holds(900);
+  await swipe(screen.getByTestId("story-swipe"), 0, 60);
+  expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+  await holds(533);
+  await swipe(screen.getByTestId("story-swipe"), 0, 60);
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
 });
 
 it.each([
