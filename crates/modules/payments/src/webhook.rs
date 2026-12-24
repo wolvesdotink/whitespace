@@ -8,7 +8,6 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use sqlx::PgPool;
 use tracing::{error, warn};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -147,7 +146,7 @@ async fn receive_event(
     })?;
     let pool = state.pool();
     let now = store::clock(pool).await.map_err(Error::from)?;
-    let is_done = hear(pool, service, Some(&webhook.id), &webhook.event, now).await?;
+    let is_done = hear(&state, service, Some(&webhook.id), &webhook.event, now).await?;
     is_done
         .then_some(StatusCode::NO_CONTENT)
         .ok_or(Failure::Early)
@@ -157,13 +156,13 @@ async fn receive_event(
 /// on it yet. `event` is as for [`apply`](crate::apply), and without one this is a
 /// read that only the time led to.
 pub(crate) async fn hear(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
     event: Option<&WebhookEventId>,
     changed: &WebhookEvent,
     now: UnixTime,
 ) -> Result<bool, Error> {
-    let provider = &*service.provider;
+    let (pool, provider) = (state.pool(), &*service.provider);
     let is_again = event.is_none();
     let seen = match changed {
         WebhookEvent::CheckoutChanged(id) => {
@@ -184,7 +183,7 @@ pub(crate) async fn hear(
             if !settled {
                 // The ledger enters a charge with its fee. Until then it
                 // notes the charge, and the event has to come again.
-                enter(pool, service, None, &seen, now, is_again).await?;
+                enter(pool, Some(state), service, None, &seen, now, is_again).await?;
                 return Ok(false);
             }
             seen
@@ -198,7 +197,9 @@ pub(crate) async fn hear(
             // its id would keep a repeat from the rest.
             for transfer in ask(provider.list_transfers(group)).await? {
                 let seen = Seen::Transfer(transfer);
-                if enter(pool, service, None, &seen, now, is_again).await? == Outcome::Waits {
+                if enter(pool, Some(state), service, None, &seen, now, is_again).await?
+                    == Outcome::Waits
+                {
                     return Ok(false);
                 }
             }
@@ -234,5 +235,5 @@ pub(crate) async fn hear(
         WebhookEvent::Other => return Ok(true),
     };
     // An object whose charge the hub has not entered comes too early.
-    Ok(enter(pool, service, event, &seen, now, is_again).await? != Outcome::Waits)
+    Ok(enter(pool, Some(state), service, event, &seen, now, is_again).await? != Outcome::Waits)
 }

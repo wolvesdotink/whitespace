@@ -28,6 +28,7 @@ pub(crate) enum Code {
     UnknownSource,
     MediaMismatch,
     LastingManifest,
+    ExpiringManifest,
     InvalidCharacters,
     NotNormalized,
     InvalidFormat,
@@ -39,10 +40,12 @@ pub(crate) enum Code {
     MediaRefused,
     PosterMissing,
     DurationMismatch,
+    VideoTooLong,
     StoryIdMismatch,
     StoryDeleted,
     PageNotPublic,
     MentionRefused,
+    DraftNotApproved,
     StoryNotFound,
     PageNotFound,
     AccountDeleted,
@@ -68,6 +71,7 @@ impl Code {
             Self::UnknownSource => "unknown_source",
             Self::MediaMismatch => "media_mismatch",
             Self::LastingManifest => "lasting_manifest",
+            Self::ExpiringManifest => "expiring_manifest",
             Self::InvalidCharacters => "invalid_characters",
             Self::NotNormalized => "not_normalized",
             Self::InvalidFormat => "invalid_format",
@@ -79,10 +83,12 @@ impl Code {
             Self::MediaRefused => "media_refused",
             Self::PosterMissing => "poster_missing",
             Self::DurationMismatch => "duration_mismatch",
+            Self::VideoTooLong => "video_too_long",
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
             Self::PageNotPublic => "page_not_public",
             Self::MentionRefused => "mention_refused",
+            Self::DraftNotApproved => "draft_not_approved",
             Self::StoryNotFound => "story_not_found",
             Self::PageNotFound => "page_not_found",
             Self::AccountDeleted => "account_deleted",
@@ -93,7 +99,7 @@ impl Code {
     /// that do not parse are 400, a signer, signature or account that does
     /// not hold up 403, a story that verifies but breaks a rule of
     /// publishing or of time 422, a deleted story id and a mention the hub does
-    /// not take 409, an unknown story
+    /// not take or a draft that nobody approved 409, an unknown story
     /// or project 404 and a deleted account 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
@@ -119,13 +125,16 @@ impl Code {
             | Self::AspectMismatch
             | Self::UnusedMedia
             | Self::MediaRefused
+            | Self::ExpiringManifest
             | Self::PosterMissing
-            | Self::DurationMismatch => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::DurationMismatch
+            | Self::VideoTooLong => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ManifestMismatch
             | Self::MediaNotScanned
             | Self::StoryDeleted
             | Self::PageNotPublic
-            | Self::MentionRefused => StatusCode::CONFLICT,
+            | Self::MentionRefused
+            | Self::DraftNotApproved => StatusCode::CONFLICT,
             Self::StoryNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
@@ -152,6 +161,7 @@ impl Code {
             E::UnknownSource => Self::UnknownSource,
             E::MediaMismatch => Self::MediaMismatch,
             E::LastingManifest => Self::LastingManifest,
+            E::ExpiringManifest => Self::ExpiringManifest,
             _ => return None,
         })
     }
@@ -261,6 +271,25 @@ impl From<Failure> for LookupError {
     }
 }
 
+impl Failure {
+    /// The refusal as another module passes it on, or what that module treats
+    /// as a failed lookup.
+    pub(crate) fn answered(self) -> Result<Box<Problem>, LookupError> {
+        match self {
+            Self::Refused { code, detail } => Ok(Box::new(refusal(code, detail))),
+            Self::Problem(problem) => Ok(Box::new(problem)),
+            Self::RateLimited(refused) => Ok(Box::new(refused.problem())),
+            other => Err(other.into()),
+        }
+    }
+}
+
+fn refusal(code: Code, detail: &'static str) -> Problem {
+    Problem::new(code.status())
+        .with_code(code.as_str())
+        .with_detail(detail)
+}
+
 /// What a log line may say about a failure: its kind, and for a database
 /// error only its SQLSTATE, since a message can quote a key such as an
 /// account or story id.
@@ -279,10 +308,7 @@ pub(crate) fn loggable(failure: &Failure) -> String {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
-            Self::Refused { code, detail } => Problem::new(code.status())
-                .with_code(code.as_str())
-                .with_detail(detail)
-                .into_response(),
+            Self::Refused { code, detail } => refusal(code, detail).into_response(),
             Self::Problem(problem) => problem.into_response(),
             Self::RateLimited(refused) => refused.into_response(),
             Self::SignInRequired => ws_core::sign_in_required(),

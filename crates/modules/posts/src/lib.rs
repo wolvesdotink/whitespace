@@ -241,9 +241,11 @@ use utoipa_axum::router::OpenApiRouter;
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUse,
-    ManifestUsers, Migration, Module, Pages, PublishedPosts, ShowsImage, Subscription, Task,
+    ManifestUsers, Migration, Module, Pages, PostDrafts, Problem, PublishedPosts, ShowsImage,
+    SignedRequest, Subscription, Task,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::post::SignedPost;
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::env::Env;
 
@@ -381,6 +383,11 @@ impl Module for Posts {
                 "the topics moderators took off",
                 include_str!("../migrations/0020_topics_removed.sql"),
             ),
+            Migration::new(
+                21,
+                "the mark of an undisclosed advertisement",
+                include_str!("../migrations/0021_marked_as_ad.sql"),
+            ),
         ]
     }
 
@@ -507,6 +514,27 @@ impl ManifestUsers for PostsManifests {
     }
 }
 
+/// The module's check of a draft, by the rules of a publication. The app puts
+/// it into the [`AppState`] with [`AppState::with_post_drafts`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DraftChecks;
+
+impl PostDrafts for DraftChecks {
+    fn check_draft<'a>(
+        &'a self,
+        state: &'a AppState,
+        asked: &'a SignedRequest,
+        post: &'a SignedPost,
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>> {
+        Box::pin(async move {
+            match routes::check_draft(state, asked, post).await {
+                Ok(passed_at) => Ok(Ok(passed_at)),
+                Err(failure) => failure.answered().map(Err),
+            }
+        })
+    }
+}
+
 /// The module's answer to modules that keep records about a post, such as
 /// the likes of the social module: whether a post id names a post the hub
 /// published, did not delete and does not withhold for a moderation decision,
@@ -592,6 +620,19 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async move {
             store::published_accounts(conn, &self.pages(), post_ids, reader)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn post_views<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        author: &'a AccountId,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
+        Box::pin(async move {
+            store::views::of(conn, author, post_ids)
                 .await
                 .map_err(lookup_error)
         })
@@ -683,6 +724,19 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::give_topic(conn, post_id, topic)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn mark_as_ad<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::mark_as_ad(conn, post_id, marked)
                 .await
                 .map_err(lookup_error)
         })

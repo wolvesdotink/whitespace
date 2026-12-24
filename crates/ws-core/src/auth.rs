@@ -258,7 +258,7 @@ impl SignableRequest {
     /// [`RateLimited`] when the account has no budget left.
     pub fn admit_account(&self, account: AccountId, device: KeyId) -> Result<(), RateLimited> {
         match &self.account_limit {
-            Some(limit) => limit.admit(account, device),
+            Some(limit) => limit.admit(account, device, self.body.len()),
             None => Ok(()),
         }
     }
@@ -485,7 +485,7 @@ impl SignedRequest {
     /// [`RateLimited`] when the organisation has no budget left.
     pub fn admit_organisation(&self, organisation: AccountId) -> Result<(), RateLimited> {
         match &self.account_limit {
-            Some(limit) => limit.admit(organisation, self.caller.key_id()),
+            Some(limit) => limit.admit(organisation, self.caller.key_id(), self.body.len()),
             None => Ok(()),
         }
     }
@@ -553,7 +553,10 @@ impl UnspentSignedRequest {
     /// [`RateLimited`] when the account has no budget left.
     pub fn admit_account(&self) -> Result<(), RateLimited> {
         match &self.request.account_limit {
-            Some(limit) => limit.admit(self.request.caller.account(), self.request.caller.key_id()),
+            Some(limit) => {
+                let caller = self.request.caller;
+                limit.admit(caller.account(), caller.key_id(), self.request.body.len())
+            }
             None => Ok(()),
         }
     }

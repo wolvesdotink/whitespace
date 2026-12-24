@@ -28,6 +28,7 @@ import type {
   AspectRatioCode,
   Clock,
   DraftBlock,
+  DraftCover,
   DraftFault,
   DraftSound,
   DraftVideo,
@@ -149,11 +150,14 @@ export interface PendingImage {
 /** What a draft states of a file, with its content ids as 66 lowercase hex digits. */
 type Stored<T> = { readonly [K in keyof T]: T[K] extends Uint8Array ? string : T[K] };
 
+/** A file of sound of a draft, with its cover if it has one. */
+type PendingSound = Stored<Omit<DraftSound, "cover">> & { readonly cover?: Stored<DraftCover> };
+
 export type PendingBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "image"; readonly image: PendingImage }
   | { readonly kind: "video"; readonly video: Stored<DraftVideo> }
-  | { readonly kind: "sound"; readonly sound: Stored<DraftSound> };
+  | { readonly kind: "sound"; readonly sound: PendingSound };
 
 /** One file to upload. */
 type Original = Pick<PendingImage, "contentId" | "size" | "mediaType">;
@@ -319,8 +323,17 @@ function draftBlock(block: PendingBlock): DraftBlock {
       const ids = { contentId: fromHex(video.contentId), poster: fromHex(video.poster) };
       return { ...block, video: { ...video, ...ids } };
     }
-    case "sound":
-      return { ...block, sound: { ...block.sound, contentId: fromHex(block.sound.contentId) } };
+    case "sound": {
+      const { cover, ...sound } = block.sound;
+      return {
+        ...block,
+        sound: {
+          ...sound,
+          contentId: fromHex(sound.contentId),
+          ...(cover && { cover: { ...cover, contentId: fromHex(cover.contentId) } }),
+        },
+      };
+    }
   }
 }
 
@@ -356,16 +369,21 @@ function pendingBlock(block: DraftBlock): PendingBlock {
       return Object.freeze({ kind: "video", video: Object.freeze({ ...video, ...ids }) });
     }
     case "sound": {
-      const contentId = toHex(block.sound.contentId);
+      const { cover, ...sound } = block.sound;
+      const ofCover = cover && Object.freeze({ ...cover, contentId: toHex(cover.contentId) });
       return Object.freeze({
         kind: "sound",
-        sound: Object.freeze({ ...block.sound, contentId }),
+        sound: Object.freeze({
+          ...sound,
+          contentId: toHex(sound.contentId),
+          ...(ofCover && { cover: ofCover }),
+        }),
       });
     }
   }
 }
 
-/** The files a block names, a poster after its video. */
+/** The files a block names, a poster after its video and a cover after its sound. */
 function originalsOf(block: PendingBlock): Original[] {
   switch (block.kind) {
     case "text":
@@ -379,8 +397,11 @@ function originalsOf(block: PendingBlock): Original[] {
         { contentId: poster, size: posterSize, mediaType: "image/jpeg" },
       ];
     }
-    case "sound":
-      return [{ ...block.sound, mediaType: SOUND }];
+    case "sound": {
+      const { contentId, size, cover } = block.sound;
+      const file = { contentId, size, mediaType: SOUND };
+      return cover === undefined ? [file] : [file, { ...cover, mediaType: "image/jpeg" }];
+    }
   }
 }
 
@@ -821,6 +842,8 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   page_not_found: "unknown",
   manifest_mismatch: "unknown",
   expired: "unknown",
+  // The other side of a collaboration may approve the draft meanwhile.
+  draft_not_approved: "unknown",
   // Step 6.
   post_deleted: "published",
   // Step 7 comes after step 6, where a published post gets 200.

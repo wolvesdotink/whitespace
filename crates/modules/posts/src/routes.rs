@@ -35,14 +35,14 @@ use ws_core::{
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
-use ws_protocol::{AccountId, ContentId, KeyId};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::ordering::{Rule, Topic, explore_hour};
+use crate::ordering::{Rule, explore_hour};
 use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
-use ws_core::HubRecordSigner;
+use ws_core::{HubRecordSigner, Topic};
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
@@ -244,6 +244,12 @@ pub struct PostView {
     /// said. Absent if they said nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<Topic>,
+    /// Hub data, outside every signature: `true` if a moderator found that the
+    /// post is an advertisement without its author's label. A viewer shows it
+    /// as the platform's word, never as the author's. Absent for every other
+    /// post.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// Hub data, outside every signature: whether the post is a highlight of
     /// its author, which no list shows but `GET /posts/highlights/{account}` and
     /// the search. Absent for every other post.
@@ -657,6 +663,7 @@ fn post_views(served: &Served) -> Vec<PostView> {
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
             topic: post.topic,
+            marked_as_ad: post.marked_as_ad,
             highlight: post.places.highlight,
             on_timeline: post.readers.map(|_| post.places.on_timeline),
             readers: post.readers,
@@ -854,7 +861,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 /// 4. For a post that names another account than the request: `wrong_account`
 ///    unless it is an organisation the caller may publish for, then the rate
 ///    limit its members share, and for a new post `page_not_public`. Then for a
-///    new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.
+///    new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,
+///    and `draft_not_approved`.
 /// 5. Steps 4 to 11 of section 11 with the hub's own receipt times for
 ///    the post and its manifest, its record of each signing key's
 ///    standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -934,6 +942,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `page_not_public`: the website of the organisation the post names, or \
                            of the one in `pages`, is not verified, a moderator removed its page, or none of its owners \
                            has an open account. \
+                           `draft_not_approved`: the post is a draft that the other side of a \
+                           collaboration did not approve, or a newer draft or newer terms \
+                           took its place. \
                            `too_many_highlights`: the caller has 50 highlights. One that a \
                            moderator removed counts until they delete it. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
@@ -1035,7 +1046,7 @@ async fn put_post(
         directory(&state)?,
         hub(&state)?,
         records(&state)?,
-        media_key(&state)?,
+        Some(media_key(&state)?),
         &signed,
         &post,
         wanted,
@@ -1060,6 +1071,24 @@ async fn put_post(
                 .into_response()
         }
         Outcome::Existing(record) => (StatusCode::OK, Json(view(&record))).into_response(),
+        Outcome::Draft(_) => return Err(Failure::Internal("a publication was a check alone")),
+    })
+}
+
+/// For [`ws_core::PostDrafts::check_draft`].
+pub(crate) async fn check_draft(
+    state: &AppState,
+    asked: &SignedRequest,
+    post: &SignedPost,
+) -> Result<Option<UnixTime>, Failure> {
+    let (directory, hub, records) = (directory(state)?, hub(state)?, records(state)?);
+    let env = Env::default();
+    let outcome = store::publish(
+        state, directory, hub, records, None, asked, post, None, None, None, &env,
+    );
+    Ok(match outcome.await? {
+        Outcome::Draft(passed_at) => Some(passed_at),
+        Outcome::Published(_) | Outcome::Existing(_) => None,
     })
 }
 
@@ -2777,6 +2806,7 @@ mod tests {
                                     author_left: false,
                                 },
                                 topic: None,
+                                marked_as_ad: false,
                                 readers: None,
                             })
                             .collect(),

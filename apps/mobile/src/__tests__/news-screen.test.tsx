@@ -1,11 +1,14 @@
 // When the account's devices tell of something new: the choice, and the hour,
 // which the hub holds in UTC and the person reads by the clock of the device.
+// And whether they tell of messages, a choice of its own.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { NewsScreen } from "../push/NewsScreen";
 import { memoryApi, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+
+jest.mock("../messages/offered", () => ({ MESSAGES_OFFERED: true }));
 
 const en = MESSAGES.en;
 const at = (hour: number) => new Date(2027, 0, 31, hour);
@@ -59,4 +62,15 @@ it("starts with no news, and saves a daily hour in UTC that it shows by the cloc
   await fireEvent.press(await choice(en["news.off"], false));
   await choice(en["news.off"], true);
   expect(screen.queryByText(en["news.clocks"])).toBeNull();
+});
+
+it("starts with no push for messages, and turns it on without news", async () => {
+  const memory = memoryApi();
+  await renderScreens(memory.api, { index: () => <NewsScreen api={memory.api} /> }, "/");
+  await choice(en["messagePush.off"], true);
+  await fireEvent.press(await choice(en["messagePush.on"], false));
+  await choice(en["messagePush.on"], true);
+  expect(page().getByText(en["messagePush.onNow"])).toBeOnTheScreen();
+  await choice(en["news.off"], true);
+  expect(memory.requests).toEqual(['PUT /notifications/push/messages {"on":true}']);
 });

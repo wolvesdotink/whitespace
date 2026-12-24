@@ -99,7 +99,7 @@ export const isTooLong = (text: string, most: number) =>
 /** Whether the last day of `part` has passed, and it is no part that `held`, the terms that hold, has as it is. */
 export function isLate({ lastDay, ...part }: PartDraft, held: CollaborationTerms | null): boolean {
   if (lastDay === null || lastDay >= today()) return false;
-  const kept = { ...part, lastDay, shows: constructText(part.shows) };
+  const kept = { ...part, lastDay, shows: constructText(part.shows), price: null };
   return !held?.parts.some((other) => samePart(kept, other));
 }
 

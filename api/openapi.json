@@ -10,6 +10,374 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/collaborations/directory": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Read the directory of people who are open to work together.",
+        "description": "The order is shuffled anew each day, in UTC, and is the same for every\nreader. Without people who take requests from nobody, who are behind a\nblock, of whom the hub shows no profile, or whose account a moderator closed\nor suspended. People who take requests, but not from the caller, stay in it\nwith `reachable` false.",
+        "operationId": "read_directory",
+        "parameters": [
+          {
+            "name": "topic",
+            "in": "query",
+            "description": "Only people who name this topic.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Topic"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "Only people who work in this language, a code of 2 or 3 lowercase letters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "work",
+            "in": "query",
+            "description": "`paid` or `unpaid`: only people who look for it, or for both.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "band",
+            "in": "query",
+            "description": "Only people in this band.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FollowerBand"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_cursor` or `invalid_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/directory/entry": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Read your entry in the directory.",
+        "operationId": "read_own_directory_entry",
+        "responses": {
+          "200": {
+            "description": "The entry, if there is one, and the band.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnDirectoryEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Join the directory, or change what you say there.",
+        "description": "The directory lists people, so this takes no `organisation`. A change does\nnot take the band again.",
+        "operationId": "join_directory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryWords"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The entry holds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnDirectoryEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      },
+      "delete": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Leave the directory.",
+        "operationId": "leave_directory",
+        "responses": {
+          "204": {
+            "description": "The caller is not in the directory."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
     "/collaborations/reach/{account}": {
       "get": {
         "tags": [
@@ -188,7 +556,7 @@
             }
           },
           "404": {
-            "description": "`organisation_not_found`.",
+            "description": "`organisation_not_found`, `post_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1143,6 +1511,693 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/collaborations/requests/{id}/drafts": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Submit a draft of a part.",
+        "description": "A draft is the signed post that would go live, or a signed story that shows\nwhat would. The hub checks it as it checks a publication, publishes nothing,\nand keeps it for the two sides. A retry with the same envelope finds the\ndraft, also when the hub would no longer take a story signed at that time.",
+        "operationId": "submit_collaboration_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationDraftInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The draft was submitted before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The draft waits for the other side. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, and what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature of the request is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_account`: the draft names another account than the side that submits it. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such part by the terms that hold.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`, `post_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The hub cannot check the draft now. Ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/drafts/{draft}": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Read a draft.",
+        "description": "The signed post or story, for the two sides alone. No record of the hub stands beside\nit, because nobody published it.",
+        "operationId": "read_collaboration_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The id of the draft, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationDraftContent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the request has no such draft, or a moderator removed the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The hub cannot answer for a key now. Ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/requests/{id}/drafts/{draft}/approval": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Approve a draft.",
+        "description": "A yes to this very post or story, which names it by its id: the side that submitted it\nmay publish it, and nothing else. It cannot be taken back. A repeat changes\nnothing.",
+        "operationId": "approve_collaboration_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The id of the draft, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The draft is approved. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`draft_changed`: the caller asked for changes already, or the terms that hold have its part no more. `terms_changed`: no version holds. `request_removed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/drafts/{draft}/changes": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Ask for changes to a draft.",
+        "description": "The side that submitted it reads the note and submits another draft. The\nterms say how often a part goes back this way.",
+        "operationId": "ask_for_draft_changes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The id of the draft, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationChangesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The other side reads the note. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`draft_changed`: the draft was answered already, also by silence, or the terms that hold have its part no more. `no_rounds_left`: the part went back as often as the terms say. `terms_changed`: no version holds. `request_removed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/parts": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Where the parts of a request stand.",
+        "description": "The drafts of the terms that hold, for the two sides alone.",
+        "operationId": "read_collaboration_parts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The parts. None while no version holds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/collaborations/requests/{id}/signatures": {
       "post": {
         "tags": [
@@ -1518,6 +2573,343 @@
           },
           "422": {
             "description": "`not_reachable`, `last_day_passed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/thread": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "The message thread of a request.",
+        "description": "For each person who belongs to it: a side that is a person, and of an\norganisation its owners, its admins and the members they added. Whoever of\nthem hides being a member belongs to it only once they said that they take\npart. They read it before that too.",
+        "operationId": "read_collaboration_thread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, also for whoever is not one of those people.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/requests/{id}/thread/people/{account}": {
+      "put": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Add a member of the organisation to the thread, or take part oneself.",
+        "description": "An owner or admin adds a member, for as long as the membership lasts. The\nowners and admins belong to it anyway. Whoever hides being a member belongs\nto it only once they sent this with their own account: an owner, an admin,\nor a member who was added.",
+        "operationId": "name_for_collaboration_thread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The member, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is said. Whoever hides being a member may still stand under `waiting`."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, also for a member who takes part and was not added. `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`thread_people_limit_reached`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_a_member`, also for a side that is a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      },
+      "delete": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Take back that a member was added to the thread, or that one takes part.",
+        "description": "An owner or admin takes out a member who is neither, also from the group,\nand what they said themselves ends too. With one's own account it takes back\nonly that, which changes nothing for whoever does not hide being a member.\nSucceeds when there is nothing to take back.",
+        "operationId": "unname_for_collaboration_thread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The member, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is taken back."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8839,7 +10231,7 @@
           "messaging"
         ],
         "summary": "Create a group.",
-        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat. The commit goes into the queue of the calling device, the\nwelcome into that of each added one. A creation sent twice is refused\nwith `epoch_conflict`, and the commit in the queue shows that the first\none counted.",
+        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the\nwelcome into that of each added one. A creation sent twice is refused\nwith `epoch_conflict`, and the commit in the queue shows that the first\none counted.",
         "operationId": "create_group",
         "requestBody": {
           "content": {
@@ -8883,7 +10275,7 @@
             }
           },
           "403": {
-            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device.",
+            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8893,7 +10285,7 @@
             }
           },
           "409": {
-            "description": "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0.",
+            "description": "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9012,7 +10404,7 @@
             }
           },
           "403": {
-            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out.",
+            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out, and nobody takes out who belongs to a thread.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9256,7 +10648,7 @@
             }
           },
           "403": {
-            "description": "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed.",
+            "description": "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed. In a thread `thread_closed`, while its people cannot write to each other.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10304,7 +11696,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision, which gives it back unless the post has\nanother by then.\n\nA case of messages takes `warned` in place of `removed`: the hub cannot take\na message back, and tells its author which of them, those named in\n`messages`, broke the law or a rule. A warning suspends, closes and counts\nas a removal does.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision, which gives it back unless the post has\nanother by then.\n\n`marked_as_ad` leaves a post or a story and marks it as an advertisement\nwithout its author's label, by the rule `unlabelled_ad`. Every read of it says\nso, as the platform's word. It answers `withheld` false, warns nobody and\ndoes nothing to the account. A complaint that reverses the decision takes the\nmark off.\n\nA case of messages takes `warned` in place of `removed`: the hub cannot take\na message back, and tells its author which of them, those named in\n`messages`, broke the law or a rule. A warning suspends, closes and counts\nas a removal does.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -10399,7 +11791,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12610,7 +14002,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction, removed or only its topic taken off, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction, removed, only its topic taken off or marked as an advertisement, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -13140,7 +14532,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `draft_answer_due` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -13390,6 +14782,84 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
+      }
+    },
+    "/notifications/push/messages": {
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Choose whether your devices are woken when somebody writes to you.",
+        "description": "For every device of the account that has a push target, also one that\nregisters later. The push says neither who wrote nor what, and is the same\nas for anything else. A device gets the first at once and the next only\nafter it read its queue, or after an hour. With `false` the hub forgets the\nchoice and what it noted for it.",
+        "operationId": "choose_messages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The choice as the hub now holds it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageChoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is no choice, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`revoked`: the device was signed out meanwhile.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17672,6 +19142,271 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/parts": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments for parts that the caller delivers, or that an organisation of\ntheirs pays for or delivers. Who delivers reads one once it is paid, but not\none that went straight back because the part was not to be paid any more.",
+        "operationId": "list_parts",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, whose list to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many payments at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartPaymentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Pay for a part of signed terms.",
+        "description": "An owner does it for the organisation that pays, on a device that is not\nnew. Answers the provider's page to pay on, to every owner and at each\nrepeat the same one, so nobody pays twice. The platform holds the money\nuntil the part is done.",
+        "operationId": "pay",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation that pays, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The page to pay on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartCheckout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`paid_work_closed`: the hub is not open for paid work. `device_too_new`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`part_not_found`: the organisation has no such part to pay now. `organisation_not_found`: the caller owns no such organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`part_paid`: it was paid, also if the money went back. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `support_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "support_write"
+      }
+    },
     "/payments/payouts": {
       "get": {
         "tags": [
@@ -20896,7 +22631,7 @@
           "posts"
         ],
         "summary": "Publish a post.",
-        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`. Then for a\n   new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`. Then for a\n   new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,\n   and `draft_not_approved`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
         "operationId": "put_post",
         "parameters": [
           {
@@ -20990,7 +22725,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23145,6 +24880,16 @@
               }
             }
           },
+          "409": {
+            "description": "`part_open`: a part of the project's collaboration is open.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "410": {
             "description": "`account_deleted`: the hub deleted this account.",
             "content": {
@@ -23807,7 +25552,7 @@
             }
           },
           "409": {
-            "description": "`last_owner`: the caller is the owner of a project that is not archived.",
+            "description": "`last_owner`: the caller is the owner of a project that is not archived. `part_open`: the caller is a side of the project's collaboration, and a part of it is open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24221,7 +25966,7 @@
             }
           },
           "409": {
-            "description": "`last_owner`: the owner tries to remove themselves. `project_archived`.",
+            "description": "`last_owner`: the owner tries to remove themselves. `project_archived`. `part_open`: the account is a side of the project's collaboration, and a part of it is open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27908,7 +29653,7 @@
           "stories"
         ],
         "summary": "Publish a story.",
-        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nWith `project` the story is in that project and not on its account's page:\nof a member of it, or of an organisation that is one, for which its owners\nand admins ask. One sent while the project is private is for its members\nalone, also once the project is public. A retry that names another project,\nor none, changes nothing: the story stays where its first publication put it.\nA story signed with a mention comes with its opening in `mention`, which the\nhub serves beside the story until the mentioned person takes their name out;\na retry does not put it back.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
+        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nWith `project` the story is in that project and not on its account's page:\nof a member of it, or of an organisation that is one, for which its owners\nand admins ask. One sent while the project is private is for its members\nalone, also once the project is public. A retry that names another project,\nor none, changes nothing: the story stays where its first publication put it.\nA story signed with a mention comes with its opening in `mention`, which the\nhub serves beside the story until the mentioned person takes their name out;\na retry does not put it back.\nWith `draft` it is the part of a collaboration whose approved draft that is:\nit shows the same, and mentions the same account. The hub reads `draft` when\nit publishes the story: one that is published already stays what it was, and\nsending it again with `draft` does not make the part live.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
         "operationId": "put_story",
         "parameters": [
           {
@@ -27994,7 +29739,7 @@
             }
           },
           "409": {
-            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
+            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28688,6 +30433,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision found that one of the caller's posts or stories is\nan advertisement without their label. It stays, with the platform's mark.\nIts statement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "marked_as_ad"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision warned the caller for messages they sent. Its\nstatement of reasons, with the messages, is the one with this\n`case_id` at `GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -29280,6 +31045,86 @@
                 "type": "string",
                 "enum": [
                   "terms_signed"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side of a request submitted a draft of a part: one\nnotification for the request, as with `terms_written`. The drafts are at\n`GET /collaborations/requests/{id}/parts`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_submitted"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side approved a draft of the caller, or did not answer in the\nagreed days, so the caller may publish it. One notification for the\nrequest.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_approved"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side asked for changes to a draft of the caller. One\nnotification for the request.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_changes_asked"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A draft waits for the answer of the caller, and a day from this\nnotification no answer is a yes. One notification for the request.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_answer_due"
                 ]
               },
               "request": {
@@ -30092,6 +31937,10 @@
             ],
             "description": "The manifest envelope of a post with media in base64url without\npadding, null for one without and when gone."
           },
+          "marked_as_ad": {
+            "type": "boolean",
+            "description": "`true` if it has the hub's mark of `marked_as_ad`. Absent otherwise."
+          },
           "post": {
             "type": [
               "string",
@@ -30378,6 +32227,10 @@
             ],
             "description": "The manifest envelope of a story with media in base64url without\npadding, null for a text story and when gone."
           },
+          "marked_as_ad": {
+            "type": "boolean",
+            "description": "As in `CasePost`."
+          },
           "mention": {
             "type": "string",
             "description": "The opening of the story's mention in base64url without padding, as\n`GET /stories/by-account/{account}` serves it. Absent for a story\nwithout one and once the mentioned person took their name out."
@@ -30637,6 +32490,232 @@
           "grave"
         ]
       },
+      "CollaborationAnswer": {
+        "type": "string",
+        "description": "The answer to a draft.",
+        "enum": [
+          "approved",
+          "approved_by_silence",
+          "changes"
+        ]
+      },
+      "CollaborationChangesInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/drafts/{draft}/changes`.",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What to change: 1 to 500 characters."
+          }
+        }
+      },
+      "CollaborationDraft": {
+        "type": "object",
+        "description": "A draft of a part.",
+        "required": [
+          "id",
+          "submitted_at",
+          "answer_by"
+        ],
+        "properties": {
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationAnswer",
+                "description": "What the other side said. Null while the draft waits."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answer_by": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when the other side answers it. Then its silence is a yes. The\nreminder comes at least a day before."
+          },
+          "answered_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it said so, in seconds since the Unix epoch."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id of the post or story, 66 lowercase hex digits."
+          },
+          "live_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the post went live, in seconds since the Unix epoch. It is read\nat `GET /posts/{post_id}` from then on."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it would have changed. Null for any other answer, and once its\naccount is deleted."
+          },
+          "submitted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was submitted, in seconds since the Unix epoch."
+          }
+        }
+      },
+      "CollaborationDraftContent": {
+        "type": "object",
+        "description": "A draft as a side reads it, with what verifies it: section 10 of\ndocs/protocol/collaborations.md.",
+        "required": [
+          "submitted_at",
+          "delisted",
+          "directory"
+        ],
+        "properties": {
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids, 66 lowercase hex digits each, of the manifest's objects\nthat nobody shows, as in `GET /posts/{post_id}`."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CollaborationDraftDirectory",
+            "description": "The answers that verify it and its manifest."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media manifest envelope that it names, in base64url without padding.\nNull without media."
+          },
+          "manifest_received_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub received the manifest, in seconds since the Unix epoch.\nNull without media."
+          },
+          "mention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The opening of whom the story mentions, as in\n`GET /stories/by-account/{account}`. Null for a story without a mention,\nonce the part ran, and once the account it names is deleted."
+          },
+          "post": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post envelope, in base64url without padding. Null for a story."
+          },
+          "story": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The story envelope, in base64url without padding. Null for a post."
+          },
+          "submitted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch. No record of\nthe hub signs this."
+          }
+        }
+      },
+      "CollaborationDraftDirectory": {
+        "type": "object",
+        "description": "The directory answers that a viewer verifies a draft with.",
+        "required": [
+          "key_standings",
+          "hub_key_certificates"
+        ],
+        "properties": {
+          "hub_key_certificates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hub key certificate envelopes (structure type 48) of the hub\ndirectory key, in base64url without padding."
+          },
+          "key_standings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The key standing envelopes (structure type 49 of\ndocs/protocol/directory.md) of the device keys that signed the post and\nits manifest, in base64url without padding."
+          }
+        }
+      },
+      "CollaborationDraftInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/drafts`: a `post` or a\n`story`, as the part is one.",
+        "required": [
+          "number",
+          "part"
+        ],
+        "properties": {
+          "mention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The opening of whom the story mentions, as `PUT /stories/{story_id}`\ntakes it."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the version of the terms that holds.",
+            "minimum": 0
+          },
+          "part": {
+            "type": "integer",
+            "description": "Which part of it, from 0. The caller delivers it.",
+            "minimum": 0
+          },
+          "post": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The signed post as `PUT /posts/{post_id}` takes it, in base64url without\npadding."
+          },
+          "story": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The signed story, in base64url without padding. For a photo or a video it\nnames a manifest without an expiry time, unlike one that is published."
+          }
+        }
+      },
+      "CollaborationPart": {
+        "type": "object",
+        "description": "Where a part stands.",
+        "required": [
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationDraft"
+            },
+            "description": "Its drafts, the newest first."
+          }
+        }
+      },
       "CollaborationPartInput": {
         "type": "object",
         "description": "One part of the terms.",
@@ -30674,6 +32753,31 @@
           "post",
           "story"
         ]
+      },
+      "CollaborationParts": {
+        "type": "object",
+        "description": "Where the parts of the terms that hold stand.",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "holds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the version that holds. Null while there is none.",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationPart"
+            },
+            "description": "Its parts in their order, whose words are in the terms. Without drafts\nafter a moderator removed the request."
+          }
+        }
       },
       "CollaborationReach": {
         "type": "object",
@@ -30724,6 +32828,17 @@
             "format": "int64",
             "description": "When it expires if nobody answers."
           },
+          "figures": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestFigures",
+                "description": "What the sender attached. Absent if that is nothing, and where the title\nis empty."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "description": "The id, 32 lowercase hex digits."
@@ -30772,6 +32887,17 @@
           "creation_key": {
             "type": "string",
             "description": "32 lowercase hex digits the client drew at random."
+          },
+          "figures": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestFiguresInput",
+                "description": "The figures of the caller that go with the request. None without it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "type": "string",
@@ -30974,6 +33100,73 @@
           "title": {
             "type": "string",
             "description": "The title, by the rules of the name of a project, which it becomes."
+          }
+        }
+      },
+      "CollaborationThread": {
+        "type": "object",
+        "description": "The message thread of an accepted request.",
+        "required": [
+          "open",
+          "people",
+          "side",
+          "waiting"
+        ],
+        "properties": {
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The group that carries it, 64 lowercase hex digits. Null until a device\nof one of its people creates it."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Whether its people can write to each other now. It names no reason."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationThreadPerson"
+            },
+            "description": "Who belongs to it, on both sides, by account id. Every device in the\ngroup adds those who are missing."
+          },
+          "side": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side the caller reads it for."
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who of that side would belong to it, but hides being a member and did\nnot say that they take part, 32 lowercase hex digits each. The owners\nand admins read all of them, everybody else at most themselves, and the\nother side none."
+          }
+        }
+      },
+      "CollaborationThreadPerson": {
+        "type": "object",
+        "description": "Somebody who belongs to the message thread of a request.",
+        "required": [
+          "account",
+          "side"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "left": {
+            "type": "boolean",
+            "description": "Whether it left the group by itself, so nobody brings it back. Absent\nwhen false."
+          },
+          "named": {
+            "type": "boolean",
+            "description": "Whether an owner or admin of the caller's side added it, who can take\nthat back. Absent when false, and for the other side."
+          },
+          "side": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side it belongs to."
           }
         }
       },
@@ -31978,6 +34171,13 @@
                 "type": "string",
                 "description": "The signed `GroupInfo` of epoch 0 as an `MLSMessage`, without the\n`external_pub` extension, in base64url without padding."
               },
+              "thread": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The accepted request to work together whose thread the group carries,\n32 hex digits. The hub then names its people (messaging section 7.9)."
+              },
               "tree": {
                 "type": "string",
                 "description": "The ratchet tree of epoch 0, in base64url without padding."
@@ -32407,6 +34607,102 @@
           }
         }
       },
+      "DirectoryPage": {
+        "type": "object",
+        "description": "A page of the directory.",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass it as `cursor` for the next page. Null on the last one. It holds\nuntil the end of the next day, in UTC."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryPerson"
+            },
+            "description": "The people, in the order of the day."
+          }
+        }
+      },
+      "DirectoryPerson": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DirectoryWords",
+            "description": "What they say of themselves."
+          },
+          {
+            "type": "object",
+            "required": [
+              "account",
+              "band",
+              "reachable"
+            ],
+            "properties": {
+              "account": {
+                "type": "string",
+                "description": "The account, 32 lowercase hexadecimal digits."
+              },
+              "band": {
+                "$ref": "#/components/schemas/FollowerBand",
+                "description": "The band of their followers, taken once a month."
+              },
+              "reachable": {
+                "type": "boolean",
+                "description": "Whether the caller may send them a request, as\n`GET /collaborations/reach/{account}` answers. False for the caller."
+              }
+            }
+          }
+        ],
+        "description": "One person in the directory."
+      },
+      "DirectoryWords": {
+        "type": "object",
+        "description": "What a person says of themselves in the directory.",
+        "required": [
+          "topics",
+          "languages",
+          "work"
+        ],
+        "properties": {
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1 to 5 languages they work in, each once: a code of 2 or 3 lowercase\nletters, such as `de`.",
+            "example": [
+              "de",
+              "en"
+            ]
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "description": "1 to 3 topics, each once."
+          },
+          "work": {
+            "$ref": "#/components/schemas/DirectoryWork",
+            "description": "Which work they look for."
+          }
+        }
+      },
+      "DirectoryWork": {
+        "type": "string",
+        "description": "Which work somebody in the directory looks for.",
+        "enum": [
+          "paid",
+          "unpaid",
+          "both"
+        ]
+      },
       "DisplayHints": {
         "type": "object",
         "description": "The hub's display hints for one image (section 10.4 of\ndocs/protocol/posts.md). Hub data: the creator did not sign them.",
@@ -32722,6 +35018,17 @@
           }
         }
       },
+      "FollowerBand": {
+        "type": "string",
+        "description": "How many accounts follow somebody, in five steps. In the directory of the\ncollaborations module others see it of whoever chose to stand there, and\nnowhere else.",
+        "enum": [
+          "under_1000",
+          "from_1000",
+          "from_10000",
+          "from_100000",
+          "from_1000000"
+        ]
+      },
       "FoundAccount": {
         "type": "object",
         "description": "The account of a root key.",
@@ -32991,11 +35298,18 @@
               "string",
               "null"
             ],
-            "description": "The account that started it, 32 hex digits, which alone brings people\nin and takes them out. Absent once that account is deleted."
+            "description": "The account that started it, 32 hex digits, which alone brings people\nin and takes them out. Absent once that account is deleted, and in a\nthread."
           },
           "invited": {
             "type": "boolean",
             "description": "Whether the account of the device was not in the group before, and no\ndevice of it acknowledged its welcome yet. A device whose person blocks\nsomebody in there then leaves (messaging section 7.2)."
+          },
+          "thread": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request to work together whose thread the group carries, 32 hex\ndigits. `GET /collaborations/requests/{id}/thread` names its people, and\nevery member adds them."
           }
         }
       },
@@ -33959,6 +36273,19 @@
           }
         }
       },
+      "MessageChoice": {
+        "type": "object",
+        "description": "Whether the account's devices are woken when somebody writes to it. Every\naccount starts with `false`.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether they are."
+          }
+        }
+      },
       "MessageInput": {
         "type": "object",
         "description": "The body of `POST /messaging/groups/{group}/messages`.",
@@ -34431,7 +36758,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Ground",
-                "description": "For `removed`, `warned` and `topic_removed` only, and then required: whether the\ncontent is illegal or breaks the guideline. A topic only breaks the\nguideline."
+                "description": "For `removed`, `warned`, `topic_removed` and `marked_as_ad` only, and then\nrequired: whether the content is illegal or breaks the guideline. For a\ntopic and for the mark only `guideline`."
               },
               {
                 "type": "null"
@@ -34939,7 +37266,7 @@
               "string",
               "null"
             ],
-            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, and about the newest terms it wrote, as they are when\nthe hub takes it."
+            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, about the newest terms it wrote, and about the words of\nthe drafts that the hub keeps of it, also of a story that ran, and its\nanswers to those of the other side, as they are when the hub takes it."
           },
           "comment_id": {
             "type": [
@@ -35075,6 +37402,13 @@
           "story"
         ],
         "properties": {
+          "draft": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the story of a part of a collaboration, the id of its approved draft,\n66 lowercase hex digits."
+          },
           "mention": {
             "type": [
               "string",
@@ -35923,6 +38257,7 @@
           "no_action",
           "removed",
           "topic_removed",
+          "marked_as_ad",
           "warned",
           "appeal_upheld",
           "appeal_rejected"
@@ -36005,6 +38340,30 @@
           "state": {
             "$ref": "#/components/schemas/CommentState",
             "description": "Where the comment is in its review."
+          }
+        }
+      },
+      "OwnDirectoryEntry": {
+        "type": "object",
+        "description": "The caller's own part of the directory.",
+        "required": [
+          "band"
+        ],
+        "properties": {
+          "band": {
+            "$ref": "#/components/schemas/FollowerBand",
+            "description": "The band of their followers that others read there, taken once a month,\nor that they would read if the caller joined now."
+          },
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DirectoryWords",
+                "description": "What the caller says there, or null while they are not in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -36401,7 +38760,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Ground",
-                "description": "For `removed` and `warned`, whether the content is illegal or against\nthe guideline, and `guideline` for `topic_removed`; otherwise null."
+                "description": "For `removed` and `warned`, whether the content is illegal or against\nthe guideline, and `guideline` for `topic_removed` and\n`marked_as_ad`; otherwise null."
               },
               {
                 "type": "null"
@@ -36672,6 +39031,160 @@
               "null"
             ],
             "description": "The website, an https origin, or null."
+          }
+        }
+      },
+      "PartCheckout": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when they can pay, in Unix seconds."
+          },
+          "id": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
+          },
+          "url": {
+            "type": "string",
+            "description": "The provider's page to pay on, to open in a browser."
+          }
+        }
+      },
+      "PartInput": {
+        "type": "object",
+        "description": "The part to pay for, as the payer reads it in the terms.",
+        "required": [
+          "request",
+          "version",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The place of the part in it, from 0.",
+            "minimum": 0
+          },
+          "request": {
+            "type": "string",
+            "description": "The request that the terms belong to, 32 lowercase hex digits."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the terms that both sides signed."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartPaymentList": {
+        "type": "object",
+        "required": [
+          "payments"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or `null` on the last one."
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartPaymentView"
+            },
+            "description": "The payments, the newest first."
+          }
+        }
+      },
+      "PartPaymentView": {
+        "type": "object",
+        "description": "A payment for a part as either side reads it.",
+        "required": [
+          "id",
+          "request",
+          "part",
+          "pays",
+          "amount",
+          "state",
+          "opened_at",
+          "expires_at"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price in euro cents."
+          },
+          "commission": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The platform's commission, in euro cents. `null` until it is paid."
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when they can or could pay, in Unix seconds."
+          },
+          "fee": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The provider's fee, in euro cents, for whoever delivers."
+          },
+          "id": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the payer asked for the page, in Unix seconds."
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account on the other side, 32 lowercase hex digits. `null` if it is\ndeleted."
+          },
+          "paid_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub entered the payment, in Unix seconds."
+          },
+          "part": {
+            "type": "string",
+            "description": "Which part it is, 64 lowercase hex digits, the same in each version of\nthe terms."
+          },
+          "pays": {
+            "type": "boolean",
+            "description": "Whether the reader pays. Otherwise they deliver the part."
+          },
+          "request": {
+            "type": "string",
+            "description": "The request whose terms name the part, 32 lowercase hex digits."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SupportState",
+            "description": "Neither side reads why money went back. Both read `disputed` while the\npayer's bank asks for it."
           }
         }
       },
@@ -37025,6 +39538,33 @@
         ],
         "description": "One post with its record, the directory answers that verify it, and what\na viewer plays its videos and sound from."
       },
+      "PostFigures": {
+        "type": "object",
+        "description": "How often one post was liked and viewed.",
+        "required": [
+          "post_id",
+          "likes",
+          "views"
+        ],
+        "properties": {
+          "likes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts liked it.",
+            "minimum": 0
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post, 66 lowercase hex digits. Its author may have deleted it since."
+          },
+          "views": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often it was viewed.",
+            "minimum": 0
+          }
+        }
+      },
       "PostPage": {
         "type": "object",
         "description": "One page of a creator's posts.",
@@ -37155,6 +39695,10 @@
               "null"
             ],
             "description": "The media manifest envelope the post names (structure type 16 of\ndocs/protocol/storage.md), exactly as the hub accepted it, in\nbase64url without padding, or null for a post without media. A\nviewer verifies it with the post (section 11, step 11), at the\nmanifest receipt time of the publication record."
+          },
+          "marked_as_ad": {
+            "type": "boolean",
+            "description": "Hub data, outside every signature: `true` if a moderator found that the\npost is an advertisement without its author's label. A viewer shows it\nas the platform's word, never as the author's. Absent for every other\npost."
           },
           "on_timeline": {
             "type": [
@@ -38010,7 +40554,8 @@
         "description": "What the hub can wake, whether it wakes the caller's device, and when for\nsomething new.",
         "required": [
           "kinds",
-          "news"
+          "news",
+          "messages"
         ],
         "properties": {
           "application_server_key": {
@@ -38026,6 +40571,10 @@
               "type": "string"
             },
             "description": "The kinds of target the hub takes, `web`, `apple` and `google`, or none."
+          },
+          "messages": {
+            "type": "boolean",
+            "description": "Whether they are woken when somebody writes to the account."
           },
           "news": {
             "$ref": "#/components/schemas/News",
@@ -38053,7 +40602,7 @@
         "properties": {
           "data": {
             "type": "string",
-            "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding."
+            "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding. In a thread the latter\nalso names an account that belongs to it no more, and that account gets\nit too."
           },
           "group": {
             "oneOf": [
@@ -38411,9 +40960,10 @@
       },
       "ReceivedSums": {
         "type": "object",
-        "description": "What moved for a recipient in a time, in euro cents. What came in, less the\nfour others, is what the hub still owes them of it. Each can be below\nzero, for example the commission of a month in which more came back than was\nkept.",
+        "description": "What moved for a recipient in a time, in euro cents. `received` and `work`\ncame in. Less the four others, they are what the hub still owes them of it.\nEach can be below zero, for example the commission of a month in which more\ncame back than was kept.",
         "required": [
           "received",
+          "work",
           "fees",
           "commission",
           "given_back",
@@ -38428,12 +40978,12 @@
           "fees": {
             "type": "integer",
             "format": "int64",
-            "description": "The provider's fees for it."
+            "description": "The provider's fees for both."
           },
           "given_back": {
             "type": "integer",
             "format": "int64",
-            "description": "What went back to supporters."
+            "description": "What went back to those who paid."
           },
           "received": {
             "type": "integer",
@@ -38444,6 +40994,11 @@
             "type": "integer",
             "format": "int64",
             "description": "What the hub sent to their account at the provider, less what it took\nback from there."
+          },
+          "work": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What organisations paid for parts of signed terms that they deliver."
           }
         }
       },
@@ -38692,6 +41247,7 @@
           "intellectual_property",
           "privacy",
           "spam",
+          "unlabelled_ad",
           "other"
         ]
       },
@@ -38878,6 +41434,48 @@
           }
         }
       },
+      "RequestFigures": {
+        "type": "object",
+        "description": "The figures of the side that sent the request, as they were when it did. The\nhub wrote them.",
+        "required": [
+          "posts"
+        ],
+        "properties": {
+          "followers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many accounts followed it. Absent if it did not attach that.",
+            "minimum": 0
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostFigures"
+            },
+            "description": "The posts it chose, in its order."
+          }
+        }
+      },
+      "RequestFiguresInput": {
+        "type": "object",
+        "description": "Which figures the caller attaches to a request.",
+        "properties": {
+          "followers": {
+            "type": "boolean",
+            "description": "Whether to attach how many accounts follow the caller."
+          },
+          "post_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 3 posts of the caller that everyone reads, each once. How often\neach was liked and viewed goes with the request."
+          }
+        }
+      },
       "RequestState": {
         "type": "string",
         "description": "Where a request stands.",
@@ -38935,9 +41533,23 @@
           "brief"
         ],
         "properties": {
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this side said to drafts of the other one, the oldest first. Absent\nwithout a word."
+          },
           "brief": {
             "type": "string",
             "description": "The brief. Empty like the title."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of each draft of this side that the hub keeps, the oldest\nfirst: those nobody published, and those of stories that ran, which the\nhub keeps after the story ended. Absent without one."
           },
           "terms": {
             "oneOf": [
@@ -40235,6 +42847,10 @@
             ],
             "description": "The media manifest envelope the story names, in base64url without\npadding, or null for a text story."
           },
+          "marked_as_ad": {
+            "type": "boolean",
+            "description": "Hub data, outside every signature: `true` if a moderator found that the\nstory is an advertisement without its author's label. A viewer shows it\nas the platform's word, never as the author's. Absent for every other."
+          },
           "mention": {
             "type": "string",
             "description": "The opening of the story's mention, as the author's app sent it. Absent\nfor a story without one, and once the name was taken out of it: a viewer\nsays nothing about either."
@@ -40792,7 +43408,7 @@
       },
       "Topic": {
         "type": "string",
-        "description": "What a post is about, as its author says: at most one of this fixed list.\nNo signature covers it.",
+        "description": "What a post is about, as its author says, or what somebody works on, as\nthey say in the directory. No signature covers it.",
         "enum": [
           "art",
           "photography",

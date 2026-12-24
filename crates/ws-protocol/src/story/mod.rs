@@ -168,7 +168,7 @@ impl StoryContent {
     }
 
     /// The block it is in the payload.
-    fn block(&self) -> Block {
+    pub fn block(&self) -> Block {
         match self {
             Self::Text(text) => Block::Text(text.clone()),
             Self::Image { image, .. } => Block::Image(image.clone()),
@@ -203,13 +203,16 @@ pub struct Story {
 /// A story envelope that has not been verified.
 pub type SignedStory = Signed<Story>;
 
+/// A story whose signature and payload verified.
+pub type VerifiedStory = Verified<Story>;
+
 /// A story a viewer may show until [`PublishedStory::expires_at`] less
 /// the clock skew: its verified publication record, the verified story,
 /// and its verified manifest, if it shows an image or a video.
 #[derive(Debug, Clone)]
 pub struct PublishedStory {
     publication: VerifiedPublication,
-    story: Verified<Story>,
+    story: VerifiedStory,
     manifest: Option<VerifiedManifest>,
 }
 
@@ -306,6 +309,24 @@ impl Story {
     /// The words on the picture, if there are any.
     pub fn words(&self) -> Option<&StoryWords> {
         self.words.as_ref()
+    }
+
+    /// Whether this story shows what `draft` shows: the same account, block,
+    /// words, language and label, and both or neither with a mention. Whom each
+    /// mentions only its opening says. The times, the manifests and the
+    /// extensions that this version does not know may differ.
+    pub fn shows_the_same(&self, draft: &Self) -> bool {
+        let shown = |story: &Self| {
+            (
+                story.account,
+                story.content.block(),
+                story.words.clone(),
+                story.language.clone(),
+                story.paid_partnership,
+                story.has_mention(),
+            )
+        };
+        shown(self) == shown(draft)
     }
 
     /// Whether the story mentions an account. A viewer that has no opening for
@@ -645,6 +666,7 @@ impl PublishedStory {
             fields,
             directory,
             manifest,
+            true,
             now,
             live_at,
         )?;
@@ -706,22 +728,46 @@ impl Signed<Story> {
         published_at: UnixTime,
         manifest: Option<&[u8]>,
         now: UnixTime,
-    ) -> Result<(Verified<Story>, Option<VerifiedManifest>), Error> {
+    ) -> Result<(VerifiedStory, Option<VerifiedManifest>), Error> {
         let fields = Publication::new(self.content_id(), account, receipts, published_at)?;
-        verify_story(self, &fields, directory, manifest, now, now)
+        verify_story(self, &fields, directory, manifest, true, now, now)
+    }
+
+    /// Verifies a story that is a draft: the draft of a part of a collaboration,
+    /// section 10 of `docs/protocol/collaborations.md`. It names a manifest
+    /// without an expiry time, so that its media outlive the days the other side
+    /// has to answer, and no hub publishes it.
+    ///
+    /// # Errors
+    ///
+    /// As steps 5 to 11 of [`PublishedStory::verify_bytes`], with the receipt
+    /// time in place of the publication time, and
+    /// [`Error::ExpiringManifest`] in place of [`Error::LastingManifest`].
+    pub fn verify_draft(
+        &self,
+        directory: &DirectoryAnswers<'_>,
+        account: AccountId,
+        receipts: Receipts,
+        manifest: Option<&[u8]>,
+        now: UnixTime,
+    ) -> Result<(VerifiedStory, Option<VerifiedManifest>), Error> {
+        let received_at = receipts.post();
+        let fields = Publication::new(self.content_id(), account, receipts, received_at)?;
+        verify_story(self, &fields, directory, manifest, false, now, now)
     }
 }
 
 /// Steps 5 to 12 of section 9 on `signed`, against the record `fields`, at
-/// `now`, with the manifest verified at `media_at`.
+/// `now`, with the manifest verified at `media_at`, which `expires` or lasts.
 fn verify_story(
     signed: &SignedStory,
     fields: &Publication,
     directory: &DirectoryAnswers<'_>,
     manifest: Option<&[u8]>,
+    expires: bool,
     now: UnixTime,
     media_at: UnixTime,
-) -> Result<(Verified<Story>, Option<VerifiedManifest>), Error> {
+) -> Result<(VerifiedStory, Option<VerifiedManifest>), Error> {
     let signer = directory
         .device_key(&signed.signer_key_id())
         .ok_or(Error::WrongSigner)?;
@@ -751,7 +797,7 @@ fn verify_story(
         contents.manifest(),
         contents.account,
         contents.content.block().originals(),
-        true,
+        expires,
         directory,
         manifest,
         received_manifest.map(|(_, at)| at),
@@ -769,4 +815,17 @@ fn check_live(end: UnixTime, now: UnixTime) -> Result<(), Error> {
         return Err(Error::Expired);
     }
     Ok(())
+}
+
+impl Signed<Story> {
+    /// The story, read from an envelope without checking its signature. Only for
+    /// a hub that verified these exact bytes when it accepted the story and reads
+    /// them back from its own storage.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`unverified_content`](Self::unverified_content).
+    pub fn read_stored(&self) -> Result<Story, Error> {
+        envelope::read_unverified(self)
+    }
 }

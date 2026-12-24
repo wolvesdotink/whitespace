@@ -11,8 +11,8 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use super::{
-    hold, load_profile, load_shown, lock_account, module_clock, read_clock, removed_fields, to_db,
-    withholds_handle,
+    hold, load_profile, load_shown, lock_account, module_clock, read_clock, removed,
+    removed_fields, shown, to_db, withholds_handle,
 };
 use crate::clock::SystemClock;
 use crate::env::Env;
@@ -59,6 +59,24 @@ impl PublishedProfiles for ProfileRecords {
             sqlx::query_scalar("SELECT updated_at FROM profiles.profiles WHERE account = $1");
         let id = account.as_bytes();
         Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
+    fn shown_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = accounts.iter().map(|a| &a.as_bytes()[..]).collect();
+            let shown: Vec<[u8; 16]> = sqlx::query_scalar(concat!(
+                "SELECT account FROM profiles.profiles WHERE account = ANY($1) AND ",
+                shown!()
+            ))
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+            Ok(shown.into_iter().map(AccountId::from_bytes).collect())
+        })
     }
 
     fn lock_shown<'a>(

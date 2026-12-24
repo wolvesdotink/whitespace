@@ -13,7 +13,7 @@ import {
   type UnixSeconds,
   type ViewerState,
 } from "./core.ts";
-import { addCertificates, deviceKeys, pinServedRootKey } from "./directory.ts";
+import { addCertificates, deviceKeys, keyHash, pinServedRootKey } from "./directory.ts";
 import { CryptoError, call } from "./errors.ts";
 import { uploadSealed } from "./messagePhotos.ts";
 import {
@@ -124,7 +124,10 @@ export type BackupHalt = "needs_phrase" | "gone" | ApiError | UploadHalt<UploadR
 export type BackupList =
   | {
       readonly ok: true;
-      readonly backups: readonly (Schemas["BackupView"] & { readonly own: boolean })[];
+      readonly backups: readonly (Schemas["BackupView"] & {
+        readonly own: boolean;
+        readonly behind: boolean;
+      })[];
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -223,13 +226,23 @@ export class MessageBackup {
       .catch(errorOf);
   }
 
-  /** The backups of the account, also those of devices that signed out. `own` is that of this one. */
+  /**
+   * The backups of the account, also those of devices that signed out. `own` is
+   * that of this one. `behind`: the current phrase does not open it, and
+   * `resealBackups` can change that.
+   */
   list(): Promise<BackupList> {
     return this.#from
       .step(async () => {
         const own = this.#device;
+        const key = await this.#key(null);
+        const current = key && keyHash(this.#options.crypto, key.key);
         const backups = await this.#listed();
-        const marked = backups.map((view) => ({ ...view, own: view.device_key_id === own }));
+        const marked = backups.map((view) => ({
+          ...view,
+          own: view.device_key_id === own,
+          behind: current !== null && view.recipient !== current,
+        }));
         return { ok: true, backups: marked } as const;
       })
       .catch((error: unknown) => ({ ok: false, error: errorOf(error) }) as const);

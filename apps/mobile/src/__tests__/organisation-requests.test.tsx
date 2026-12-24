@@ -175,7 +175,13 @@ it("lets the person choose who asks an organisation, beginning with themselves",
   await follow(en["collaborations.ask.open"]);
   const who = within(await screen.findByTestId("ask-who"));
   expect(who.getByRole("button", { name: en["collaborations.write.you"] })).toBeSelected();
+  // The numbers of the person do not go with a request of the museum.
+  await press(en["collaborations.figures.open"]);
+  await press(en["collaborations.figures.followers"]);
   await fireEvent.press(who.getByRole("button", { name: "Harbour Museum" }));
+  const followers = { name: en["collaborations.figures.followers"] };
+  expect(await screen.findByRole("button", followers)).not.toBeSelected();
+  expect(memory.count(`GET /posts/own?organisation=${HARBOUR}`)).toBe(1);
   await type("title", "Night Shift");
   await type("brief", "A film about the harbour.");
   await press(en["collaborations.ask.send"]);
@@ -246,7 +252,8 @@ function terms(second: string, of: Partial<TermsVersion>, read: Partial<TermsRea
       sharesFigures: false,
       title: "Night Shift",
       agreed: "",
-      parts: [{ kind: "post", by: "second", lastDay: 20_834, shows: "The loft." }],
+      parts: [{ kind: "post", by: "second", lastDay: 20_834, shows: "The loft.", price: null }],
+      payment: null,
     },
     signatures: { first: "verified", second: "missing" },
     signers: { first: NOA, second: null },

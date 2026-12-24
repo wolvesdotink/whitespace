@@ -210,6 +210,39 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, UnixTime>;
 }
 
+/// How many accounts follow somebody, in five steps. In the directory of the
+/// collaborations module others see it of whoever chose to stand there, and
+/// nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum FollowerBand {
+    /// Fewer than 1,000.
+    #[serde(rename = "under_1000")]
+    Under1000,
+    /// 1,000 or more.
+    #[serde(rename = "from_1000")]
+    From1000,
+    /// 10,000 or more.
+    #[serde(rename = "from_10000")]
+    From10000,
+    /// 100,000 or more.
+    #[serde(rename = "from_100000")]
+    From100000,
+    /// 1,000,000 or more.
+    #[serde(rename = "from_1000000")]
+    From1000000,
+}
+
+impl FollowerBand {
+    /// Every band, the smallest first.
+    pub const ALL: [Self; 5] = [
+        Self::Under1000,
+        Self::From1000,
+        Self::From10000,
+        Self::From100000,
+        Self::From1000000,
+    ];
+}
+
 /// The follow graph, for modules that show an account what the accounts
 /// it follows did, such as the following feed.
 ///
@@ -233,6 +266,41 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         account: &'a AccountId,
         others: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// The band of each of `accounts`, in the same order, and never a number.
+    /// Each account reaches the next band at a number of its own, which only
+    /// the hub knows: the round one or up to a tenth above it. Otherwise
+    /// somebody who follows and unfollows it with accounts of their own could
+    /// read its number off the change.
+    fn follower_bands<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<FollowerBand>> {
+        Box::pin(async { Err(LookupError::Internal("the follow graph knows no bands")) })
+    }
+
+    /// How many accounts follow `account`. A count is for its owner alone, so
+    /// the caller asks only for whoever acts and chose to show it.
+    fn follower_count<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, u64> {
+        Box::pin(async { Err(LookupError::Internal("this follow graph counts nothing")) })
+    }
+
+    /// How many accounts like each of `post_ids` that is a post of `author`,
+    /// without those that nobody liked yet. For the same callers as
+    /// [`follower_count`](Self::follower_count).
+    fn like_totals<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _author: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
+        Box::pin(async { Err(LookupError::Internal("this follow graph counts nothing")) })
+    }
 }
 
 /// How many accounts the hub holds, for the platform's public numbers.
@@ -318,6 +386,19 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>> {
         self.deleted(conn, accounts)
+    }
+
+    /// The accounts in `accounts` whose people can act for nobody now, in no
+    /// particular order: the [`hidden`](Self::hidden) ones, and those that a
+    /// decision suspends until a time that the hub clock has not reached. Locks
+    /// nothing. An implementation that knows of no suspended accounts leaves
+    /// the default.
+    fn barred<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        self.hidden(conn, accounts)
     }
 
     /// Whether `account` is an organisation's, without locking anything. Its
@@ -938,6 +1019,18 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
 
+    /// How often each of `post_ids` that is a post of `author` was viewed. A
+    /// count is for its owner alone, so the caller asks only for whoever acts
+    /// and chose to show it. Locks nothing.
+    fn post_views<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _author: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
+        Box::pin(async { Err(LookupError::Internal("these posts have no views")) })
+    }
+
     /// Those of `post_ids` that stand in a project that is not public and that
     /// `person` does not read as a member, also as their author, and those that
     /// a project left behind when it went public. Locks nothing.
@@ -1043,6 +1136,20 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         _topic: &'a str,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
+    }
+
+    /// Marks `post_id` as an advertisement whose author did not say so, for a
+    /// moderation decision, or with `marked` false takes that mark off again, on
+    /// the caller's transaction. Returns whether that changed anything. A post
+    /// that is deleted, that a removal withholds or whose author signed the
+    /// label gets no mark. Locks as [`withhold`](Self::withhold).
+    fn mark_as_ad<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
     }
 
     /// `post_id` as the hub holds it now, with its manifest from
@@ -1489,6 +1596,8 @@ pub struct HeldContent<S> {
     /// The topic that a decision can take off it. `None` for a story, and for a
     /// post without one, deleted or withheld.
     pub topic: Option<String>,
+    /// Whether it has the hub's mark of an undisclosed advertisement.
+    pub marked_as_ad: bool,
     /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.
@@ -1634,6 +1743,17 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// As [`PublishedPosts::mark_as_ad`], for a story. One that ended gets no
+    /// mark either.
+    fn mark_as_ad<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+        _marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// A field of a profile: what an event says changed, and what a removal
@@ -1761,6 +1881,17 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
         _account: &'a AccountId,
     ) -> LookupFuture<'a, Option<i64>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// The accounts in `accounts` that have a profile which the public routes
+    /// show, in no particular order. Locks nothing. An implementation that
+    /// shows none leaves the default.
+    fn shown_among<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     /// The words of the profile of `account` as the public routes show
@@ -1933,8 +2064,17 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     }
 }
 
+/// The group that carries the thread of a request to work together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadGroup {
+    /// Its id.
+    pub group_id: [u8; 32],
+    /// The accounts that left it by themselves. Nobody brings them back.
+    pub left: Vec<AccountId>,
+}
+
 /// Who is in a conversation, for a report of its messages and for its
-/// attachments.
+/// attachments, and which one is the thread of a request.
 ///
 /// The messaging module implements it. It runs on the caller's connection.
 pub trait Conversations: Send + Sync + 'static {
@@ -1964,6 +2104,14 @@ pub trait Conversations: Send + Sync + 'static {
         conn: &'a mut PgConnection,
         group_id: &'a [u8; 32],
     ) -> LookupFuture<'a, bool>;
+
+    /// The group that carries the thread of `request`, once a device created
+    /// it. Locks nothing.
+    fn thread<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<ThreadGroup>>;
 }
 
 /// The sealed attachments of private messages that the hub's own storage

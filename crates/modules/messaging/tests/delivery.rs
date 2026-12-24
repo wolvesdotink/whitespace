@@ -9,7 +9,9 @@ use openmls::prelude::{Extensions, GroupId, LeafNodeIndex, MlsGroup};
 use openmls_traits::OpenMlsProvider as _;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
-use ws_core::{AccountDeleted, Conversations, DeviceRevoked};
+use ws_core::{
+    AccountDeleted, Conversations, DeviceRevoked, MemberChanged, ThreadGroup, ThreadPeople,
+};
 use ws_protocol::{TaggedFields, UnixTime};
 
 /// The hub clock of the tests, and the 30 days an entry waits.
@@ -490,7 +492,8 @@ async fn only_the_founder_brings_people_in_and_takes_them_out(pool: PgPool) {
     let refused = refuses(&site, &mut alice, &[&tablet], &[]).await;
     refused.assert_refused(409, "account_left");
     let left = json!({
-        "group_id": hex(&[7; 32]), "device_key_ids": [], "founder": false, "other_accounts": [],
+        "group_id": hex(&[7; 32]), "device_key_ids": [], "founder": false, "thread": null,
+        "other_accounts": [],
     });
     assert_eq!(site.exported_groups(account(3)).await, [left]);
     let founded = &site.exported_groups(account(1)).await[0];
@@ -510,6 +513,159 @@ async fn only_the_founder_brings_people_in_and_takes_them_out(pool: PgPool) {
     let entry = &queue(&site, &page).await["entries"][0];
     assert_eq!(entry["kind"], "welcome");
     assert!(entry.get("group").is_none());
+}
+
+/// The request whose thread the group 7 carries.
+const REQUEST: [u8; 16] = [0x0c; 16];
+
+/// Says who belongs to the thread of [`REQUEST`].
+fn belong(site: &Site, people: &[u8], open: bool) {
+    let accounts = people.iter().map(|n| account(*n)).collect();
+    let people = ThreadPeople { accounts, open };
+    site.others.world().threads.insert(REQUEST, people);
+}
+
+/// The body that creates the group `id` for the thread of [`REQUEST`].
+fn thread(creator: &mut Device, id: u8, others: &[&Device]) -> Value {
+    let mut body = creation(creator, id, others);
+    body["thread"] = hex(&REQUEST).into();
+    body
+}
+
+/// The group 7 as the thread of [`REQUEST`], which `others` joined.
+async fn threaded(site: &Site, creator: &mut Device, others: &mut [&mut Device]) {
+    let guests: Vec<&Device> = others.iter().map(|d| &**d).collect();
+    let body = thread(creator, 7, &guests);
+    let created = post(site, creator, "/groups", &body).await;
+    created.assert(StatusCode::CREATED);
+    merge(creator);
+    acknowledge(site, creator, 1).await;
+    for device in others {
+        join(site, device).await;
+    }
+}
+
+async fn group_of_thread(site: &Site) -> Option<ThreadGroup> {
+    let mut conn = site.pool.acquire().await.expect("a connection");
+    let found = ws_messaging::ConversationRecords.thread(&mut conn, &REQUEST);
+    found.await.expect("an answer")
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_thread_has_one_group_to_which_every_member_adds_who_belongs(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol, mut dave] = [1, 2, 3, 4].map(|n| site.device(account(n)));
+    let create = async |by: &Device, body: &Value| post(&site, by, "/groups", body).await;
+    belong(&site, &[1, 2, 3], true);
+    let phone = site.device(account(1));
+    let alone = thread(&mut alice, 6, &[&phone]);
+    let alone = create(&alice, &alone).await;
+    alone.assert_refused(400, "malformed");
+    belong(&site, &[1, 2, 3], false);
+    let body = thread(&mut alice, 7, &[&bob]);
+    let closed = create(&alice, &body).await;
+    closed.assert_refused(403, "thread_closed");
+    belong(&site, &[1, 2, 3], true);
+    let stranger = thread(&mut dave, 6, &[&bob]);
+    let stranger = create(&dave, &stranger).await;
+    stranger.assert_refused(403, "not_a_member");
+    let guest = thread(&mut bob, 6, &[&carol, &dave]);
+    let guest = create(&bob, &guest).await;
+    guest.assert_refused(403, "not_reachable");
+    assert_eq!(group_of_thread(&site).await, None);
+
+    // Of two at once one wins, and only that one's group brought a welcome.
+    let other = thread(&mut carol, 8, &[&bob]);
+    create(&alice, &body).await.assert(StatusCode::CREATED);
+    merge(&mut alice);
+    acknowledge(&site, &alice, 1).await;
+    let second = create(&carol, &other).await;
+    second.assert_refused(409, "thread_exists");
+    let again = create(&alice, &body).await;
+    again.assert_refused(409, "epoch_conflict");
+    let page = queue(&site, &bob).await;
+    let welcome = &page["entries"][0]["group"];
+    assert_eq!(*welcome, json!({"invited": false, "thread": hex(&REQUEST)}));
+    assert_eq!(page["entries"].as_array().expect("a list").len(), 1);
+    join(&site, &mut bob).await;
+
+    // It has no founder, and a block between two of its people counts for
+    // nothing here.
+    let blocks = [(account(2), account(3))];
+    site.others.world().blocks.extend(blocks);
+    takes(&site, &mut bob, &[&carol], &[], &mut [&mut alice]).await;
+    join(&site, &mut carol).await;
+    let refused = refuses(&site, &mut alice, &[&dave], &[]).await;
+    refused.assert_refused(403, "not_reachable");
+    let refused = refuses(&site, &mut alice, &[], &[&carol]).await;
+    refused.assert_refused(403, "not_founder");
+
+    let left = leaving(&mut carol, &[2]);
+    let left = leave(&site, &carol, 7, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    let there = |left: &[u8]| ThreadGroup {
+        group_id: [7; 32],
+        left: left.iter().map(|n| account(*n)).collect(),
+    };
+    assert_eq!(group_of_thread(&site).await, Some(there(&[3])));
+    follow(&site, &mut alice).await;
+    takes(&site, &mut alice, &[], &[&carol], &mut []).await;
+    assert_eq!(group_of_thread(&site).await, Some(there(&[3])));
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_belongs_to_a_thread_no_more_gets_nothing_and_everybody_is_told(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
+    belong(&site, &[1, 2, 3], true);
+    threaded(&site, &mut alice, &mut [&mut bob, &mut carol]).await;
+    let said = async |by: &mut Device| say(&site, by, 7).await;
+    said(&mut alice).await.assert(StatusCode::NO_CONTENT);
+
+    // Nobody told the module yet.
+    belong(&site, &[1, 2], true);
+    said(&mut alice).await.assert(StatusCode::NO_CONTENT);
+    assert_eq!(waiting(&site, &bob).await.len(), 2);
+    assert_eq!(waiting(&site, &carol).await.len(), 1);
+    said(&mut carol).await.assert_refused(403, "not_a_member");
+
+    // What waited there goes, and the notice comes once.
+    let out = |n| ("account_deleted".to_owned(), Some(hex(&[n; 16])));
+    let event = MemberChanged {
+        organisation: hex(&[9; 16]),
+        account: hex(&[3; 16]),
+    };
+    for _ in 0..2 {
+        site.deliver(&event).await;
+        assert_eq!(notices(&site, &carol).await, [out(3)]);
+        assert_eq!(notices(&site, &bob).await[2..], [out(3)]);
+        assert_eq!(notices(&site, &alice).await, [out(3)]);
+    }
+
+    // Whoever comes back before a commit took them out can still be taken out,
+    // and comes back with the same one.
+    belong(&site, &[1, 2, 3], true);
+    let phone = site.device(account(3));
+    for device in [&alice, &bob] {
+        let last = waiting(&site, device).await.last().expect("a notice").0;
+        acknowledge(&site, device, last).await;
+    }
+    takes(&site, &mut alice, &[&phone], &[&carol], &mut [&mut bob]).await;
+    let senders = conversation(&site, 7, &[&alice, &bob, &carol, &phone]).await;
+    assert_eq!(senders, (vec![true, true, false, true], true));
+
+    // Nobody writes while the thread is closed, and nobody goes for it.
+    belong(&site, &[1, 2, 3], false);
+    said(&mut alice).await.assert_refused(403, "thread_closed");
+    let settle = async || ws_messaging::settle_threads_now(&site.state).await;
+    settle().await.expect("a round");
+    assert_eq!(group_of_thread(&site).await.expect("it is there").left, []);
+
+    // The hourly round finds what no event told, and an empty group goes.
+    belong(&site, &[], false);
+    settle().await.expect("a round");
+    assert_eq!(notices(&site, &alice).await, [out(1), out(2), out(3)]);
+    assert_eq!(site.number(GROUPS).await, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -989,6 +1145,31 @@ async fn who_left_or_is_blocked_neither_sends_nor_receives(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn only_a_message_asks_for_pushes_and_only_for_the_devices_that_get_it(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
+    let left = leaving(&mut carol, &[2]);
+    leave(&site, &carol, 7, &left)
+        .await
+        .assert(StatusCode::NO_CONTENT);
+    assert_eq!(site.others.world().arrived, []);
+
+    say(&site, &mut alice, 7)
+        .await
+        .assert(StatusCode::NO_CONTENT);
+    let one = vec![(account(1), vec![bob.id])];
+    assert_eq!(site.others.world().arrived, one);
+    let refused = send(&site, &alice, 7, b"no message").await;
+    refused.assert_refused(400, "malformed");
+    assert_eq!(site.others.world().arrived, one);
+
+    site.others.world().read.clear();
+    queue(&site, &bob).await;
+    assert_eq!(site.others.world().read, [bob.id]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_message_beside_a_commit_counts_before_it_or_not_at_all(pool: PgPool) {
     let site = site(pool).await;
     let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
@@ -1050,19 +1231,21 @@ async fn a_flood_into_one_group_leaves_the_others_a_connection(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(pool: PgPool) {
+async fn a_group_that_fills_a_queue_costs_the_device_that_group_and_no_other(pool: PgPool) {
     let site = site(pool).await;
     let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
     group(&site, &mut alice, 8, &mut [&mut bob, &mut carol]).await;
     group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
-    // As if 9,999 entries waited, with room for two messages by their size.
+    // As if 9,999 entries of one group waited, with room for two messages by
+    // their size.
     let room = i64::try_from(hello(&mut alice).len() * 2).expect("a length");
     sqlx::query(
-        "UPDATE messaging.queues SET waiting = 9999, waiting_bytes = 100 * 1024 * 1024 - $1 \
-         WHERE device_key_id = $2",
+        "UPDATE messaging.members SET waiting = 9999, waiting_bytes = 50 * 1024 * 1024 - $1 \
+         WHERE device_key_id = $2 AND group_id = $3",
     )
     .bind(room)
     .bind(&bob.id.as_bytes()[..])
+    .bind(&[7_u8; 32][..])
     .execute(&site.pool)
     .await
     .expect("fill");
@@ -1081,9 +1264,15 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     // He may have missed that a device was revoked.
     let refused = say(&site, &mut bob, 7).await;
     refused.assert_refused(409, "fell_behind");
+    // The other group still reaches him.
+    open(&mut alice, 8);
+    let sent = say(&site, &mut alice, 8).await;
+    sent.assert(StatusCode::NO_CONTENT);
+    assert_eq!(kinds(&bob).await, ["message", "message"]);
 
     // The welcome that brings him back gets in, and so do a notice and the
     // commit that takes him out of the other group.
+    open(&mut alice, 7);
     let returning = change(&mut alice, &[&bob], &[&bob]);
     let returned = commit(&site, &alice, 7, &returning).await;
     returned.assert(StatusCode::OK);
@@ -1097,6 +1286,7 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     let removed = commit(&site, &alice, 8, &removal).await;
     removed.assert(StatusCode::OK);
     let all = [
+        "message",
         "message",
         "welcome",
         "device_revoked",
@@ -1114,7 +1304,7 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     assert_eq!(kinds(&bob).await, ["message"]);
 
     // The bytes count too, up to the last one.
-    sqlx::query("UPDATE messaging.queues SET waiting = 0")
+    sqlx::query("UPDATE messaging.members SET waiting = 0")
         .execute(&site.pool)
         .await
         .expect("fewer entries");
@@ -1124,4 +1314,36 @@ async fn a_device_with_a_full_queue_falls_behind_and_nobody_else_hears_of_it(poo
     }
     assert_eq!(kinds(&bob).await, ["message", "message"]);
     assert_eq!(queue(&site, &bob).await["fell_behind"], behind);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_that_is_added_again_finds_no_more_room_than_before(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol] = [1, 2, 3].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
+    let sent = say(&site, &mut alice, 7).await;
+    sent.assert(StatusCode::NO_CONTENT);
+    let removal = change(&mut alice, &[], &[&bob]);
+    let removed = commit(&site, &alice, 7, &removal).await;
+    removed.assert(StatusCode::OK);
+    merge(&mut alice);
+    let returning = change(&mut alice, &[&bob], &[]);
+    let returned = commit(&site, &alice, 7, &returning).await;
+    returned.assert(StatusCode::OK);
+    merge(&mut alice);
+    let room = async |entries: i64| {
+        let used = "UPDATE messaging.members SET waiting = waiting + $1 WHERE device_key_id = $2";
+        let used = sqlx::query(used).bind(10_000 - entries);
+        let used = used.bind(&bob.id.as_bytes()[..]).execute(&site.pool);
+        used.await.expect("fill");
+    };
+    // The message, the commit and the welcome wait: room for one more.
+    room(4).await;
+    for _ in 0..2 {
+        let sent = say(&site, &mut alice, 7).await;
+        sent.assert(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(waiting(&site, &bob).await.len(), 4);
+    let behind = queue(&site, &bob).await["fell_behind"].clone();
+    assert_eq!(behind, json!([hex(&[7; 32])]));
 }

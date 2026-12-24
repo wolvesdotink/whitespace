@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
@@ -13,6 +14,7 @@ import type { AccountApi, PublicProfile } from "../session/controller";
 import { problemOfThrown } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
+import { type NameOf, namesIn } from "./group";
 import type { Thread, ThreadLine } from "./store";
 import { OpeningState, useConversations } from "./useConversations";
 
@@ -23,15 +25,42 @@ const MOST = 20;
 
 type Message = Extract<ThreadLine, { kind: "message" }>;
 
+/** The sentences about the one other person of a direct chat. */
+const DIRECT = {
+  guess: "report.messagesGuess",
+  message: "report.message",
+  elsewhere: "report.messagesOther",
+  unproven: "report.messagesUnproven",
+  block: "report.messagesBlock",
+} as const satisfies Record<string, MessageId>;
+
+/** Those of a group, where a message stands with who sent it. */
+const GROUP = {
+  guess: "report.groupGuess",
+  message: "report.groupMessage",
+  elsewhere: "report.groupOther",
+  unproven: "report.groupUnproven",
+  block: "report.groupBlock",
+} as const satisfies Record<keyof typeof DIRECT, MessageId>;
+
 /**
- * The form that reports messages that `account` sent: it lists them to choose
- * from, and says what leaves the device and what the other person can guess.
- * The report holds the chosen messages and nothing else of the conversation.
+ * The form that reports messages of `place`, a group or, with their account as
+ * `other`, one person: it lists them to choose from, and says what leaves the
+ * device and what who sent them can guess. The report holds the chosen
+ * messages, all of one person, and nothing else of the conversation.
  */
-export function ReportMessagesScreen({ api, account }: { api: AccountApi; account: string }) {
+export function ReportMessagesScreen({
+  api,
+  place,
+  other,
+}: {
+  api: AccountApi;
+  place: string;
+  other: string | null;
+}) {
   const intl = useIntl();
-  const leave = useLeave(`/conversation/${account}`);
-  const { store, phase, people } = useConversations(api, account);
+  const leave = useLeave(other === null ? `/group/${place}` : `/conversation/${place}`);
+  const { store, phase, people } = useConversations(api, other);
   const [most, setMost] = useState(LINES);
   const [thread, setThread] = useState<Thread | null>(null);
   const [chosen, setChosen] = useState<readonly Message[]>([]);
@@ -39,25 +68,28 @@ export function ReportMessagesScreen({ api, account }: { api: AccountApi; accoun
   useEffect(() => {
     if (phase !== "ready") return;
     let live = true;
-    store.read(account, most).then(
+    store.read(place, most).then(
       (read) => live && setThread(read),
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [store, account, phase, most]);
-  const byline = people.get(account);
+  }, [store, place, phase, most]);
 
-  if (phase !== "ready" || byline === undefined || thread === null) {
+  if (phase !== "ready" || thread === null) {
     return (
       <ActionScreen testID="report" back={leave}>
         <OpeningState store={store} phase={phase === "ready" ? "loading" : phase} problem={null} />
       </ActionScreen>
     );
   }
-  const name = isolate(nameOf(byline, intl));
-  const conversation = chosen[0]?.conversation ?? null;
+  const there = other === null ? store.namedIn(place, thread.lines) : undefined;
+  const nameOf = namesIn(people, intl, there);
+  const words = other === null ? GROUP : DIRECT;
+  const name = other === null ? "" : nameOf(other);
+  const { account = null, conversation = null } = chosen[0] ?? {};
+  const byline = people.get(account ?? "");
   return (
     <ReportScreen
       subject={{ kind: "messages", account, conversation }}
@@ -81,17 +113,19 @@ export function ReportMessagesScreen({ api, account }: { api: AccountApi; accoun
       choose={({ sending, changed }) => (
         <>
           <Text>{intl.formatMessage({ id: "report.messagesWhat" })}</Text>
-          <Text>{intl.formatMessage({ id: "report.messagesGuess" }, { name })}</Text>
+          <Text>{intl.formatMessage({ id: words.guess }, { name })}</Text>
           <MessageChoice
             sent={thread.lines.flatMap((line) =>
-              line.kind === "message" && line.account === account ? line : [],
+              line.kind === "message" && line.account !== api.account ? line : [],
             )}
             chosen={chosen}
             onChoose={(next) => {
               setChosen(next);
               changed();
             }}
+            words={words}
             name={name}
+            nameOf={nameOf}
             disabled={sending}
           />
           {thread.earlier && (
@@ -103,40 +137,49 @@ export function ReportMessagesScreen({ api, account }: { api: AccountApi; accoun
           )}
         </>
       )}
-      after={byline.kind === "profile" && <BlockOffer api={api} profile={byline.profile} />}
+      after={
+        byline?.kind === "profile" && (
+          <BlockOffer api={api} profile={byline.profile} words={words.block} />
+        )
+      }
     />
   );
 }
 
-/** The messages that the other person `sent`, of which one conversation's go in a report. */
+/** The messages that others `sent`, of which those of one person in one conversation go in a report. */
 function MessageChoice({
   sent,
   chosen,
   onChoose,
+  words,
   name,
+  nameOf,
   disabled,
 }: {
   sent: readonly Message[];
   chosen: readonly Message[];
   onChoose: (chosen: readonly Message[]) => void;
+  words: typeof DIRECT | typeof GROUP;
+  /** The other person of a direct chat. In a group no sentence here needs one. */
   name: string;
+  nameOf: NameOf;
   disabled: boolean;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   // The hub takes a message only with what proves that it was sent.
   const offered = sent.filter(({ text, evidence }) => text !== null && evidence != null);
-  const words = ({ text, photo }: Message) => {
+  const heard = ({ text, photo }: Message) => {
     if (photo === undefined) return isolate(text ?? "");
     return text
       ? intl.formatMessage({ id: "messages.photoOf" }, { description: isolate(text) })
       : intl.formatMessage({ id: "timeline.imageWithoutAlt" });
   };
   const full = chosen.length >= MOST;
-  const conversation = chosen[0]?.conversation;
-  const elsewhere = ({ conversation: other }: Message) =>
-    conversation !== undefined && other !== conversation;
-  const other = offered.some(elsewhere);
+  const [first] = chosen;
+  const elsewhere = ({ account, conversation }: Message) =>
+    first !== undefined && (account !== first.account || conversation !== first.conversation);
+  const others = offered.some(elsewhere);
   const question = intl.formatMessage({ id: "report.messagesQuestion" });
   return (
     <View
@@ -147,7 +190,7 @@ function MessageChoice({
     >
       <Text variant="label">{question}</Text>
       {offered.length === 0 ? (
-        <Text>{intl.formatMessage({ id: "report.messagesNone" }, { name })}</Text>
+        <Text>{intl.formatMessage({ id: "report.messagesNone" })}</Text>
       ) : (
         <Text tone="muted">
           {intl.formatMessage({ id: "report.messagesMost" }, { most: MOST })}
@@ -160,8 +203,8 @@ function MessageChoice({
             key={message.key}
             testID="report-message"
             label={intl.formatMessage(
-              { id: "report.message" },
-              { date: dateOf(message.at), text: words(message) },
+              { id: words.message },
+              { name: nameOf(message.account), date: dateOf(message.at), text: heard(message) },
             )}
             checked={checked}
             disabled={disabled || (!checked && (full || elsewhere(message)))}
@@ -175,20 +218,28 @@ function MessageChoice({
       <View
         testID="report-messages-why"
         aria-live="polite"
-        style={full || other ? { gap: theme.space.sm } : { position: "absolute" }}
+        style={full || others ? { gap: theme.space.sm } : { position: "absolute" }}
       >
-        {other && <Text>{intl.formatMessage({ id: "report.messagesOther" }, { name })}</Text>}
+        {others && <Text>{intl.formatMessage({ id: words.elsewhere }, { name })}</Text>}
         {full && <Text>{intl.formatMessage({ id: "report.messagesFull" }, { most: MOST })}</Text>}
       </View>
       {offered.length < sent.length && (
-        <Text tone="muted">{intl.formatMessage({ id: "report.messagesUnproven" }, { name })}</Text>
+        <Text tone="muted">{intl.formatMessage({ id: words.unproven }, { name })}</Text>
       )}
     </View>
   );
 }
 
 /** The way to block who sent the messages, once the hub has the report. */
-function BlockOffer({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
+function BlockOffer({
+  api,
+  profile,
+  words,
+}: {
+  api: AccountApi;
+  profile: PublicProfile;
+  words: MessageId;
+}) {
   const intl = useIntl();
   const { blockStore } = storesFor(api);
   const { account, handle } = profile;
@@ -197,7 +248,7 @@ function BlockOffer({ api, profile }: { api: AccountApi; profile: PublicProfile 
   return (
     <>
       {block.kind === "ready" && !block.on && (
-        <Text>{intl.formatMessage({ id: "report.messagesBlock" }, { name: isolate(name) })}</Text>
+        <Text>{intl.formatMessage({ id: words }, { name: isolate(name) })}</Text>
       )}
       <BlockControl store={blockStore} account={account} handle={handle} name={name} api={api} />
       <StateNotice store={blockStore} account={account} />

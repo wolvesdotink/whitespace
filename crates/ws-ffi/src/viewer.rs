@@ -1,5 +1,6 @@
 //! What a viewer keeps to verify what the hub serves.
 
+mod drafts;
 mod stored;
 mod terms;
 
@@ -13,7 +14,7 @@ use ws_protocol::directory::{
 };
 use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::{Block, KeyStatus};
-use ws_protocol::story::{PublishedStory, StoryContent};
+use ws_protocol::story::{PublishedStory, Story, StoryContent};
 use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
     SignedDerivation, TimeFloor, UnixTime, VerifiedDerivation, VerifiedManifest,
@@ -661,28 +662,9 @@ impl ViewerState {
             now,
         )?;
         let record = published.publication().contents();
-        let verified = published.post();
-        let contents = verified.contents();
-        let manifest = published.manifest().map(|m| m.contents());
-        let blocks = contents
-            .blocks()
-            .iter()
-            .map(|b| block_view(b, manifest))
-            .collect();
-        Ok(VerifiedPost {
-            post_id: verified.id().to_bytes().to_vec(),
-            post_id_text: verified.id().to_text(),
-            account: contents.account().as_bytes().to_vec(),
-            account_text: hex(contents.account().as_bytes()),
-            signer_key_id: verified.signer().as_bytes().to_vec(),
-            created_at: contents.created_at().as_secs(),
-            received_at: record.received_at().as_secs(),
-            published_at: record.published_at().as_secs(),
-            language: contents.language().map(|l| l.as_str().to_owned()),
-            paid_partnership: contents.paid_partnership(),
-            manifest_id_text: contents.manifest().map(|id| id.to_text()),
-            blocks,
-        })
+        let manifest = published.manifest().map(|manifest| manifest.contents());
+        let times = [record.received_at(), record.published_at()];
+        Ok(post_view(published.post(), manifest, times))
     }
 
     /// Verifies the derivation the hub signed for `original`, 33 bytes, the
@@ -1009,7 +991,7 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        story_view(&published, mention.as_deref())
+        published_story_view(&published, mention.as_deref())
     }
 
     /// Verifies the story `requested_story`, 33 bytes, that a moderation
@@ -1055,7 +1037,7 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        story_view(&published, mention.as_deref())
+        published_story_view(&published, mention.as_deref())
     }
 
     /// Verifies the provider entry `envelope` the hub's directory served
@@ -1090,11 +1072,30 @@ impl ViewerState {
     }
 }
 
-/// What a client shows of a verified story.
-fn story_view(published: &PublishedStory, mention: Option<&[u8]>) -> Result<VerifiedStory> {
+/// What a client shows of a verified story that the hub published.
+fn published_story_view(
+    published: &PublishedStory,
+    mention: Option<&[u8]>,
+) -> Result<VerifiedStory> {
     let record = published.publication().contents();
-    let contents = published.story();
     let manifest = published.manifest().map(|m| m.contents());
+    let times = [
+        record.received_at(),
+        record.published_at(),
+        published.expires_at(),
+    ];
+    let story = (published.id(), published.story());
+    story_view(story, manifest, times, mention)
+}
+
+/// What a client shows of a verified story, which the hub received, published
+/// and ends at these times.
+fn story_view(
+    (id, contents): (ContentId, &Story),
+    manifest: Option<&Manifest>,
+    [received_at, published_at, expires_at]: [UnixTime; 3],
+    mention: Option<&[u8]>,
+) -> Result<VerifiedStory> {
     let content = match contents.content() {
         StoryContent::Text(text) => VerifiedStoryContent::Text {
             text: text.text().to_owned(),
@@ -1126,12 +1127,12 @@ fn story_view(published: &PublishedStory, mention: Option<&[u8]>) -> Result<Veri
         }
     };
     Ok(VerifiedStory {
-        story_id_text: published.id().to_text(),
+        story_id_text: id.to_text(),
         account_text: hex(contents.account().as_bytes()),
         created_at: contents.created_at().as_secs(),
-        received_at: record.received_at().as_secs(),
-        published_at: record.published_at().as_secs(),
-        expires_at: published.expires_at().as_secs(),
+        received_at: received_at.as_secs(),
+        published_at: published_at.as_secs(),
+        expires_at: expires_at.as_secs(),
         language: contents.language().map(|l| l.as_str().to_owned()),
         paid_partnership: contents.paid_partnership(),
         content,
@@ -1162,6 +1163,31 @@ fn comment_view(
         received_at: received_at.map(UnixTime::as_secs),
         language: contents.language().map(|l| l.as_str().to_owned()),
         text: contents.text().to_owned(),
+    }
+}
+
+/// The post `verified` with the times at which the hub received and published
+/// it.
+pub(super) fn post_view(
+    verified: &ws_protocol::post::VerifiedPost,
+    manifest: Option<&Manifest>,
+    [received_at, published_at]: [UnixTime; 2],
+) -> VerifiedPost {
+    let contents = verified.contents();
+    let blocks = contents.blocks().iter();
+    VerifiedPost {
+        post_id: verified.id().to_bytes().to_vec(),
+        post_id_text: verified.id().to_text(),
+        account: contents.account().as_bytes().to_vec(),
+        account_text: hex(contents.account().as_bytes()),
+        signer_key_id: verified.signer().as_bytes().to_vec(),
+        created_at: contents.created_at().as_secs(),
+        received_at: received_at.as_secs(),
+        published_at: published_at.as_secs(),
+        language: contents.language().map(|l| l.as_str().to_owned()),
+        paid_partnership: contents.paid_partnership(),
+        manifest_id_text: contents.manifest().map(|id| id.to_text()),
+        blocks: blocks.map(|block| block_view(block, manifest)).collect(),
     }
 }
 

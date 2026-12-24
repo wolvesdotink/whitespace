@@ -1,8 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text } from "@whitespace/ui";
+import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { MESSAGE_BACKUP_PATH } from "../messages/routes";
 import type { ReplacementStore, Settled } from "./replacement";
 
 /** Which paper counts, and the one thing to do now. */
@@ -30,7 +32,21 @@ export function ReplacementOutcome({
 }) {
   const intl = useIntl();
   const [busy, setBusy] = useState(false);
+  const [resealing, setResealing] = useState(false);
+  const [left, setLeft] = useState<Awaited<ReturnType<ReplacementStore["reseal"]>>>(null);
+  const { navigate } = useRouter();
   const [title, help, next] = SENTENCES[said.kind];
+  const behind = said.kind === "replaced" && said.behind === true;
+  const reseal = async () => {
+    if (resealing) return;
+    setResealing(true);
+    setLeft(null);
+    const answer = await store.reseal();
+    setResealing(false);
+    setLeft(answer);
+    // The page of the backup asks for both.
+    if (answer === "no_words") navigate(MESSAGE_BACKUP_PATH);
+  };
   const press = async () => {
     if (said.kind !== "waiting") {
       if (said.kind !== "refused") store.dismiss();
@@ -47,7 +63,17 @@ export function ReplacementOutcome({
       <Text role="alert" variant="label">
         {intl.formatMessage({ id: title })}
       </Text>
-      <Text>{intl.formatMessage({ id: help })}</Text>
+      <Text>{intl.formatMessage({ id: behind ? "replace.behindHelp" : help })}</Text>
+      {behind && left === "behind" && (
+        <Text role="alert">{intl.formatMessage({ id: "replace.stillBehind" })}</Text>
+      )}
+      {behind && left !== null && typeof left === "object" && <ProblemNotice problem={left} />}
+      {behind && (
+        <PillButton
+          label={intl.formatMessage({ id: resealing ? "replace.resealing" : "replace.reseal" })}
+          onPress={() => void reseal()}
+        />
+      )}
       {said.kind === "waiting" && said.problem !== null && <ProblemNotice problem={said.problem} />}
       <PillButton
         label={intl.formatMessage({ id: busy ? "replace.asking" : next })}

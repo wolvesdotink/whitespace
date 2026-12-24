@@ -11,6 +11,7 @@ import { useSystemBack } from "../components/systemBack";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { type Change, ChangeNotice, useChange } from "../members/useChange";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -25,7 +26,7 @@ import { dateOf } from "../statements/sentences";
 import { ActsFor, nameOfOwn } from "./ActsFor";
 import type { TermsInput } from "./api";
 import { sidesOf } from "./requests";
-import { reportRequestHref, requestsPath } from "./routes";
+import { reportRequestHref, requestsPath, threadHref } from "./routes";
 import { TermsForm } from "./TermsForm";
 import { saysTheSame, TermsText, type Who } from "./TermsText";
 import { draftOf, type TermsDraft } from "./termsDraft";
@@ -212,8 +213,8 @@ export function TermsScreen({
       ) : (
         <Versions {...{ api, request, organisation, shown, change, who }} read={again} />
       )}
-      {/* What this app cannot show, nobody replaces unseen. */}
-      {newest?.terms !== null && !removed && (
+      {/* What this app cannot show, nobody replaces unseen, and the form knows no prices. */}
+      {newest?.terms !== null && (newest?.terms.payment ?? null) === null && !removed && (
         <PillButton
           label={intl.formatMessage({
             id: newest === undefined ? "collaborations.write.first" : "collaborations.write.new",
@@ -224,6 +225,12 @@ export function TermsScreen({
             setWriting(true);
           }}
           disabled={change.busy}
+        />
+      )}
+      {MESSAGES_OFFERED && (
+        <PillButton
+          label={intl.formatMessage({ id: "collaborations.thread.title" })}
+          {...linkTo(threadHref(request, organisation))}
         />
       )}
       {project !== null && (
@@ -499,7 +506,9 @@ function Sign({
 }) {
   const intl = useIntl();
   const { confirming, ask, cancel, close, trigger } = useConfirmation(change.failed);
-  const { number } = version;
+  const { number, terms } = version;
+  // Prices make the project public later (section 5 of decision 0011).
+  const made = terms?.payment == null ? "none" : "paid";
   const theirs = version.signatures[otherSide(side)];
   if (theirs === "failed" || theirs === "gone")
     return <Text>{intl.formatMessage({ id: "collaborations.sign.unconfirmed" })}</Text>;
@@ -526,7 +535,7 @@ function Sign({
             ]),
         intl.formatMessage(
           { id: `collaborations.sign.${theirs === "verified" ? "holds" : "waits"}` },
-          { number, who, project: project === null ? "none" : "made" },
+          { number, who, project: project === null ? made : "made" },
         ),
       ].join(" ")}
       confirmLabel={intl.formatMessage({ id: "collaborations.sign.sign" })}

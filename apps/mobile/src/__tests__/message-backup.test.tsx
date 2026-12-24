@@ -1,15 +1,23 @@
 // The question whether a device keeps a backup of its messages, the page that
-// turns it on and off, and what a sign-out does with it, on a made-up backup.
+// turns it on and off, what a sign-out does with it and what a sign-in brings
+// back, on a made-up backup.
 // What a backup holds is tested in packages/crypto.
 
-import type { BackupHalt } from "@whitespace/crypto";
+import type { BackupHalt, Restored } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
+import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { AppState } from "react-native";
 import AccountScreen from "../app/account";
+import SignInScreen from "../app/sign-in-with-phrase";
+import type { BothWords, Resealed } from "../devices/replacement";
 import { BackupScreen } from "../messages/BackupScreen";
 import { ConversationScreen } from "../messages/ConversationScreen";
+import { ConversationsScreen } from "../messages/ConversationsScreen";
+import { MESSAGES_PATH } from "../messages/routes";
 import type { AccountApi, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { storesFor } from "../state/accountStores";
 import { memoryApi, profileOf } from "../testing/memoryApi";
 import { noMessages } from "../testing/noMessages";
 import { confirmSignOut } from "../testing/phrase";
@@ -29,7 +37,8 @@ jest.mock("../session/SessionProvider", () => ({
     const [, draw] = useReducer((n: number) => n + 1, 0);
     const { state } = mockSession;
     const signOut = (prepare: Prepare) => mockSession.signOut(prepare).then(draw);
-    return { state, actions: { signOut, getState: () => mockSession.state } };
+    const signIn = async () => null;
+    return { state, actions: { signIn, signOut, getState: () => mockSession.state } };
   },
 }));
 
@@ -75,7 +84,7 @@ function device(
       ok: true,
       backups: [...(now.on ? ["own"] : []), ...world.others].map((device_key_id) => ({
         ...{ device_key_id, own: device_key_id === "own", size: 1 },
-        ...{ written_at: AT, recipient: "" },
+        ...{ written_at: AT, recipient: "", behind: false },
       })),
     }),
     delete: async (id = "own") => {
@@ -195,17 +204,18 @@ it("deletes the backups of other devices once this one is no longer new", async 
   expect(screen.queryByTestId("backup-others")).toBeNull();
 });
 
+const signedIn = (api: AccountApi, problem: Problem | null = null): SessionState => ({
+  status: "signed_in",
+  ...{ record: "1", account: api.account, api, problem },
+  ...{ step: "done", phraseDue: false, storageKept: null, busy: null },
+});
+
 /** The account page, whose sign-out ends the session once nothing stops it. */
 async function account(api: AccountApi) {
-  const signedIn = (problem: Problem | null): SessionState => ({
-    status: "signed_in",
-    ...{ record: "1", account: api.account, api, problem },
-    ...{ step: "done", phraseDue: false, storageKept: null, busy: null },
-  });
-  mockSession.state = signedIn(null);
+  mockSession.state = signedIn(api);
   mockSession.signOut = async (prepare) => {
     const problem = await prepare();
-    mockSession.state = problem === null ? { status: "loading" } : signedIn(problem);
+    mockSession.state = problem === null ? { status: "loading" } : signedIn(api, problem);
   };
   await renderScreens(api, { index: AccountScreen });
   await press(en["account.signOut"]);
@@ -231,4 +241,147 @@ it("signs out a device without messages and loads no messenger for it", async ()
   await account({ ...api, holdsMessages: async () => false });
   expect(mockSession.state.status).toBe("loading");
   expect(openMessages).not.toHaveBeenCalled();
+});
+
+type Came = Awaited<ReturnType<AccountApi["restoreMessages"]>>;
+const came = (...results: Restored["result"][]): Came => ({
+  ok: true,
+  value: results.map((result, n) => ({ device: `${n}`, writtenAt: AT - n, result })) as Restored[],
+});
+const unreachable: Came = { ok: false, problem: { kind: "unreachable" } };
+
+/**
+ * Signs in with the words on a device whose hub has a backup, and shows the
+ * list of messages. `answers` are what the tries come to, one after the other.
+ */
+async function signIn(...answers: (Came | Promise<Came>)[]) {
+  const { api, openMessages } = device({ answered: true }, { others: ["a"] });
+  const typed: string[] = [];
+  const back: AccountApi = {
+    ...api,
+    newestBackup: async () => ({ ok: true, value: AT }),
+    restoreMessages: async (_messages, phrase) => {
+      typed.push(phrase);
+      return answers.shift() ?? came("whole");
+    },
+  };
+  mockSession.state = signedIn(back);
+  await renderScreens(back, {
+    index: SignInScreen,
+    "your-messages": () => <ConversationsScreen api={back} />,
+    "message-backup": () => <BackupScreen api={back} />,
+  });
+  await fireEvent.changeText(await screen.findByTestId("phrase"), WORDS);
+  await press(en["signIn.submit"]);
+  await act(() => router.push(MESSAGES_PATH));
+  return { api: back, typed, openMessages };
+}
+
+const type = async () => fireEvent.changeText(await screen.findByTestId("phrase"), WORDS);
+const leaveApp = () =>
+  act(async () => {
+    const { calls } = jest.mocked(AppState.addEventListener).mock;
+    for (const state of ["background", "active"] as const) {
+      for (const [, changed] of calls) changed(state);
+    }
+  });
+
+it("brings the messages back after a sign-in with the words, and says up to when", async () => {
+  let end = (_: Came) => {};
+  const slow = new Promise<Came>((resolve) => {
+    end = resolve;
+  });
+  await signIn(slow);
+  expect(
+    await screen.findByText(/^Your messages up to Jan 15, 2027.* are coming back/),
+  ).toBeOnTheScreen();
+  await act(async () => end(came("other_phrase", "whole")));
+  expect(await screen.findByText(/^Messages up to Jan 15, 2027.* are back/)).toBeOnTheScreen();
+  expect(screen.getByText(en["messages.restore.earlier"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  await press(en["devices.dismiss"]);
+  expect(screen.queryByTestId("restore")).toBeNull();
+});
+
+it("asks about a backup below the conversations while the notice of a restore stands", async () => {
+  const { api } = await signIn();
+  const messages = await api.openMessages();
+  Object.defineProperty(messages.backup, "state", {
+    value: { ...messages.backup.state, answered: false },
+  });
+  await screen.findByText(/^Messages up to .* are back/);
+  await act(() => storesFor(api).conversations.look());
+  const order = () =>
+    screen.getAllByTestId(/^(chat|backup-question)$/).map((one) => one.props["testID"]);
+  await waitFor(() => expect(order()).toEqual(["chat", "backup-question"]));
+  await press(en["devices.dismiss"]);
+  expect(order()).toEqual(["backup-question", "chat"]);
+});
+
+it("tries once more with the same words, and after that asks for them and says why", async () => {
+  const { typed } = await signIn(unreachable, came("partly"));
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(/^Messages up to .* are back/)).toBeOnTheScreen();
+  expect(screen.getByText(en["messages.restore.missing"])).toBeOnTheScreen();
+  expect(typed).toEqual([WORDS, WORDS]);
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(en["messages.restore.wordsAgain"])).toBeOnTheScreen();
+  expect(typed).toHaveLength(2);
+  await type();
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(screen.queryByText(en["messages.restore.missing"])).toBeNull());
+  expect(typed).toHaveLength(3);
+});
+
+it("lets go of the words once the person leaves the app", async () => {
+  const { typed } = await signIn(unreachable);
+  await screen.findByText(en["problem.unreachable"]);
+  await leaveApp();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(en["messages.restore.wordsAgain"])).toBeOnTheScreen();
+  expect(typed).toEqual([WORDS]);
+});
+
+it("loads no messenger after a sign-in to an account without a backup", async () => {
+  const { api, openMessages } = device();
+  mockSession.state = signedIn(api);
+  await renderScreens(api, { index: SignInScreen });
+  await type();
+  await press(en["signIn.submit"]);
+  await act(async () => {});
+  expect(openMessages).not.toHaveBeenCalled();
+});
+
+it("changes a backup of the words from before on its page, which asks for both", async () => {
+  const { api } = device({ answered: true }, { others: ["a"] });
+  const messages = await api.openMessages();
+  const { list } = messages.backup;
+  let behind = true;
+  messages.backup.list = async () => {
+    const listed = await list();
+    if (!listed.ok) return listed;
+    return { ok: true, backups: listed.backups.map((one) => ({ ...one, behind })) };
+  };
+  const asked: BothWords[] = [];
+  const reseal = async (words: BothWords): Promise<Resealed> => {
+    asked.push(words);
+    if (words.old !== "old") {
+      return { which: "old", problem: { kind: "sign_in", why: "other_root_key" } };
+    }
+    behind = false;
+    return { behind };
+  };
+  await settings({ ...api, replacement: { ...api.replacement, reseal } });
+  const field = (id: "messages.restore.oldWords" | "messages.restore.newWords", words: string) =>
+    fireEvent.changeText(screen.getByLabelText(en[id]), words);
+  await screen.findByTestId("earlier-words");
+  await field("messages.restore.oldWords", "typo");
+  await field("messages.restore.newWords", "new");
+  await press(en["replace.reseal"]);
+  expect(await screen.findByText(en["signIn.error.other_root_key"])).toBeOnTheScreen();
+  await field("messages.restore.oldWords", "old");
+  await press(en["replace.reseal"]);
+  await waitFor(() => expect(screen.queryByTestId("earlier-words")).toBeNull());
+  expect(asked.at(-1)).toEqual({ old: "old", fresh: "new" });
 });

@@ -845,6 +845,18 @@ impl CollaborationTerms {
     pub fn parts(&self) -> Vec<TermsPart> {
         self.0.parts.iter().cloned().map(TermsPart).collect()
     }
+
+    /// The side that pays for the parts with a price, 1 or 2, if one has one.
+    #[wasm_bindgen(getter)]
+    pub fn payer(&self) -> Option<u8> {
+        self.0.payer
+    }
+
+    /// The commission in hundredths of a percent, if a part has a price.
+    #[wasm_bindgen(getter, js_name = commissionRate)]
+    pub fn commission_rate(&self) -> Option<u16> {
+        self.0.commission_rate
+    }
 }
 
 /// One part of the terms.
@@ -875,6 +887,12 @@ impl TermsPart {
     #[wasm_bindgen(getter)]
     pub fn shows(&self) -> String {
         self.0.shows.clone()
+    }
+
+    /// Its price in euro cents, if it has one.
+    #[wasm_bindgen(getter)]
+    pub fn price(&self) -> Option<u32> {
+        self.0.price
     }
 }
 

@@ -91,6 +91,8 @@ export interface WorkerFixtures {
   messages: boolean;
   /** Whether projects can be made public and organisations followed and post. `true` gets a stack of its own. */
   pages: boolean;
+  /** Whether the app offers requests to work together. `true` gets a stack of its own. */
+  collaborations: boolean;
   stack: Stack;
 }
 
@@ -186,12 +188,22 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   recordings: [false, { scope: "worker", option: true }],
   messages: [false, { scope: "worker", option: true }],
   pages: [false, { scope: "worker", option: true }],
+  collaborations: [false, { scope: "worker", option: true }],
   stack: [
     async (
-      { hubEnv, hubOrigin, hubHandlers: handlers, ownComputer, recordings, messages, pages },
+      {
+        hubEnv,
+        hubOrigin,
+        hubHandlers: handlers,
+        ownComputer,
+        recordings,
+        messages,
+        pages,
+        collaborations,
+      },
       use,
     ) => {
-      const own = handlers || ownComputer || recordings || messages || pages;
+      const own = handlers || ownComputer || recordings || messages || pages || collaborations;
       if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !own) {
         await use(sharedStack());
         return;
@@ -204,6 +216,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         recordings,
         messages,
         pages,
+        collaborations,
       });
       try {
         await use(stack);

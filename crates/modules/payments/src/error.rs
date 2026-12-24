@@ -35,6 +35,10 @@ pub(crate) enum Code {
     GoalWordsInvalid,
     GoalWordsRemoved,
     NothingShown,
+    PaidWorkClosed,
+    PartNotFound,
+    PartPaid,
+    PartsLimitReached,
 }
 
 impl From<crate::Error> for Failure {
@@ -97,6 +101,10 @@ impl RefusalCode for Code {
             Self::GoalWordsInvalid => "goal_words_invalid",
             Self::GoalWordsRemoved => "goal_words_removed",
             Self::NothingShown => "nothing_shown",
+            Self::PaidWorkClosed => "paid_work_closed",
+            Self::PartNotFound => "part_not_found",
+            Self::PartPaid => "part_paid",
+            Self::PartsLimitReached => "parts_limit_reached",
         }
     }
 
@@ -104,10 +112,11 @@ impl RefusalCode for Code {
         match self {
             Self::Malformed => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::PaymentNotFound | Self::ProjectNotFound | Self::NothingShown => {
-                StatusCode::NOT_FOUND
-            }
-            Self::NotTheOwner => StatusCode::FORBIDDEN,
+            Self::PaymentNotFound
+            | Self::ProjectNotFound
+            | Self::NothingShown
+            | Self::PartNotFound => StatusCode::NOT_FOUND,
+            Self::NotTheOwner | Self::PaidWorkClosed => StatusCode::FORBIDDEN,
             Self::CountryNotSupported | Self::AmountTooSmall | Self::GoalWordsInvalid => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
@@ -125,6 +134,8 @@ impl RefusalCode for Code {
             | Self::GoalOpen
             | Self::GoalEnded
             | Self::GoalWordsRemoved
+            | Self::PartPaid
+            | Self::PartsLimitReached
             | Self::SupportClosed => StatusCode::CONFLICT,
             Self::PaymentsOff | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }

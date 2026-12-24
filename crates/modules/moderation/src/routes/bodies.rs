@@ -52,8 +52,9 @@ pub struct NewReport {
     /// For a report of what the other side wrote in a request to work together:
     /// the id of the request, 32 lowercase hex digits. Only the two sides
     /// report it. The report is about the title and the brief, if that side
-    /// sent the request, and about the newest terms it wrote, as they are when
-    /// the hub takes it.
+    /// sent the request, about the newest terms it wrote, and about the words of
+    /// the drafts that the hub keeps of it, also of a story that ran, and its
+    /// answers to those of the other side, as they are when the hub takes it.
     #[serde(default)]
     pub collaboration_request_id: Option<String>,
     /// For a report of messages: the id of their conversation, 64 lowercase
@@ -419,6 +420,9 @@ pub struct CasePost {
     /// Absent for a post without one, deleted or withheld.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// `true` if it has the hub's mark of `marked_as_ad`. Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// The post envelope in base64url without padding, null when gone.
     pub post: Option<String>,
     /// The publication record in base64url without padding, null when gone.
@@ -469,6 +473,9 @@ pub struct CaseStory {
     pub author: Option<String>,
     /// Whether the hub serves the story now.
     pub state: CaseStoryState,
+    /// As in `CasePost`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// The story envelope in base64url without padding, null when gone.
     pub story: Option<String>,
     /// The publication record in base64url without padding, null when gone.
@@ -995,9 +1002,9 @@ pub struct ComplaintReceived {
 pub struct NewDecision {
     /// What the moderator decides.
     pub outcome: Outcome,
-    /// For `removed`, `warned` and `topic_removed` only, and then required: whether the
-    /// content is illegal or breaks the guideline. A topic only breaks the
-    /// guideline.
+    /// For `removed`, `warned`, `topic_removed` and `marked_as_ad` only, and then
+    /// required: whether the content is illegal or breaks the guideline. For a
+    /// topic and for the mark only `guideline`.
     #[serde(default)]
     pub ground: Option<Ground>,
     /// For the ground `illegal` only, and then required: the law the
@@ -1456,7 +1463,8 @@ pub struct OwnReportDecision {
     /// What was decided.
     pub outcome: Outcome,
     /// For `removed` and `warned`, whether the content is illegal or against
-    /// the guideline, and `guideline` for `topic_removed`; otherwise null.
+    /// the guideline, and `guideline` for `topic_removed` and
+    /// `marked_as_ad`; otherwise null.
     pub ground: Option<Ground>,
     /// Whether automated means decided. Always false: a person decides.
     pub automated: bool,

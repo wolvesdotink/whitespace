@@ -21,9 +21,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt as _;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, Caller, DeviceKeyRecord, KeyDirectory, LookupError,
-    LookupFuture, MessageTagger, ModuleRegistry, Problem, RequestVerifier, Standing,
-    UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, BlockCheck, Caller, CollaborationRequests, DeviceKeyRecord,
+    HeldRequest, KeyDirectory, LookupError, LookupFuture, MessagePushes, MessageTagger,
+    ModuleRegistry, Problem, ReportedRequest, RequestPlace, RequestVerifier, Standing,
+    ThreadPeople, UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::SymmetricKey;
 use ws_protocol::{AccountId, KeyId, TaggedFields, UnixTime};
@@ -47,6 +48,12 @@ pub struct World {
     pub suspended: HashMap<AccountId, UnixTime>,
     pub devices: HashMap<KeyId, DeviceKeyRecord>,
     pub blocks: HashSet<(AccountId, AccountId)>,
+    /// Who belongs to the thread of each request.
+    pub threads: HashMap<[u8; 16], ThreadPeople>,
+    /// Who sent a message, and the devices it waits for.
+    pub arrived: Vec<(AccountId, Vec<KeyId>)>,
+    /// The devices that read their queue.
+    pub read: Vec<KeyId>,
     /// The hub clock, in seconds since the Unix epoch.
     pub clock: u64,
 }
@@ -143,6 +150,25 @@ impl AccountStanding for Others {
     }
 }
 
+impl MessagePushes for Others {
+    fn arrived<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        sender: &'a AccountId,
+        devices: &'a [KeyId],
+    ) -> LookupFuture<'a, ()> {
+        let mut devices = devices.to_vec();
+        devices.sort_unstable();
+        self.world().arrived.push((*sender, devices));
+        answer(())
+    }
+
+    fn read<'a>(&'a self, _: &'a mut PgConnection, device: &'a KeyId) -> LookupFuture<'a, ()> {
+        self.world().read.push(*device);
+        answer(())
+    }
+}
+
 impl BlockCheck for Others {
     fn blocked_among<'a>(
         &'a self,
@@ -163,6 +189,71 @@ impl BlockCheck for Others {
         _: &'a AccountId,
     ) -> LookupFuture<'a, [bool; 2]> {
         not_asked()
+    }
+}
+
+impl CollaborationRequests for Others {
+    fn request_places<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a dyn AccountStanding,
+        _: &'a dyn BlockCheck,
+        _: &'a AccountId,
+        _: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], RequestPlace)>> {
+        not_asked()
+    }
+
+    fn reported_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: &'a AccountId,
+        _: bool,
+    ) -> LookupFuture<'a, Option<ReportedRequest>> {
+        not_asked()
+    }
+
+    fn held_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Option<HeldRequest>> {
+        not_asked()
+    }
+
+    fn withhold_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        not_asked()
+    }
+
+    fn lift_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        not_asked()
+    }
+
+    fn thread_people<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ThreadPeople> {
+        answer(
+            self.world()
+                .threads
+                .get(request)
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -274,7 +365,9 @@ impl Site {
             .with_request_verifier(others.clone())
             .with_account_standing(others.clone())
             .with_block_check(others.clone())
+            .with_collaboration_requests(others.clone())
             .with_message_tagger(others.clone())
+            .with_message_pushes(others.clone())
             .with_key_directory(others.clone());
         let (router, _) = registry.router().split_for_parts();
         Self {

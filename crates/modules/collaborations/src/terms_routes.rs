@@ -229,11 +229,11 @@ pub(crate) fn version_view(version: Version) -> CollaborationVersion {
     }
 }
 
-fn malformed(detail: &'static str) -> Failure {
+pub(crate) fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
-fn request_id(path: PathId) -> Result<[u8; 16], Failure> {
+pub(crate) fn request_id(path: PathId) -> Result<[u8; 16], Failure> {
     path_id(path, "A request id is 32 lowercase hex digits.")
 }
 
@@ -255,6 +255,7 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             by: part.by.into(),
             last_day: part.last_day,
             shows: text(&part.shows, SHOWS_MAX)?,
+            price: None,
         })
     };
     Ok(TermsFields {
@@ -273,6 +274,7 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             .into_iter()
             .map(part)
             .collect::<Result<_, Failure>>()?,
+        payment: None,
         extensions: Vec::new(),
     })
 }
@@ -346,8 +348,7 @@ async fn write_collaboration_terms(
     let input: CollaborationTermsInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is a JSON object with the terms, their number and a note.")
     })?;
-    let note = parse_text(&input.note, NOTE_MAX, LINE_BREAKS)
-        .map_err(|error| Failure::refuse(Code::InvalidNote, error.detail()))?;
+    let note = parse_note(&input.note)?;
     let fields = fields(input, request)?;
     let status = if terms::write(&state, &signed, fields, &note).await? {
         StatusCode::CREATED
@@ -407,4 +408,10 @@ async fn sign_collaboration_terms(
     terms::sign(&state, &signed, &request, input.number, &envelope).await?;
     let terms = terms::read(&state, &signed, &request).await?;
     Ok(Json(view(terms)))
+}
+
+/// The text of a note, which may be empty.
+pub(crate) fn parse_note(note: &str) -> Result<String, Failure> {
+    parse_text(note, NOTE_MAX, LINE_BREAKS)
+        .map_err(|error| Failure::refuse(Code::InvalidNote, error.detail()))
 }
