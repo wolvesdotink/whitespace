@@ -927,6 +927,48 @@ describe("profiles", () => {
   });
 });
 
+describe("a search of posts and one of projects", () => {
+  it("go out unsigned with the words and the order, and an answer is checked", async () => {
+    const { hub, api } = await signedIn();
+    const { signal } = new AbortController();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.queue("GET /posts/search", {
+      status: 200,
+      body: signedPage({ entries: ["revoked", "active"] }),
+    });
+    expect(await api.searchPosts("fern", "oldest", null, signal)).toEqual({
+      ok: true,
+      value: {
+        posts: [
+          { kind: "unverified", id: REVOKED_POST_ID },
+          expect.objectContaining({ kind: "text", author: AUTHOR }),
+        ],
+        nextCursor: null,
+      },
+    });
+    const project = { id: B, name: "Fern", description: "" };
+    const answers = [project, { ...project, id: "b/../c" }].map((one) => ({
+      status: 200,
+      body: { projects: [one], next_cursor: "n1" },
+    }));
+    for (const answer of answers) hub.queue("GET /projects/search", answer);
+    expect(await api.projects.search("fern", "newest", null, signal)).toEqual({
+      ok: true,
+      value: { items: [project], nextCursor: "n1" },
+    });
+    expect(await api.projects.search("fern", "newest", "n1", signal)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
+    const sent = hub.requests.filter(({ path }) => path.endsWith("/search"));
+    expect(sent.map(({ path, query, signed }) => [path, query, signed])).toEqual([
+      ["/posts/search", "q=fern&sort=oldest", false],
+      ["/projects/search", "q=fern&sort=newest", false],
+      ["/projects/search", "q=fern&sort=newest&cursor=n1", false],
+    ]);
+  });
+});
+
 describe("searchProfiles", () => {
   it("sends GET /profiles/search unsigned with the query and the sort", async () => {
     const { hub, api } = await signedIn();

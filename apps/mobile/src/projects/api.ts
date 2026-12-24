@@ -12,8 +12,9 @@ import {
   type SentEntry,
   type SentPage,
 } from "../members/api";
-import type { Outcome } from "../session/controller";
-import { problemOf } from "../session/problems";
+import type { Outcome, SearchOrder } from "../session/controller";
+import { problemOf, searchProblemOf } from "../session/problems";
+import type { Page } from "../state/pagedList";
 
 /** The roles, each with the rights of the ones before it. A project has one owner. */
 export const ROLES = ["contributor", "admin", "owner"] as const;
@@ -32,6 +33,12 @@ export type Project = ProjectEntry & {
 };
 /** What everyone who is signed in sees of a public project, apart from its members. */
 export type PublicProject = PublicWords & { readonly archived: boolean };
+/** A public project as the search shows it. */
+export type FoundProject = {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+};
 export interface ProjectsApi extends PagesApi<Role, ProjectEntry, Project> {
   /** Archives a project for good. Doing it twice is safe. */
   archive(id: string): Promise<Outcome<null>>;
@@ -41,6 +48,16 @@ export interface ProjectsApi extends PagesApi<Role, ProjectEntry, Project> {
   callOff(id: string): Promise<Outcome<Project>>;
   /** Reads the public page. One that is not public is gone, also for a member. */
   readPublicPage(id: string): Promise<Outcome<PublicProject>>;
+  /**
+   * One page of the public projects whose name matches `query`, by when they
+   * went public. Unsigned: the hub does not learn who searched.
+   */
+  search(
+    query: string,
+    order: SearchOrder,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<Outcome<Page<FoundProject>>>;
 }
 
 const entryOf = ({ id, name, archived_at }: SentEntry, role: Role): ProjectEntry => ({
@@ -99,6 +116,17 @@ export function projectsApi(hub: ApiClient): ProjectsApi {
       const archived = typeof archived_at === "number";
       const manages = managesPage(answer.data);
       return { ok: true, value: { name, description, links, archived, manages } };
+    },
+    search: async (query, order, cursor, signal) => {
+      const answer = await hub.get("/projects/search", {
+        query: { q: query, sort: order, ...(cursor !== null && { cursor }) },
+        signal,
+      });
+      if (!answer.ok) return { ok: false, problem: searchProblemOf(answer.error) };
+      const { projects: items, next_cursor } = answer.data;
+      return items.every(({ id, name }) => isPageId(id) && name)
+        ? { ok: true, value: { items, nextCursor: next_cursor ?? null } }
+        : { ok: false, problem: { kind: "unexpected" } };
     },
   };
 }

@@ -219,12 +219,6 @@ async fn search_refuses_bad_input(pool: PgPool) {
         ),
         // DEL (U+007F) is a control character.
         ("/profiles/search?q=ab%7Fcd", "malformed", "DEL in q"),
-        // A ninth lexeme answers 400.
-        (
-            "/profiles/search?q=aa+bb+cc+dd+ee+ff+gg+hh+ii",
-            "malformed",
-            "ninth lexeme",
-        ),
         // Short and long queries.
         ("/profiles/search?q=a", "query_too_short", "one character"),
         ("/profiles/search?q=", "query_too_short", "empty"),
@@ -288,10 +282,6 @@ async fn search_refuses_bad_input(pool: PgPool) {
     let long_q = "a".repeat(101);
     let reply = site.get(&format!("/profiles/search?q={long_q}")).await;
     reply.assert_refused(StatusCode::BAD_REQUEST, "malformed", None);
-
-    // Eight lexemes: accepted.
-    let reply = site.get("/profiles/search?q=aa+bb+cc+dd+ee+ff+gg+hh").await;
-    reply.assert_status(StatusCode::OK);
 }
 
 #[sqlx::test(migrations = false)]

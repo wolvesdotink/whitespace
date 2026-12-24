@@ -1,5 +1,6 @@
 /**
- * Whether an owner is offered to make a project public. Off until step 16 of
+ * Whether an owner is offered to make a project public, and the search looks
+ * for projects. Off until step 16 of
  * docs/decisions/0007-organisation-voice.md: until then the hub refuses it to
  * everybody. A build turns it on with `EXPO_PUBLIC_PROJECTS=on`.
  */

@@ -24,7 +24,7 @@ use crate::{search, store};
 #[utoipa::path(
     get, path = "/search", tag = "organisations",
     params(
-        ("q" = String, Query, description = "The search query, 2 to 100 characters, at most 8 terms."),
+        ("q" = String, Query, description = "The search query, 2 to 100 characters. Words past the 8th are ignored."),
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
         ("limit" = Option<u32>, Query, description = "1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),

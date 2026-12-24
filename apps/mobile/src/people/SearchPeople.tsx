@@ -6,21 +6,26 @@ import {
   type Ref,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { useIntl } from "react-intl";
 import { Keyboard, View } from "react-native";
 import type { FocusTarget } from "../components/focus";
+import { OrderButtons } from "../components/OrderButtons";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { PROJECTS_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { FoundOrganisations } from "../organisations/FoundOrganisations";
 import { BylineView } from "../page/Timeline";
 import { useShowMore } from "../page/useShowMore";
+import { FoundProjects } from "../projects/FoundProjects";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf, refusesText } from "../session/problems";
 import { storesFor, useLeaveOut, useSnapshot } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
+import type { SearchText } from "../state/useFoundList";
 import { bylineOf } from "./PeopleList";
 import { pageHref } from "./routes";
 
@@ -37,7 +42,7 @@ const accountOf = (found: Found) => found.id;
 
 type Search = {
   readonly query: string;
-  /** Counts the presses of the button: each one also asks for organisations again. */
+  /** Counts the presses of the button: each one also asks for everything else again. */
   readonly asked: number;
   readonly list: PagedList<Found>;
   /**
@@ -52,22 +57,23 @@ type Search = {
 const NO_RESULTS = new PagedList<Found>(() => Promise.reject(new Error("no search runs")));
 
 /**
- * Searches for people by name or handle, and under them for organisations by
- * name. The search runs when the person presses Enter or the button, never per
- * keystroke. The request is unsigned: the hub does not learn who searched. A
- * search that another one replaces is aborted, and nothing shows its list any more.
+ * Searches for people by name or handle, and under them for organisations and
+ * projects by name. The search runs when the person presses Enter or the
+ * button, never per keystroke. The requests are unsigned: the hub does not
+ * learn who searched. A search that another one replaces is aborted, and
+ * nothing shows its list any more.
  *
- * `onActive` tells the parent whether a search shows, and `idle` renders
- * under the form while none does.
+ * `onSearch` tells the parent which search shows, or null while none does.
+ * `below` renders under all of it.
  */
 export function SearchPeople({
   api,
-  onActive,
-  idle,
+  onSearch,
+  below,
 }: {
   api: AccountApi;
-  onActive: (active: boolean) => void;
-  idle: ReactElement;
+  onSearch: (search: SearchText | null) => void;
+  below: ReactElement;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -90,7 +96,11 @@ export function SearchPeople({
   const error = refused ? messageOf(problem).id : fieldError;
 
   const active = search !== null && !refused;
-  useLayoutEffect(() => onActive(active), [active, onActive]);
+  const query = active ? search.query : null;
+  const asked = search?.asked;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` makes a search of its own of each press, and another order of the people none.
+  const text = useMemo(() => (query === null ? null : { query }), [query, asked]);
+  useLayoutEffect(() => onSearch(text), [text, onSearch]);
 
   const stop = () => {
     running.current?.abort();
@@ -167,28 +177,14 @@ export function SearchPeople({
       </Panel>
 
       {active && (items.length > 0 || search.resorted) && (
-        <View
-          style={{
-            flexDirection: "row",
-            gap: theme.space.sm,
-            flexWrap: "wrap",
-            alignItems: "center",
+        <OrderButtons
+          orders={SORTS}
+          chosen={sort}
+          onChoose={(order) => {
+            setSort(order);
+            run(search.query, search.asked, order, true);
           }}
-        >
-          {SORTS.map(([order, label]) => (
-            <PillButton
-              key={order}
-              variant={sort === order ? "primary" : "outline"}
-              active={sort === order}
-              label={intl.formatMessage({ id: label })}
-              onPress={() => {
-                if (order === sort) return;
-                setSort(order);
-                run(search.query, search.asked, order, true);
-              }}
-            />
-          ))}
-        </View>
+        />
       )}
 
       {first.kind === "loading" && (
@@ -239,9 +235,10 @@ export function SearchPeople({
         </View>
       )}
 
-      {active && <FoundOrganisations key={search.asked} api={api} query={search.query} />}
+      {text !== null && <FoundOrganisations api={api} search={text} />}
+      {text !== null && PROJECTS_OFFERED && <FoundProjects api={api} search={text} />}
 
-      {!active && idle}
+      {below}
     </View>
   );
 }

@@ -79,6 +79,11 @@ async fn a_search_matches_the_start_of_every_word_and_reads_on(pool: PgPool) {
         ("oss", vec![]),
         ("!!", vec![]),
         ("moss'%20%7C%20w:*", vec!["Mossy Works", "Moss North"]),
+        // The ninth word does not count.
+        (
+            "mo%20mos%20moss%20mossy%20wo%20wor%20work%20works%20fern",
+            vec!["Mossy Works"],
+        ),
     ] {
         let reply = search(&site, &format!("q={query}")).await;
         assert_eq!(reply.column("organisations", "name"), names, "{query}");
@@ -118,7 +123,6 @@ async fn a_search_matches_the_start_of_every_word_and_reads_on(pool: PgPool) {
     for (query, code) in [
         ("q=m", "query_too_short"),
         ("limit=1", "malformed"),
-        ("q=a%20b%20c%20d%20e%20f%20g%20h%20i", "malformed"),
         ("q=moss&sort=handle", "malformed"),
     ] {
         let refused = search(&site, query).await;

@@ -886,6 +886,25 @@ export function memoryApi(
       const { items, nextCursor } = page(matches, cursor);
       return { ok: true, value: { profiles: items, nextCursor } };
     },
+    searchPosts: async (query, order, cursor) => {
+      requests.push(
+        `GET /posts/search?q=${query}&sort=${order}${cursor === null ? "" : `&cursor=${cursor}`}`,
+      );
+      const answer = queued<{ posts: Post[]; nextCursor: string | null }>("searchPosts");
+      if (answer !== undefined) return answer;
+      const words = query.toLowerCase().split(/\s+/);
+      const oldest = [...state.posts.values()]
+        .flat()
+        .filter((post) => {
+          if (post.kind !== "text") return false;
+          const text = post.parts.map((part) => (part.kind === "text" ? part.text : "")).join(" ");
+          const held = text.toLowerCase().split(/\s+/);
+          return words.every((word) => held.some((one) => one.startsWith(word)));
+        })
+        .sort((a, b) => publishedOf(a) - publishedOf(b));
+      const { items, nextCursor } = page(order === "oldest" ? oldest : oldest.reverse(), cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
     readProfileByHandle: async (handle) => {
       requests.push(`GET /profiles/${handle}`);
       const answer = queued<PublicProfile | null>("readProfileByHandle");
