@@ -3058,6 +3058,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications/push/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose whether your devices are woken when somebody writes to you.
+         * @description For every device of the account that has a push target, also one that
+         *     registers later. The push says neither who wrote nor what, and is the same
+         *     as for anything else. A device gets the first at once and the next only
+         *     after it read its queue, or after an hour. With `false` the hub forgets the
+         *     choice and what it noted for it.
+         */
+        put: operations["choose_messages"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications/push/news": {
         parameters: {
             query?: never;
@@ -8687,6 +8711,14 @@ export interface components {
             /** @description Whether the caller hides their membership. */
             hidden: boolean;
         };
+        /**
+         * @description Whether the account's devices are woken when somebody writes to it. Every
+         *     account starts with `false`.
+         */
+        MessageChoice: {
+            /** @description Whether they are. */
+            on: boolean;
+        };
         /** @description The body of `POST /messaging/groups/{group}/messages`. */
         MessageInput: {
             /**
@@ -10933,6 +10965,8 @@ export interface components {
             application_server_key?: string | null;
             /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
             kinds: string[];
+            /** @description Whether they are woken when somebody writes to the account. */
+            messages: boolean;
             /** @description When the account's devices are woken for something new in its list. */
             news: components["schemas"]["News"];
             /**
@@ -20363,6 +20397,51 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    choose_messages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageChoice"];
+            };
+        };
+        responses: {
+            /** @description The choice as the hub now holds it. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MessageChoice"];
+                };
+            };
+            /** @description `malformed`: the body is no choice, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `revoked`: the device was signed out meanwhile. */
+            409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

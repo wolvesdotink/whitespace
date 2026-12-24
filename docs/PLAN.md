@@ -159,7 +159,7 @@ The goal is that users leave when they are done, and that nobody gets sorted int
 
 **Enforced in the type system.** Ordering functions receive an `OrderingInput` that contains only public post attributes, the follow graph and a random seed. It has no fields for likes, comments, views or dwell time, so engagement ranking cannot compile. Principle 3 means the per-user data to build such a ranking never exists.
 
-**No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions, decisions about a person's own content, reports and complaints, and messages. A push for them goes only to who turned it on, as things happen, at most one an hour, or batched into a daily digest.
+**No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions, decisions about a person's own content, reports and complaints, and messages. A push for them goes only to who turned it on, as things happen, at most one an hour, or batched into a daily digest. A push for messages is turned on by itself. It comes at once, and the next one only after the device looked at its messages, or after an hour.
 
 Search for creators, organisations and projects follows the same rule: filters and an explicit sort, never paid placement. No list anywhere orders by money raised or by followers.
 

@@ -109,6 +109,11 @@ test("a photo goes sealed and without its place, waits for a press before the fi
   await expect(adas.getByText(text("messages.photo.asks"))).toBeVisible();
   await checkScreen(adas, "conversation with a photo that waits");
   await shoot(adas, "conversation with a photo that waits");
+  const show = await button(adas, "node.show").boundingBox();
+  const caption = await adas.getByTestId("message").getByText(LAKE).boundingBox();
+  expect((show?.y ?? 0) + (show?.height ?? 0), "the button ends above the words").toBeLessThan(
+    caption?.y ?? 0,
+  );
   expect(loads).toEqual([]);
   const before = await stored(adas);
   await button(adas, "node.show").click();

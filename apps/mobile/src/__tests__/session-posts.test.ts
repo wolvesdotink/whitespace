@@ -837,6 +837,24 @@ describe("a post by an organisation", () => {
   });
 });
 
+it("signs a sound with its title and its cover, and refuses a description of the cover over the limit", async () => {
+  const { api } = await signedIn();
+  const cover = { contentId: `01${"c0".repeat(32)}`, size: 9, altText: " A tower.\n" };
+  const file = { contentId: `01${"50".repeat(32)}`, size: 8, durationMillis: 900 };
+  const prepared = (altText: string) => {
+    const recording = { ...file, words: " Bells ", poster: null, cover: { ...cover, altText } };
+    const words = { text: "", language: null, paidPartnership: false, photos: [], recording };
+    const ways = { places: ON_PROFILE, commentsFrom: "everyone", topic: null } as const;
+    return api.preparePost({ ...words, ...ways, organisation: null }, null);
+  };
+  const sound = { ...file, title: "Bells", cover: { ...cover, altText: "A tower." } };
+  expect(prepared(cover.altText)).toMatchObject({
+    pending: { blocks: [{ kind: "sound", sound }] },
+  });
+  const over = { ok: false, fault: { code: "too_long", block: 0 } };
+  expect(prepared("a".repeat(70_000))).toEqual(over);
+});
+
 describe("posts that claim the own account", () => {
   it("verify nothing with a root key that the hub made up for the own account", async () => {
     // The hub hands this device the fixture's account id, and states a

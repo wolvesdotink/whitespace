@@ -351,7 +351,8 @@ pub async fn leave(
     Ok(tx.commit().await?)
 }
 
-/// Makes `devices` members of `group`, also those that were and come back.
+/// Makes `devices` members of `group`, also those that were and come back. What
+/// still waits for one from an earlier membership counts from the start.
 async fn add_members(
     conn: &mut PgConnection,
     group: &GroupId,
@@ -361,8 +362,13 @@ async fn add_members(
     let (keys, accounts) = columns(devices);
     let invited = devices.iter().map(|(_, account)| first.contains(account));
     sqlx::query(
-        "INSERT INTO messaging.members (group_id, device_key_id, account, invited) \
-         SELECT DISTINCT $1::bytea, d.* FROM unnest($2::bytea[], $3::bytea[], $4::bool[]) AS d \
+        "INSERT INTO messaging.members \
+             (group_id, device_key_id, account, invited, waiting, waiting_bytes) \
+         SELECT DISTINCT $1::bytea, d.*, w.* \
+         FROM unnest($2::bytea[], $3::bytea[], $4::bool[]) AS d (device, account, invited), \
+             LATERAL (SELECT count(*), coalesce(sum(octet_length(m.data)), 0) \
+                 FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id \
+                 WHERE e.device_key_id = d.device AND m.group_id = $1) AS w \
          ON CONFLICT (group_id, device_key_id) \
          DO UPDATE SET fell_behind = FALSE, leaving = FALSE, invited = EXCLUDED.invited",
     )

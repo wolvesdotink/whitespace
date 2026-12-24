@@ -54,6 +54,7 @@ export {
   type CommentToVerify,
   type DerivedObject,
   type DraftBlock,
+  type DraftCover,
   type DraftFault,
   type DraftImage,
   type DraftSound,

@@ -13417,6 +13417,84 @@
         "x-whitespace-limit-class": "push_target"
       }
     },
+    "/notifications/push/messages": {
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Choose whether your devices are woken when somebody writes to you.",
+        "description": "For every device of the account that has a push target, also one that\nregisters later. The push says neither who wrote nor what, and is the same\nas for anything else. A device gets the first at once and the next only\nafter it read its queue, or after an hour. With `false` the hub forgets the\nchoice and what it noted for it.",
+        "operationId": "choose_messages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The choice as the hub now holds it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageChoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is no choice, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`revoked`: the device was signed out meanwhile.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
+      }
+    },
     "/notifications/push/news": {
       "put": {
         "tags": [
@@ -33959,6 +34037,19 @@
           }
         }
       },
+      "MessageChoice": {
+        "type": "object",
+        "description": "Whether the account's devices are woken when somebody writes to it. Every\naccount starts with `false`.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether they are."
+          }
+        }
+      },
       "MessageInput": {
         "type": "object",
         "description": "The body of `POST /messaging/groups/{group}/messages`.",
@@ -38010,7 +38101,8 @@
         "description": "What the hub can wake, whether it wakes the caller's device, and when for\nsomething new.",
         "required": [
           "kinds",
-          "news"
+          "news",
+          "messages"
         ],
         "properties": {
           "application_server_key": {
@@ -38026,6 +38118,10 @@
               "type": "string"
             },
             "description": "The kinds of target the hub takes, `web`, `apple` and `google`, or none."
+          },
+          "messages": {
+            "type": "boolean",
+            "description": "Whether they are woken when somebody writes to the account."
           },
           "news": {
             "$ref": "#/components/schemas/News",

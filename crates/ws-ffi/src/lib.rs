@@ -115,7 +115,7 @@ pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean
 pub use error::{ClientError, ErrorCode, Result};
 pub use export::ExportRequest;
 pub use media::{
-    DraftBlock, DraftFault, DraftImage, DraftSound, DraftVideo, HUB_IMAGE_MAX_BYTES,
+    DraftBlock, DraftCover, DraftFault, DraftImage, DraftSound, DraftVideo, HUB_IMAGE_MAX_BYTES,
     HUB_IMAGE_MAX_PIXELS, HUB_IMAGE_TYPES, ObjectCheck, PostDraft, check_post_draft,
     hub_accepts_media_type, media_type_code, media_type_mime,
 };

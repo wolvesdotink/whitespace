@@ -15,7 +15,7 @@ use ws_core::{
 use crate::activity::{self, Known};
 use crate::error::{Code, Failure};
 use crate::store::{self, Stored, Subject};
-use crate::{news, push};
+use crate::{messages, news, push};
 
 /// The reads are `account_read`, as every signed read of the caller's own
 /// records. A registration has a class of its own.
@@ -31,6 +31,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(push::register_push, push::remove_push),
         ))
         .routes(limited(LimitClass::PushTarget, routes!(news::choose_news)))
+        .routes(limited(
+            LimitClass::PushTarget,
+            routes!(messages::choose_messages),
+        ))
 }
 
 /// What a notification points to. `kind` names what happened, and the

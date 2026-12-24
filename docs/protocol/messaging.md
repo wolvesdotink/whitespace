@@ -439,7 +439,7 @@ A device fetches its queue with a signed request and acknowledges entries by num
 
 A sender that gets no answer encrypts the message again with the same message id (section 9.1) and sends it again. The receivers show it once.
 
-A device whose queue is full does not block the group: the hub drops further entries for that device, remembers that the device fell behind, and tells it so at its next fetch (`fell_behind`). The device comes back through section 7.7. A welcome, a notice (section 5.5) and the commit that removes the device always get in: the first is the way back, without the second the device goes on writing to a leaf that has to go, and after the third the device has no place in the group in which it could fall behind. Until then the hub refuses its application messages in the group with `fell_behind`: among what it missed may be the notice of a revoked device, for which it would still encrypt. No sender gets a refusal for another device's queue. Section 17, question 12, covers a member who fills the queue of others on purpose.
+The room in a queue counts for each group alone (section 13.2). A device for which a group has no room left does not block the group: the hub drops further entries of the group for that device, remembers that the device fell behind in it, and tells it so at its next fetch (`fell_behind`). What its other conversations send still reaches it. The device comes back through section 7.7. A welcome, a notice (section 5.5) and the commit that removes the device always get in: the first is the way back, without the second the device goes on writing to a leaf that has to go, and after the third the device has no place in the group in which it could fall behind. Until then the hub refuses its application messages in the group with `fell_behind`: among what it missed may be the notice of a revoked device, for which it would still encrypt. No sender gets a refusal for another device's queue. Section 13.3 covers a member who fills the queue of others on purpose.
 
 ### 8.4 Stale epoch for an application message
 
@@ -447,7 +447,7 @@ The hub refuses an application message of an earlier epoch than the group's curr
 
 ### 8.5 Retention
 
-Decision: the hub keeps undelivered entries for 30 days and then drops them, and the device has fallen behind, as with a full queue. Rejected alternative: 7 days, which would lose messages for anyone who leaves a secondary device at home for a week. Section 13.2 bounds the size of a queue.
+Decision: the hub keeps undelivered entries for 30 days and then drops them, and the device has fallen behind, as with a full queue. Rejected alternative: 7 days, which would lose messages for anyone who leaves a secondary device at home for a week. Section 13.2 bounds what one group may put into a queue.
 
 ### 8.6 The ratchet tree
 
@@ -649,6 +649,8 @@ The hub signs leases for an attachment's blob, as it does for any object (storag
 Decision: attachment leases last 30 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 30 days later, or once no case needs a reported message with them any more: no lease ends early, or a sender could take an attachment away from a moderator right after a report. 30 days is also how long a queue keeps a message (section 8.3), so every device that still gets the message can load its attachment, unless the hub deleted the uploader's account or delisted the content id. A conversation has members while a device in it can send. A blob that was never uploaded gets no second lease. Rejected alternatives: 90 days, which would keep a photo that was deleted for everyone for three months. Permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
 
 When an account is deleted, its leases are not renewed, and the hosted provider drops its bytes at once (storage section 10.4). What a receiver saved on its device stays there.
+
+Known limit: whoever left a group, or was taken out of it, keeps the messages they got with the keys of their attachments, and can load those while the hub renews the leases. The provider asks nobody who downloads a content id for a membership.
 
 ## 11. Backups
 
@@ -916,7 +918,7 @@ Decision: only a member reports, by the hub's own list: an account with a device
 
 Decision: the name of a group cannot be reported in this version. It is a message of its founder with a tag like any other, but a case shows texts and photos, and a warning about a name has no words yet. Rejected alternative: to take it as a text, which would show staff and the founder a message that nobody wrote.
 
-Decision: once the hub has deleted a conversation because everybody left (section 7.8), nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation.
+Decision: once the hub has deleted a conversation because everybody left (section 7.8), nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation or leaves a group.
 
 ### 12.4 Moderation checks
 
@@ -946,6 +948,7 @@ The statement of reasons of moderation section 6: the messages the decision is a
 |---|---|
 | Sending messages (application messages) | 60 per minute per account per group, 300 per minute per account across all groups |
 | Sending commits | 10 per minute per account per group |
+| What messages, commits and new groups bring into queues | 32 MiB per day per account in all groups together, as base64url in the requests, and nothing counts as less than 6 KiB |
 | Publishing key packages | 100 per hour per device |
 | Fetching key packages | 50 requests per hour per account; 2 packages per day per source account per target device (section 6.4) |
 | The queue | 240 requests per minute per account, fetches, trees and acknowledgements of all its devices together |
@@ -966,14 +969,14 @@ The statement of reasons of moderation section 6: the messages the decision is a
 | Attachment blob (encrypted) | 100 MiB |
 | Part of a backup, sealed (section 11.4) | 1 MiB |
 | Index of a backup (section 11.3) | 512 KiB of payload, 542318 bytes sealed |
-| Queue per device | 10000 entries, or 100 MiB of them without the trees, whichever is reached first (section 8.3 names what gets in regardless) |
+| Room of one group in the queue of a device | 10000 entries, or 50 MiB of them without the trees, whichever is reached first (section 8.3 names what gets in regardless) |
 
 ### 13.3 What a hostile member can do to a group
 
 - **Commit floods.** Every commit forces the others to process it and makes messages in flight stale. The limit of 10 per minute bounds this.
 - **Broken commits.** Section 8.9.
 - **Huge groups.** The founder can fill the group with accounts, and each member with devices of its own. The limit of 100 leaves bounds the tree, and 10 devices per account (section 13.4) mean that 10 accounts can fill it.
-- **Full queues.** 60 messages a minute of 256 KiB fill the queue of an offline device in 7 minutes, in one group. Section 17, question 12.
+- **Full queues.** One account can use up the room of its group in the queues of offline devices in about a day. These devices fall behind in that group. Their direct chats and other groups keep their own room, however many groups the account shares with them. Such a device still reads everything that waits, in order, before it is up to date: at most 24 MiB from one account, and 24 MiB for each day more. Section 17, question 12, gives the reasons and the costs.
 - **Removing others.** The founder alone takes an account out (section 7.6). A hostile founder can throw everybody out, and they start another group. Any member can cut off a single device, by adding it again with a broken welcome (sections 7.6 and 8.9).
 
 ### 13.4 Devices per account
@@ -1072,7 +1075,16 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 11. **A group that cannot go on.** A commit that members refuse (section 8.9), or the loss of every device's state (section 7.7), leaves a group in which nobody can commit. Recommendation: any member device starts a replacement group. It names the old group id, takes the members from its own last good state, and leaves out the device whose commit it refused. The hub checks that the sender had a leaf in the old group, links the new one to it and tells the other members. The old group stays open until it is empty (section 7.8), since otherwise one hostile member could close a healthy group. A member that refused the same commit follows at once; any other follows after its person confirms, and its app then shows both as one conversation. The alternative is that the hub holds a commit as provisional until enough members acknowledge it (RFC 9420, section 16.12) and otherwise goes back an epoch. It repairs the group in place, but every change then waits for members who may be offline.
 
-12. **A member who fills others' queues.** The limit of section 13.2 is per device, so a hostile member of one group makes an offline device lose what all its other conversations send, and fall out of them. Recommendation: count the limit per device and group, at 2000 entries or 20 MiB, so that the damage stays in that group, with a byte budget per sender beside the message budget. The alternative is one shared limit from which the hub drops the largest group's application messages first and never commits. It stores less, and needs a rule for the messages that are missing.
+12. **A member who fills others' queues.** Decided: the limit counts per device and group, at 10000 entries or 50 MiB, and each account has one byte budget for all it sends into groups (sections 13.1 and 13.2). A text message is about 4,800 bytes, nearly all of it the signature, so 10000 of them take about 46 MiB.
+
+    There is no limit for a device as a whole. Any sum over groups is room that one group can take from another, which is the hole this closes. What the hub stores is bounded where it comes in: a message is stored once for all its recipients, so 32 MiB a day in requests is at most 24 MiB a day of data, and about 750 MiB in the 30 days that the hub keeps it. Each entry of a queue costs about 210 bytes with its indexes, which adds up only for many messages that no device can read: the smallest ones to 99 offline devices are at most 110 MiB a day, and that is why nothing counts as less than 6 KiB. Before, one account could send more than 100 GB a day. The trees of waiting welcomes count nowhere, as before: at most 2 MiB for each commit that adds a device.
+
+    Rejected:
+
+    - 2000 entries or 20 MiB. That is 66 messages a day over 30 days, and a lively group would shut out everybody who goes on a long holiday.
+    - A limit per device and sending account. An honest member would lose what another device of the same account sends, and the hub would have to keep who sent each commit.
+    - One shared limit from which the hub drops the largest group's application messages first and never commits. It stores less, needs a rule for the messages that are missing, and an account with many groups pushes the share of each down.
+    - A budget for messages alone. Commits of 1 MiB would fill what messages may not.
 
 13. **The fetch limit for devices that join or return.** Two packages a day per source account and target device (section 6.4) also bind a friend who adds a new device back to the five groups they share. A new device in 50 conversations needs 50 packages and has 11. Recommendation: do not count a package for an account that already has a leaf in the group named, or may come back by section 7.7, and allow one of those per group and device a day. The alternative is that only the person's own devices add a new device while one of them is online. It takes no exception, and leaves the person with one device waiting. The hub cannot check the claim well enough today: its tables show that a device has no leaf in a group, not that the caller left it out on purpose. One package, the last-resort one too, starts any number of groups, so an account that starts 10 groups an hour without a device could take one more package of it for each. Until this is decided there is no exception, which is enough for direct chats: each friend adds the device to one.
 
@@ -1105,7 +1117,7 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the bound of a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. The hub's tag (section 12.2) is part of step 6.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, what a revocation and a deletion do to groups and queues (section 5.5), the tree for a welcome, leaving, application messages, the room of a group in a queue, and the rate limits of section 13.1, of which those for commits and for the queue count by account alone. The hub's tag (section 12.2) is part of step 6.
 
 6. **A conversation of two.** Needs: steps 4 and 5. In two halves:
 
@@ -1117,7 +1129,7 @@ Each step is small enough for one change and states what it needs from the ones 
 7. **The app's messaging core.** Needs: step 6. In two halves:
 
    1. **The client.** Done. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts and ends conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. For a device that fell behind the conversation is over, and the person starts a new one; the other account is not told, and what it writes in the old one shows as sent. A block between the two ends nothing (section 7.2): the hub takes no message until an unblock.
-   2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until step 12. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. Not built: a push for a queue entry, so a person learns of a message only on these pages.
+   2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until step 12. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. The hub can wake a device for a message (`crates/modules/notifications/README.md`).
 
 8. **Groups.** Groups of three or more, up to 100 leaves. Needs: step 6. In parts:
 
@@ -1126,13 +1138,13 @@ Each step is small enough for one change and states what it needs from the ones 
    3. **The screens.** Done, behind the constant of step 7.
    4. **The way out of a broken group** (section 17, question 11). Not built.
 
-9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).
+9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, in direct chats and groups, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).
 
 10. **Story replies.** Done, in `ws_protocol::message`, `Messages.send` and the story viewer of the app, behind the constant of step 7. Needs: step 7.
 
-11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them (section 11.5), done; the backup in the client, done in `packages/crypto/src/messageBackup.ts`; the restore, done in `packages/crypto/src/messageRestore.ts`; what a replaced phrase does, done in `packages/crypto/src/backupPhrase.ts`; the question, the settings and the backup before a sign-out in the app, done (`apps/mobile/README.md`); the restore in the app.
+11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them (section 11.5), done; the backup in the client, done in `packages/crypto/src/messageBackup.ts`; the restore, done in `packages/crypto/src/messageRestore.ts`; what a replaced phrase does, done in `packages/crypto/src/backupPhrase.ts`; the question, the settings, the backup before a sign-out and the restore in the app, done (`apps/mobile/README.md`).
 
-12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done for direct chats (`apps/mobile/README.md`). Not built: the form for messages of a group, which the hub takes from its members. `MESSAGES_OFFERED` can go once the owner opens messages.
+12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done (`apps/mobile/README.md`). Known limit: whoever left a group, or was taken out of it, can no longer report its messages (section 12.3). `MESSAGES_OFFERED` can go once the owner opens messages.
 
 13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8.
 

@@ -420,9 +420,10 @@ export class PostDraft {
      */
     addImage(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string): void;
     /**
-     * Adds an audio block.
+     * Adds an audio block, whose cover is given by its content id or not
+     * at all.
      */
-    addSound(content_id: Uint8Array | number[], size: number, duration_millis: number, title: string): void;
+    addSound(content_id: Uint8Array | number[], size: number, duration_millis: number, title: string, cover: Uint8Array | number[] | null | undefined, cover_size: number, cover_alt_text: string): void;
     /**
      * Adds a text block.
      */
@@ -1362,7 +1363,7 @@ export interface InitOutput {
     readonly postblock_typeCode: (a: number) => number;
     readonly postblock_width: (a: number) => number;
     readonly postdraft_addImage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
-    readonly postdraft_addSound: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly postdraft_addSound: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_addVideo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_new: (a: number, b: number, c: number) => number;

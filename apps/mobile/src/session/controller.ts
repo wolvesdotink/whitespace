@@ -41,6 +41,7 @@ import type {
   PublishOptions,
   PublishProgress,
   PublishResult,
+  Restored,
   RootKey,
   SecretStore,
   Session,
@@ -559,6 +560,13 @@ export type ComposedRecording = Pick<RecordingCopy, "contentId" | "size" | "dura
     readonly size: number;
     readonly width: number;
     readonly height: number;
+  } | null;
+  /** The picture beside a sound, or `null` without one. */
+  readonly cover: {
+    readonly contentId: string;
+    readonly size: number;
+    /** As the person typed it. */
+    readonly altText: string;
   } | null;
 };
 
@@ -1094,6 +1102,14 @@ export interface AccountApi extends BlocksApi {
   openMessages(): Promise<Pick<Messages, keyof Messages>>;
   /** Whether this device ever opened its conversations. Loads no messenger. */
   holdsMessages(): Promise<boolean>;
+  /** When the hub got the newest backup of another device of the account, or `null`. Loads no messenger. */
+  newestBackup(): Promise<Outcome<number | null>>;
+  /** Brings back into `messages` what other devices backed up, with the recovery phrase as typed. */
+  restoreMessages(
+    messages: Pick<Messages, "backup">,
+    phrase: string,
+    signal: AbortSignal,
+  ): Promise<Outcome<readonly Restored[]>>;
   /**
    * Runs `use` with the root key that `phrase` opens, as the person typed it,
    * and drops the key after. With `phrase` `null` it is the one this device
@@ -1113,6 +1129,8 @@ export interface AccountApi extends BlocksApi {
   removePush(): Promise<Outcome<null>>;
   /** Chooses when the account's devices are told of news. Answers what the hub holds now. */
   chooseNews(news: components["schemas"]["News"]): Promise<Outcome<components["schemas"]["News"]>>;
+  /** Chooses whether the account's devices are told of messages. Answers what the hub holds now. */
+  chooseMessages(on: boolean): Promise<Outcome<boolean>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
   /** The words not sent, where this device keeps them (`state/keptWords.ts`). */
@@ -3869,6 +3887,22 @@ export class SessionController {
             });
             return answerOf(replaced);
           }),
+        reseal: async ({ old, fresh }) => {
+          try {
+            const phrases = { oldPhrase: old, newPhrase: fresh };
+            const options = { ...this.#options(env), ...phrases };
+            const sealed = await env.core.resealBackups(crypto, options);
+            if (sealed.ok) {
+              const { backups } = sealed;
+              if (backups === null) return { which: null, problem: { kind: "server" } };
+              return { behind: backups.behind > 0 };
+            }
+            if (sealed.step === "not_signed_in") throw new Error("no session");
+            return { which: sealed.which, problem: problemOfSignIn(sealed) };
+          } catch (error: unknown) {
+            return { which: null, problem: problemOfThrown(error) };
+          }
+        },
         resume: async () => {
           try {
             const record = await env.core.readAccountRecord(env.store);
@@ -3895,6 +3929,25 @@ export class SessionController {
         const session = this.#session;
         if (!live() || session === undefined) return false;
         return (await env.messages.load(env.core.toHex(session.deviceKeyId))).size > 0;
+      },
+      newestBackup: async () => {
+        const own = this.#session && env.core.toHex(this.#session.deviceKeyId);
+        const answer = await hub.get("/media/backups");
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const others = answer.data.backups.filter((one) => one.device_key_id !== own);
+        const newest = Math.max(...others.map((one) => one.written_at));
+        return { ok: true, value: others.length === 0 ? null : newest };
+      },
+      restoreMessages: async ({ backup }, phrase, signal) => {
+        const restored = await withRootKey(phrase, async (rootKey) => {
+          const viewer = await ownPins();
+          if (rootKey === null || viewer === null) throw new Error("no session");
+          return backup.restore(rootKey, { addresses: lookupOf(viewer), signal });
+        });
+        if (!restored.ok) return restored;
+        const { value } = restored;
+        if (value.ok) return { ok: true, value: value.backups };
+        return { ok: false, problem: problemOf(value.error, "signed") };
       },
       withRootKey,
       blockDevice: async (device, phrase) => {
@@ -3937,6 +3990,12 @@ export class SessionController {
         const answer = await hub.put("/notifications/push/news", { body: news });
         return answer.ok
           ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      chooseMessages: async (on) => {
+        const answer = await hub.put("/notifications/push/messages", { body: { on } });
+        return answer.ok
+          ? { ok: true, value: answer.data.on }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       pushChoice: () => whileLive(env.pushChoice.of(account)),
@@ -5215,11 +5274,17 @@ function draftImage(core: CryptoCore, photo: ComposedPhoto): DraftImage | null {
 
 /** `recording` as a block to sign, or `null` for words over the byte limit. */
 function draftRecording(core: CryptoCore, recording: ComposedRecording): DraftBlock | null {
+  const { size, durationMillis, poster, cover } = recording;
   const words = constructText(recording.words);
-  if (new TextEncoder().encode(words).length > MAX_TEXT_BYTES) return null;
-  const { size, durationMillis, poster } = recording;
+  const altOfCover = constructText(cover?.altText ?? "");
+  const over = (text: string) => new TextEncoder().encode(text).length > MAX_TEXT_BYTES;
+  if (over(words) || over(altOfCover)) return null;
   const file = { contentId: core.fromHex(recording.contentId), size, durationMillis };
-  if (poster === null) return { kind: "sound", sound: { ...file, title: words } };
+  if (poster === null) {
+    const beside = cover && { contentId: core.fromHex(cover.contentId), size: cover.size };
+    const picture = beside && { cover: { ...beside, altText: altOfCover } };
+    return { kind: "sound", sound: { ...file, title: words, ...picture } };
+  }
   const { width, height } = poster;
   const picture = { poster: core.fromHex(poster.contentId), posterSize: poster.size };
   const altText = words !== "" && { altText: words };

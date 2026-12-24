@@ -22,7 +22,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt as _;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, Caller, DeviceKeyRecord, KeyDirectory, LookupError,
-    LookupFuture, MessageTagger, ModuleRegistry, Problem, RequestVerifier, Standing,
+    LookupFuture, MessagePushes, MessageTagger, ModuleRegistry, Problem, RequestVerifier, Standing,
     UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::SymmetricKey;
@@ -47,6 +47,10 @@ pub struct World {
     pub suspended: HashMap<AccountId, UnixTime>,
     pub devices: HashMap<KeyId, DeviceKeyRecord>,
     pub blocks: HashSet<(AccountId, AccountId)>,
+    /// Who sent a message, and the devices it waits for.
+    pub arrived: Vec<(AccountId, Vec<KeyId>)>,
+    /// The devices that read their queue.
+    pub read: Vec<KeyId>,
     /// The hub clock, in seconds since the Unix epoch.
     pub clock: u64,
 }
@@ -140,6 +144,25 @@ impl AccountStanding for Others {
         let world = self.world();
         let hidden = |id: &&_| world.deleted.contains(id) || world.closed.contains(id);
         answer(accounts.iter().filter(hidden).copied().collect())
+    }
+}
+
+impl MessagePushes for Others {
+    fn arrived<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        sender: &'a AccountId,
+        devices: &'a [KeyId],
+    ) -> LookupFuture<'a, ()> {
+        let mut devices = devices.to_vec();
+        devices.sort_unstable();
+        self.world().arrived.push((*sender, devices));
+        answer(())
+    }
+
+    fn read<'a>(&'a self, _: &'a mut PgConnection, device: &'a KeyId) -> LookupFuture<'a, ()> {
+        self.world().read.push(*device);
+        answer(())
     }
 }
 
@@ -275,6 +298,7 @@ impl Site {
             .with_account_standing(others.clone())
             .with_block_check(others.clone())
             .with_message_tagger(others.clone())
+            .with_message_pushes(others.clone())
             .with_key_directory(others.clone());
         let (router, _) = registry.router().split_for_parts();
         Self {

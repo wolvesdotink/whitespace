@@ -1030,6 +1030,14 @@ export const operationTable = {
       }
     }
   },
+  "/notifications/push/messages": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/notifications/push/news": {
     "put": {
       "signed": true,

@@ -24,7 +24,7 @@ export function conversationHref(account: string): Href {
   return { pathname: "/conversation/[account]", params: { account } };
 }
 
-/** The form that reports messages that `account` sent. */
-export function reportMessagesHref(account: string): Href {
-  return { pathname: "/report/messages/[account]", params: { account } };
+/** The form that reports messages of `place`, the account of a person or the id of a group. */
+export function reportMessagesHref(place: string): Href {
+  return { pathname: "/report/messages/[place]", params: { place } };
 }

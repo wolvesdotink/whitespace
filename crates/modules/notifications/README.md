@@ -11,10 +11,11 @@ The module depends on no other module crate and reads no other module's tables. 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `GET /notifications/mine` | by an account | The caller's notifications, or with `organisation` those of an organisation, newest first, 110 a page | 200, 400, 401, 404 |
-| `GET /notifications/push` | by an account | What the hub can wake, whether it wakes the device that signed, and what the account chose about news | 200, 400, 401 |
+| `GET /notifications/push` | by an account | What the hub can wake, whether it wakes the device that signed, and what the account chose about news and messages | 200, 400, 401 |
 | `PUT /notifications/push` | by an account | Register where the hub wakes the device that signed | 204, 400, 401, 409, 422 |
 | `DELETE /notifications/push` | by an account | Turn the push off for the device that signed | 204, 400, 401 |
 | `PUT /notifications/push/news` | by an account | Choose when the account's devices are woken for something new | 200, 400, 401, 409 |
+| `PUT /notifications/push/messages` | by an account | Choose whether they are woken when somebody writes to the account | 200, 400, 401, 409 |
 
 Rate limit classes of `ws-api`: `account_read` for the reads, like every signed read of the caller's own records, and `push_target` for registering, removing and choosing. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
@@ -31,7 +32,7 @@ GET /notifications/mine?newer_than=4   (signed)
 
 | Code | Status | When |
 |---|---|---|
-| `malformed` | 400 | The query names `cursor` or `newer_than` more than once, the body is not a push target or not a choice, or a request to `/push` or `/push/news` has a query |
+| `malformed` | 400 | The query names `cursor` or `newer_than` more than once, the body is not a push target or not a choice, or a request to `/push`, `/push/news` or `/push/messages` has a query |
 | `invalid_cursor` | 400 | `cursor` or `newer_than` is not an id: decimal digits, at most 18 |
 | `revoked` | 409 | The device was signed out or revoked while the request ran |
 | `push_kind_unavailable` | 422 | This hub sends no push of this kind |
@@ -141,7 +142,7 @@ The table holds one row per thing that happened: a unique key on the account, th
 ```
 GET /notifications/push   (signed)
 200 {"kinds": ["web", "apple", "google"], "application_server_key": "BPx...", "registered": null,
-     "news": {"when": "off"}}
+     "news": {"when": "off"}, "messages": false}
 
 PUT /notifications/push   (signed)
 {"kind": "web", "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/..."}
@@ -170,27 +171,52 @@ A row in `push_choices` holds the choice, the newest id of the list and the id u
 
 At most one push for news goes out in an hour or a day. The daily one tells of everything since the last, and none goes out when there is nothing. If the task gets to it more than an hour late, it waits for the next day. A push for news that the push service does not take is tried again for an hour. It starts no pause, and a sign-in takes the place of one that waits, so no sign-in ever waits for news.
 
+## Messages: a push when somebody writes
+
+```
+PUT /notifications/push/messages   (signed)
+{"on": true}
+200 {"on": true}
+```
+
+An account chooses whether its devices are woken when somebody writes to it. It is off for every account at the start, and apart from the choice about news. It holds for each device with a target.
+
+The messaging module calls `ws_core::MessagePushes` in the transaction that puts a message into the queues, and `MessageTargets` here answers. So this module knows nothing of groups, and no event says who got a message. A device gets a push for the first message. It gets the next one only after it read its queue (`GET /messaging/queue`), or after an hour. Each device counts alone. The push goes 10 seconds after the message at the earliest and about 15 at the latest, and a device that reads its queue before that gets none. A page that shows a conversation reads every 5 seconds while people write, so it stays quiet.
+
+What wakes nobody:
+
+- what the account itself wrote on another device;
+- a message of somebody whom the account blocks or who blocks it, in a group too, where such a message still goes into the queue;
+- a message for a closed account;
+- a commit, a leave, a welcome or a notice: the hub knows the kind of each entry. So being added to a group wakes nobody, and the first message in it does.
+
+The hub cannot read a message. A new name of a group, or a message that an app cannot show, is a message for the hub and wakes like one with words. Then the person finds the group with its new name and no new line.
+
+A push for a message that the push service does not take is tried again for an hour. In the hour after a push for a sign-in it waits for the end of that hour. While another push waits already, a message adds none; one that comes after that push went does. A sign-in or news takes the place of a push that waits for a message, and then a read of the queue does not drop it.
+
 ## Who learns what
 
-The push service of the browser's maker, such as Google, Mozilla, Apple or Microsoft, carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened to the account. It can guess that installations woken in the same second belong to one account. A push to a phone carries the names of two texts of the app, because a closed app shows nothing by itself: see [`ws-phone-push`](../../ws-phone-push/README.md). An account that chose news has other texts than one that did not, for a sign-in too. So Apple and Google learn that the account chose it, but not which push is a sign-in. A push at the same minute each day tells any push service that the account chose the daily one, and its hour. Apple knows the hub by its team, its key and the app's id, Google by its Firebase project and service account. What else a service knows of the installation, such as its network address or the person's account there, it knows without the hub.
+The push service of the browser's maker, such as Google, Mozilla, Apple or Microsoft, carries each push and learns that this installation got one and when, which hub sent it, by its public key, and the contact in `WS_WEB_PUSH_CONTACT`. It does not learn why: the push has no content, and is the same whatever happened to the account. It can guess that installations woken in the same second belong to one account. A push to a phone carries the names of two texts of the app, because a closed app shows nothing by itself: see [`ws-phone-push`](../../ws-phone-push/README.md). An account that chose news or messages has other texts than one that chose neither, for a sign-in too. So Apple and Google learn that the account chose one of the two, but not which, nor which push is a sign-in. A push at the same minute each day tells any push service that the account chose the daily one, and its hour. Apple knows the hub by its team, its key and the app's id, Google by its Firebase project and service account. A push for a message comes 10 to 15 seconds after somebody wrote. So who sees many of these pushes and also when people send, such as the operator of both networks, can guess who writes to whom. The hub tells no push service about a group, a sender or a number, and a second message within the hour shows only if the device read its queue between. What else a service knows of the installation, such as its network address or the person's account there, it knows without the hub.
 
 The hub keeps the address of each target with the device and account it belongs to, answers no request with it and writes it to no log. Whoever knows an address can register it for a device of their own and so end the push to its owner, which is one more reason to show it to nobody.
 
-Only the account reads its own notifications. No answer counts them for anyone else, and no public answer names them. Reading writes nothing, except for an account that chose news: then the hub notes the highest id a device showed, without a time. The request log records what it records for every route, and the rate limiter keeps the caller's account in its `account_read` budget, in memory.
+Only the account reads its own notifications. No answer counts them for anyone else, and no public answer names them. Reading writes nothing, except for an account that chose news: then the hub notes the highest id a device showed, without a time.
+
+For messages the hub notes with a push target until when no other push may go, an hour after it marked the last one. Who reads the database learns from it when a message for the device came, which the queue says too, and that the device did not read since. A read of the queue clears the note, and so does turning the choice off, and nothing says when the device read. The request log records what it records for every route, and the rate limiter keeps the caller's account in its `account_read` budget, in memory.
 
 ## How long a notification stays
 
 The hub keeps the newest 500 notifications of decisions about an account, of projects that go public, of keys that new devices got and of requests to work together after a yes (`KEPT`), and the newest 12 of each kind that people cause as often as they like (`ACTIVITY_KEPT`): the eight others of what other accounts did, and what became of the account's own comments, whose two kinds count as one here, and removes older ones in the transaction that adds a new one. The two bounds do not touch each other, and the kinds together fill less than a page, so no flood of followers or comments removes a decision or takes the newest one off the first page. A notification is a pointer, and what it points to has its own retention: the statement stays at `GET /moderation/statements` whether or not its notification does.
 
-An account deletion removes every notification of the account, every one of other accounts that names it as a follower, its choice about news, and the push targets of its devices: the handler `notifications.erase_account` of `identity.account_deleted` deletes the rows, so a second run finds nothing. Until it ran, the list and the export of another account leave such a follower out.
+An account deletion removes every notification of the account, every one of other accounts that names it as a follower, its choices about news and messages, and the push targets of its devices: the handler `notifications.erase_account` of `identity.account_deleted` deletes the rows, so a second run finds nothing. Until it ran, the list and the export of another account leave such a follower out.
 
 ## Account export
 
-The module adds the section `notifications` to the account export (bundle format in `crates/modules/identity/README.md`): one record of kind `notification` for each notification the hub keeps, oldest first, with the members of the route's answer (`id`, `made_at`, `about`), also one that the list leaves out now, but none that names a deleted follower, and one of kind `push_target` for each device the hub wakes, with `device_key_id` and `kind`. An account that chose news has one of kind `push_choice`, with `news`, the choice, and `told_up_to`, the id up to which it was told. It leaves the address out, because a reader of the file must not be able to wake the device, and a revoked device whose last push waits. What became of a comment is there as `comment_decided` with the `comment_id`, whose post and state the section `comments` holds, unless the comment went with its post. So the author of a post in a private project they left still finds there that somebody commented on it and when the last one did, not who or what. Rejected: leaving it out, for which the export would have to ask the posts module about every notification.
+The module adds the section `notifications` to the account export (bundle format in `crates/modules/identity/README.md`): one record of kind `notification` for each notification the hub keeps, oldest first, with the members of the route's answer (`id`, `made_at`, `about`), also one that the list leaves out now, but none that names a deleted follower, and one of kind `push_target` for each device the hub wakes, with `device_key_id` and `kind`. An account that chose news has one of kind `push_choice`, with `news`, the choice, and `told_up_to`, the id up to which it was told. One that chose messages has one of kind `message_push_choice`, with `on`. It leaves the address out, because a reader of the file must not be able to wake the device, and a revoked device whose last push waits. What became of a comment is there as `comment_decided` with the `comment_id`, whose post and state the section `comments` holds, unless the comment went with its post. So the author of a post in a private project they left still finds there that somebody commented on it and when the last one did, not who or what. Rejected: leaving it out, for which the export would have to ask the posts module about every notification.
 
 ## What the rule of the plan means here
 
-The plan's principle "No pull-back mechanics" limits what this module may ever hold: things done to the account or decided about it, such as a decision about its content, its comment, its report or its complaint, a comment, a follow, an invitation, a project handed to it, and messages. Never a reminder to come back, a suggestion, a summary of other people's activity or anything that exists to bring a person back to the app. A notification never asks a person to return. A push goes out for a change of the account's keys, which its owner may have to act on, and for a new entry in the list only to an account that asked for it. Nothing in this module counts or ranks.
+The plan's principle "No pull-back mechanics" limits what this module may ever hold: things done to the account or decided about it, such as a decision about its content, its comment, its report or its complaint, a comment, a follow, an invitation, a project handed to it, and messages. Never a reminder to come back, a suggestion, a summary of other people's activity or anything that exists to bring a person back to the app. A notification never asks a person to return. A push goes out for a change of the account's keys, which its owner may have to act on, and for a new entry in the list or a message only to an account that asked for it. Nothing in this module counts or ranks.
 
 ## Decisions
 
@@ -225,6 +251,12 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 - **The id up to which an account was told moves when a device shows the list, for the owner to confirm.** The row does not say whether a push or a device moved it, nor when, and goes when the account turns news off. Rejected: no such note, with which the evening push announces what the person read at noon.
 - **An hour in UTC.** It is one of 24 values. At the change to summer time the push comes an hour later by the person's clock. Rejected: a time zone, which names a region; and the wished hour on the device too, a second copy that two devices can disagree on.
 - **Whether something is new is asked when the push is due.** Rejected: asking when the event comes, which misses a block or an unfollow after it.
+- **A push for messages is a choice of its own, off at the start, for the owner to confirm.** Rejected: one choice for news and messages, with which who wants to answer a friend is also told of every follower.
+- **At once, and the next only after the device read its queue or after an hour, for the owner to confirm.** Rejected: the rule for news, at most one an hour whatever happens, with which nobody can hold a conversation; a push for each message, with which a stranger rings a phone all night; and no second one before a read, with which who only glanced at the first misses what comes hours later. A stranger can still ring once an hour until the person blocks them.
+- **Each device counts alone.** Rejected: a read on one device that settles all, with which a laptop left open on a conversation silences the phone in the person's pocket.
+- **A push waits 10 seconds, in which a read drops it.** Rejected: a note of when each device last read its queue, which the hub keeps nowhere, and sending in the same second, with which a phone rings for the conversation that it shows.
+- **The same general text as for news.** Rejected: "You have a new message", a text for each cause, by which Apple and Google learn the cause; and sealed content in every push, which only a browser or an extension of the iPhone app could open, and for which the hub would have to keep a key of each browser. The device cannot ask the hub before it shows a push: the browser's worker holds no key, and a phone shows the text without starting the app.
+- **The messaging module asks in its own transaction, through a port.** Rejected: an event, which the outbox keeps after its delivery, so that it would list who got a message and when.
 - **A handler marks, a task sends.** The marks cost one statement, so a push service that is down holds up neither the outbox nor an account's erasure. Rejected: sending in the handler, where a round of the outbox waits for its slowest delivery.
 - **One push an hour per device, 30 tries, kept by the service for 14 days, for the owner to confirm.** The first sign-in is told of at once. Rejected: a push per sign-in, which lets somebody with the 24 words fill the owner's screen until they turn the pushes off; and dropping the sign-ins within the hour, which would hide the second one.
 - **A revoked device gets a last push, one that signs out gets none.** The person who signs out is at the device. Rejected: removing the target at every revocation, which lets a thief silence the owner's devices.
@@ -234,4 +266,4 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 
 ## Not here
 
-Each is a later change: the half of the phone app that registers and holds the texts; quiet hours; email; settings per kind; a push for the list of an organisation; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in what happened before its kind existed; messages, and a push for one: they are off, and wait in a queue for each device, not in this list. Likes make none on purpose: their total stays where the author reads it.
+Each is a later change: the half of the phone app that registers and holds the texts; quiet hours; email; settings per kind; settings per conversation; a push for the list of an organisation; a notification of a reversal to the author, the writer and the reporters, which needs an event of the moderation module that does not exist yet; filling in what happened before its kind existed. Messages stand in no list here: they wait in a queue for each device. Likes make none on purpose: their total stays where the author reads it.

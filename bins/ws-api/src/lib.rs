@@ -463,6 +463,10 @@ pub fn state(
         .with_message_checker(franking_keys.clone())
         .with_message_tagger(franking_keys)
         .with_conversations(ws_messaging::ConversationRecords)
+        .with_message_pushes(ws_notifications::MessageTargets(
+            Box::new(ws_social::SocialBlockCheck::new()),
+            Box::new(IdentityDirectory::new()),
+        ))
         .with_message_attachments(MediaRecords)
 }
 
