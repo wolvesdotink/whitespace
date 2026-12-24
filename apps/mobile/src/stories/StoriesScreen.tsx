@@ -23,6 +23,8 @@ import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { OwnViews } from "../views/OwnViews";
+import { useSeen } from "../views/useSeen";
 import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./advance";
 import { StoryFrame } from "./StoryFrame";
 import { useShownStories } from "./useStories";
@@ -55,9 +57,10 @@ const web = Platform.OS === "web";
  * and stands still while it loads or after it failed. A video story
  * starts without sound, as the text and image stories start their time,
  * and moves on when it ends. After the last
- * story the screen closes. Nothing is sent when a story shows or moves
- * on. The device remembers that it was opened, for the story row's ring
- * (`OpenedStories`), a story that this version cannot show once it says so.
+ * story the screen closes. The device remembers that a story was opened,
+ * for the story row's ring (`OpenedStories`), a story that this version cannot show once it says so,
+ * and reports that it was seen with other stories, later (`SeenStore`).
+ * Nothing is sent when it moves on.
  *
  * On the account's own stories, "Delete story" deletes the one on screen
  * after a question. The next story shows then, or the one before it, with
@@ -199,6 +202,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           ready,
         };
   useAdvance(advanceStory, paused || !focused, () => go(1));
+  useSeen(api, "stories", ready && account !== api.account ? shownId : undefined);
 
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id);
@@ -316,11 +320,14 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         )}
         {body}
         {account === api.account && story !== undefined && (
-          <DeleteStory
-            key={story.id}
-            onAsk={() => setPlaying(false)}
-            onDelete={() => deleteStory(story.id)}
-          />
+          <View style={{ gap: theme.space.sm }}>
+            <OwnViews key={story.id} api={api} kind="stories" id={story.id} />
+            <DeleteStory
+              key={story.id}
+              onAsk={() => setPlaying(false)}
+              onDelete={() => deleteStory(story.id)}
+            />
+          </View>
         )}
         {account !== api.account && read.kind === "ready" && story !== undefined && (
           <ReportStory id={story.id} author={read.name} onAsk={() => setPlaying(false)} />

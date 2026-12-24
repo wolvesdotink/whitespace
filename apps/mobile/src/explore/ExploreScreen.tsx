@@ -34,7 +34,7 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const theme = useTheme();
   const focused = useIsFocused();
-  const { images, likes, blockStore } = storesFor(api);
+  const { images, likes, seen, blockStore } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   const [searching, setSearching] = useState(false);
 
@@ -70,6 +70,7 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
     <Timeline
       testID="explore-sample"
       images={{ store: images, active: focused }}
+      onSeen={(id) => seen.saw("posts", id)}
       startRef={start}
       header={<SearchPeople api={api} onActive={setSearching} idle={sampleHeading} />}
       items={searching ? [] : items}

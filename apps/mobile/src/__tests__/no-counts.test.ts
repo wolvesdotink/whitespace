@@ -38,6 +38,10 @@
 // post, and who, is the author's alone: `readLikers` is an owner-only slot,
 // and `total` passes only where the author's list reads and shows it.
 //
+// How often a post or a story was viewed is its author's alone too:
+// `readOwnViews` and the component that shows its answer, `OwnViews`, are
+// owner-only slots.
+//
 // The cost page is the one screen that shows a number of accounts, and it
 // is no account's count: the hub publishes the accounts it held when it
 // closed each month, a platform total that names nobody (costs module
@@ -157,9 +161,14 @@ function namesIn(path: string, text: string): Found[] {
 // a count of who saw them. `viewer` is the option that passes that state to
 // `readPostComments`. `sharesFigures`, `shares_figures` to the hub, says yes or no: whether the terms of a
 // collaboration have a side share its figures. It holds no figure.
+// `minimumViewTime` and `viewAreaCoveragePercentThreshold` are what a
+// `FlatList` calls the time and the share of the screen after which a row
+// counts as on screen.
 const PLATFORM_NAMES = new Set([
   "viewBox",
   "View",
+  "minimumViewTime",
+  "viewAreaCoveragePercentThreshold",
   "viewer",
   "createViewerState",
   "deleteViewerState",
@@ -180,6 +189,8 @@ const OWNER_SLOTS = new Set([
   "readBlocks",
   "removeFollower",
   "readLikers",
+  "readOwnViews",
+  "OwnViews",
   "readUsage",
   "stored_byte_seconds",
   "storedByteSeconds",
@@ -412,6 +423,57 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     file: "apps/mobile/src/state/blocks.ts",
     name: "readBlocks",
     reason: "The owner's blocks, kept private in the store to leave those accounts out of lists.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readOwnViews",
+    reason:
+      "Signs GET /posts/views and /stories/views, which answer only for the signer's own content.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "counts",
+    reason: "The hub's ViewCounts: the views of the signer's own posts or stories.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "views",
+    reason: "The number of one of them.",
+  },
+  {
+    file: "apps/mobile/src/views/OwnViews.tsx",
+    name: "OwnViews",
+    reason: "Declares the line with the number, for the screens that only the author opens.",
+  },
+  {
+    file: "apps/mobile/src/views/OwnViews.tsx",
+    name: "readOwnViews",
+    reason: "Reads the number for that line.",
+  },
+  {
+    file: "apps/mobile/src/views/OwnViews.tsx",
+    name: "count",
+    reason: "The value of the number in its sentence.",
+  },
+  {
+    file: "apps/mobile/src/views/OwnViews.tsx",
+    name: "views",
+    reason: "Holds the number the hub answered last.",
+  },
+  {
+    file: "apps/mobile/src/views/OwnViews.tsx",
+    name: "setViews",
+    reason: "Sets it.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "OwnViews",
+    reason: "The views of the author's own post, above the list that answers only its author.",
+  },
+  {
+    file: "apps/mobile/src/stories/StoriesScreen.tsx",
+    name: "OwnViews",
+    reason: "The views of the account's own story, which only that account's viewer shows.",
   },
   {
     file: "apps/mobile/src/people/PeopleList.tsx",

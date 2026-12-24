@@ -5,7 +5,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { FeedScreen } from "../feed/FeedScreen";
 import { imagePost, memoryApi, NODE, photo, profileOf } from "../testing/memoryApi";
-import { renderScreens } from "../testing/screens";
+import { renderScreens, showRows } from "../testing/screens";
 import { VisitorPost } from "../visitor/VisitorPost";
 
 const en = MESSAGES.en;
@@ -32,10 +32,7 @@ it("asks below the photo once pressed, keeps the blur after a no, and shows ever
   const fetched = () => memory.requests.filter((request) => request.startsWith("GET /v1/objects/"));
   await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> }, "/");
   await screen.findAllByText("Walker");
-  await fireEvent(screen.getByTestId("home-feed"), "viewableItemsChanged", {
-    viewableItems: [{ index: 0 }, { index: 1 }],
-    changed: [],
-  });
+  await showRows("home-feed", 0, 1);
   // One line and one button on each blur, and no question before a press.
   expect(await screen.findAllByText(en["node.kept"])).toHaveLength(2);
   expect(screen.getByTestId("images-p1-0-placeholder", hidden)).toBeTruthy();

@@ -24,7 +24,7 @@ import {
   textPost,
   type World,
 } from "../testing/memoryApi";
-import { type Look, renderScreens } from "../testing/screens";
+import { type Look, renderScreens, showRows } from "../testing/screens";
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -354,13 +354,7 @@ describe("a post with images", () => {
   }
 
   /** Tells a list which rows are on screen, as it does after a layout. */
-  async function onScreen(testID: string, last: number) {
-    const viewableItems = Array.from({ length: last + 1 }, (_, index) => ({ index }));
-    await fireEvent(screen.getByTestId(testID), "viewableItemsChanged", {
-      viewableItems,
-      changed: [],
-    });
-  }
+  const onScreen = (testID: string, last: number) => showRows(testID, 0, last);
 
   /** The post's card: the nearest element around `text` that holds a like control. */
   function cardOf(text: string) {
@@ -505,7 +499,7 @@ describe("the author's way to who liked", () => {
     );
     await screen.findByText("My own post.");
     await fireEvent.press(screen.getByRole("button", { name: de["postMenu.label"] }));
-    expect(screen.getByRole("link", { name: "Wem dieser Beitrag gefällt" })).toBeOnTheScreen();
+    expect(screen.getByRole("link", { name: "„Gefällt mir“ und Aufrufe" })).toBeOnTheScreen();
   });
 });
 
@@ -537,7 +531,7 @@ describe("the author's list of who liked", () => {
       const row = rows[index];
       expect(row && within(row).getByText(name)).toBeOnTheScreen();
     });
-    expect(memory.requests[0]).toBe(`GET /social/post-likes/${O1}/likers`);
+    expect(memory.requests).toContain(`GET /social/post-likes/${O1}/likers`);
   });
 
   it("sets the total and the line on whom it is for as the profile sets its numbers", async () => {
@@ -661,7 +655,10 @@ describe("the author's list of who liked", () => {
     expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
     expect(screen.queryByTestId("likers-total")).toBeNull();
-    expect(memory.requests).toEqual([`GET /social/post-likes/${theirs}/likers`]);
+    expect(memory.requests).toEqual([
+      `GET /posts/views?ids=${theirs}`,
+      `GET /social/post-likes/${theirs}/likers`,
+    ]);
   });
 
   it.each([

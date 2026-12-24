@@ -243,7 +243,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const { followStore, blockStore, images, likes } = storesFor(api);
+  const { followStore, blockStore, images, likes, seen } = storesFor(api);
   useEffect(() => blockStore.watch(profile.account), [blockStore, profile.account]);
   const readBlock = useCallback(
     () => blockStore.get(profile.account),
@@ -298,6 +298,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       items={items}
       images={images}
       startRef={start}
+      onSeen={(id) => seen.saw("posts", id)}
       links={<StoriesLink api={api} account={profile.account} />}
       raised={
         blockState.kind === "ready" &&
@@ -352,12 +353,13 @@ function PostsPage({
   items,
   images,
   startRef,
+  onSeen,
   links,
   raised,
   below,
   notice,
   children,
-}: Pick<TimelineProps, "items" | "startRef"> & {
+}: Pick<TimelineProps, "items" | "startRef" | "onSeen"> & {
   profile: PublicProfile;
   list: PagedList<Post>;
   images: ImageStore;
@@ -379,6 +381,7 @@ function PostsPage({
         testID="account-timeline"
         images={{ store: images, active: focused }}
         {...(startRef !== undefined && { startRef })}
+        {...(onSeen !== undefined && { onSeen })}
         header={
           <View style={{ gap: theme.space.lg }}>
             <PageHeader

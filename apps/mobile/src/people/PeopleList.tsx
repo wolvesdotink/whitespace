@@ -22,6 +22,7 @@ import type {
 import type { PageKind, Problem } from "../session/problems";
 import { type Byline, bylinesOf, inBatches, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
+import { OwnViews } from "../views/OwnViews";
 import { FollowControl, StateNotice } from "./FollowControl";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
@@ -60,8 +61,8 @@ export type PeopleSource = { list: ListKind } | { list: "likers"; post: string }
  * accounts follows its changes, so a page opened from the list and left
  * again cannot leave the list behind.
  *
- * The list of a post's likers shows how many accounts like it, which only
- * the author sees, from the page that arrived last. The hub still counts a
+ * The list of a post's likers shows how often the post was viewed and how
+ * many accounts like it, which only the author sees, the latter from the page that arrived last. The hub still counts a
  * deleted account's like until its erasure ran, and leaves the account out
  * of the list, so its number can be larger than the rows for a while. Once
  * the last page arrived, the line says no more than the rows show, and at
@@ -103,6 +104,8 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
       }),
   );
   const snapshot = useSnapshot(list);
+  // A refresh reads the views too.
+  const [turn, setTurn] = useState(0);
   const start = useRef<FocusTarget>(null);
   useEffect(() => {
     if (kind !== "following") return;
@@ -202,9 +205,10 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
             <Text variant="title" role="heading">
               {intl.formatMessage({ id: title })}
             </Text>
-            {kind === "likers" ? (
-              // As the profile's header: the number, then whom it is for.
+            {source.list === "likers" ? (
+              // As the profile's header: the numbers, then whom they are for.
               <>
+                <OwnViews api={api} kind="posts" id={source.post} turn={turn} />
                 {stated !== null && stated > 0 && (
                   <Text variant="label" testID="likers-total">
                     {intl.formatMessage({ id: "likers.total" }, { count: stated })}
@@ -240,7 +244,13 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         }}
         status={status}
         more={listMore(snapshot, list, intl, PEOPLE_LABELS)}
-        refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
+        refresh={{
+          refreshing: snapshot.refreshing,
+          onRefresh: () => {
+            setTurn((n) => n + 1);
+            void list.refresh();
+          },
+        }}
       />
       <BottomBar>
         <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />

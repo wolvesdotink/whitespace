@@ -283,7 +283,7 @@ The list of a page is the same query for one id of each kind. The reads of the o
 
 An author reads one number for each post: how often it was viewed. For a post of an organisation its editors, admins and owners read it. Nobody reads who viewed a post, and the hub does not keep it.
 
-An app reports the posts it showed in lists, and the hub adds one to the number of each in `posts.views`, up to half a minute later (see "When a view is written"). The app decides when it showed a post; `apps/mobile/README.md` says when it does. The hub leaves out of a report:
+An app reports the posts it showed, and the hub adds one to the number of each in `posts.views`, up to half a minute later (see "When a view is written"). The app decides when it showed a post; `apps/mobile/README.md` says when it does. The hub leaves out of a report:
 
 - a post that not everyone can read: deleted, withheld by a moderator, or on no public page,
 - a post of the caller, or one they published for an organisation,

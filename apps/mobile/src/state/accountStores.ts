@@ -25,6 +25,7 @@ import { KeptWords } from "./keptWords";
 import { LikeStore } from "./likes";
 import { NodeChoices } from "./nodeChoices";
 import { PagedList, type PageReader } from "./pagedList";
+import { SeenStore } from "./seen";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
@@ -55,6 +56,8 @@ export type AccountStores = {
    * post, shared by the feed, the account pages and the own profile.
    */
   readonly likes: LikeStore;
+  /** The posts and stories this device showed and has not reported yet. */
+  readonly seen: SeenStore;
   /** What a phone keeps of the words not sent, and what the last run did not finish. */
   readonly kept: KeptWords;
   readonly draft: DraftStore;
@@ -189,6 +192,7 @@ export function storesFor(api: AccountApi): AccountStores {
     followStore,
     blockStore,
     likes,
+    seen: new SeenStore(api),
     kept,
     draft,
     storyDraft,
@@ -236,7 +240,7 @@ export function storesFor(api: AccountApi): AccountStores {
 /**
  * Ends what the stores of `api` hold beyond the page's memory, once the
  * session no longer hands `api` out: after a sign-out, a deletion, or
- * another account. The images stop downloading and release their bytes
+ * another account. What was seen and not reported is forgotten. The images stop downloading and release their bytes
  * and addresses, the draft stops publishing and frees its photos'
  * copies, and the story draft stops its request and drops its text. The rest is memory the page drops with the stores: the
  * likes hold no download and no address, and a like's answer that arrives
@@ -245,6 +249,7 @@ export function storesFor(api: AccountApi): AccountStores {
 export function endStores(api: AccountApi): void {
   const ended = stores.get(api);
   ended?.images.end();
+  ended?.seen.end();
   ended?.draft.end();
   ended?.storyDraft.end();
   ended?.kept.end();

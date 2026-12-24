@@ -689,6 +689,18 @@ export interface AccountApi {
    */
   readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
   /**
+   * Tells the hub that this device showed 1 to 50 posts or stories. The hub
+   * adds to their numbers what counts and answers alike whatever did.
+   */
+  reportSeen(kind: SeenKind, ids: readonly string[]): Promise<Outcome<null>>;
+  /**
+   * How often one of this account's posts or stories was viewed, or `null`
+   * if the hub has no such number for this account: the content is another
+   * account's, deleted, or a story that ended. An id of another form gets
+   * `null` without a request.
+   */
+  readOwnViews(kind: SeenKind, id: string): Promise<Outcome<number | null>>;
+  /**
    * One page of a post's published comments, each verified on this device,
    * or `null` if the hub publishes no such post. An id that is not a post
    * id gets `null` without a request. Unsigned, as the hub's route is: the
@@ -3146,6 +3158,28 @@ export class SessionController {
           return { ok: true, value: null };
         }
       },
+      reportSeen: async (kind, ids) => {
+        const answer = await hub.post(`/${kind}/views`, { body: { ids: [...ids] } });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readOwnViews: async (kind, id) => {
+        if (!isPostId(id)) return { ok: true, value: null };
+        const answer = await hub.get(`/${kind}/views`, { query: { ids: id } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const counts: unknown = answer.data.counts;
+        if (Array.isArray(counts) && counts.length === 0) return { ok: true, value: null };
+        const only: { readonly id?: unknown; readonly views?: unknown } | null | undefined =
+          Array.isArray(counts) && counts.length === 1 ? counts[0] : undefined;
+        const views = only?.views;
+        return only?.id === id &&
+          typeof views === "number" &&
+          Number.isSafeInteger(views) &&
+          views >= 0
+          ? { ok: true, value: views }
+          : { ok: false, problem: { kind: "unexpected" } };
+      },
       readLikers: async (postId, cursor) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         const answer = await hub.get("/social/post-likes/{post_id}/likers", {
@@ -4334,6 +4368,9 @@ const REASONS: Record<CommentReason, true> = {
 function isKnown<K extends string>(known: Record<K, true>, value: string): value is K {
   return Object.hasOwn(known, value);
 }
+
+/** What the hub counts the views of. */
+export type SeenKind = "posts" | "stories";
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */
 export const MAX_LIKES_READ = 50;
