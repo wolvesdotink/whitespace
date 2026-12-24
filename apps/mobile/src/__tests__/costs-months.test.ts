@@ -2,7 +2,7 @@
 // app makes of each answer of the hub.
 
 import { CATEGORY_NAMES, costReader, KIND_NAMES, parseCostPage } from "../costs/months";
-import { costFetch, EMPTY_LEDGER, november, page, plainMonth } from "../testing/costs";
+import { costFetch, EMPTY_LEDGER, november, page, plainMonth, STATED } from "../testing/costs";
 
 const HUB = "https://hub.example";
 
@@ -53,7 +53,7 @@ describe("a fresh read of the platform's costs", () => {
 });
 
 describe("an answer of the hub", () => {
-  const NO_MONTHS = { months: [], next: null, commission: null };
+  const NO_MONTHS = { months: [], next: null, commission: null, hosting: null, prices: null };
 
   it("turns into months whose numbers are the hub's own", async () => {
     const { fetch } = costFetch(() => ({ status: 200, body: page([november()], "2026-11") }));
@@ -108,6 +108,7 @@ describe("an answer of the hub", () => {
         atClose: 1200,
         countedOn: { year: 2026, month: 12, day: 1 },
         perAccount: eur(449n),
+        nodeShare: null,
       },
       payments: null,
     });
@@ -149,6 +150,17 @@ describe("an answer of the hub", () => {
     expect(parseCostPage(page([]))).toEqual({ ledger: "open", ...NO_MONTHS });
   });
 
+  it("reads what the operator states: the provider of an empty ledger too, and prices to their last digit", () => {
+    const { hosting } = STATED;
+    const runs = { provider: "Example Hosting", energyStatement: "https://hosting.example/energy" };
+    expect(parseCostPage({ ...EMPTY_LEDGER, hosting })?.hosting).toEqual(runs);
+    const eur = (minor: bigint, digits: number) => ({ minor, currency: "EUR", digits });
+    expect(parseCostPage({ ...page([]), ...STATED })).toMatchObject({
+      hosting: runs,
+      prices: { storedGbMonth: eur(44n, 3), servedGb: eur(10n, 2), digits: 2 },
+    });
+  });
+
   it("keeps a month the hub did not close without accounts, and one with none", () => {
     expect(parseCostPage(page([plainMonth("2026-10", "100")]))?.months[0]?.accounts).toBeNull();
     const none = {
@@ -160,6 +172,7 @@ describe("an answer of the hub", () => {
       atClose: 0,
       countedOn: { year: 2026, month: 12, day: 1 },
       perAccount: null,
+      nodeShare: null,
     });
   });
 
@@ -219,6 +232,10 @@ describe("an answer of the hub", () => {
       { ...plainMonth("2026-10", "1"), cost_per_account_minor: "1" },
     ],
     ["accounts without a cost per account", { ...november(), cost_per_account_minor: null }],
+    [
+      "a share of accounts that is no whole number",
+      { ...november(), node_share_basis_points: 1.5 },
+    ],
     ["no accounts with a cost per account", { ...november(), accounts_at_close: 0 }],
   ])("refuses %s", (_, month) => {
     // An untyped copy stands for a hub that breaks its own API, which the types forbid.
@@ -232,6 +249,11 @@ describe("an answer of the hub", () => {
     ["a currency without digits", { ...page([]), currency_digits: null }],
     ["a currency that is no code", { ...page([]), currency: "euro" }],
     ["more digits than any currency has", { ...page([]), currency_digits: 5 }],
+    [
+      "a statement at an address that is not https",
+      { ...page([]), hosting: { ...STATED.hosting, energy_statement: "javascript:alert(1)" } },
+    ],
+    ["a price with an exponent", { ...page([]), prices: { ...STATED.prices, served_gb: "1e3" } }],
     ["a next page that is no month", page([november()], "November")],
     ["a next page of an empty ledger", { ...EMPTY_LEDGER, next_before: "2026-11" }],
   ])("refuses %s", (_, wire) => {

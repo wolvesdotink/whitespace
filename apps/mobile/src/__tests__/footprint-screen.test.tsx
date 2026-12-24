@@ -1,8 +1,11 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
+import { readCostPage } from "../costs/months";
+import { CostStore } from "../costs/store";
 import { FootprintScreen } from "../footprint/FootprintScreen";
 import { parseUsagePage } from "../footprint/store";
 import type { Problem } from "../session/problems";
+import { page } from "../testing/costs";
 import { memoryApi, OWN_NODE } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
@@ -29,10 +32,20 @@ const wire = (day: string, gigabytes: number, served: string) => ({
 const DECEMBER_15 = wire("2026-12-15", 1, "52428800");
 const DECEMBER_10 = wire("2026-12-10", 0.5, "10000000");
 
+/** The public costs of a hub whose operator states `prices`, or that gives the problem. */
+const costs = (prices: typeof PRICES | Problem | null) =>
+  new CostStore(async (before) =>
+    prices !== null && "kind" in prices
+      ? { ok: false, problem: prices }
+      : readCostPage({ ...page([]), prices }, before),
+  );
+const PRICES = { stored_gb_month: "4", served_gb: "1.009" };
+
 /** Shows the screen over a hub that gives `answers` in turn: the days of a page, or a problem. */
 async function renderFootprint(
   answers: (ReturnType<typeof wire>[] | Problem)[],
   locale: "en" | "de" = "en",
+  prices: Parameters<typeof costs>[0] = PRICES,
 ) {
   const read = async (before: string | null) => {
     const answer = answers.shift() ?? [];
@@ -43,7 +56,9 @@ async function renderFootprint(
   };
   const memory = memoryApi();
   memory.queue("readNode", { ok: true, value: OWN_NODE });
-  const index = () => <FootprintScreen read={read} readNode={memory.api.readNode} />;
+  const index = () => (
+    <FootprintScreen read={read} readNode={memory.api.readNode} costs={costs(prices)} />
+  );
   await renderScreens(memory.api, { index }, "/", { locale });
   return memory;
 }
@@ -80,6 +95,40 @@ it("shows a day, then with Show more the earlier ones, and the sum of the days s
   // 1.5 GB-days over the six calendar days from the 10th to the 15th.
   expect(summary().getByText(/Average storage: 250\.0.MB/)).toBeOnTheScreen();
   expect(summary().getByText(/Total served: 62\.4.MB/)).toBeOnTheScreen();
+});
+
+it("estimates what the days shown would cost in a month, and says what the estimate is made of", async () => {
+  await renderFootprint([[DECEMBER_15], [DECEMBER_10]]);
+  const summary = () => within(screen.getByTestId("footprint-summary"));
+  // 1 GB at 4, and 30 times 0.0524288 GB at 1.009.
+  expect(await screen.findByText("Estimated cost: about €5.59 a month")).toBeOnTheScreen();
+  expect(
+    summary().getByText(
+      /^This is an estimate, .* at €4\.00 per GB a month, .* at €1\.009 per GB, .* salaries, is not in it\.$/,
+    ),
+  ).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["footprint.more"] }));
+  // Over six days: 0.25 GB at 4, and 5 times 0.0624288 GB at 1.009.
+  expect(await summary().findByText("Estimated cost: about €1.31 a month")).toBeOnTheScreen();
+  expect(screen.queryByText(en["footprint.saving"])).toBeNull();
+});
+
+it("says in German that an estimate is below a cent, and what a chosen computer would save once people can connect one", async () => {
+  mockOpen = true;
+  await renderFootprint([[DECEMBER_10]], "de", { stored_gb_month: "0.01", served_gb: "0" });
+  expect(
+    await screen.findByText(/^Geschätzte Kosten: weniger als 0,01.€ im Monat$/),
+  ).toBeOnTheScreen();
+  expect(screen.getByText(de["footprint.saving"])).toBeOnTheScreen();
+});
+
+it.each([
+  ["no price is stated", null, en["footprint.noPrices"]],
+  ["the prices do not arrive", { kind: "unreachable" }, en["problem.unreachable"]],
+] as const)("gives no estimate when %s, and says so", async (_, prices, words) => {
+  await renderFootprint([[DECEMBER_15]], "en", prices);
+  expect(await screen.findByText(words)).toBeOnTheScreen();
+  expect(screen.queryByText(/Estimated cost/)).toBeNull();
 });
 
 it("says in German what the days hold", async () => {

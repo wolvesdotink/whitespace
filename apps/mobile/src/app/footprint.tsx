@@ -1,3 +1,4 @@
+import { publicCosts } from "../costs/store";
 import { FootprintScreen } from "../footprint/FootprintScreen";
 import { parseUsagePage } from "../footprint/store";
 import { useAccountApi } from "../session/SessionProvider";
@@ -18,6 +19,7 @@ export default function FootprintRoute() {
         const answer = await api.readUsage(before);
         return answer.ok ? parseUsagePage(answer.value, before) : answer;
       }}
+      costs={publicCosts()}
     />
   );
 }
