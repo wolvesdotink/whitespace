@@ -30,7 +30,7 @@ The conventions of posts section 1 apply: the key words MUST, SHOULD and MAY, un
 
 ## 2. Overview
 
-A story is one image in the 9:16 frame, or one text card, that fills the screen and disappears 24 hours after it is posted (plan, "Stories").
+A story is one image or video in the 9:16 frame, or one text card, that fills the screen and disappears 24 hours after it is posted (plan, "Stories"). An image or a video can carry a few words, and every story can mention one account.
 
 1. For an image, the composer crops the photo to 9:16 and uploads it, and signs a media manifest that lists it and expires, as storage sections 8 and 17 describe.
 2. The composer signs the story. An image story names the manifest by manifest id and the photo by content id, as an image block of a post does.
@@ -48,6 +48,7 @@ A malicious hub, or a thief of the hub media key, can withhold a story, sign its
 - change what a story shows, its language or its label, or show it as another account's. The creator's device key signs them, and a viewer checks the record against the story (section 9).
 - make a viewer that follows this document show a story after it ended. The viewer reads the end from the signed record and compares it with its own clock (section 8).
 - keep a story live by signing its record again with a later publication time. A viewer refuses a record published 300 seconds or more after the story's created at (section 8.3), and an image story also ends with its manifest, whose expiry time the creator signed (storage section 8.1).
+- put other words on a picture, take them away or move them, or name another account than the creator mentioned (sections 7.5 and 7.6). It can hide a mention, and it can then not change whom the story mentioned.
 - show a post as a story or a story as a post. Each has its own structure type, and a viewer asks only for the one it expects.
 
 A thief of a device key can sign stories until the hub records the revocation. A story the hub received at or after that time never verifies (section 9, step 5).
@@ -112,13 +113,21 @@ Parsing, in this order:
 5. The block by posts section 8, with its errors.
 6. A block that is not a text, image or video block this version can show: another type, an audio block among them, an image with an aspect ratio this version does not know, or a block with a critical extension this version does not know: `unsupported_block`.
 7. An image block in another aspect ratio than 9:16 (code 4), a video block whose size is not 9:16 up to the rounding of one side to whole pixels (posts section 8.6), an image or a video block with manifest flag 0, or a text block with manifest flag 1: `malformed`.
-8. The extension list, strict: an unknown critical extension is `unknown_critical_extension`. Then no trailing bytes.
+8. The extension list, strict: an unknown critical extension is `unknown_critical_extension`. Then the value of each extension this version knows, in the order of the list, by the table below: a value that breaks its rule is `malformed`. Then no trailing bytes.
+
+The extensions of a story:
+
+| Type | Name | Value | Rule |
+|---|---|---|---|
+| 2 | sound over an image | | reserved, critical (section 11) |
+| 4 | words | `u8` place, then the text to the end of the value | critical; only with an image or a video block; place 1 top, 2 middle or 3 bottom; the text has 1 to 1023 bytes and follows the format rule of posts section 9.1 |
+| 5 | mention | `bytes[32]` commitment | optional; exactly 32 bytes (section 7.6) |
 
 A short read anywhere is `malformed`.
 
 The text of a text card and the alt text of an image or a video follow the format rule of posts section 9.1, and a viewer shows them by posts sections 8.3 and 8.4: plain text, no links, each bidi paragraph isolated, the alt text passed to the screen reader. A viewer lays out a text card in the typographic layouts of text posts, full screen.
 
-What a viewer may conclude from a valid story: the holder of that device key chose exactly this content for this account, in this language, with or without the label, and claims to have done so at the creation time by its clock. When the story ends is not the creator's to say (section 8).
+What a viewer may conclude from a valid story: the holder of that device key chose exactly this content for this account, with these words at this place and this mention, in this language, with or without the label, and claims to have done so at the creation time by its clock. When the story ends is not the creator's to say (section 8).
 
 A story carries no counts, no styling and nothing that asks for engagement: no poll, no question, no countdown, no reference to likes, views or followers. A later version MUST NOT add a field that holds one.
 
@@ -147,6 +156,69 @@ The video block of posts section 8.6 is a block type, and section 11 always said
 A viewer plays a video from the derivations beside the story, by posts section 10.3, and plays no longer than it shows the story. It starts silent, and MUST NOT start another account's story when the video ends.
 
 Rejected alternative: payload version 2. An old viewer would refuse the same stories, with `unknown_version`, and every new viewer would read two versions of one layout.
+
+### 7.5 Decision: the words on a picture are text in the story
+
+The words are an extension of the story with their text and one of three places. A viewer lays them over the image or the video in its own type, for as long as it shows the story, by these rules:
+
+- It shows them as posts section 8.3 shows a text block: plain text, no links, each bidi paragraph isolated. An `@` in them is a character and mentions nobody.
+- It MUST keep them readable on every picture, on a ground of its own, and at the text size the person set. Words that do not fit are shortened with an explicit indicator, and the person can open them whole.
+- A screen reader gets the words as text, after the alt text. The alt text describes the picture and does not repeat them.
+- A person can hide them to see the picture alone.
+
+The words are content of the story as the text of a card and an alt text are: the story's language is theirs, the hub checks them by the publish rule (section 10, step 3), and the reviewer of comments reads none of the three. A moderator reads them with the story (section 9).
+
+The type is critical. A viewer from before it refuses the story with `unknown_critical_extension`, as it refuses a video it cannot play, and counts it as a story it cannot show. The picture without its words could say the opposite.
+
+There is one text at one place, and no size, font, colour, angle or free position: the design is monochrome and users choose none of these for a post either. A place this version does not know is `malformed`. A later version adds one with a new critical type.
+
+Rejected alternatives:
+
+- Painting the words into the photo. It needs no change here, but no screen reader, no larger text and no translation reaches them, and a video would have to be encoded again.
+- An optional extension. An older viewer would show the picture as if nothing were missing.
+- A second block, a text block after the image. A story has one block, every version 1 reader refuses more bytes there as `malformed`, and that code says that the story is broken, not that the app is old.
+- The alt text shown on the picture. It is a description for people who do not see it, and a different text.
+
+### 7.6 Decision: a mention the mentioned person can take away
+
+A story can mention one account. The people it can name did not write the story, so the mentioned person can take their name out of it, and then nobody reads it there any more, the hub included. A signed story never changes, so the story holds a commitment and not the account id:
+
+```text
+commitment = BLAKE3_keyed(opening key, account id)
+```
+
+The opening key is 32 random bytes that the composer draws for this story alone, and the account id is the 16 bytes of storage section 5. `BLAKE3_keyed` is the keyed mode of messaging section 12.2. The opening is the account id followed by the opening key, 48 bytes. The app sends it to the hub with the story, and the hub keeps it and serves it beside the story.
+
+A viewer that verified a story with a mention, by section 9:
+
+1. Computes the commitment from the opening the hub gave. If it matches, the viewer shows the name the account has now, as a link to its page, outside the words.
+2. Without an opening, or with one of another length or that does not match, it shows the story without a name and says nothing about a mention. This is no error: a hub can always leave the opening out, so refusing the story would give it one more way to hide a story and protect nobody.
+
+The hub deletes the opening when the mentioned person takes their name out, when a block between them and the story's account begins, when the mentioned account is deleted, and with the bytes of the story. Nobody learns of a mention who cannot read the story, the mentioned person included once they left its project. The commitment that stays names nobody: without the opening key it cannot be tested against a guessed account.
+
+**Where the hub holds it.** In one place: a record of its own beside the story, with the story id, the account id and the opening key. Everything else that could hold it does not, so that deleting this record is enough:
+
+- The request that carried the opening is not kept. A hub keeps the body of a signed request for a post (posts section 12.2), and MUST NOT for a story: the story envelope and the publication record prove what was published.
+- No log line and no event holds the opening or the mentioned account. An event names the story, and whoever handles it asks for the opening that stands then.
+- What the hub writes because of the mention, a notice to the mentioned person, goes with the opening.
+- A retry of the publication brings no opening back. The hub reads the one in the request only when it publishes the story, not when it answers for a story it published before.
+- A backup made before holds the record until the backup's own end, encrypted, as it does an account that was deleted. A hub that restores one MUST apply the later deletions before it serves.
+
+What this does not promise: whoever read the opening before can have kept it, and the creator knows whom they mentioned and finds it in an account export they made while it stood.
+
+**A case about the story.** Its moderator gets the opening with the story, as long as it stands, and checks it as a viewer does. The mentioned person can report the story and take their name out in either order, and the opening goes at once, also while a case is open. The case does not lose what it is about: the report stays, with the account of a reporter who signed it and with their own words, and those words say that it is about the mention. An app that offers the report beside the mention SHOULD begin them so. From the commitment the moderator sees that the story mentioned somebody, and from the missing opening that the name is gone.
+
+Rejected: the case keeps the opening until it is decided. Any report would then hold the name against the will of the person it names, one by the creator or a stranger too, and the app could not say that the name is gone.
+
+The type is optional. A viewer from before it shows the story without the name, which is what every viewer shows after the mentioned person took it away.
+
+Rejected alternatives:
+
+- The account id in the story. Every reader of the signed bytes would find the name until the story ends, whatever the mentioned person chose, and the app would have to say so beside the button.
+- The account id in the story, and the whole story taken down when the mentioned person objects. One person could then remove the work of another without a decision of a moderator.
+- A mention the hub adds, without a signature. The hub could name anyone in anyone's story.
+- Byte ranges in the text, as posts section 9.3 plans for posts. A picture without words has no text, and a name inside a sentence cannot be taken away without breaking the sentence.
+- More than one mention. A list of names is a way to reach people who did not ask for it, and each would get a notice.
 
 ## 8. Expiry
 
@@ -215,6 +287,8 @@ A viewer that shows a story, in this order:
 11. P at or after created at plus 300 seconds: `expired`.
 12. For an image or a video, verifies the manifest by posts section 10.3, with the record's receipt time of the manifest, except that its step 6 is reversed: a manifest without an expiry time is `lasting_manifest`. Its other errors are those of posts section 10.3: `manifest_mismatch`, the errors of storage sections 6.2 and 8 such as `expired`, `wrong_signer`, `wrong_account`, `unknown_source` and `media_mismatch`.
 
+After these steps the viewer checks the opening of a mention, if the hub gave one, by section 7.6. No outcome of that check refuses the story.
+
 At the signer lookups of steps 1, 5 and 12, the viewer uses signature-authenticated key standing within the directory's freshness bound, as posts section 11 says, and one reading of its directory time floor for every time check. The reference implementation gives a viewer one entry point, `DirectoryState::verify_published_story`, which resolves the answers and runs these steps, and offers no call that runs part of them.
 
 The moderator of a case about a story reads it after its end too ([moderation requests](moderation.md), section 3.2). Their client runs the same steps with P in place of now in step 2 and for the manifest in step 12, and with now for every other check. The reference implementation does this in a call of its own, `DirectoryState::verify_story_for_case`. A viewer MUST NOT show a story by this check.
@@ -229,11 +303,14 @@ The hub MUST require a signed request of identity section 10 from the story's ac
 
 1. Verify the story by steps 5 to 12 of section 9, with the request's account in place of the record's, the receipt times it records for the story and its manifest, each signer key's standing as it recorded it, and its own clock as now, with P the time it is about to publish at. So it refuses a story whose created at lies 300 seconds or more before its clock with `expired`.
 2. For an image or a video, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step. In both cases the manifest's created at MUST lie after P minus 300 seconds, or the hub refuses the story with `expired`: an older manifest would end before the story does. The composer SHOULD send the manifest and the story together, so that the hub publishes them in one step.
-3. Check the publish rule of posts section 9.1 on the text or the alt text, and the alt text limit of posts section 9.5, with the codes of posts section 18.2.
+3. Check the publish rule of posts section 9.1 on the text or the alt text, then on the words, and the alt text limit of posts section 9.5, with the codes of posts section 18.2. Words of more than 120 grapheme clusters: `too_long`.
 4. For an image, check that the original's pixel size matches 9:16 (posts section 10.5): `aspect_mismatch`. For a video, check that it has a poster, that the scan accepted the file, that the file plays for as long and is shown at the size as the block states, and that the poster has the video's shape, with the codes of posts section 18.2 for these. The reference hub refuses the manifest of a video that plays for more than 60 seconds (`video_too_long`), so none reaches this step. For both, check that the manifest lists no original the story does not show: `unused_media`.
 5. For a story that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label`.
+6. For a story with a mention, check the opening that came with it. One that is missing, has another length than 48 bytes or does not match the commitment, and one that came for a story without a mention: `malformed`. Then `mention_refused` if the account is the story's own, is no person's account, is unknown, deleted or closed, if it is not in the project whose members alone read the story, or if a block stands between it and the story's account or the person who asks. The answer is the same for each of these and does not say which it is.
 
-Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. A story the hub refused with `expired` is not sent again: the app signs a new story, and for an image or a video a new manifest, by its clock at that moment. The hub lists a story until E by its clock, one with media only while its manifest has not expired by the same clock (storage section 17.2), and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3, for the creator's own account export, which holds what the hub still keeps, and for the moderator of a case about the story, with its media ([moderation requests](moderation.md), section 3.2).
+The hub tells the mentioned person of the mention once the story is published. Everybody may mention everybody whom no block stands between. Rejected: only people who follow the creator, which also stops most honest mentions.
+
+After these checks it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, whatever became of the opening of its mention, and it never publishes a deleted story id again. A story the hub refused with `expired` is not sent again: the app signs a new story, and for an image or a video a new manifest, by its clock at that moment. The hub lists a story until E by its clock, one with media only while its manifest has not expired by the same clock (storage section 17.2), and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3, for the creator's own account export, which holds what the hub still keeps, and for the moderator of a case about the story, with its media ([moderation requests](moderation.md), section 3.2).
 
 The hub's stories module, `crates/modules/stories`, implements this section for text, image and video stories; it takes a new video story only when the operator turned them on, and answers `unsupported_block` otherwise. For a story with media the manifest must already be published through `PUT /media/manifests/{id}` before the story is sent; publishing both in one request is a later change. A refusal is a problem details object with the code in its `code` member, as for posts.
 
@@ -250,7 +327,8 @@ What each kind of change needs:
 |---|---|
 | video | done in version 1 with the video block, type 3, of posts section 8.6 (section 7.4); a viewer from before it refuses such a story |
 | sound over an image | the critical story extension type 2, reserved for it; a version 1 viewer refuses such a story rather than show it silent |
-| text and a mention over an image | an extension of the story, critical if an older viewer must not show the image without it (section 14) |
+| words over an image or a video | done in version 1 with the critical story extension type 4 (section 7.5); a viewer from before it refuses such a story |
+| a mention | done in version 1 with the optional story extension type 5 (section 7.6); a viewer from before it shows the story without the name |
 | a field older viewers must not miss | a critical extension, or a new payload version |
 
 ## 12. Error codes
@@ -259,7 +337,7 @@ The codes of posts section 18.1, with these meanings for stories:
 
 | Code | Meaning for stories |
 |---|---|
-| `malformed` | the bytes break the format: truncated, trailing bytes, a value the rules forbid, an image or a video in another frame than 9:16, one without a manifest, a text card with one |
+| `malformed` | the bytes break the format: truncated, trailing bytes, a value the rules forbid, an image or a video in another frame than 9:16, one without a manifest, a text card with one, words on a text card, at an unknown place or without text, a commitment of another length than 32 bytes |
 | `over_limit` | a language tag or extension list above its limit |
 | `unknown_version` | an envelope or payload version the implementation does not know |
 | `unknown_critical_extension` | a critical extension of unknown type on the story or its record |
@@ -275,6 +353,8 @@ The codes of posts section 18.1, with these meanings for stories:
 | `unsupported_block` | the story's block is one this version cannot show. New in this document; posts section 18.2 uses the same code for the hub's refusal of such a block in a post |
 | `lasting_manifest` | a story with media names a manifest without an expiry time. New in this document |
 
+Of the hub alone, beside the codes of posts section 18.2: `mention_refused`, the story's account may not mention this account (section 10, step 6).
+
 ## 13. Test vectors
 
 The file `crates/ws-protocol/tests/vectors/stories-v1.json` holds machine-readable test vectors. As for the posts vectors, the vectors decide when this document and the reference implementation disagree, and the reference test checks every vector and regenerates the file on each change.
@@ -285,6 +365,7 @@ The file is JSON with these members:
 - `accounts`: account ids by name, in hex.
 - `manifests`: media manifests by name, each with its `envelope` (hex) and its manifest `id`. `story` expires 86400 seconds after its created at; `photo` is a post's manifest and never expires. `video-story` lists a video and its poster and expires as `story` does.
 - `stories`: the whole procedure of section 9 for a viewer. Each case has `name`, `description`, `record` (the publication record envelope in hex), `story` (the story envelope in hex), `manifest` (the name of the manifest envelope given, or `null`), `directory` (the directory's answers, as in posts section 19), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "expires_at": ..., "contents": ...}` with the story id, E, and the parsed fields of the story. The viewer asked for no story id and no account.
+- `mentions`: openings of mentions. Each case has `name`, `commitment`, `opening` (both in hex) and `account`, the account a viewer shows, or `null` for none.
 
 To test an implementation, run each case on the bytes, in the order of section 9, and compare with `expected`. The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds.
 
@@ -296,7 +377,7 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 
 ## 14. Open questions
 
-1. Text and a mention over an image, which the plan allows. A mention needs the account id of posts section 9.3, and the hub's review of the text.
+1. Mentions of organisations and projects. It is open who of an organisation takes a mention out, and a project has no account.
 2. A limit for the text of a text card. Until one is set, the hub applies the limits of posts section 9.5, which allow more text than a screen holds.
 3. How a brand approves a story. The creator signs a story when it runs (section 8.3), after the brand approved a draft, so the signed story differs from the draft. The brand can approve the block, and the hub compares it, as storage section 17.4 does for originals.
 4. Who signs the story of a project, which the plan leaves to phase 4.

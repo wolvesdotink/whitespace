@@ -5,7 +5,7 @@ mod support;
 
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::{Boundary, CommentAnswers, Fixture, MAX_JS_TIME, NOW, Recordings, unhex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_ffi::{BlockKind, ErrorCode, RootKey, ViewerState};
@@ -875,6 +875,8 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
         .collect();
     let cases = v["stories"].as_array().unwrap();
     let text = cases.iter().find(|c| c["name"] == "text").unwrap();
+    let opens = v["mentions"].as_array().unwrap().iter();
+    let opens = opens.clone().find(|m| m["name"] == "opens").unwrap();
     // The story's result at the system time `at` from the list of
     // `requested`, the vectors' account if `None`, for a state that learned
     // the hub's keys and pinned the account at `answered`, with answers
@@ -913,10 +915,15 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             );
             let standings = vec![answers.standing];
             let account = requested.unwrap_or(answers.account.as_bytes());
+            // Every story comes with this opening, also one that mentions nobody.
+            let mention = Some(unhex(opens["opening"].as_str().unwrap()));
             match id {
-                None => state.verify_story(&record, &story, manifest, standings, account, at),
-                Some(id) => state
-                    .verify_story_for_case(&record, &story, manifest, standings, id, account, at),
+                None => {
+                    state.verify_story(&record, &story, manifest, standings, account, mention, at)
+                }
+                Some(id) => state.verify_story_for_case(
+                    &record, &story, manifest, standings, id, account, mention, at,
+                ),
             }
         };
     let verify = |case: &Value, answered: u64, at: u64, requested: Option<&[u8]>| {
@@ -1008,6 +1015,12 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             }
         }
         assert!(!shown.paid_partnership, "{name}");
+        let words = shown.words.as_ref();
+        let words = words.map(|words| json!({ "place": words.place, "text": words.text }));
+        assert_eq!(json!(words), fields["words"], "{name}");
+        assert_eq!(json!(shown.has_mention), fields["has_mention"], "{name}");
+        let named = shown.has_mention.then(|| opens["account"].clone());
+        assert_eq!(json!(shown.mentioned_text), json!(named), "{name}");
     }
     // The text story by the viewer's clock: shown until the skew before
     // its end, refused from then on, also once the clock is set back,
@@ -1095,6 +1108,7 @@ fn an_image_story_ends_with_a_manifest_that_expires_sooner() {
             Some(f.short_story.manifest.clone()),
             vec![f.short_story.standing.clone()],
             f.account.as_bytes(),
+            None,
             at,
         )
     };

@@ -387,6 +387,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_func_story_words_fault": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_clienterror_uniffi_trait_display": {
       args: [FfiType.Handle],
       ret: FfiType.RustBuffer,
@@ -693,7 +698,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_session_sign_image_story": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.Int8, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -713,7 +718,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_session_sign_story": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.Int8, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -728,7 +733,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_session_sign_video_story": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.Int8, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -858,7 +863,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_viewerstate_verify_story": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -868,7 +873,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_viewerstate_verify_story_for_case": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -923,6 +928,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_func_sha256_text": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_func_story_words_fault": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1511,6 +1521,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_func_post_id_text(envelope: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_read_terms(terms: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_sha256_text(data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_func_story_words_fault(words: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_clienterror_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_exportrequest_generate(account: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_exportrequest_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1572,14 +1583,14 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_session_receiving_key(uniffiSelf: bigint, issuedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_seal_backup(uniffiSelf: bigint, payload: Uint8Array, backupKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_comment(uniffiSelf: bigint, postId: Uint8Array, text: Uint8Array, language: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
-    uniffi_ws_ffi_fn_method_session_sign_image_story(uniffiSelf: bigint, image: Uint8Array, manifest: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_session_sign_image_story(uniffiSelf: bigint, image: Uint8Array, manifest: Uint8Array, draft: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_manifest(uniffiSelf: bigint, draft: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_out(uniffiSelf: bigint, deviceTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_request(uniffiSelf: bigint, method: Uint8Array, path: Uint8Array, query: Uint8Array, body: Uint8Array, deviceTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
-    uniffi_ws_ffi_fn_method_session_sign_story(uniffiSelf: bigint, text: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_session_sign_story(uniffiSelf: bigint, text: Uint8Array, draft: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_story_manifest(uniffiSelf: bigint, image: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_terms(uniffiSelf: bigint, terms: Uint8Array, side: number, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
-    uniffi_ws_ffi_fn_method_session_sign_video_story(uniffiSelf: bigint, video: Uint8Array, manifest: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_session_sign_video_story(uniffiSelf: bigint, video: Uint8Array, manifest: Uint8Array, draft: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_video_story_manifest(uniffiSelf: bigint, video: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_viewerstate_new(hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_constructor_viewerstate_restore(hubRootKey: Uint8Array, stored: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -1605,9 +1616,9 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_viewerstate_verify_post(uniffiSelf: bigint, record: Uint8Array, post: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedPost: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_provider_entry(uniffiSelf: bigint, provider: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_standing(uniffiSelf: bigint, account: Uint8Array, deviceKeyId: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
-    uniffi_ws_ffi_fn_method_viewerstate_verify_story(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_viewerstate_verify_story(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedAccount: Uint8Array, mention: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_story_derivation(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedStory: Uint8Array, requestedAccount: Uint8Array, derivation: Uint8Array, systemTime: bigint, forCase: number, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
-    uniffi_ws_ffi_fn_method_viewerstate_verify_story_for_case(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedStory: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_viewerstate_verify_story_for_case(uniffiSelf: bigint, record: Uint8Array, story: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedStory: Uint8Array, requestedAccount: Uint8Array, mention: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_terms(uniffiSelf: bigint, signature: Uint8Array, standings: Uint8Array, account: Uint8Array, terms: Uint8Array, side: number, receivedAt: bigint, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ffi_ws_ffi_uniffi_contract_version(): number;
     uniffi_ws_ffi_checksum_func_check_post_draft(): number;
@@ -1619,6 +1630,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_func_post_id_text(): number;
     uniffi_ws_ffi_checksum_func_read_terms(): number;
     uniffi_ws_ffi_checksum_func_sha256_text(): number;
+    uniffi_ws_ffi_checksum_func_story_words_fault(): number;
     uniffi_ws_ffi_checksum_constructor_exportrequest_generate(): number;
     uniffi_ws_ffi_checksum_method_exportrequest_body(): number;
     uniffi_ws_ffi_checksum_constructor_messenger_open(): number;

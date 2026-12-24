@@ -3,6 +3,8 @@
 mod story;
 mod terms;
 
+pub use story::{StoryDraft, story_words_fault};
+
 use core::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

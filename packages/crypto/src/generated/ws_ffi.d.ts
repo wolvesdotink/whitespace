@@ -592,7 +592,7 @@ export class Session {
     /**
      * Signs an image story that names the manifest and its original.
      */
-    signImageStory(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string, manifest: Uint8Array | number[], language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
+    signImageStory(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string, manifest: Uint8Array | number[], draft: StoryDraft, created_at: number): SignedStory;
     /**
      * Signs the media manifest of the draft's originals at `provider`.
      */
@@ -616,7 +616,7 @@ export class Session {
     /**
      * Signs a text story.
      */
-    signStory(text: string, language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
+    signStory(text: string, draft: StoryDraft, created_at: number): SignedStory;
     /**
      * Signs the terms of a collaboration for a side, 1 or 2.
      */
@@ -627,10 +627,10 @@ export class Session {
      */
     signVideoStoryManifest(draft: PostDraft, provider: Uint8Array | number[], created_at: number): SignedManifest;
     /**
-     * Signs a video story that names the manifest. The draft holds the video
+     * Signs a video story that names the manifest. `content` holds the video
      * alone.
      */
-    signVideoStory(draft: PostDraft, manifest: Uint8Array | number[], created_at: number): SignedStory;
+    signVideoStory(content: PostDraft, manifest: Uint8Array | number[], draft: StoryDraft, created_at: number): SignedStory;
 }
 
 /**
@@ -784,6 +784,27 @@ export class StaffKey {
 }
 
 /**
+ * What a person adds to a story beside its content.
+ */
+export class StoryDraft {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A draft with the language `language`, and the paid-partnership label if
+     * `paid_partnership`.
+     */
+    constructor(language: string | null | undefined, paid_partnership: boolean);
+    /**
+     * Mentions an account, 16 bytes.
+     */
+    setMention(account: Uint8Array | number[]): void;
+    /**
+     * Puts words on the picture.
+     */
+    setWords(place: number, text: string): void;
+}
+
+/**
  * One part of the terms.
  */
 export class TermsPart {
@@ -934,6 +955,10 @@ export class VerifiedStory {
      */
     readonly expiresAt: number;
     /**
+     * Whether the story was signed with a mention.
+     */
+    readonly hasMention: boolean;
+    /**
      * The provider ids of an image story's original, hex.
      */
     readonly imageLocations: string[];
@@ -962,6 +987,10 @@ export class VerifiedStory {
      */
     readonly manifestIdText: string | undefined;
     /**
+     * The account the story mentions, hex, if the opening opened it.
+     */
+    readonly mentionedText: string | undefined;
+    /**
      * Whether the story carries the paid-partnership label.
      */
     readonly paidPartnership: boolean;
@@ -985,6 +1014,14 @@ export class VerifiedStory {
      * The video of a video story, as a block of a post.
      */
     readonly video: PostBlock | undefined;
+    /**
+     * The place of the words on the picture, if there are any.
+     */
+    readonly wordsPlace: number | undefined;
+    /**
+     * The words on the picture, if there are any.
+     */
+    readonly wordsText: string | undefined;
 }
 
 /**
@@ -1121,11 +1158,11 @@ export class ViewerState {
     /**
      * Verifies the story a moderation case names, also after its end.
      */
-    verifyStoryForCase(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_story: Uint8Array | number[], requested_account: Uint8Array | number[], system_time: number): VerifiedStory;
+    verifyStoryForCase(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_story: Uint8Array | number[], requested_account: Uint8Array | number[], mention: Uint8Array | number[] | null | undefined, system_time: number): VerifiedStory;
     /**
      * Verifies one story of an account's list.
      */
-    verifyStory(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_account: Uint8Array | number[], system_time: number): VerifiedStory;
+    verifyStory(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_account: Uint8Array | number[], mention: Uint8Array | number[] | null | undefined, system_time: number): VerifiedStory;
     /**
      * Verifies a side's signature under the terms of a collaboration.
      */
@@ -1202,6 +1239,11 @@ export function readTerms(terms: Uint8Array | number[]): CollaborationTerms;
  */
 export function sha256Text(data: Uint8Array | number[]): string;
 
+/**
+ * The code of what is wrong with the words of a story, or `undefined`.
+ */
+export function storyWordsFault(place: number, text: string): string | undefined;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -1228,6 +1270,7 @@ export interface InitOutput {
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
     readonly __wbg_signedstory_free: (a: number, b: number) => void;
     readonly __wbg_staffkey_free: (a: number, b: number) => void;
+    readonly __wbg_storydraft_free: (a: number, b: number) => void;
     readonly __wbg_termspart_free: (a: number, b: number) => void;
     readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
@@ -1352,15 +1395,15 @@ export interface InitOutput {
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_sealBackup: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
-    readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
+    readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly session_signManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signOut: (a: number, b: number) => [number, number, number];
     readonly session_signPost: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
-    readonly session_signStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly session_signStory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signStoryManifest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
     readonly session_signTerms: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly session_signVideoStory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly session_signVideoStory: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly session_signVideoStoryManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sha256Text: (a: number, b: number) => [number, number];
     readonly signedcomment_body: (a: number) => [number, number];
@@ -1387,6 +1430,10 @@ export interface InitOutput {
     readonly staffkey_restore: (a: number, b: number) => [number, number, number];
     readonly staffkey_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly staffkey_verifyingKeyText: (a: number) => [number, number];
+    readonly storyWordsFault: (a: number, b: number, c: number) => [number, number];
+    readonly storydraft_new: (a: number, b: number, c: number) => number;
+    readonly storydraft_setMention: (a: number, b: number, c: number) => void;
+    readonly storydraft_setWords: (a: number, b: number, c: number, d: number) => void;
     readonly termspart_by: (a: number) => number;
     readonly termspart_kind: (a: number) => number;
     readonly termspart_lastDay: (a: number) => number;
@@ -1416,6 +1463,7 @@ export interface InitOutput {
     readonly verifiedstory_aspectRatio: (a: number) => number;
     readonly verifiedstory_createdAt: (a: number) => number;
     readonly verifiedstory_expiresAt: (a: number) => number;
+    readonly verifiedstory_hasMention: (a: number) => number;
     readonly verifiedstory_imageLocations: (a: number) => [number, number];
     readonly verifiedstory_imageMediaType: (a: number) => number;
     readonly verifiedstory_imageOriginal: (a: number) => [number, number];
@@ -1423,12 +1471,15 @@ export interface InitOutput {
     readonly verifiedstory_kind: (a: number) => [number, number];
     readonly verifiedstory_language: (a: number) => [number, number];
     readonly verifiedstory_manifestIdText: (a: number) => [number, number];
+    readonly verifiedstory_mentionedText: (a: number) => [number, number];
     readonly verifiedstory_paidPartnership: (a: number) => number;
     readonly verifiedstory_publishedAt: (a: number) => number;
     readonly verifiedstory_receivedAt: (a: number) => number;
     readonly verifiedstory_storyIdText: (a: number) => [number, number];
     readonly verifiedstory_text: (a: number) => [number, number];
     readonly verifiedstory_video: (a: number) => number;
+    readonly verifiedstory_wordsPlace: (a: number) => number;
+    readonly verifiedstory_wordsText: (a: number) => [number, number];
     readonly verifiedtermssignature_forItself: (a: number) => number;
     readonly verifiedtermssignature_signedAt: (a: number) => number;
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
@@ -1455,9 +1506,9 @@ export interface InitOutput {
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
-    readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+    readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyStoryDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number, number];
-    readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
+    readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly viewerstate_verifyTerms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;

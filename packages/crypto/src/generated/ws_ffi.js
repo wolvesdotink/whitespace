@@ -1922,20 +1922,19 @@ export class Session {
      * @param {number} aspect_ratio
      * @param {string} alt_text
      * @param {Uint8Array | number[]} manifest
-     * @param {string | null | undefined} language
-     * @param {boolean} paid_partnership
+     * @param {StoryDraft} draft
      * @param {number} created_at
      * @returns {SignedStory}
      */
-    signImageStory(content_id, size, media_type, width, height, aspect_ratio, alt_text, manifest, language, paid_partnership, created_at) {
-        const val5 = +size;
-        const val6 = +media_type;
-        const val7 = +width;
-        const val8 = +height;
-        const val9 = +aspect_ratio;
-        const val10 = +paid_partnership;
-        const val11 = +created_at;
-        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+    signImageStory(content_id, size, media_type, width, height, aspect_ratio, alt_text, manifest, draft, created_at) {
+        _assertClass(draft, StoryDraft);
+        const val4 = +size;
+        const val5 = +media_type;
+        const val6 = +width;
+        const val7 = +height;
+        const val8 = +aspect_ratio;
+        const val9 = +created_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
         try {
             ptr0 = passArray8ToWasm0(content_id, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
@@ -1943,16 +1942,13 @@ export class Session {
             len1 = WASM_VECTOR_LEN;
             ptr2 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
             len2 = WASM_VECTOR_LEN;
-            ptr3 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len3 = WASM_VECTOR_LEN;
         } catch (e) {
-            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
             if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.session_signImageStory(this.__wbg_ptr, ptr0, len0, val5, val6, val7, val8, val9, ptr1, len1, ptr2, len2, ptr3, len3, val10, val11);
+        const ret = wasm.session_signImageStory(this.__wbg_ptr, ptr0, len0, val4, val5, val6, val7, val8, ptr1, len1, ptr2, len2, draft.__wbg_ptr, val9);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -2094,26 +2090,16 @@ export class Session {
     /**
      * Signs a text story.
      * @param {string} text
-     * @param {string | null | undefined} language
-     * @param {boolean} paid_partnership
+     * @param {StoryDraft} draft
      * @param {number} created_at
      * @returns {SignedStory}
      */
-    signStory(text, language, paid_partnership, created_at) {
-        const val3 = +paid_partnership;
-        const val4 = +created_at;
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.session_signStory(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4);
+    signStory(text, draft, created_at) {
+        _assertClass(draft, StoryDraft);
+        const val2 = +created_at;
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signStory(this.__wbg_ptr, ptr0, len0, draft.__wbg_ptr, val2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -2159,19 +2145,21 @@ export class Session {
         return SignedManifest.__wrap(ret[0]);
     }
     /**
-     * Signs a video story that names the manifest. The draft holds the video
+     * Signs a video story that names the manifest. `content` holds the video
      * alone.
-     * @param {PostDraft} draft
+     * @param {PostDraft} content
      * @param {Uint8Array | number[]} manifest
+     * @param {StoryDraft} draft
      * @param {number} created_at
      * @returns {SignedStory}
      */
-    signVideoStory(draft, manifest, created_at) {
-        _assertClass(draft, PostDraft);
+    signVideoStory(content, manifest, draft, created_at) {
+        _assertClass(content, PostDraft);
+        _assertClass(draft, StoryDraft);
         const val2 = +created_at;
         const ptr0 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.session_signVideoStory(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+        const ret = wasm.session_signVideoStory(this.__wbg_ptr, content.__wbg_ptr, ptr0, len0, draft.__wbg_ptr, val2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -2665,6 +2653,58 @@ export class StaffKey {
 if (Symbol.dispose) StaffKey.prototype[Symbol.dispose] = StaffKey.prototype.free;
 
 /**
+ * What a person adds to a story beside its content.
+ */
+export class StoryDraft {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        StoryDraftFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_storydraft_free(ptr, 0);
+    }
+    /**
+     * A draft with the language `language`, and the paid-partnership label if
+     * `paid_partnership`.
+     * @param {string | null | undefined} language
+     * @param {boolean} paid_partnership
+     */
+    constructor(language, paid_partnership) {
+        const val2 = +paid_partnership;
+        var ptr0 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.storydraft_new(ptr0, len0, val2);
+        this.__wbg_ptr = ret;
+        StoryDraftFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Mentions an account, 16 bytes.
+     * @param {Uint8Array | number[]} account
+     */
+    setMention(account) {
+        const ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.storydraft_setMention(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * Puts words on the picture.
+     * @param {number} place
+     * @param {string} text
+     */
+    setWords(place, text) {
+        const val2 = +place;
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.storydraft_setWords(this.__wbg_ptr, val2, ptr0, len0);
+    }
+}
+if (Symbol.dispose) StoryDraft.prototype[Symbol.dispose] = StoryDraft.prototype.free;
+
+/**
  * One part of the terms.
  */
 export class TermsPart {
@@ -3080,6 +3120,14 @@ export class VerifiedStory {
         return ret;
     }
     /**
+     * Whether the story was signed with a mention.
+     * @returns {boolean}
+     */
+    get hasMention() {
+        const ret = wasm.verifiedstory_hasMention(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * The provider ids of an image story's original, hex.
      * @returns {string[]}
      */
@@ -3161,6 +3209,19 @@ export class VerifiedStory {
         return v1;
     }
     /**
+     * The account the story mentions, hex, if the opening opened it.
+     * @returns {string | undefined}
+     */
+    get mentionedText() {
+        const ret = wasm.verifiedstory_mentionedText(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * Whether the story carries the paid-partnership label.
      * @returns {boolean}
      */
@@ -3223,6 +3284,27 @@ export class VerifiedStory {
     get video() {
         const ret = wasm.verifiedstory_video(this.__wbg_ptr);
         return ret === 0 ? undefined : PostBlock.__wrap(ret);
+    }
+    /**
+     * The place of the words on the picture, if there are any.
+     * @returns {number | undefined}
+     */
+    get wordsPlace() {
+        const ret = wasm.verifiedstory_wordsPlace(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
+    }
+    /**
+     * The words on the picture, if there are any.
+     * @returns {string | undefined}
+     */
+    get wordsText() {
+        const ret = wasm.verifiedstory_wordsText(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
     }
 }
 if (Symbol.dispose) VerifiedStory.prototype[Symbol.dispose] = VerifiedStory.prototype.free;
@@ -3992,12 +4074,13 @@ export class ViewerState {
      * @param {Uint8Array[]} standings
      * @param {Uint8Array | number[]} requested_story
      * @param {Uint8Array | number[]} requested_account
+     * @param {Uint8Array | number[] | null | undefined} mention
      * @param {number} system_time
      * @returns {VerifiedStory}
      */
-    verifyStoryForCase(record, story, manifest, standings, requested_story, requested_account, system_time) {
-        const val7 = +system_time;
-        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
+    verifyStoryForCase(record, story, manifest, standings, requested_story, requested_account, mention, system_time) {
+        const val8 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6;
         try {
             ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
@@ -4011,7 +4094,10 @@ export class ViewerState {
             len4 = WASM_VECTOR_LEN;
             ptr5 = passArray8ToWasm0(requested_account, wasm.__wbindgen_malloc);
             len5 = WASM_VECTOR_LEN;
+            ptr6 = isLikeNone(mention) ? 0 : passArray8ToWasm0(mention, wasm.__wbindgen_malloc);
+            len6 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr6) { wasm.__wbindgen_free(ptr6, len6 * 1, 1); }
             if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
             if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
             if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
@@ -4020,7 +4106,7 @@ export class ViewerState {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.viewerstate_verifyStoryForCase(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val7);
+        const ret = wasm.viewerstate_verifyStoryForCase(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, val8);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -4033,12 +4119,13 @@ export class ViewerState {
      * @param {Uint8Array | number[] | null | undefined} manifest
      * @param {Uint8Array[]} standings
      * @param {Uint8Array | number[]} requested_account
+     * @param {Uint8Array | number[] | null | undefined} mention
      * @param {number} system_time
      * @returns {VerifiedStory}
      */
-    verifyStory(record, story, manifest, standings, requested_account, system_time) {
-        const val6 = +system_time;
-        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+    verifyStory(record, story, manifest, standings, requested_account, mention, system_time) {
+        const val7 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
         try {
             ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
@@ -4050,7 +4137,10 @@ export class ViewerState {
             len3 = WASM_VECTOR_LEN;
             ptr4 = passArray8ToWasm0(requested_account, wasm.__wbindgen_malloc);
             len4 = WASM_VECTOR_LEN;
+            ptr5 = isLikeNone(mention) ? 0 : passArray8ToWasm0(mention, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
             if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
             if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
             if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
@@ -4058,7 +4148,7 @@ export class ViewerState {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.viewerstate_verifyStory(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, val6);
+        const ret = wasm.viewerstate_verifyStory(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val7);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -4312,6 +4402,25 @@ export function sha256Text(data) {
         wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
+
+/**
+ * The code of what is wrong with the words of a story, or `undefined`.
+ * @param {number} place
+ * @param {string} text
+ * @returns {string | undefined}
+ */
+export function storyWordsFault(place, text) {
+    const val2 = +place;
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.storyWordsFault(val2, ptr0, len0);
+    let v3;
+    if (ret[0] !== 0) {
+        v3 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v3;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -4465,6 +4574,9 @@ const SignedStoryFinalization = (typeof FinalizationRegistry === 'undefined')
 const StaffKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_staffkey_free(ptr, 1));
+const StoryDraftFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_storydraft_free(ptr, 1));
 const TermsPartFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_termspart_free(ptr, 1));

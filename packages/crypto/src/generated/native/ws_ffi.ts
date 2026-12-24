@@ -254,6 +254,27 @@ export function sha256Text(data: Uint8Array): string {
     }
     }
 
+/**
+ * Why no story can carry `words`, or `None` if one can: what
+ * [`Session::sign_image_story`] would refuse about them, for before anything
+ * is uploaded.
+ */
+export function storyWordsFault(words: StoryWords): ErrorCode | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_func_story_words_fault(
+        FfiConverterTypeStoryWords.lower(words, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalTypeErrorCode.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
 // Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
 // TextDecoder. For single-string decode (bytesToString), we polyfill via the
 // C++ string_from_buffer helper using a duck-typed object matching the
@@ -2158,7 +2179,8 @@ export type SignedStory = {
      */
     storyIdText: string,
     /**
-     * The JSON body: `{"story":"<base64url>"}`.
+     * The JSON body: `{"story":"<base64url>"}`, with a mention also its
+     * opening in `mention`.
      */
     body: string
 }
@@ -2201,6 +2223,124 @@ const FfiConverterTypeSignedStory = (() => {
              FfiConverterUint8Array.allocationSize(value.storyId) +
              FfiConverterString.allocationSize(value.storyIdText) +
              FfiConverterString.allocationSize(value.body);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * The words on the picture of a story (stories section 7.5).
+ */
+export type StoryWords = {
+    /**
+     * Where they stand: 1 at the top, 2 in the middle, 3 at the bottom.
+     */
+    place: number,
+    /**
+     * The words, plain text.
+     */
+    text: string
+}
+
+/**
+ * Generated factory for {@link StoryWords} record objects.
+ */
+export const StoryWords = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<StoryWords, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<StoryWords>,
+    });
+})();
+
+const FfiConverterTypeStoryWords = (() => {
+    type TypeName = StoryWords;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                place: FfiConverterUInt8.readFromCursor(c), 
+                text: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUInt8.writeIntoCursor(value.place, c);
+            FfiConverterString.writeIntoCursor(value.text, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUInt8.allocationSize(value.place) +
+             FfiConverterString.allocationSize(value.text);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * What a person adds to a story beside its content.
+ */
+export type StoryDraft = {
+    /**
+     * A BCP 47 tag in lowercase, or `None`.
+     */
+    language?: string,
+    /**
+     * Whether the story carries the paid-partnership label.
+     */
+    paidPartnership: boolean,
+    /**
+     * Words on the picture. A text story takes none.
+     */
+    words?: StoryWords,
+    /**
+     * The id of the account it mentions, 16 bytes.
+     */
+    mention?: Uint8Array
+}
+
+/**
+ * Generated factory for {@link StoryDraft} record objects.
+ */
+export const StoryDraft = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<StoryDraft, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<StoryDraft>,
+    });
+})();
+
+const FfiConverterTypeStoryDraft = (() => {
+    type TypeName = StoryDraft;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                language: FfiConverterOptionalString.readFromCursor(c), 
+                paidPartnership: FfiConverterBool.readFromCursor(c), 
+                words: FfiConverterOptionalTypeStoryWords.readFromCursor(c), 
+                mention: FfiConverterOptionalBytes.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterOptionalString.writeIntoCursor(value.language, c);
+            FfiConverterBool.writeIntoCursor(value.paidPartnership, c);
+            FfiConverterOptionalTypeStoryWords.writeIntoCursor(value.words, c);
+            FfiConverterOptionalBytes.writeIntoCursor(value.mention, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalString.allocationSize(value.language) +
+             FfiConverterBool.allocationSize(value.paidPartnership) +
+             FfiConverterOptionalTypeStoryWords.allocationSize(value.words) +
+             FfiConverterOptionalBytes.allocationSize(value.mention);
             
         }
     };
@@ -2766,7 +2906,22 @@ export type VerifiedStory = {
     /**
      * What the story shows.
      */
-    content: VerifiedStoryContent
+    content: VerifiedStoryContent,
+    /**
+     * The words on its picture, if there are any.
+     */
+    words?: StoryWords,
+    /**
+     * The account the story mentions, 32 hex digits, if the opening given
+     * with the story opens its commitment.
+     */
+    mentionedText?: string,
+    /**
+     * Whether the story was signed with a mention. With it and without
+     * `mentioned_text` the name is gone, which a moderator is told and a
+     * viewer is not.
+     */
+    hasMention: boolean
 }
 
 /**
@@ -2798,7 +2953,10 @@ const FfiConverterTypeVerifiedStory = (() => {
                 expiresAt: FfiConverterUInt64.readFromCursor(c), 
                 language: FfiConverterOptionalString.readFromCursor(c), 
                 paidPartnership: FfiConverterBool.readFromCursor(c), 
-                content: FfiConverterTypeVerifiedStoryContent.readFromCursor(c)
+                content: FfiConverterTypeVerifiedStoryContent.readFromCursor(c), 
+                words: FfiConverterOptionalTypeStoryWords.readFromCursor(c), 
+                mentionedText: FfiConverterOptionalString.readFromCursor(c), 
+                hasMention: FfiConverterBool.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -2811,6 +2969,9 @@ const FfiConverterTypeVerifiedStory = (() => {
             FfiConverterOptionalString.writeIntoCursor(value.language, c);
             FfiConverterBool.writeIntoCursor(value.paidPartnership, c);
             FfiConverterTypeVerifiedStoryContent.writeIntoCursor(value.content, c);
+            FfiConverterOptionalTypeStoryWords.writeIntoCursor(value.words, c);
+            FfiConverterOptionalString.writeIntoCursor(value.mentionedText, c);
+            FfiConverterBool.writeIntoCursor(value.hasMention, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterString.allocationSize(value.storyIdText) +
@@ -2821,7 +2982,10 @@ const FfiConverterTypeVerifiedStory = (() => {
              FfiConverterUInt64.allocationSize(value.expiresAt) +
              FfiConverterOptionalString.allocationSize(value.language) +
              FfiConverterBool.allocationSize(value.paidPartnership) +
-             FfiConverterTypeVerifiedStoryContent.allocationSize(value.content);
+             FfiConverterTypeVerifiedStoryContent.allocationSize(value.content) +
+             FfiConverterOptionalTypeStoryWords.allocationSize(value.words) +
+             FfiConverterOptionalString.allocationSize(value.mentionedText) +
+             FfiConverterBool.allocationSize(value.hasMention);
             
         }
     };
@@ -5003,9 +5167,10 @@ private constructor(pointer: UniffiHandle) {
  * [`Expired`](ErrorCode::Expired) for a manifest too old at
  * `created_at`,
  * [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
- * 9:16, and the signing errors.
+ * 9:16, what [`story_words_fault`] finds, `InvalidInput` for a mentioned
+ * account of the wrong length, and the signing errors.
  */
-    signImageStory(image: DraftImage, manifest: Uint8Array, language: string | undefined, paidPartnership: boolean, createdAt: bigint): SignedStory /*throws*/ {
+    signImageStory(image: DraftImage, manifest: Uint8Array, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
@@ -5013,8 +5178,7 @@ private constructor(pointer: UniffiHandle) {
                 uniffiTypeSessionObjectFactory.clonePointer(this),
         FfiConverterTypeDraftImage.lower(image, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(language, nativeModule().rustbuffer_alloc),
-        FfiConverterBool.lower(paidPartnership, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -5162,20 +5326,21 @@ private constructor(pointer: UniffiHandle) {
  *
  * [`SignedOut`](ErrorCode::SignedOut),
  * [`Malformed`](ErrorCode::Malformed) for an empty text, a text that
- * breaks the format rule or a language tag that is not well-formed,
+ * breaks the format rule, a language tag that is not well-formed or a
+ * draft with words, [`InvalidInput`](ErrorCode::InvalidInput) for a
+ * mentioned account of the wrong length,
  * [`OverLimit`](ErrorCode::OverLimit), the publish codes
  * ([`TooLong`](ErrorCode::TooLong) for more than 5000 grapheme
  * clusters), and the signing errors.
  */
-    signStory(text: string, language: string | undefined, paidPartnership: boolean, createdAt: bigint): SignedStory /*throws*/ {
+    signStory(text: string, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
                 return nativeModule().uniffi_ws_ffi_fn_method_session_sign_story(
                 uniffiTypeSessionObjectFactory.clonePointer(this),
         FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(language, nativeModule().rustbuffer_alloc),
-        FfiConverterBool.lower(paidPartnership, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -5272,7 +5437,7 @@ private constructor(pointer: UniffiHandle) {
  * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
  * may show either.
  */
-    signVideoStory(video: DraftVideo, manifest: Uint8Array, language: string | undefined, paidPartnership: boolean, createdAt: bigint): SignedStory /*throws*/ {
+    signVideoStory(video: DraftVideo, manifest: Uint8Array, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
@@ -5280,8 +5445,7 @@ private constructor(pointer: UniffiHandle) {
                 uniffiTypeSessionObjectFactory.clonePointer(this),
         FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(language, nativeModule().rustbuffer_alloc),
-        FfiConverterBool.lower(paidPartnership, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -6213,7 +6377,9 @@ export class ViewerState extends UniffiAbstractObject {
  * publication record, the story envelope, the manifest envelope for
  * an image story, and the key standing answers the hub serves beside
  * the list. `requested_account` is the account whose stories the
- * viewer asked for, 16 bytes.
+ * viewer asked for, 16 bytes, and `mention` the opening the hub served
+ * beside the story. An opening that does not open the story's commitment
+ * names nobody and is no error (stories section 7.6).
  *
  * The story must not have ended by this call's reading of the floor:
  * it ends at the record's publication time plus 86400 seconds, and the
@@ -6238,7 +6404,7 @@ export class ViewerState extends UniffiAbstractObject {
  * a block this version cannot show, and the envelope and signature
  * errors of the record, the story and the manifest.
  */
-    verifyStory(record: Uint8Array, story: Uint8Array, manifest: Uint8Array | undefined, standings: Array<Uint8Array>, requestedAccount: Uint8Array, systemTime: bigint): VerifiedStory /*throws*/ {
+    verifyStory(record: Uint8Array, story: Uint8Array, manifest: Uint8Array | undefined, standings: Array<Uint8Array>, requestedAccount: Uint8Array, mention: Uint8Array | undefined, systemTime: bigint): VerifiedStory /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
@@ -6249,6 +6415,7 @@ export class ViewerState extends UniffiAbstractObject {
         FfiConverterOptionalBytes.lower(manifest, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(requestedAccount, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(mention, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -6320,7 +6487,7 @@ export class ViewerState extends UniffiAbstractObject {
  * for another story than the case's, and no
  * [`Expired`](ErrorCode::Expired) for a story that ended.
  */
-    verifyStoryForCase(record: Uint8Array, story: Uint8Array, manifest: Uint8Array | undefined, standings: Array<Uint8Array>, requestedStory: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint): VerifiedStory /*throws*/ {
+    verifyStoryForCase(record: Uint8Array, story: Uint8Array, manifest: Uint8Array | undefined, standings: Array<Uint8Array>, requestedStory: Uint8Array, requestedAccount: Uint8Array, mention: Uint8Array | undefined, systemTime: bigint): VerifiedStory /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
@@ -6332,6 +6499,7 @@ export class ViewerState extends UniffiAbstractObject {
         FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(requestedStory, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(requestedAccount, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(mention, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -6785,11 +6953,14 @@ const FfiConverterOptionalUInt16 = new FfiConverterOptional(FfiConverterUInt16);
 // FfiConverter for Array<DraftBlock>
 const FfiConverterSequenceTypeDraftBlock = new FfiConverterArray(FfiConverterTypeDraftBlock);
 
-// FfiConverter for Array<PostBlock>
-const FfiConverterSequenceTypePostBlock = new FfiConverterArray(FfiConverterTypePostBlock);
+// FfiConverter for StoryWords | undefined
+const FfiConverterOptionalTypeStoryWords = new FfiConverterOptional(FfiConverterTypeStoryWords);
 
 // FfiConverter for Uint8Array | undefined
 const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
+
+// FfiConverter for Array<PostBlock>
+const FfiConverterSequenceTypePostBlock = new FfiConverterArray(FfiConverterTypePostBlock);
 
 // FfiConverter for Array<string> | undefined
 const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
@@ -6808,6 +6979,9 @@ const FfiConverterSequenceTypeImageVersion = new FfiConverterArray(FfiConverterT
 
 // FfiConverter for DraftFault | undefined
 const FfiConverterOptionalTypeDraftFault = new FfiConverterOptional(FfiConverterTypeDraftFault);
+
+// FfiConverter for ErrorCode | undefined
+const FfiConverterOptionalTypeErrorCode = new FfiConverterOptional(FfiConverterTypeErrorCode);
 
 
 /**
@@ -6854,6 +7028,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_sha256_text() !== 48539) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_sha256_text");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_func_story_words_fault() !== 45256) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_story_words_fault");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_exportrequest_generate() !== 35434) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_exportrequest_generate");
@@ -7035,7 +7212,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_comment() !== 30838) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_comment");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_image_story() !== 44571) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_image_story() !== 48966) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_image_story");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_manifest() !== 59704) {
@@ -7047,7 +7224,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_request() !== 26528) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_request");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_story() !== 13114) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_story() !== 56886) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_story");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_story_manifest() !== 59856) {
@@ -7056,7 +7233,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_terms() !== 7497) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_terms");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story() !== 13229) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story() !== 39192) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_video_story");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest() !== 41600) {
@@ -7134,13 +7311,13 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 44743) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_standing");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story() !== 24676) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story() !== 4101) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation() !== 63714) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case() !== 2286) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case() !== 60191) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_terms() !== 8797) {
@@ -7179,7 +7356,9 @@ export default Object.freeze({
     FfiConverterTypeSignedPost,
     FfiConverterTypeSignedStatement,
     FfiConverterTypeSignedStory,
+    FfiConverterTypeStoryDraft,
     FfiConverterTypeStoryImage,
+    FfiConverterTypeStoryWords,
     FfiConverterTypeTermsPart,
     FfiConverterTypeVerifiedComment,
     FfiConverterTypeVerifiedPost,

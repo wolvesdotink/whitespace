@@ -630,6 +630,30 @@ impl VerifiedStory {
         }
     }
 
+    /// The place of the words on the picture, if there are any.
+    #[wasm_bindgen(getter, js_name = wordsPlace)]
+    pub fn words_place(&self) -> Option<u8> {
+        self.story.words.as_ref().map(|words| words.place)
+    }
+
+    /// The words on the picture, if there are any.
+    #[wasm_bindgen(getter, js_name = wordsText)]
+    pub fn words_text(&self) -> Option<String> {
+        self.story.words.as_ref().map(|words| words.text.clone())
+    }
+
+    /// The account the story mentions, hex, if the opening opened it.
+    #[wasm_bindgen(getter, js_name = mentionedText)]
+    pub fn mentioned_text(&self) -> Option<String> {
+        self.story.mentioned_text.clone()
+    }
+
+    /// Whether the story was signed with a mention.
+    #[wasm_bindgen(getter, js_name = hasMention)]
+    pub fn has_mention(&self) -> bool {
+        self.story.has_mention
+    }
+
     /// The manifest id of an image story, hex.
     #[wasm_bindgen(getter, js_name = manifestIdText)]
     pub fn manifest_id_text(&self) -> Option<String> {

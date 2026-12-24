@@ -22,6 +22,7 @@ import type {
   Session,
   SignedManifest,
   SignedStory,
+  StoryDraft,
   UnixSeconds,
   VerifiedStory,
   ViewerState,
@@ -354,14 +355,13 @@ export type MediaStoryResult =
   | (Halt<MediaStoryRefusalCode> & { readonly resumable: MediaStoryResumable });
 
 interface MediaStoryOptions
-  extends Pick<
-    PublishOptions,
-    "crypto" | "session" | "client" | "fetch" | "clock" | "voice" | "signal" | "onProgress"
-  > {
+  extends StoryDraft,
+    Pick<
+      PublishOptions,
+      "crypto" | "session" | "client" | "fetch" | "clock" | "voice" | "signal" | "onProgress"
+    > {
   /** The organisation it is by, which `voice` answers for, or `null` for the person. */
   readonly organisation?: string | null;
-  readonly language?: string;
-  readonly paidPartnership?: boolean;
   /** What the call before returned. Its signed story, if set, goes out as it is. */
   readonly resumable?: MediaStoryResumable;
 }
@@ -464,7 +464,8 @@ async function runMedia(
   media: StoryMedia,
   author: Author,
 ): Promise<MediaStoryResult> {
-  const { crypto, client, clock, language, paidPartnership, signal, onProgress } = options;
+  const { crypto, client, clock, language, paidPartnership, words, mention, signal, onProgress } =
+    options;
   const organisation = options.organisation ?? null;
   const { originals, picture } = media;
   const contentId = originals.map((original) => original.contentId).join("");
@@ -549,6 +550,8 @@ async function runMedia(
     ...(language !== undefined && { language }),
   });
   if (fault !== null) return end(refused(fault.code));
+  const wrongWords = words === undefined ? null : crypto.storyWordsFault(words);
+  if (wrongWords !== null) return end(refused(wrongWords));
   let bytes: Uint8Array | null = null;
   if (state.uploads[picture.contentId]?.step !== "held") {
     const given = await media.bytes(picture.contentId);
@@ -617,6 +620,8 @@ async function runMedia(
         const signed = media.story(by.session, fromBase64(manifest.envelope), {
           ...(language !== undefined && { language }),
           ...(paidPartnership !== undefined && { paidPartnership }),
+          ...(words !== undefined && { words }),
+          ...(mention !== undefined && { mention }),
           createdAt,
         });
         story = { signed, createdAt };

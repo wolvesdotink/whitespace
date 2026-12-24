@@ -21,8 +21,11 @@ mod support;
 use serde_json::{Value, json};
 use support::posts::{sign_post, signed_manifest, text_post};
 use support::*;
-use ws_protocol::post::{DirectoryAnswers, KeyStatus};
-use ws_protocol::story::{PublishedStory, StoryContent};
+use ws_crypto::{SymmetricKey, keyed_hash};
+use ws_protocol::post::{DirectoryAnswers, KeyStatus, PublishCode, Receipts, TextBlock};
+use ws_protocol::story::{
+    MentionOpening, PublishedStory, SignedStory, Story, StoryContent, StoryWords, WordsPlace,
+};
 use ws_protocol::{ContentId, ENVELOPE_HEADER_LEN, Error, KeyId, StructureType, UnixTime};
 
 const VECTOR_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/stories-v1.json");
@@ -109,6 +112,14 @@ impl S {
         }
     }
 
+    /// The same with one extension of the type `kind`.
+    fn with(mut self, kind: u8, value: &[u8]) -> Self {
+        self.extensions = vec![1, 0, kind];
+        self.extensions.extend((value.len() as u16).to_be_bytes());
+        self.extensions.extend(value);
+        self
+    }
+
     fn encode(&self) -> Vec<u8> {
         let mut p = vec![1];
         p.extend(self.account);
@@ -152,6 +163,74 @@ fn record(story: &[u8], manifest: Option<&str>, published_at: u64) -> Vec<u8> {
     }
     p.push(0);
     EnvelopeSpec::new(StructureType::Publication, p, &key("hub-media")).build()
+}
+
+/// The opening of a mention of the other account: its id and an opening key.
+fn opening() -> [u8; 48] {
+    let mut opening = [0x6b; 48];
+    opening[..16].copy_from_slice(other_account().as_bytes());
+    opening
+}
+
+/// The commitment of stories section 7.6 to an opening.
+fn commitment(opening: &[u8; 48]) -> [u8; 32] {
+    let key = opening[16..].try_into().unwrap();
+    keyed_hash(&SymmetricKey::from_random_bytes(&key), &opening[..16])
+}
+
+/// What a viewer shows for the opening `opening` beside a story with the
+/// commitment `commitment`: an account in hex, or `null`.
+fn mentioned(commitment: &[u8], opening: &[u8]) -> Value {
+    let story = S::text().with(5, commitment).sign();
+    let story = SignedStory::from_bytes(&story).unwrap();
+    let answers = DirectoryAnswers::from_hub_records();
+    let device = key("creator");
+    let answers = answers.with_device_key(device.verifying_key(), account(), KeyStatus::Active);
+    let now = UnixTime::from_secs(NOW);
+    let receipts = Receipts::new(now, None);
+    let (story, _) = story
+        .verify_for_publication(&answers, account(), receipts, now, None, now)
+        .unwrap();
+    let account = story.contents().mentioned(opening);
+    json!(account.map(|account| hex(account.as_bytes())))
+}
+
+/// An image story with words and a mention, in ascending order of their types.
+fn worded() -> S {
+    let mut story = S::image("story", 4);
+    story.extensions = vec![2, 0, 4, 0, 15, 3];
+    story.extensions.extend(b"Off to the lak");
+    story.extensions.extend([0, 5, 0, 32]);
+    story.extensions.extend(commitment(&opening()));
+    story
+}
+
+fn mentions() -> Vec<Value> {
+    let opening = opening();
+    let mut other = opening;
+    other[..16].copy_from_slice(account().as_bytes());
+    let mut key = opening;
+    key[47] ^= 1;
+    let named = json!(hex(other_account().as_bytes()));
+    [
+        ("opens", &opening[..], named),
+        ("another-account", &other[..], Value::Null),
+        ("another-key", &key[..], Value::Null),
+        ("too-short", &opening[..47], Value::Null),
+        ("empty", &[][..], Value::Null),
+    ]
+    .into_iter()
+    .map(|(name, given, intended)| {
+        let commitment = commitment(&opening);
+        assert_eq!(mentioned(&commitment, given), intended, "{name}");
+        json!({
+            "name": name,
+            "commitment": hex(&commitment),
+            "opening": hex(given),
+            "account": intended,
+        })
+    })
+    .collect()
 }
 
 struct Case {
@@ -199,8 +278,18 @@ fn cases() -> Vec<Case> {
         ..case(name, description, &text, None, NOW, intended)
     };
     let post = sign_post(&text_post(), &key("creator"));
-    let mut sound = S::text();
-    sound.extensions = vec![1, 0, 2, 0, 1, b'x'];
+    let sound = S::text().with(2, b"x");
+    let words = |name, description, value: &[u8]| {
+        let story = S::image("story", 4).with(4, value).sign();
+        case(
+            name,
+            description,
+            &story,
+            Some("story"),
+            NOW,
+            Err(Error::Malformed),
+        )
+    };
     let mut other = S::text();
     other.block = text_block("Back from the lake.");
     let other = other.sign();
@@ -362,6 +451,49 @@ fn cases() -> Vec<Case> {
             Err(Error::UnknownCriticalExtension),
         ),
         case(
+            "words-and-a-mention",
+            "An image with words at the bottom and the commitment to a mention.",
+            &worded().sign(),
+            Some("story"),
+            NOW,
+            Ok(()),
+        ),
+        words(
+            "words-at-an-unknown-place",
+            "Words at place 4.",
+            b"\x04Lake",
+        ),
+        words("words-without-text", "A place and no text.", b"\x01"),
+        words(
+            "words-with-a-control",
+            "Words with a tab.",
+            b"\x01The\tlake",
+        ),
+        case(
+            "words-on-a-text-card",
+            "Words on a text card, which has no picture.",
+            &S::text().with(4, b"\x01Lake").sign(),
+            None,
+            NOW,
+            Err(Error::Malformed),
+        ),
+        case(
+            "short-commitment",
+            "A commitment of 31 bytes.",
+            &S::text().with(5, &[7; 31]).sign(),
+            None,
+            NOW,
+            Err(Error::Malformed),
+        ),
+        case(
+            "unknown-optional-extension",
+            "A story with an optional extension of an unknown type, which a viewer passes over.",
+            &S::text().with(7, b"x").sign(),
+            None,
+            NOW,
+            Ok(()),
+        ),
+        case(
             "video",
             "A video of 9:16.",
             &film(&support::posts::video(), 9),
@@ -477,6 +609,8 @@ fn outcome(
             "language": s.language().map(|l| l.as_str()),
             "paid_partnership": s.paid_partnership(),
             "content": content,
+            "words": s.words().map(|w| json!({ "place": w.place().code(), "text": w.text() })),
+            "has_mention": s.has_mention(),
             "extensions": s.extensions().len(),
         },
     }))
@@ -546,10 +680,32 @@ fn generate() -> String {
         "accounts": { "account": hex(account().as_bytes()) },
         "manifests": manifests,
         "stories": stories,
+        "mentions": mentions(),
     });
     let mut text = serde_json::to_string_pretty(&file).unwrap();
     text.push('\n');
     text
+}
+
+#[test]
+fn the_crate_writes_words_and_a_mention_as_the_specification_lays_them_out() {
+    let start = |content| Story::new(account(), UnixTime::from_secs(NOW), content).unwrap();
+    let image = SignedStory::from_bytes(&S::image("story", 4).sign()).unwrap();
+    let image = start(image.unverified_content().unwrap());
+    let words = |text: &str| Some(StoryWords::new(WordsPlace::Bottom, text).unwrap());
+    let named = MentionOpening::from_bytes(&opening()).unwrap();
+    assert_eq!(named.to_bytes(), opening());
+
+    let story = image.clone().with_words(words("Off to the lak")).unwrap();
+    let story = story.with_mention(Some(&named));
+    assert_eq!(story.to_payload_bytes().unwrap(), worded().encode());
+    assert_eq!(story.check_publishable(), Ok(()));
+
+    let long = image.with_words(words(&"a".repeat(121))).unwrap();
+    assert_eq!(long.check_publishable(), Err(PublishCode::TooLong));
+    let card = StoryContent::Text(TextBlock::new("Off to the lake.").unwrap());
+    let card = start(card).with_words(words("Lake"));
+    assert_eq!(card, Err(Error::Malformed));
 }
 
 #[test]
@@ -581,5 +737,10 @@ fn committed_story_vectors_match_the_generator_and_pass() {
             "case {}",
             case["name"]
         );
+    }
+    for case in file["mentions"].as_array().unwrap() {
+        let bytes = |field: &str| unhex(case[field].as_str().unwrap());
+        let shown = mentioned(&bytes("commitment"), &bytes("opening"));
+        assert_eq!(shown, case["account"], "mention {}", case["name"]);
     }
 }

@@ -191,9 +191,10 @@ impl ObjectRole {
 /// [`MAX_EXTENSION_LEN`] bytes. An even type is critical: a parser that does
 /// not know it must reject the whole structure. An odd type is optional: a
 /// parser that does not know it keeps it, and it stays covered by the
-/// signature. Version 1 defines no critical type, so every critical extension
-/// is unknown, and [`Extension::new`] refuses to build one. The one type it
-/// defines is the pixel size of a rendition, see [`ObjectEntry::pixel_size`].
+/// signature. The types this version knows are read into fields of their
+/// structure, as the words of a [`Story`](crate::story::Story) and the pixel
+/// size of a rendition, see [`ObjectEntry::pixel_size`]: a critical one here is
+/// unknown, and [`Extension::new`] refuses to build one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Extension {
     kind: u16,
@@ -218,6 +219,15 @@ impl Extension {
             kind,
             value: value.into(),
         })
+    }
+
+    /// An extension of a type its structure knows, critical or not. `value`
+    /// must keep to [`MAX_EXTENSION_LEN`], or it cannot be read again.
+    pub(crate) fn of_known_type(kind: u16, value: &[u8]) -> Self {
+        Self {
+            kind,
+            value: value.into(),
+        }
     }
 
     /// The extension type.
@@ -252,11 +262,16 @@ pub(crate) fn normalize_extensions(mut list: Vec<Extension>) -> Result<Vec<Exten
 }
 
 pub(crate) fn read_extensions(r: &mut Reader<'_>) -> Result<Vec<Extension>, Error> {
-    let (list, critical) = read_extension_list(r, true)?;
-    // Strict reading stops at a critical extension, so this never fails.
-    if critical {
-        return Err(Error::UnknownCriticalExtension);
-    }
+    read_extensions_beside(r, &[])
+}
+
+/// As [`read_extensions`], for a structure that knows the critical types
+/// `known` and takes them out of the list itself.
+pub(crate) fn read_extensions_beside(
+    r: &mut Reader<'_>,
+    known: &[u16],
+) -> Result<Vec<Extension>, Error> {
+    let (list, _) = read_extension_list(r, |kind| !known.contains(&kind))?;
     Ok(list)
 }
 
@@ -265,12 +280,15 @@ pub(crate) fn read_extensions(r: &mut Reader<'_>) -> Result<Vec<Extension>, Erro
 /// holds such an extension. Every other rule is that of
 /// [`read_extensions`].
 pub(crate) fn read_block_extensions(r: &mut Reader<'_>) -> Result<(Vec<Extension>, bool), Error> {
-    read_extension_list(r, false)
+    read_extension_list(r, |_| false)
 }
 
-/// Reads an extension list. With `strict`, an unknown critical extension is
-/// an error. Without it, it is kept and reported.
-fn read_extension_list(r: &mut Reader<'_>, strict: bool) -> Result<(Vec<Extension>, bool), Error> {
+/// Reads an extension list. A critical extension of a type that `refuses` is
+/// an error. Any other is kept and reported.
+fn read_extension_list(
+    r: &mut Reader<'_>,
+    refuses: impl Fn(u16) -> bool,
+) -> Result<(Vec<Extension>, bool), Error> {
     let count = usize::from(r.u8()?);
     if count > MAX_EXTENSIONS {
         return Err(Error::OverLimit);
@@ -283,7 +301,7 @@ fn read_extension_list(r: &mut Reader<'_>, strict: bool) -> Result<(Vec<Extensio
             return Err(Error::Malformed);
         }
         if is_critical(kind) {
-            if strict {
+            if refuses(kind) {
                 return Err(Error::UnknownCriticalExtension);
             }
             critical = true;

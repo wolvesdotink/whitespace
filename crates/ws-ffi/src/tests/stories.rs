@@ -1,5 +1,8 @@
 //! Signing stories and their manifests.
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
 use super::*;
 
 #[test]
@@ -17,9 +20,16 @@ fn a_text_story_matches_the_vector_and_only_a_publishable_one_is_signed() {
         POSTS_HUB,
     );
     let text = s(&contents["content"], "text");
-    let language = contents["language"].as_str().map(str::to_owned);
+    let draft = StoryDraft {
+        language: contents["language"].as_str().map(str::to_owned),
+        ..StoryDraft::default()
+    };
+    let paid = StoryDraft {
+        paid_partnership: true,
+        ..draft.clone()
+    };
     let mine = device
-        .sign_story(text, language.clone(), false, u(contents, "created_at"))
+        .sign_story(text, &draft, u(contents, "created_at"))
         .unwrap();
     assert_eq!(
         signed_part(&mine.envelope),
@@ -38,12 +48,12 @@ fn a_text_story_matches_the_vector_and_only_a_publishable_one_is_signed() {
     // created at and the language "en" (stories section 7).
     let label = ENVELOPE_HEADER_LEN + 1 + 16 + 8 + 1 + 2;
     let paid = device
-        .sign_story(text, language.clone(), true, u(contents, "created_at"))
+        .sign_story(text, &paid, u(contents, "created_at"))
         .unwrap();
     assert_eq!((mine.envelope[label], paid.envelope[label]), (0, 1));
     // The hub's publish rule refuses a text that ends in a space.
     assert_eq!(
-        code(device.sign_story("Off to the lake. ", language, false, 0)),
+        code(device.sign_story("Off to the lake. ", &draft, 0)),
         ErrorCode::InvalidFormat
     );
 }
@@ -64,6 +74,15 @@ fn an_image_story_and_its_manifest_pass_the_reference_verifier() {
         aspect_ratio: 4,
         alt_text: "A lake at dawn".to_owned(),
     };
+    let mentioned = [0x51; 16];
+    let draft = StoryDraft {
+        words: Some(StoryWords {
+            place: 3,
+            text: "Off to the lake".to_owned(),
+        }),
+        mention: Some(mentioned.to_vec()),
+        ..StoryDraft::default()
+    };
     let provider = [0xaa; 32];
     let manifest = device
         .sign_story_manifest(&image, &provider, created_at)
@@ -78,13 +97,7 @@ fn an_image_story_and_its_manifest_pass_the_reference_verifier() {
         Some(UnixTime::from_secs(created_at + 86_400))
     );
     let story = device
-        .sign_image_story(
-            &image,
-            &manifest.envelope,
-            Some("en".to_owned()),
-            false,
-            created_at,
-        )
+        .sign_image_story(&image, &manifest.envelope, &draft, created_at)
         .unwrap();
     assert_eq!(story.story_id_text, crate::content_id_text(&story.envelope));
     // The hub publishes it, and the reference verifier passes it.
@@ -118,6 +131,16 @@ fn an_image_story_and_its_manifest_pass_the_reference_verifier() {
     .unwrap();
     assert!(published.manifest().is_some());
     assert_eq!(published.expires_at(), pub_time.saturating_add(86_400));
+    let words = published.story().words().unwrap();
+    assert_eq!((words.place().code(), words.text()), (3, "Off to the lake"));
+    // The body holds the opening of the mention, and the signed story does not
+    // name the account.
+    let body: Value = serde_json::from_str(&story.body).unwrap();
+    let opening = URL_SAFE_NO_PAD.decode(s(&body, "mention")).unwrap();
+    let shown = published.story().mentioned(&opening);
+    assert_eq!(shown, Some(AccountId::from_bytes(mentioned)));
+    let held = |bytes: &[u8]| bytes.windows(16).any(|part| part == mentioned);
+    assert!(!held(&story.envelope));
 }
 
 #[test]
@@ -151,7 +174,12 @@ fn image_story_signing_refuses_wrong_drafts() {
     let lasting_manifest = device.sign_manifest(&draft, &provider, created_at).unwrap();
     // Lasting manifest.
     assert_eq!(
-        code(device.sign_image_story(&image, &lasting_manifest.envelope, None, false, created_at)),
+        code(device.sign_image_story(
+            &image,
+            &lasting_manifest.envelope,
+            &StoryDraft::default(),
+            created_at
+        )),
         ErrorCode::LastingManifest,
         "lasting manifest"
     );
@@ -161,7 +189,12 @@ fn image_story_signing_refuses_wrong_drafts() {
         ..image.clone()
     };
     assert_eq!(
-        code(device.sign_image_story(&other, &manifest.envelope, None, false, created_at)),
+        code(device.sign_image_story(
+            &other,
+            &manifest.envelope,
+            &StoryDraft::default(),
+            created_at
+        )),
         ErrorCode::ManifestMismatch,
         "manifest of another original"
     );
@@ -174,7 +207,12 @@ fn image_story_signing_refuses_wrong_drafts() {
         ..image.clone()
     };
     assert_eq!(
-        code(device.sign_image_story(&square, &manifest.envelope, None, false, created_at)),
+        code(device.sign_image_story(
+            &square,
+            &manifest.envelope,
+            &StoryDraft::default(),
+            created_at
+        )),
         ErrorCode::Malformed,
         "aspect ratio other than 9:16 in sign_image_story"
     );
@@ -200,8 +238,30 @@ fn image_story_signing_refuses_wrong_drafts() {
         .sign_story_manifest(&image, &provider, created_at - 400)
         .unwrap();
     assert_eq!(
-        code(device.sign_image_story(&image, &old.envelope, None, false, created_at)),
+        code(device.sign_image_story(&image, &old.envelope, &StoryDraft::default(), created_at)),
         ErrorCode::Expired,
         "manifest too old at created_at"
+    );
+}
+
+#[test]
+fn words_no_story_can_carry_have_a_fault_and_are_not_signed() {
+    let fault = |place, text: String| story_words_fault(&StoryWords { place, text });
+    assert_eq!(fault(1, "é".repeat(120)), None);
+    assert_eq!(fault(1, "é".repeat(121)), Some(ErrorCode::TooLong));
+    assert_eq!(fault(1, "Off ".to_owned()), Some(ErrorCode::InvalidFormat));
+    assert_eq!(fault(4, "Off".to_owned()), Some(ErrorCode::Malformed));
+    let device = session(&json(POSTS), "creator", &[0xac; 16], POSTS_HUB);
+    let words = StoryWords {
+        place: 1,
+        text: "Off".to_owned(),
+    };
+    let draft = StoryDraft {
+        words: Some(words),
+        ..StoryDraft::default()
+    };
+    assert_eq!(
+        code(device.sign_story("A card has no picture.", &draft, 1)),
+        ErrorCode::Malformed
     );
 }
