@@ -37,6 +37,7 @@ function opened(all: Conversation[], lines: Record<string, MessageLine[]> = {}) 
     send: async () => null,
     end: async () => {},
     lines: async (id: string, from: number, to: number) => (lines[id] ?? []).slice(from - 1, to),
+    reported: () => null,
   };
   const openMessages = jest.fn(async () => messages);
   const { clock, advance, pending } = manualClock();
@@ -80,6 +81,41 @@ it("joins the conversations with one person by time, each in its own order", asy
   expect(await shown(50)).toEqual({ texts: "a b d c over e", earlier: false, open: "2" });
   expect(await shown(2)).toEqual({ texts: "over e", earlier: true, open: "2" });
   expect((await store.read(BEN, 50)).open).toBe("3");
+});
+
+it("writes an answer to a story down once, says what became of it, and writes nothing if nobody is reached", async () => {
+  const lines: MessageLine[] = [];
+  const { store, messages } = opened([conversation("1")], { 1: lines });
+  let state: "waiting" | "refused" | "sent" = "waiting";
+  Object.assign(messages, {
+    send: async (_id: string, text: string, replyTo: { story: string }) =>
+      lines.push({ ...line(1, text), replyTo, state } as MessageLine),
+  });
+  await store.look();
+  expect(await store.answer(ADA, "01", "Nice.")).toEqual({ failed: "not_reachable" });
+  expect(lines).toEqual([]);
+
+  Object.assign(messages, { start: async () => ({ ok: true, id: "1" }) });
+  const states = ["waiting", "refused", "sent"] as const;
+  for (state of states) {
+    expect(await store.answer(ADA, "01", state)).toEqual({ written: state });
+  }
+  expect(lines).toMatchObject(states.map((text) => ({ text, replyTo: { story: "01" } })));
+});
+
+it("says why an answer to a story is not written down, and calls none failed that is", async () => {
+  const { store, messages } = opened([conversation("1")]);
+  await store.look();
+  const stop = async () => {
+    throw Object.assign(new Error("the disk is full"), { name: "StorageError" });
+  };
+  Object.assign(messages, { start: stop });
+  expect(await store.answer(ADA, "01", "Nice.")).toEqual({ failed: { kind: "storage" } });
+
+  // Whoever reads of a failure writes the answer again, and it goes twice.
+  Object.assign(messages, { start: async () => ({ ok: true, id: "1" }), send: async () => 1 });
+  Object.assign(messages, { lines: stop });
+  expect(await store.answer(ADA, "01", "Nice.")).toEqual({ written: "waiting" });
 });
 
 it("shows no more of a text than a composer lets through", () => {

@@ -1,5 +1,5 @@
 //! What staff read: the queue, a case, and the post, the comment, the story,
-//! the profile, the page or the request a case names; and which stories the cases
+//! the profile, the page, the request or the messages a case names; and which stories the cases
 //! still need.
 
 use sqlx::postgres::PgRow;
@@ -20,8 +20,8 @@ use super::known::matched;
 use super::orders::{Which, orders};
 use super::unfounded::{records, unfounded};
 use super::{
-    Content, Named, PAGE, PageOf, PageSources, begin, case_content, content, content_columns, id16,
-    started_by,
+    CaseMessage, Content, Named, PAGE, PageOf, PageSources, begin, case_content, content,
+    content_columns, id16, messages, started_by,
 };
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, OrderView, Party, ReporterRecord, StartedBy, Unfounded};
@@ -417,7 +417,8 @@ pub(crate) async fn read_case_post(
         | Named::Story(_)
         | Named::Profile(_)
         | Named::Page { .. }
-        | Named::Request { .. } => {
+        | Named::Request { .. }
+        | Named::Messages(_) => {
             return Err(Failure::refuse(
                 Code::PostNotFound,
                 "The case is about no post.",
@@ -457,7 +458,8 @@ pub(crate) async fn read_case_comment(
         | Named::Story(_)
         | Named::Profile(_)
         | Named::Page { .. }
-        | Named::Request { .. } => {
+        | Named::Request { .. }
+        | Named::Messages(_) => {
             return Err(Failure::refuse(
                 Code::CommentNotFound,
                 "The case names no comment.",
@@ -508,7 +510,8 @@ pub(crate) async fn read_case_story(
         | Named::Comment { .. }
         | Named::Profile(_)
         | Named::Page { .. }
-        | Named::Request { .. } => {
+        | Named::Request { .. }
+        | Named::Messages(_) => {
             return Err(Failure::refuse(
                 Code::StoryNotFound,
                 "The case names no story.",
@@ -569,9 +572,11 @@ pub(crate) async fn read_case_media(
             let held = stories.held_story(&mut tx, &id).await?;
             held.and_then(|held| held.manifest)
         }
-        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } | Named::Request { .. } => {
-            None
-        }
+        Named::Comment { .. }
+        | Named::Profile(_)
+        | Named::Page { .. }
+        | Named::Request { .. }
+        | Named::Messages(_) => None,
     };
     commit_read(tx, log, caller, case_id).await?;
     Ok((manifest, held))
@@ -642,7 +647,8 @@ pub(crate) async fn read_case_profile(
         | Named::Comment { .. }
         | Named::Story(_)
         | Named::Page { .. }
-        | Named::Request { .. } => {
+        | Named::Request { .. }
+        | Named::Messages(_) => {
             return Err(Failure::refuse(
                 Code::ProfileNotFound,
                 "The case names no profile.",
@@ -694,7 +700,8 @@ pub(crate) async fn read_case_page(
         | Named::Comment { .. }
         | Named::Story(_)
         | Named::Profile(_)
-        | Named::Request { .. } => {
+        | Named::Request { .. }
+        | Named::Messages(_) => {
             return Err(match of {
                 PageOf::Organisation => Failure::refuse(
                     Code::OrganisationNotFound,
@@ -735,7 +742,8 @@ pub(crate) async fn read_case_request(
         | Named::Comment { .. }
         | Named::Story(_)
         | Named::Profile(_)
-        | Named::Page { .. } => {
+        | Named::Page { .. }
+        | Named::Messages(_) => {
             return Err(Failure::refuse(
                 Code::RequestNotFound,
                 "The case names no request to work together.",
@@ -752,7 +760,38 @@ pub(crate) async fn read_case_request(
     Ok((id, reported, now))
 }
 
-/// How long a decided case still needs its story and, at least, its
+/// The account that sent the messages the case `case_id` is about, and the
+/// messages, without those of a deleted account, also before
+/// [`unlink`](super::unlink) ran. Writes the entry `case_read` as
+/// [`read_case_comment`] does. Refuses an unknown case with `case_not_found`
+/// and a case of other content with `messages_not_found`, and then writes
+/// nothing.
+pub(crate) async fn read_case_messages(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<(Option<AccountId>, Vec<CaseMessage>), Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    if !matches!(content.named, Named::Messages(_)) {
+        return Err(Failure::refuse(
+            Code::MessagesNotFound,
+            "The case names no messages.",
+        ));
+    }
+    let messages = match content.author {
+        Some(sender) if standing.deleted(&mut tx, &[sender]).await?.is_empty() => {
+            messages::of_case(&mut tx, case_id).await?
+        }
+        Some(_) | None => Vec::new(),
+    };
+    commit_read(tx, log, caller, case_id).await?;
+    Ok((content.author, messages))
+}
+
+/// How long a decided case still needs its story or its messages and, at least, its
 /// reporters' contact data: article 20(1) of the Digital Services Act gives a
 /// complainant at least six months, and no six months are longer than 184
 /// days.

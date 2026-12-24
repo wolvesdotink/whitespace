@@ -22,7 +22,9 @@ import {
   createAccount,
   fromHex,
   loadCrypto,
+  MemoryMessageStore,
   MemorySecretStore,
+  Messages,
   publishImageStory,
   StaffClient,
   sendComment,
@@ -139,6 +141,20 @@ export interface Admin {
     moveTo(website: string): Promise<void>;
     complain(explanation: string): Promise<string>;
     isPublic(): Promise<boolean>;
+  }>;
+  /**
+   * A new account writes "Look outside." to another, which asks who it is,
+   * then answers its own message with "I am at your door." and the question
+   * with "You know me.". The other reports the three against the
+   * guideline. Answers the case it opened, the account, the conversation's
+   * id and the one who reported, whom no page may name, and what the account
+   * reads of the messages it was warned for.
+   */
+  reportMessages(): Promise<{
+    readonly caseId: string;
+    readonly account: string;
+    readonly hidden: readonly string[];
+    warnedFor(): Promise<readonly (readonly string[])[]>;
   }>;
 }
 
@@ -513,12 +529,70 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
                 (await reporter.client.get("/organisations/{id}", { path: { id } })).ok,
             };
           };
+          const reportMessages: Admin["reportMessages"] = async () => {
+            const [writer, reporter] = [await account(crypto, hub), await account(crypto, hub)];
+            const open = ({ client, session }: typeof writer) =>
+              Messages.open({
+                ...{ client, session, viewer: crypto.createViewerState(hub.rootKey) },
+                store: new MemoryMessageStore(),
+              });
+            const [own, theirs] = [await open(writer), await open(reporter)];
+            const sync = async () => {
+              for (const device of [theirs, own, theirs]) {
+                const error = await device.sync();
+                if (error !== null) throw new Error(error.message);
+              }
+            };
+            await sync();
+            const started = await own.start(reporter.session.accountText);
+            if (!started.ok) throw new Error("The conversation did not start.");
+            const { id } = started;
+            /** Sends `text` in answer to line `to`, and answers its number. */
+            const say = async (from: Messages, text: string, to?: number) => {
+              const [line] = to === undefined ? [] : await from.lines(id, to, to);
+              const known = line?.kind === "message" && line.id !== null;
+              await from.send(id, text, known ? { id: line.id, account: line.account } : null);
+              await sync();
+            };
+            await say(own, "Look outside.");
+            await say(theirs, "Who are you?");
+            await say(own, "I am at your door.", 1);
+            await say(own, "You know me.", 2);
+            const lines = await theirs.lines(id, 1, 4);
+            const messages = theirs.reported(lines.filter((_, place) => place !== 1));
+            if (messages === null) throw new Error("A message cannot be reported.");
+            const { accountText } = writer.session;
+            const sent = await reporter.client.post("/moderation/reports", {
+              body: {
+                ...{ account: accountText, group_id: id, messages },
+                category: "harassment",
+                ground: "guideline",
+                explanation: "They stand at my door.",
+              },
+            });
+            if (!sent.ok) throw new Error(sent.error.message);
+            const caseId = await caseAbout(
+              ({ kind, author }) => kind === "messages" && author === accountText,
+            );
+            return {
+              caseId,
+              account: accountText,
+              hidden: [id, reporter.session.accountText, "Who are you?"],
+              warnedFor: async () => {
+                const read = await writer.client.get("/moderation/statements");
+                if (!read.ok) throw new Error(read.error.message);
+                const warnings = read.data.message_statements ?? [];
+                return warnings.map((one) => (one.messages ?? []).map(({ text }) => text));
+              },
+            };
+          };
           const reports = {
             report,
             reportComment,
             reportStory,
             reportProfile,
             reportOrganisation,
+            reportMessages,
           };
           let exported: Promise<void> | undefined;
           const exportPeople = () => {

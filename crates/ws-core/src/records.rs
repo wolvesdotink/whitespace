@@ -20,6 +20,8 @@
 //!   and lifts that, in the identity module.
 //! - [`BlockCheck`]: whether a block stands between two accounts, from
 //!   the social module.
+//! - [`Conversations`]: whether an account is in a conversation, from the
+//!   messaging module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
 //!   whom and when, and the display hints of their images, from the media
 //!   module.
@@ -1927,6 +1929,21 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
     }
+}
+
+/// Who is in a conversation, for a report of its messages.
+///
+/// The messaging module implements it. It runs on the caller's connection.
+pub trait Conversations: Send + Sync + 'static {
+    /// Whether `account` is in the group `group_id`, or is one of the two of
+    /// a direct chat, also after it left. False for a group that the hub does
+    /// not hold, such as one that everybody left. Locks nothing.
+    fn is_member<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// What revoked a device key, exactly as received, and R, when the hub

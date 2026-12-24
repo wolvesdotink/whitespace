@@ -3,7 +3,7 @@
 // reported post decided, its complaints, the staff log, and the device
 // forgotten; a reported comment and a reported story; a reported profile;
 // the servers and the costs; payment cases; suspensions and closings; an
-// organisation's page. The tests share one hub, and each signs in with a new key. The
+// organisation's page; reported messages. The tests share one hub, and each signs in with a new key. The
 // steps are walked with the keyboard and checked by axe in light and dark,
 // and at 360 wide.
 
@@ -893,7 +893,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await ofComplaint(en["complaint.confirm"]).click();
   await expectAnnounced(page, "announcement", en["complaint.done"]);
   await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
-  await expect(page.getByText(en["case.reversed_no_action"])).toBeVisible();
+  await expect(page.getByText(of("post", "case.reversed_no_action"))).toBeVisible();
   // It lifts what the decision said of the report, which the page reads again.
   await expect(page.getByText(/manifestly unfounded\. That was lifted on /)).toBeVisible();
   await expect(page.getByText(en["complaint.unfounded"])).toHaveCount(0);
@@ -902,10 +902,9 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const noActionCase = await admin.owner.readCase(noAction.caseId);
   if (!noActionCase.ok) throw new Error(noActionCase.error.message);
   const removalCase = noActionCase.data.complaints[0]?.decision?.removal_case_id;
-  await expect(page.getByRole("link", { name: en["complaint.removal_case"] })).toHaveAttribute(
-    "href",
-    `/moderation/${removalCase}`,
-  );
+  await expect(
+    page.getByRole("link", { name: of("post", "complaint.removal_case") }),
+  ).toHaveAttribute("href", `/moderation/${removalCase}`);
   const removedRead = await fetch(`${admin.stack.hubUrl}/posts/${noAction.postId}`);
   expect(removedRead.status).toBe(404);
 
@@ -2258,4 +2257,54 @@ test("a moderator plays the video of a reported story, whose pieces come through
   expect(pieces().length).toBeGreaterThan(1);
   expect(pieces().every(({ signed }) => signed)).toBe(true);
   expect(violations).toEqual([]);
+});
+
+test("a moderator reads reported messages and warns who wrote them for one", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  await signInMember(page, admin, ["moderator"]);
+  const reported = await admin.reportMessages();
+  await page.goto("/moderation");
+  const row = page.getByTestId(`case-${reported.caseId}`);
+  await expect(row).toHaveAccessibleName(/^Messages\. Opened .+\. 1 report\. .+ harassment\.$/);
+  await row.press("Enter");
+
+  for (const text of ["Look outside.", "I am at your door.", "You know me."]) {
+    await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  }
+  await expect(page.getByText(`Writer's account: ${reported.account}`)).toBeVisible();
+  const answers = intl.formatMessage({ id: "case.message_answers" }, { number: 1 });
+  await expect(page.getByText(answers)).toHaveCount(1);
+  await expect(page.getByText(en["case.message_answers_other"])).toHaveCount(1);
+  await expect(page.getByText(en["case.messages_proven"])).toBeVisible();
+  await expect(page.getByText(en["case.messages_unproven"])).toBeVisible();
+
+  const button = (name: string) => page.getByRole("button", { name });
+  await expect(button(of("messages", "decide.outcome_removed"))).toHaveCount(0);
+  await button(en["decide.outcome_warned"]).press("Enter");
+  await button(en["decide.ground_guideline"]).press("Enter");
+  await button(en["category.harassment"]).press("Enter");
+  const explanation = page.getByRole("textbox", { name: of("messages", "decide.explanation") });
+  await expect(explanation).toHaveAccessibleDescription(/^They read these words .+ Name neither/);
+  await explanation.fill("It frightens a person at home.");
+  await button(en["decide.submit"]).press("Enter");
+  await expect(page.getByText(en["decide.error.messages"])).toBeVisible();
+  await page.getByRole("checkbox", { name: /^Message 2, / }).press("Space");
+  await expect(page.getByText(en["decide.error.messages"])).toHaveCount(0);
+  const stops = await checkStep(page, "case of messages", shoot);
+  expect(stops.filter((stop) => /Message \d, /.test(stop))).toHaveLength(3);
+
+  await button(en["decide.submit"]).press("Enter");
+  await checkStep(page, "warning question", shoot);
+  // The decision names the messages by the order the hub gives once the case is closed.
+  const again = page.waitForResponse(`**/moderation/cases/${reported.caseId}/messages`);
+  await button(en["decide.confirm"]).press("Enter");
+  await again;
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  const warned = intl.formatMessage({ id: "case.warned" }, { count: 1, numbers: "2" });
+  await expect(page.getByText(warned)).toBeVisible();
+  for (const hidden of reported.hidden) await expect(page.getByText(hidden)).toHaveCount(0);
+  expect(await reported.warnedFor()).toEqual([["I am at your door."]]);
 });

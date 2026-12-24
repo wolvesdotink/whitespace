@@ -529,6 +529,22 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/cases/{case_id}/messages`: the messages a case of
+   * messages is about. The hub proved that the account sent them, and vouches for it: a
+   * client cannot check its tags. The staff log
+   * holds one `case_read` for each opening of the case.
+   */
+  caseMessages(
+    caseId: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/cases/{case_id}/messages"> {
+    return this.#client.get("/moderation/cases/{case_id}/messages", {
+      path: { case_id: caseId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `POST /moderation/cases/{case_id}/decision`: decides an open case and
    * closes it. The same moderator sending the same decision again gets the
    * first one back; any other decision of a closed case gets `case_closed`.

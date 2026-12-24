@@ -25,6 +25,8 @@ export function messenger(native: NativeMessenger, run: <T>(use: () => T) => T):
     process: (entry, tree, now) => run(() => native.process(entry, tree ?? undefined, now)),
     encrypt: (id, message, text, to, account, now) =>
       run(() => native.encrypt(id, message, text, to ?? undefined, account ?? undefined, now)),
+    plaintext: (message, text, to, account) =>
+      run(() => native.plaintext(message, text, to ?? undefined, account ?? undefined)),
     check: (text) => run(() => native.check(text)),
     hide: (name) => native.hide(name),
     seal: (name, text) => run(() => native.seal(name, text)),

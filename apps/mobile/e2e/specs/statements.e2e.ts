@@ -72,7 +72,7 @@ const REASONS = "The post quotes the call in order to criticise it.";
 /** The sentence `id` for the day of `seconds`, in the browser's zone. */
 function onDay(id: MessageId, seconds: number): string {
   const intl = createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" });
-  return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
+  return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content: "post" });
 }
 const lodgedOn = (seconds: number) => onDay("statements.complaintLodged", seconds);
 const REVERSAL = "The post quotes the call in order to criticise it, which the law allows.";

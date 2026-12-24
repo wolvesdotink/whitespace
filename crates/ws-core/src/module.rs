@@ -12,7 +12,7 @@ use crate::activity::{CollaborationRequests, OpenInvitations, ProjectPlaces};
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
-use crate::message_tagger::MessageTagger;
+use crate::message_tagger::{MessageChecker, MessageTagger};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::organisations::{ActsFor, OrganisationAccounts, VoicesOpen};
@@ -23,9 +23,10 @@ use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
-    AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, FollowGraph,
-    HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting,
-    PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories,
+    AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, Conversations,
+    FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers,
+    MediaDelisting, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
+    PublishedStories,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -68,6 +69,8 @@ pub struct AppState {
     record_signer: Option<Arc<dyn HubRecordSigner>>,
     derivation_signer: Option<Arc<dyn DerivationSigner>>,
     message_tagger: Option<Arc<dyn MessageTagger>>,
+    message_checker: Option<Arc<dyn MessageChecker>>,
+    conversations: Option<Arc<dyn Conversations>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
@@ -117,6 +120,8 @@ impl AppState {
             record_signer: None,
             derivation_signer: None,
             message_tagger: None,
+            message_checker: None,
+            conversations: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
@@ -276,6 +281,19 @@ impl AppState {
     /// key. Without one, the messaging module takes no message.
     pub fn with_message_tagger(mut self, tagger: impl MessageTagger) -> Self {
         self.message_tagger = Some(Arc::new(tagger));
+        self
+    }
+
+    /// Sets the check of reported messages, which holds the hub's franking
+    /// keys. Without one, the moderation module takes no report of messages.
+    pub fn with_message_checker(mut self, checker: impl MessageChecker) -> Self {
+        self.message_checker = Some(Arc::new(checker));
+        self
+    }
+
+    /// Sets the source of who is in a conversation.
+    pub fn with_conversations(mut self, conversations: impl Conversations) -> Self {
+        self.conversations = Some(Arc::new(conversations));
         self
     }
 
@@ -502,6 +520,16 @@ impl AppState {
     /// The tagger of encrypted messages, if one is set.
     pub fn message_tagger(&self) -> Option<&dyn MessageTagger> {
         self.message_tagger.as_deref()
+    }
+
+    /// The check of reported messages, if one is set.
+    pub fn message_checker(&self) -> Option<&dyn MessageChecker> {
+        self.message_checker.as_deref()
+    }
+
+    /// The source of who is in a conversation, if one is set.
+    pub fn conversations(&self) -> Option<&dyn Conversations> {
+        self.conversations.as_deref()
     }
 
     /// The records of media manifests, if they are set.

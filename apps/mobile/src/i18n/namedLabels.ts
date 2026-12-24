@@ -26,6 +26,8 @@ export const NAMED_LABELS = {
   report: { label: "report.open", name: "report.openName" },
   /** The link that reports another account's comment, with its writer in its name. */
   reportComment: { label: "report.open", name: "report.openCommentName" },
+  /** The button that opens the field for an answer to another account's story, with its author in its name. */
+  answerStory: { label: "stories.answer", name: "stories.answerName" },
   /** The button that asks to report another account's story, with its author in its name. */
   reportStory: { label: "report.open", name: "report.openStoryName" },
   /** The link that reports another account's profile, with its display name in its name. */

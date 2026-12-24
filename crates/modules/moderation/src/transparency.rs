@@ -58,8 +58,8 @@ pub struct TransparencyNumbers {
     /// counted them.
     #[serde(default)]
     pub known_images: Tally,
-    /// Suspensions and closures of accounts by removals, and the reporters
-    /// warned or whose reports were set aside, also those reversed, lifted or
+    /// Suspensions and closures of accounts by removals and warnings for messages,
+    /// and the reporters warned or whose reports were set aside, also those reversed, lifted or
     /// ended early later.
     pub measures: Tally,
     /// Complaints received against decisions of moderators.

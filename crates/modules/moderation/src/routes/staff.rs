@@ -14,12 +14,12 @@ use ws_core::{
 use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
-    AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile, CaseProfileState,
-    CaseProject, CaseRequest, CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact, CountedRemoval,
-    DecisionView, KnownImageView, NewComplaintDecision, NewDecision, NewSuspensionEnd, OtherRead,
-    ReportView,
+    AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseMessage,
+    CaseMessages, CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState,
+    CaseProfile, CaseProfileState, CaseProject, CaseRequest, CaseRequestState, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary,
+    ComplaintView, Contact, CountedRemoval, DecisionView, KnownImageView, NewComplaintDecision,
+    NewDecision, NewSuspensionEnd, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
@@ -46,6 +46,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         terrorist: decided.decision.ruling.terrorist(),
         withheld: decided.withheld.any,
         fields: decided.decision.fields,
+        messages: decided.decision.messages,
         withheld_fields: decided.withheld.fields,
         topic: decided.decision.ruling.topic().map(str::to_owned),
         explanation: decided.decision.explanation,
@@ -860,6 +861,55 @@ pub(super) async fn get_case_request(
     }))
 }
 
+/// The messages a case is about. Requires `moderate`.
+///
+/// The messages that the reporters handed over, each as its author sent it, in
+/// the order in which the hub took them. The hub checked who sent them, what
+/// they say and when, and cannot see whether others lie between them. Empty
+/// once their author's account is deleted, or 184 days after the decision while
+/// no complaint is open. The staff log holds an entry `case_read` of this
+/// opening of the case before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/messages",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The messages.", body = CaseMessages),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `messages_not_found`: the case names no messages.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_messages(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseMessages>, Failure> {
+    let (sender, messages) = store::read_case_messages(
+        state.pool(),
+        staff_log(&state)?,
+        standing(&state)?,
+        staff.caller(),
+        case_id_of(case_id)?,
+    )
+    .await?;
+    let view = |message: store::CaseMessage| CaseMessage {
+        message_id: hex(&message.id),
+        received_at: message.received_at,
+        replies_to: message.replies_to.map(|id| hex(&id)),
+        replies_to_other: message.replies_to_other,
+        replies_to_story: message.replies_to_story,
+        text: message.text,
+    };
+    Ok(Json(CaseMessages {
+        account: sender.map(|account| hex(account.as_bytes())),
+        messages: messages.into_iter().map(view).collect(),
+    }))
+}
+
 /// Decide a case. Requires `moderate`.
 ///
 /// The moderator decides no action, or that the content is no longer shown,
@@ -894,6 +944,11 @@ pub(super) async fn get_case_request(
 /// complaint reverses the decision, which gives it back unless the post has
 /// another by then.
 ///
+/// A case of messages takes `warned` in place of `removed`: the hub cannot take
+/// a message back, and tells its author which of them, those named in
+/// `messages`, broke the law or a rule. A warning suspends, closes and counts
+/// as a removal does.
+///
 /// A removal with `suspend_until` also suspends the content's author, once
 /// earlier removals warned them, until then: the hub refuses what would publish, follow or
 /// upload, while the account reads, exports, contests and deletes as before.
@@ -927,7 +982,7 @@ pub(super) async fn get_case_request(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `case_changed`: the case has other `known_images` than the decision names; the case stays open. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(

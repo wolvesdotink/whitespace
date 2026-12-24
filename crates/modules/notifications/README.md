@@ -77,6 +77,10 @@ The handler `notifications.notify_request_removed` writes it.
 
 The handler `notifications.notify_topic_removed` writes it.
 
+- `messages_warned`, with `case_id`: a moderator's decision found that messages the account sent broke the law or a rule. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `message_statements`, which gives the messages. The notification names neither the messages, the conversation, the reasons nor who reported.
+
+The handler `notifications.notify_messages_warned` writes it.
+
 - `account_suspended`, with `case_id`: a moderator's decision suspended the account for a time. The client leads the person to the statement with this case id at `GET /moderation/statements`, which says until when, why and how to contest it. The notification names none of these.
 
 - `account_closed`, with `case_id`: a moderator's decision closed the account for good. The client leads to the statement in the same way.

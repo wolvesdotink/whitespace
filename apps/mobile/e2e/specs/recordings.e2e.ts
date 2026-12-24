@@ -53,6 +53,12 @@ const piecesOf = (places: readonly number[]) =>
 /** The width of the version on screen. */
 const widthOf = async (player: Locator) => (await media(player)).videoWidth;
 
+// A page that closes lets a request it still holds go to the network. One that
+// leaves for another address ends it.
+test.afterEach(async ({ page }) => {
+  if (!page.isClosed()) await page.goto("about:blank");
+});
+
 test("nothing loads from somebody's own computer before a yes, which counts for all there, nor while it fails @desktop", async ({
   page,
   stack,
@@ -298,7 +304,8 @@ test("a busy provider is asked for no other version, and the next try plays on",
   const { answers, fetched } = await openRecordings(page, stack, true);
   const [, , long] = playersOf(page);
   await playFirst(long);
-  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 160, piece: 4 });
+  // The last piece of the 30 seconds held ahead: none is due before the jump.
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 160, piece: 5 });
   const before = fetched.length;
   answers.provider = "busy";
   await long.getByRole("slider").fill("55");

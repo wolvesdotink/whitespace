@@ -1,6 +1,6 @@
 // A report of a post, of a comment under a post, of a story, of a profile, of
-// an organisation, of a project or of a request to work together (moderation
-// protocol section 1): what the form holds, the body it sends, and what the
+// an organisation, of a project, of a request to work together or of messages
+// (moderation protocol section 1): what the form holds, the body it sends, and what the
 // hub's answer makes of the form.
 
 import type { components } from "@whitespace/api-client";
@@ -37,7 +37,9 @@ export function isCategory(value: string): value is Category {
 /**
  * What a report is about: a post, a comment, which the hub names together
  * with the post it stands under, a story, a profile, an organisation, a
- * project, or what the other side wrote in a request to work together.
+ * project, what the other side wrote in a request to work together, or
+ * messages of one conversation that `account` sent. Their `conversation` is
+ * null until the person chose some, and where nobody chooses.
  */
 export type Subject =
   | { readonly kind: "post"; readonly post: string }
@@ -46,7 +48,12 @@ export type Subject =
   | { readonly kind: "profile"; readonly account: string }
   | { readonly kind: "organisation"; readonly organisation: string }
   | { readonly kind: "project"; readonly project: string }
-  | { readonly kind: "request"; readonly request: string };
+  | { readonly kind: "request"; readonly request: string }
+  | {
+      readonly kind: "messages";
+      readonly account: string;
+      readonly conversation: string | null;
+    };
 
 /**
  * The sentences of the form that name what it reports. `notice` says what a
@@ -101,6 +108,12 @@ export const SUBJECT_WORDS: Readonly<
     repeat: "report.requestRepeat",
     gone: "report.requestGone",
   },
+  messages: {
+    title: "report.messagesTitle",
+    intro: "report.messagesIntro",
+    repeat: "report.messagesRepeat",
+    gone: "report.messagesGone",
+  },
 };
 
 /** The words for a request that an organisation reports, which reports nothing else. */
@@ -154,11 +167,15 @@ export function asksIdentity(draft: Pick<ReportDraft, "category" | "ground">): b
 }
 
 /**
- * What the report still needs, the first in the order of the form, or null
+ * What the report of `subject` still needs, the first in the order of the form, or null
  * once it can go. Reasons over the limit count as missing, for the button
  * stays off for them too.
  */
-export function missingIn(draft: ReportDraft): "category" | "ground" | ReportField | null {
+export function missingIn(
+  subject: Subject,
+  draft: ReportDraft,
+): "category" | "ground" | ReportField | null {
+  if (subject.kind === "messages" && subject.conversation === null) return "messages";
   if (draft.category === null) return "category";
   if (draft.ground === null) return "ground";
   const room = complaintRoomOf(draft.explanation).kind;
@@ -174,17 +191,22 @@ export function missingIn(draft: ReportDraft): "category" | "ground" | ReportFie
  * The body the form sends for `subject`, or null while the draft lacks
  * something the report needs. A member that does not apply is left out:
  * the hub refuses it, and it would be personal data the hub has no use for.
- * `good_faith` is sent only as the person's tick.
+ * `good_faith` is sent only as the person's tick. The messages themselves are
+ * not in it: who sends the report adds them.
  */
 export function reportBody(subject: Subject, draft: ReportDraft): NewReport | null {
   const { category, ground, explanation } = draft;
-  if (category === null || ground === null || missingIn(draft) !== null) return null;
+  if (category === null || ground === null || missingIn(subject, draft) !== null) return null;
   const report = {
     ...(subject.kind === "story" && { story_id: subject.story }),
     ...(subject.kind === "profile" && { account: subject.account }),
     ...(subject.kind === "organisation" && { organisation_id: subject.organisation }),
     ...(subject.kind === "project" && { project_id: subject.project }),
     ...(subject.kind === "request" && { collaboration_request_id: subject.request }),
+    ...(subject.kind === "messages" && {
+      account: subject.account,
+      group_id: subject.conversation,
+    }),
     ...("post" in subject && { post_id: subject.post }),
     ...(subject.kind === "comment" && { comment_id: subject.comment }),
     category,
@@ -221,6 +243,7 @@ const GONE: readonly Problem["kind"][] = [
   "organisation_gone",
   "project_gone",
   "request_gone",
+  "conversation_gone",
 ];
 
 /** What the hub's answer to the report makes of the form. */

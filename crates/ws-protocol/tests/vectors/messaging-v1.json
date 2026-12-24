@@ -275,6 +275,44 @@
       "name": "text-reply"
     },
     {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d020000002601957ae390a6aae6beeb55a9d9824b358b6b7e2b865b72fbb6b26ff22b2d53324d0003596573006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "cac2fb7009cfb33c27fad7f91fc645967b6ba9ffdaf57cd285b9ad8d1d988ae9",
+      "expected": {
+        "id": "1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d",
+        "reply_to": "01957ae390a6aae6beeb55a9d9824b358b6b7e2b865b72fbb6b26ff22b2d53324d",
+        "result": "ok",
+        "text": "Yes"
+      },
+      "name": "story-reply"
+    },
+    {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d020000002602957ae390a6aae6beeb55a9d9824b358b6b7e2b865b72fbb6b26ff22b2d53324d0003596573006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "0b17ab07db178a222aeacf7cee8bd0f5b50ca6331fb53f4fc1c1b0f4f302c6ea",
+      "expected": {
+        "code": "unsupported_algorithm",
+        "result": "error"
+      },
+      "name": "story-reply-other-hash"
+    },
+    {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d020000002301957ae390a6aae6beeb55a9d9824b358b6b7e2b865b72fbb6b26ff22b2d53324d0000006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "993283d3a21fefa7c4633a20b98be7a21b97a90382b24645e8e89c1374759877",
+      "expected": {
+        "code": "malformed",
+        "result": "error"
+      },
+      "name": "story-reply-empty-text"
+    },
+    {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d020000002701957ae390a6aae6beeb55a9d9824b358b6b7e2b865b72fbb6b26ff22b2d53324d000359657300006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "9f4eccae54f653857952edc7e6fec6bd1f17bcb877a5cf05eab228c0b09d0569",
+      "expected": {
+        "code": "malformed",
+        "result": "error"
+      },
+      "name": "story-reply-trailing-byte-in-body"
+    },
+    {
       "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d0100000008000548656c6c6f000100070001786b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
       "commitment": "51ccf1e46027267b1e704f13aaf54c2fa89ef0b3d5cca26420b4e43552ec7c3f",
       "expected": {

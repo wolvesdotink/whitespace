@@ -267,6 +267,8 @@ export type StatementsPage = {
   readonly requestStatements: readonly Statement[];
   /** The comments of this account that the review did not publish, on the same page, newest first. */
   readonly reviewStatements: readonly ReviewStatement[];
+  /** The warnings for messages this account sent on the same page, newest first. */
+  readonly messageStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -281,7 +283,13 @@ export type OwnReport =
   | components["schemas"]["OwnProfileReport"]
   | components["schemas"]["OwnOrganisationReport"]
   | components["schemas"]["OwnProjectReport"]
-  | components["schemas"]["OwnRequestReport"];
+  | components["schemas"]["OwnRequestReport"]
+  | OwnMessagesReport;
+
+/** Has the members of a report of a profile, so it says what else it is about. */
+type OwnMessagesReport = components["schemas"]["OwnMessagesReport"] & {
+  readonly about: "messages";
+};
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -298,6 +306,8 @@ export type ReportsPage = {
   readonly projectReports: readonly OwnReport[];
   /** The reports of requests to work together on the same page, newest first. */
   readonly requestReports: readonly OwnReport[];
+  /** The reports of messages on the same page, newest first, each with `account`, who sent them. */
+  readonly messageReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -2879,6 +2889,7 @@ export class SessionController {
           project_statements,
           request_statements,
           review_statements,
+          message_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2893,6 +2904,7 @@ export class SessionController {
             projectStatements: project_statements ?? [],
             requestStatements: request_statements ?? [],
             reviewStatements: review_statements ?? [],
+            messageStatements: message_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2925,6 +2937,7 @@ export class SessionController {
           organisation_reports,
           project_reports,
           request_reports,
+          message_reports,
           next_cursor,
         } = answer.data;
         return {
@@ -2938,6 +2951,7 @@ export class SessionController {
             organisationReports: organisation_reports ?? [],
             projectReports: project_reports ?? [],
             requestReports: request_reports ?? [],
+            messageReports: (message_reports ?? []).map((one) => ({ ...one, about: "messages" })),
             nextCursor: next_cursor ?? null,
           },
         };

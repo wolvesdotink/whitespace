@@ -117,6 +117,14 @@ const ABOUT_PAGE = {
   },
   media_delisted: false,
 };
+const TEXTS = [
+  { received_at: DECIDED - 60, text: "I know where you live." },
+  { received_at: DECIDED - 30, text: "Look outside." },
+];
+const WARNED = {
+  ...{ outcome: "warned", content: { kind: "messages", author: OWN }, media_delisted: false },
+  messages: TEXTS,
+};
 /** A statement about a removed comment. */
 const aboutComment = (change: Change = {}) =>
   statement({ case_id: "7".repeat(32), content: COMMENT_REF, media_delisted: false, ...change });
@@ -233,7 +241,8 @@ describe("the sentences of a statement", () => {
       "statements.mediaDelisted",
       "statements.reversedMediaStaysOff",
     ]);
-    expect(text.decision[0]?.values).toEqual({ date: new Date((DECIDED + 2 * 86_400) * 1000) });
+    const date = new Date((DECIDED + 2 * 86_400) * 1000);
+    expect(text.decision[0]?.values).toEqual({ date, content: "post" });
     expect(text.complete).toBe(true);
   });
 
@@ -527,6 +536,33 @@ describe("the page", () => {
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);
     expect(says(/The rest of your profile still shows/)).toEqual([1, 0, 0]);
+  });
+
+  it("shows the messages a warning is about with their times, what it means while it stands, and never that they are gone", async () => {
+    const { messages: _, ...dropped } = WARNED;
+    const memory = memoryApi({
+      statements: [
+        statement({ ...WARNED, ...GUIDELINE }),
+        statement({ ...WARNED, suspended_until: DECIDED + 60, case_id: "6".repeat(32) }),
+        statement({ ...dropped, ...REVERSED, case_id: "8".repeat(32), decided_at: 1 }),
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    expect(says(/, Whitespace warned you for messages you sent\.$/)).toEqual([1, 1, 1]);
+    for (const { text } of TEXTS) expect(says(text)).toEqual([1, 1, 0]);
+    expect(says(/^Sent Jan 1[45], 2027, /)).toEqual([2, 2, 0]);
+    expect(says(en["statements.messagesGone"])).toEqual([0, 0, 1]);
+    expect(says(en["statements.warningCounts"])).toEqual([1, 0, 0]);
+    expect(says(/^The decision also suspends your account/)).toEqual([0, 1, 0]);
+    expect(says(/content of the messages breaks .+ on hate\.$/)).toEqual([1, 0, 0]);
+    expect(says(/^On .+ reversed this warning\. It no longer applies\.$/)).toEqual([0, 0, 1]);
+    expect(says(en["statements.startedByReport"])).toEqual([1, 1, 1]);
+    expect(says(/removal|removed|photo|media/i)).toEqual([0, 0, 0]);
+    expect(says(en["statements.incomplete"])).toEqual([0, 0, 0]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
   });
 
   it("shows the reported words of an organisation's page, and what brings it back until it was reversed", async () => {

@@ -74,6 +74,7 @@ async fn write(
                 ],
                 Named::Story(id) => vec![("story_id", Some(id.to_text()))],
                 Named::Profile(_) => vec![("account", account)],
+                Named::Messages(_) => vec![("messages_of", account)],
                 Named::Page { of, id, .. } => {
                     let name = match of {
                         PageOf::Organisation => "organisation_id",

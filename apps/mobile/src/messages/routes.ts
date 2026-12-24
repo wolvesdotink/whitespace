@@ -7,3 +7,8 @@ export const MESSAGES_PATH = "/your-messages";
 export function conversationHref(account: string): Href {
   return { pathname: "/conversation/[account]", params: { account } };
 }
+
+/** The form that reports messages that `account` sent. */
+export function reportMessagesHref(account: string): Href {
+  return { pathname: "/report/messages/[account]", params: { account } };
+}

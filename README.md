@@ -50,7 +50,7 @@ crates/       Rust library crates
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
-    moderation Reports of posts, comments, stories, profiles and organisations, the cases moderators work on and their decisions
+    moderation Reports of posts, comments, stories, profiles, organisations, projects and messages, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it, and the push that wakes its devices
     messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
     payments  The record of money: payments, an append-only ledger and the intents to transfer, setting up to receive money, the webhook of the payment provider, and the transfer worker
@@ -468,7 +468,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_commit` | `POST /messaging/groups/{group}/commits`, `POST /messaging/groups/{group}/leave` | 6000/60 | 10/60 | Changing an encrypted group, or leaving it. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
 | `message_send` | `POST /messaging/groups/{group}/messages` | 6000/60 | 300/60 | Sending a message to an encrypted group, which the hub puts into up to 99 queues. An account spends at most a fifth of its budget on one group: 60 a minute to a group and 300 to all of them are the protocol's limits (messaging section 13.1) |
-| `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together, where the protocol asks for 120 per device (messaging section 13.1) |
+| `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together |
 | `payment_webhook` | `POST /payments/webhook` | 6000/60 | | What the payment provider tells the hub. It sends every event from a few addresses, a handful for each payment, and repeats one that was refused. An event with a wrong signature costs one hash |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
@@ -768,8 +768,8 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 
 | Route | Signed | Does |
 |---|---|---|
-| `POST /moderation/reports` | yes | Report a post, a comment, a live story, a profile, an organisation, a project or, as one of its two sides or for an organisation that is one, a request to work together. The answer is the reporter's confirmation; the same report again answers the first |
-| `POST /moderation/open-reports` | no | The same report without an account, but for a request to work together. The answer gives the code that reads what became of it |
+| `POST /moderation/reports` | yes | Report a post, a comment, a live story, a profile, an organisation, a project, as one of its two sides or for an organisation that is one, a request to work together or, as a member of the conversation, messages. The answer is the reporter's confirmation; the same report again answers the first |
+| `POST /moderation/open-reports` | no | The same report without an account, but for a request to work together and messages. The answer gives the code that reads what became of it |
 | `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case |
 | `POST /moderation/open-reports/complaint` | no | Complain about that decision with the code |
 | `POST /moderation/appeals` | yes | Appeal what the review decided of a comment it did not publish. The appeal opens a case a moderator decides |
@@ -784,6 +784,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `GET /moderation/cases/{case_id}/organisation` | by a moderator | The reported words of an organisation's page beside what it says now, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/project` | by a moderator | The same for a project's page |
 | `GET /moderation/cases/{case_id}/request` | by a moderator | The reported words of one side of a request to work together, and whether the request still stands, with an entry in the staff log |
+| `GET /moderation/cases/{case_id}/messages` | by a moderator | The messages a case is about, as a member of their conversation handed them over and the hub checked them, and an entry in the staff log |
 | `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the content is no longer shown. The decision closes the case and writes an entry in the staff log |
 | `POST /moderation/cases/{case_id}/notice` | by an owner | Let the author read the removal of a picture that a list of known pictures of child abuse knows, before 28 days are over, with an entry in the staff log |
 | `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments, stories, profile and requests to work together and of the organisations and projects they own, newest first, in pages |

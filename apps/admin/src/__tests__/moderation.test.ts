@@ -95,6 +95,11 @@ test.each([
     "Request to work together. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
+    "a report of messages",
+    summary(1, false, "messages"),
+    "Messages. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
+  ],
+  [
     "a report of a kind this version does not know",
     summary(1, false, "later"),
     "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",

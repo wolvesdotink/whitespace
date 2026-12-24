@@ -3699,8 +3699,9 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Encrypts a text under the id `message` of 32 hex digits. Result: the
- * message for the hub.
+ * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+ * names what it answers: a message that `reply_account` sent, or without
+ * an account a story by its content id. Result: the message for the hub.
  */
     encrypt(conversation: string, message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -3823,6 +3824,36 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * The plaintext, in base64url, of a text message whose `evidence` came
+ * from [`process`](Self::process) with `plaintext` `null`: what a report of
+ * it shows the hub.
+ *
+ * # Errors
+ *
+ * The code of the first rule that the text breaks, which no such message does.
+ */
+    plaintext(message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_plaintext(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Makes a key package. Result: the package. It refuses for a device that
  * holds the keys of `ws_mls::MOST_PACKAGES`.
  */
@@ -3848,7 +3879,10 @@ private constructor(pointer: UniffiHandle) {
 /**
  * Processes an entry of the queue as the hub served it, with the tree of
  * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
- * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+ * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
+ * `evidence` of a message is what a report of it needs beside the text,
+ * the group, the sender and the time, or `null` for one that nobody can
+ * report: one that this version cannot show, or that came without a tag.
  * An entry that this version cannot read is refused.
  */
     process(entry: string, tree: string | undefined, now: bigint): string /*throws*/ {
@@ -7059,7 +7093,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_devices");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 480) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 60168) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_forget() !== 17171) {
@@ -7077,10 +7111,13 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_listed() !== 1229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_listed");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_plaintext() !== 36243) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_plaintext");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_prepare() !== 31813) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_prepare");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 22868) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 37651) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_process");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 64433) {

@@ -15,7 +15,9 @@ use openmls::prelude::{
 use openmls_traits::{OpenMlsProvider as _, signatures::Signer as _};
 use serde::{Deserialize, Serialize};
 use ws_crypto::{SymmetricKey, random_bytes};
-use ws_protocol::message::{Message, MessageId, MessageRef, encode_text, frank, open};
+use ws_protocol::message::{
+    Evidence, Message, MessageId, ReplyTo, encode_text, evidence, frank, open,
+};
 use ws_protocol::post::PublishCode;
 use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
 
@@ -141,8 +143,9 @@ pub enum Content {
 /// What an entry of the queue led to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// A new message of the account the entry names.
-    Message(Message),
+    /// A new message of the account the entry names, and what a report of it
+    /// needs from this device, which the app stores with it.
+    Message(Message, Option<Evidence>),
     /// A message of a version this one cannot show. The app says so.
     Unsupported,
     /// The device is in a conversation with this account, also the creator.
@@ -996,10 +999,12 @@ impl<R: Records> Messenger<R> {
             return refused(MessengerError::SenderGone);
         }
         let commitment = message.aad().to_vec();
+        let epoch = message.epoch().as_u64();
         let ProcessedMessageContent::ApplicationMessage(message) = message.into_content() else {
             return refused(MessengerError::Mls);
         };
-        let message = match open(&message.into_bytes(), &commitment) {
+        let data = message.into_bytes();
+        let message = match open(&data, &commitment) {
             Err(Invalid::UnknownVersion) => return Ok(Outcome::Unsupported),
             Err(error) => return refused(error.into()),
             Ok(message) => message,
@@ -1010,7 +1015,8 @@ impl<R: Records> Messenger<R> {
             return Ok(Outcome::Repeated);
         }
         self.state.put(Kind::Seen, &name, &true)?;
-        Ok(Outcome::Message(message))
+        let evidence = evidence(epoch, &data, &message);
+        Ok(Outcome::Message(message, evidence))
     }
 
     fn join(
@@ -1077,7 +1083,7 @@ impl<R: Records> Messenger<R> {
         id: &ConversationId,
         message: MessageId,
         text: &str,
-        reply_to: Option<MessageRef>,
+        reply_to: Option<ReplyTo>,
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<Vec<u8>>> {
         self.operate(|| {

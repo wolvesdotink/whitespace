@@ -10,6 +10,7 @@ use ws_protocol::AccountId;
 
 use super::decisions::{
     Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
+    refuse_warning,
 };
 use super::known::{matched, refute};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
@@ -92,7 +93,7 @@ pub(crate) async fn complain(
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
                  WHERE d.case_id = $1 AND NOT d.untold AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
                    AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                        OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist)",
+                        OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist OR d.outcome = 'warned')",
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
@@ -358,7 +359,7 @@ async fn decide_complaint_once(
         (
             ComplaintOutcome::Reversed,
             Party::Reporter,
-            Outcome::Removed | Outcome::TopicRemoved,
+            Outcome::Removed | Outcome::TopicRemoved | Outcome::Warned,
             _,
         ) => {
             return Err(Failure::refuse(
@@ -371,6 +372,7 @@ async fn decide_complaint_once(
             if let Some(removal) = removal {
                 refuse_delisting(&content, removal, "/removal/delist_media")?;
                 refuse_fields(&content, removal, "/removal/fields")?;
+                refuse_warning(&content, removal, "/removal/messages")?;
             }
             let reversal = Reversal {
                 complaint_id,

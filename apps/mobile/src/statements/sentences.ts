@@ -232,6 +232,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "organisation",
   "project",
   "request",
+  "messages",
   "complaint",
   "reversed_at",
   "review",
@@ -338,7 +339,8 @@ function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]
  * The page of an organisation or a project has none either, and no change of
  * its owners brings it back. A decision about its picture alone leaves the page
  * as it is, and it can have another one. Nor has a request to work together, whose removal
- * ends the writing for both sides.
+ * ends the writing for both sides. A warning for messages removed nothing, and
+ * its statement says so while it stands.
  * A suspension of the author has a sentence of its own, with its end, which a
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
@@ -382,24 +384,27 @@ export function statementText(statement: Statement): StatementText {
 
   if (outcome === "topic_removed") return topicText(statement, known.every(Boolean));
 
-  const removal = removedContent(statement);
-  known.push(removal !== null);
+  const warned = outcome === "warned" && statement.content.kind === "messages";
+  const at = warned ? "messages" : removedContent(statement);
+  known.push(at !== null);
   known.push(startedBy === "report" || startedBy === "scan");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
   if (startedBy === "scan") facts.push({ id: "statements.startedByScan" });
-  // Every other sentence of the decision speaks of removed content, so none
+  // Every other sentence of the decision speaks of the content at fault, so none
   // of them stands for a content without words or another outcome.
-  if (removal !== null) {
-    const content = removal;
+  if (at !== null) {
+    const content = at;
     const parts: readonly string[] = statement.withheld_fields ?? [];
-    const removedSome =
-      content === "profile" ? parts.length > 0 : statement.withheld_nothing !== true;
+    const nothing = warned || statement.withheld_nothing === true;
+    const removedSome = content === "profile" ? parts.length > 0 : !nothing;
     if (reversedAt !== null) {
-      decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
+      decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt), content } });
       if (removedSome) decision.push({ id: "statements.reversedPost", values: { content } });
     }
     const date = dateOf(statement.decided_at);
-    if (content !== "profile") {
+    if (content === "messages") {
+      decision.push({ id: "statements.warned", values: { date } });
+    } else if (content !== "profile") {
       const id = removedSome ? "statements.removed" : "statements.removedGone";
       decision.push({ id, values: { date, content } });
       const published = statement.published_at ?? null;
@@ -465,6 +470,9 @@ export function statementText(statement: Statement): StatementText {
         id: reversedAt === null ? "statements.accountClosed" : "statements.accountClosedWas",
         values: { basis: closed },
       });
+    }
+    if (warned && reversedAt === null && suspendedUntil === null && closed === null) {
+      decision.push({ id: "statements.warningCounts" });
     }
     const law = statement.law ?? null;
     const rule: string | null = statement.rule ?? null;

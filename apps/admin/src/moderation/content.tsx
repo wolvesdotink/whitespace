@@ -35,6 +35,7 @@ import { type ImageFrames, type Open, PostImages } from "./PostImages";
 import { PostRecording, type PostRecordingProps } from "./PostRecording";
 import {
   accountOf,
+  answersOf,
   appealCommentNotice,
   authorOf,
   type CaseView,
@@ -44,6 +45,8 @@ import {
   commentSentence,
   commentShown,
   fieldValues,
+  type MessagesShown,
+  messagesShown,
   type PageKind,
   type PageShown,
   type PageWords,
@@ -324,15 +327,15 @@ interface CaseRead<S> extends Reading<S> {
 /**
  * What the case `view` names, through a staff read of the hub, signed, and,
  * for signed content, verified as the case's; nothing is read for a `view` of `null`. It is
- * read when the case opens, again after a complaint's reversal
- * (`reversed`), which serves the content again or removes it, and on "Try
- * again" after a failed read. The hub writes each read to the staff log as
+ * read when the case opens, whenever `turned` changes after that, and on "Try
+ * again" after a failed read. For signed content and pages it turns with a
+ * complaint's reversal, which serves the content again or removes it. The hub writes each read to the staff log as
  * `case_read`.
  */
 function useCaseRead<S>(
   hub: Hub,
   view: CaseView | null,
-  reversed: boolean,
+  turned: boolean,
   read: (view: CaseView, tools: Tools) => Promise<S>,
   staff?: StaffClient,
 ): CaseRead<S> {
@@ -342,7 +345,7 @@ function useCaseRead<S>(
   const [readOpen, setReadOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const known = new Set(view?.known_images?.map(({ content_id }) => content_id));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `reversed` and `attempt` start a new read.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `turned` and `attempt` start a new read.
   useEffect(() => {
     if (view === null) return;
     setState(UNREAD);
@@ -358,7 +361,7 @@ function useCaseRead<S>(
         known,
       },
     );
-  }, [hub, caseId, author, reversed, attempt]);
+  }, [hub, caseId, author, turned, attempt]);
   const outdated = readOpen && view !== null && closed(view);
   return { ...state, known, outdated, retry: () => setAttempt((n) => n + 1) };
 }
@@ -471,6 +474,22 @@ export function useRequest(
 ): CaseRead<RequestShown> {
   return useCaseRead(hub, view, reversed, async ({ case_id }, { signal }) =>
     requestShown(await staff.caseRequest(case_id, signal)),
+  );
+}
+
+/**
+ * The reported messages of `view`, a case of messages, as `useCaseRead` reads
+ * them, and again once the case closes: the decision names them by the order
+ * the hub gives then, which a complaint's reversal elsewhere may have set.
+ */
+export function useMessages(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+): CaseRead<MessagesShown> {
+  const turned = view !== null && closed(view);
+  return useCaseRead(hub, view, turned, async ({ case_id }, { signal }) =>
+    messagesShown(await staff.caseMessages(case_id, signal)),
   );
 }
 
@@ -687,6 +706,56 @@ function Words({ words }: { words: ProfileWords }) {
       {words.legal_notice != null && (
         <Quoted label={t("case.profile_legal_notice")} text={words.legal_notice} />
       )}
+    </>
+  );
+}
+
+/**
+ * The reported messages as the hub's staff read gave them, by number: when
+ * each was sent, its text and what it answers; then what the hub proved of
+ * them and what it cannot know. It names no conversation and nobody but who
+ * wrote them. Or why it shows none.
+ */
+export function ReportedMessages({
+  view,
+  messages: { shown, retry },
+}: {
+  view: CaseView;
+  messages: CaseRead<MessagesShown>;
+}) {
+  const t = useText();
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.messages")}
+      </Text>
+      <Panel>
+        <Text>{t("case.writer", { author: accountOf(view) })}</Text>
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "messages" && (
+          <>
+            {shown.messages.map(({ message_id, received_at, text }, place) => {
+              const answers = answersOf(shown.messages, place);
+              const label = t("case.message", { number: place + 1, at: received_at * 1000 });
+              return (
+                <View key={message_id}>
+                  <Quoted label={label} text={text} />
+                  {answers !== null && <Text variant="caption">{t(...answers)}</Text>}
+                </View>
+              );
+            })}
+            <Text>{t("case.messages_proven")}</Text>
+            <Text>{t("case.messages_unproven")}</Text>
+          </>
+        )}
+        {shown?.kind === "gone" && <Notice text={t("case.messages_absent")} />}
+        {shown?.kind === "failed" && (
+          <Notice
+            text={t(shown.refusal)}
+            action={{ label: t("moderation.retry"), onPress: retry }}
+          />
+        )}
+      </Panel>
     </>
   );
 }

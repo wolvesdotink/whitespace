@@ -21,9 +21,9 @@ use serde_json::{Value, json};
 use support::*;
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey, keyed_hash};
 use ws_protocol::{
-    AccountId, Error, Extension, KeyId, StructureType, TaggedFields, UnixTime,
+    AccountId, ContentId, Error, Extension, KeyId, StructureType, TaggedFields, UnixTime,
     identity::{MlsKeyCertificate, SignedMlsKeyCertificate},
-    message::{MessageContent, MessageId, MessageRef, encode_text, frank, open},
+    message::{MessageContent, MessageId, MessageRef, ReplyTo, encode_text, evidence, frank, open},
     post::KeyStatus,
     post::PublishCode,
 };
@@ -372,7 +372,10 @@ fn message_outcome(application_data: &[u8], commitment: &[u8]) -> Result<Value, 
         MessageContent::Text { text, reply_to } => json!({
             "id": id,
             "text": text,
-            "reply_to": reply_to.map(|to| hex(&[*to.id.as_bytes(), *to.sender.as_bytes()].concat())),
+            "reply_to": reply_to.map(|to| match to {
+                ReplyTo::Message(to) => hex(&[*to.id.as_bytes(), *to.sender.as_bytes()].concat()),
+                ReplyTo::Story(story) => story.to_text(),
+            }),
         }),
         MessageContent::Unsupported(kind) => json!({ "id": id, "unsupported_type": kind }),
     })
@@ -387,18 +390,24 @@ fn messages() -> Vec<Value> {
     let reply = [&b"\x00\x03Yes\x01"[..], &[0x2e; 16], &unhex(ACCOUNT_HEX)].concat();
     let text = plaintext(1, hello, &[0]);
     let id = MessageId::from_bytes([0x1d; 16]);
-    let target = MessageRef {
+    let target = ReplyTo::Message(MessageRef {
         id: MessageId::from_bytes([0x2e; 16]),
         sender: account(),
-    };
+    });
+    let story = ContentId::of(b"a story");
+    let to_story = [&story.to_bytes()[..], b"\x00\x03Yes"].concat();
+    let other_hash = [&[2], &to_story[1..]].concat();
     assert_eq!(encode_text(id, "Hello", None).unwrap(), text);
     let encoded = encode_text(id, "Yes", Some(target)).unwrap();
     assert_eq!(encoded, plaintext(1, &reply, &[0]));
+    let encoded = encode_text(id, "Yes", Some(ReplyTo::Story(story))).unwrap();
+    assert_eq!(encoded, plaintext(2, &to_story, &[0]));
     let long = encode_text(id, &"a".repeat(2001), None);
     assert_eq!(long, Err(PublishCode::TooLong));
     let version_2 = [&[2], &text[1..]].concat();
 
     let one = |body: &[u8]| plaintext(1, body, &[0]);
+    let two = |body: &[u8]| plaintext(2, body, &[0]);
     let extended = |id| plaintext(1, hello, &[1, 0, id, 0, id & 1]);
     let critical = Some(UnknownCriticalExtension);
     let bad = Some(Malformed);
@@ -408,6 +417,22 @@ fn messages() -> Vec<Value> {
     let cases = [
         ("text", text.clone(), None),
         ("text-reply", one(&reply), None),
+        ("story-reply", two(&to_story), None),
+        (
+            "story-reply-other-hash",
+            two(&other_hash),
+            Some(UnsupportedAlgorithm),
+        ),
+        (
+            "story-reply-empty-text",
+            two(&[&to_story[..33], &[0, 0]].concat()),
+            bad,
+        ),
+        (
+            "story-reply-trailing-byte-in-body",
+            two(&[&to_story[..], &[0]].concat()),
+            bad,
+        ),
         ("text-optional-extension", optional, None),
         ("text-critical-extension", extended(2), critical),
         ("unknown-type", plaintext(200, b"later", &[0]), None),
@@ -514,6 +539,53 @@ fn generate() -> String {
     let mut text = serde_json::to_string_pretty(&file).unwrap();
     text.push('\n');
     text
+}
+
+/// The hub made its tag from the commitment alone. A device that kept the
+/// evidence can show it the very bytes that the sender committed to.
+#[test]
+fn what_a_device_keeps_of_a_message_passes_the_check_of_a_report() {
+    let text = |text: &str, extensions: &[u8]| {
+        let len = u16::try_from(text.len()).unwrap().to_be_bytes();
+        plaintext(1, &[&len, text.as_bytes(), &[0]].concat(), extensions)
+    };
+    let story = ReplyTo::Story(ContentId::of(b"a story"));
+    let story = encode_text(MessageId::from_bytes([1; 16]), "Hello.", Some(story)).unwrap();
+    // One extension that is not critical, with one byte.
+    let extension = [1, 0, 7, 0, 1, b'x'];
+    let fields = TaggedFields {
+        sender: AccountId::from_bytes([1; 16]),
+        sender_device: KeyId::from_bytes([2; 32]),
+        group_id: [3; 32],
+        epoch: 4,
+        received_at: UnixTime::from_secs(5),
+    };
+    let key = SymmetricKey::from_random_bytes;
+    let (hub, opening_key) = (key(&[0xf4; 32]), key(&[0x6b; 32]));
+    for (plaintext, whole) in [
+        (text("Hello.", &[0]), false),
+        // Longer than a composer lets through.
+        (text(&"a".repeat(2001), &[0]), true),
+        (text("Hello.", &extension), true),
+        (story, false),
+    ] {
+        let (commitment, data) = frank(&plaintext, &opening_key);
+        let tag = fields.tag(&hub, &commitment);
+        let message = open(&data, &commitment).unwrap();
+        let kept = evidence(fields.epoch, &data, &message).unwrap();
+        assert_eq!(kept.plaintext.is_some(), whole);
+        let MessageContent::Text { text, reply_to } = &message.content else {
+            panic!("no text");
+        };
+        let shown = kept.plaintext.map_or_else(
+            || encode_text(message.id, text, *reply_to).unwrap(),
+            <[u8]>::into_vec,
+        );
+        assert!(fields.matches(&hub, &tag, &shown, &key(&kept.opening_key)));
+    }
+    let (commitment, data) = frank(&plaintext(128, &[0], &[0]), &opening_key);
+    let message = open(&data, &commitment).unwrap();
+    assert_eq!(evidence(4, &data, &message), None);
 }
 
 #[test]
