@@ -6,7 +6,7 @@ import { ThemeProvider } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { IntlProvider } from "react-intl";
-import { Platform } from "react-native";
+import { Linking, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CostsScreen } from "../costs/CostsScreen";
 import { type CostPage, readCostPage } from "../costs/months";
@@ -18,10 +18,23 @@ import {
   november,
   page,
   plainMonth,
+  STATED,
   type WireMonth,
   type WireMonths,
 } from "../testing/costs";
+import { inSentence } from "../testing/fixtures";
 import { PHONE } from "../testing/screens";
+
+let mockOpen = false;
+jest.mock("../node/open", () => ({
+  get OWN_COMPUTER_OPEN() {
+    return mockOpen;
+  },
+}));
+
+beforeEach(() => {
+  mockOpen = false;
+});
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -206,6 +219,41 @@ describe("a month on the cost page", () => {
     );
     expect(await screen.findByText("Korrektur, 1 Eintrag")).toBeOnTheScreen();
     expect(screen.getByText("-20,00 €")).toBeOnTheScreen();
+  });
+});
+
+describe("what the cost page says beside the costs", () => {
+  it.each([
+    ["en", "Whitespace runs at", /Whitespace does not check that statement/],
+    ["de", "Whitespace läuft bei", /Whitespace prüft diese Aussage nicht/],
+  ] as const)(
+    "names the provider and leads to its own statement (%s)",
+    async (locale, runs, unchecked) => {
+      const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
+      await renderCosts(serve({ ...EMPTY_LEDGER, hosting: STATED.hosting }), locale);
+      const panel = within(await screen.findByTestId("cost-hosting"));
+      const provider = inSentence("Example Hosting");
+      expect(panel.getByRole("heading", { name: `${runs} ${provider}` })).toBeOnTheScreen();
+      expect(panel.getByText(unchecked)).toBeOnTheScreen();
+      await fireEvent.press(panel.getByRole("link"));
+      expect(opened.mock.calls).toEqual([["https://hosting.example/energy"]]);
+      opened.mockRestore();
+    },
+  );
+
+  it("shows the share of accounts with a computer of their own once people can connect one", async () => {
+    const months = page([{ ...november(), node_share_basis_points: 125 }]);
+    await renderCosts(serve(months));
+    await screen.findByTestId("cost-month-2026-11");
+    expect(screen.queryByText(/a computer they chose/)).toBeNull();
+    // Nor is there a panel about a provider that nobody named.
+    expect(screen.queryByTestId("cost-hosting")).toBeNull();
+    await screen.unmount();
+    mockOpen = true;
+    await renderCosts(serve(months));
+    expect(
+      await screen.findByText(/^1\.25% of the accounts .* a computer they chose/),
+    ).toBeOnTheScreen();
   });
 });
 

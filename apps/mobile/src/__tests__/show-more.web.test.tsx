@@ -8,6 +8,7 @@ import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ReactElement, type ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { CostStore } from "../costs/store";
 import { ExploreScreen } from "../explore/ExploreScreen";
 import { FootprintScreen } from "../footprint/FootprintScreen";
 import { deferred, memoryApi, profileOf } from "../testing/memoryApi";
@@ -149,6 +150,7 @@ it("moves focus on the footprint to the first new day after Show more", async ()
   }));
   await open(
     <FootprintScreen
+      costs={new CostStore(async () => ({ ok: false, problem: { kind: "unreachable" } }))}
       readNode={async () => ({ ok: true, value: null })}
       read={async (before) => ({
         ok: true,

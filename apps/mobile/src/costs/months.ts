@@ -1,7 +1,8 @@
 // The platform's costs per finished month, as the hub serves them at
 // `GET /costs/months` (costs module README, "The platform's costs"). The
 // answer is checked once, here, and turned into values the screen shows as
-// they are: the app adds, rounds and estimates nothing of its own.
+// they are: the cost page adds, rounds and estimates nothing of its own. The
+// footprint screen estimates from the prices in the same answer.
 
 import { type components, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
@@ -142,19 +143,45 @@ export type CostMonth = {
   /**
    * The accounts the hub held when it closed the month, the day it counted
    * them, and the cost per account, which is null when there were none.
-   * Null when the hub did not close the month.
+   * `nodeShare` is the share of them with a computer of their own connected,
+   * in hundredths of a percent, or null where the hub does not say it. Null
+   * when the hub did not close the month.
    */
   readonly accounts: {
     readonly atClose: number;
     readonly countedOn: CalendarDay;
     readonly perAccount: Money | null;
+    readonly nodeShare: number | null;
   } | null;
   /** Null when the hub did not take payments by then. */
   readonly payments: MonthPayments | null;
 };
 
+/** Where the platform runs, as its operator states it. */
+export type Hosting = {
+  readonly provider: string;
+  /** The https address where the provider itself says which energy it uses. */
+  readonly energyStatement: string;
+};
+
+/** What the operator says a unit costs the platform. A price can have more digits than the currency. */
+export type UnitPrices = {
+  /** For keeping 10^9 bytes for 30 days. */
+  readonly storedGbMonth: Money;
+  /** For serving 10^9 bytes. */
+  readonly servedGb: Money;
+  /** The minor digits of the currency, for an amount made from the prices. */
+  readonly digits: number;
+};
+
+/** What the operator states beside the ledger, the same on every page. Null where it states nothing. */
+export type Stated = {
+  readonly hosting: Hosting | null;
+  readonly prices: UnitPrices | null;
+};
+
 /** One page of months, newest first. */
-export type CostPage = {
+export type CostPage = Stated & {
   /**
    * `empty` while the ledger holds no entry at all, as the hub says by a
    * null currency. `open` once it holds one, also when no month with an
@@ -213,6 +240,9 @@ export function readCostPage(wire: Wire, before: string | null): Outcome<CostPag
 const AMOUNT = /^-?(?:0|[1-9][0-9]*)$/;
 const MONTH = /^([0-9]{4})-(0[1-9]|1[0-2])$/;
 const DAY = /^([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+/** A price as the hub writes it: below 1,000 units, with at most `PRICE_DIGITS` digits after the point. */
+const PRICE = /^(0|[1-9][0-9]{0,2})(?:\.([0-9]{1,6}))?$/;
+export const PRICE_DIGITS = 6;
 const CURRENCY = /^[A-Z]{3}$/;
 /**
  * ISO 4217 gives a currency 0 to 4 minor digits (the hub's four currencies
@@ -235,12 +265,16 @@ export function parseCostPage(wire: Wire, before: string | null = null): CostPag
   const digits = wire.currency_digits ?? null;
   const next = wire.next_before ?? null;
   if (next !== null && monthOf(next) === null) return null;
+  // A hub from before the operator's statements leaves the fields out.
+  const runs = wire.hosting ?? null;
+  const hosting = runs === null ? null : parseHosting(runs);
+  if (runs !== null && hosting === null) return null;
   if (currency === null || digits === null) {
     // An empty ledger has no currency, and so no month and no next page.
     if (currency !== null || digits !== null || wire.months.length > 0 || next !== null) {
       return null;
     }
-    return { ledger: "empty", months: [], next: null, commission: null };
+    return { ledger: "empty", months: [], next: null, commission: null, hosting, prices: null };
   }
   if (!CURRENCY.test(currency) || !Number.isInteger(digits) || digits < 0 || digits > MAX_DIGITS) {
     return null;
@@ -265,7 +299,35 @@ export function parseCostPage(wire: Wire, before: string | null = null): CostPag
   const rate = wire.commission ?? null;
   const commission = rate === null ? null : parseCommission(rate, money);
   if (rate !== null && commission === null) return null;
-  return { ledger: "open", months, next, commission };
+  const units = wire.prices ?? null;
+  const prices = units === null ? null : parsePrices(units, currency, digits);
+  if (units !== null && prices === null) return null;
+  return { ledger: "open", months, next, commission, hosting, prices };
+}
+
+function parseHosting(wire: NonNullable<Wire["hosting"]>): Hosting | null {
+  const { provider, energy_statement: energyStatement } = wire;
+  if (typeof provider !== "string" || provider === "") return null;
+  // The page links to it: no other scheme may run on a press.
+  if (typeof energyStatement !== "string" || !energyStatement.startsWith("https://")) return null;
+  return { provider, energyStatement };
+}
+
+function parsePrices(
+  wire: NonNullable<Wire["prices"]>,
+  currency: string,
+  digits: number,
+): UnitPrices | null {
+  const price = (text: unknown): Money | null => {
+    const match = typeof text === "string" ? PRICE.exec(text) : null;
+    if (match === null) return null;
+    const [, whole = "", fraction = ""] = match;
+    const shown = fraction.padEnd(digits, "0");
+    return { minor: BigInt(whole + shown), currency, digits: shown.length };
+  };
+  const storedGbMonth = price(wire.stored_gb_month);
+  const servedGb = price(wire.served_gb);
+  return storedGbMonth && servedGb && { storedGbMonth, servedGb, digits };
 }
 
 type Read = (text: string) => Money | null;
@@ -375,7 +437,10 @@ function parseMonth(wire: Wire["months"][number], money: Read): CostMonth | null
     if (perAccount !== null && per === null) return null;
     // The hub serves a cost per account exactly when there were accounts.
     if ((per === null) !== (atClose === 0)) return null;
-    accounts = { atClose, countedOn: counted, perAccount: per };
+    // A hub from before the share leaves the field out.
+    const nodeShare = wire.node_share_basis_points ?? null;
+    if (nodeShare !== null && !(Number.isInteger(nodeShare) && nodeShare >= 0)) return null;
+    accounts = { atClose, countedOn: counted, perAccount: per, nodeShare };
   } else if (perAccount !== null) {
     return null;
   }

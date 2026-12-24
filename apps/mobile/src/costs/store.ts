@@ -12,9 +12,10 @@ import {
   type CostPage,
   type CostReader,
   costReader,
+  type Stated,
 } from "./months";
 
-export type CostSnapshot = {
+export type CostSnapshot = Stated & {
   /**
    * Where the newest page stands. `ready` carries what the ledger said of
    * itself in that page, so an empty ledger reads apart from a ledger whose
@@ -42,6 +43,8 @@ const INITIAL: CostSnapshot = {
   first: { kind: "idle" },
   months: [],
   commission: null,
+  hosting: null,
+  prices: null,
   more: { kind: "end" },
   refreshing: false,
 };
@@ -112,11 +115,13 @@ export class CostStore {
     const answer = await this.#page(null, fresh);
     if (walk !== this.#walk) return;
     if (answer.ok) {
-      const { ledger, months, next, commission } = answer.value;
+      const { ledger, months, next, commission, hosting, prices } = answer.value;
       this.#set({
         first: { kind: "ready", ledger },
         months,
         commission,
+        hosting,
+        prices,
         more: next === null ? { kind: "end" } : { kind: "idle", before: next },
         refreshing: false,
       });

@@ -5,7 +5,8 @@ import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { formatDay } from "../costs/format";
+import { formatDay, formatMoney } from "../costs/format";
+import type { CostStore } from "../costs/store";
 import { OWN_COMPUTER_OPEN } from "../node/open";
 import { NodeHealth } from "../node/PhotoComputer";
 import { useShowMore } from "../page/useShowMore";
@@ -14,19 +15,22 @@ import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
-import { averageBytes, daysBetween, formatBytes } from "./format";
+import { averageBytes, daysBetween, formatBytes, monthlyCost } from "./format";
 import type { UsageDay } from "./store";
 
 /**
- * The account's usage per day, with a sum for the days shown. Signed in
- * only: the hub serves a person's usage only to that person.
+ * The account's usage per day, with a sum for the days shown and an estimate
+ * of what they cost, at the prices that `costs` holds. Signed in only: the
+ * hub serves a person's usage only to that person.
  */
 export function FootprintScreen({
   read,
   readNode,
+  costs,
 }: {
   read: PageReader<UsageDay>;
   readNode: AccountApi["readNode"];
+  costs: CostStore;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -39,11 +43,7 @@ export function FootprintScreen({
   }, [list]);
   const summary = useMemo(() => summaryOf(days, intl), [days, intl]);
 
-  /** "Try again" with `onPress`, where another try can get another answer. */
-  const retry = ({ kind }: Problem, onPress: () => void) =>
-    kind === "refused" || kind === "footprint_unreadable"
-      ? undefined
-      : { label: intl.formatMessage({ id: "common.tryAgain" }), onPress };
+  const retry = (problem: Problem, onPress: () => void) => tryAgain(intl, problem, onPress);
 
   return (
     <ActionScreen testID="footprint" back={leave}>
@@ -53,7 +53,6 @@ export function FootprintScreen({
       <Text>{intl.formatMessage({ id: "footprint.intro" })}</Text>
       <Text tone="muted">{intl.formatMessage({ id: "footprint.storageNote" })}</Text>
       <Text tone="muted">{intl.formatMessage({ id: "footprint.explain" })}</Text>
-      <Text tone="muted">{intl.formatMessage({ id: "footprint.notYet" })}</Text>
       {OWN_COMPUTER_OPEN && <OwnComputer read={readNode} />}
       {summary !== null && (
         <Panel gap="lg" testID="footprint-summary">
@@ -67,6 +66,7 @@ export function FootprintScreen({
             {intl.formatMessage({ id: "footprint.summaryServed" }, { size: summary.served })}
           </Text>
           <Text tone="muted">{intl.formatMessage({ id: "footprint.summaryUpdates" })}</Text>
+          <Estimate costs={costs} {...summary.usage} />
         </Panel>
       )}
       {(first.kind === "idle" || first.kind === "loading") && (
@@ -106,6 +106,70 @@ export function FootprintScreen({
         <ProblemNotice problem={more.problem} action={retry(more.problem, showMore)} />
       )}
     </ActionScreen>
+  );
+}
+
+/** "Try again" with `onPress`, where another try can get another answer. */
+function tryAgain(intl: IntlShape, { kind }: Problem, onPress: () => void) {
+  return kind === "refused" || kind === "footprint_unreadable" || kind === "costs_unreadable"
+    ? undefined
+    : { label: intl.formatMessage({ id: "common.tryAgain" }), onPress };
+}
+
+/**
+ * What the usage shown would cost the platform in a month, said to be an
+ * estimate and what it is made of. The prices are public, from the read of
+ * the cost page, which names no account.
+ */
+function Estimate({
+  costs,
+  byteSeconds,
+  served,
+  days,
+}: {
+  costs: CostStore;
+  byteSeconds: bigint;
+  served: bigint;
+  days: number;
+}) {
+  const intl = useIntl();
+  const { first, prices } = useSnapshot(costs);
+  useEffect(() => void costs.load(), [costs]);
+  if (prices === null) {
+    if (first.kind === "error") {
+      return (
+        <ProblemNotice
+          problem={first.problem}
+          action={tryAgain(intl, first.problem, () => void costs.retry())}
+        />
+      );
+    }
+    return first.kind === "ready" ? (
+      <Text tone="muted">{intl.formatMessage({ id: "footprint.noPrices" })}</Text>
+    ) : null;
+  }
+  const { amount, under } = monthlyCost(byteSeconds, served, days, prices);
+  return (
+    <>
+      <Text>
+        {intl.formatMessage(
+          { id: under ? "footprint.estimateUnder" : "footprint.estimate" },
+          { amount: formatMoney(intl.locale, amount) },
+        )}
+      </Text>
+      <Text tone="muted">
+        {intl.formatMessage(
+          { id: "footprint.estimateWhat" },
+          {
+            stored: formatMoney(intl.locale, prices.storedGbMonth),
+            served: formatMoney(intl.locale, prices.servedGb),
+          },
+        )}
+      </Text>
+      {OWN_COMPUTER_OPEN && (
+        <Text tone="muted">{intl.formatMessage({ id: "footprint.saving" })}</Text>
+      )}
+    </>
   );
 }
 
@@ -186,6 +250,7 @@ function summaryOf(days: readonly UsageDay[], intl: IntlShape) {
   const from = formatDay(intl, oldest.day);
   const byteSeconds = days.reduce((sum, day) => sum + day.storedByteSeconds, 0n);
   const served = days.reduce((sum, day) => sum + day.servedBytes, 0n);
+  const length = daysBetween(oldest.day, newest.day);
   return {
     heading:
       oldest === newest
@@ -194,7 +259,8 @@ function summaryOf(days: readonly UsageDay[], intl: IntlShape) {
             { id: "footprint.summaryTitle" },
             { from, to: formatDay(intl, newest.day) },
           ),
-    stored: formatBytes(intl, averageBytes(byteSeconds, daysBetween(oldest.day, newest.day))),
+    stored: formatBytes(intl, averageBytes(byteSeconds, length)),
     served: formatBytes(intl, served),
+    usage: { byteSeconds, served, days: length },
   };
 }

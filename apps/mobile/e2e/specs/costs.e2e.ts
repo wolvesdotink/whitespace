@@ -209,6 +209,10 @@ test("anyone reads the costs from the welcome screen, opens a month and loads ea
   await expect(page).toHaveURL(/\/platform-costs$/);
   await expect(page.getByRole("heading", { name: text("costs.title"), level: 1 })).toBeVisible();
   await expect(page).toHaveTitle(text("costs.title"));
+  await expect(page.getByTestId("cost-hosting").getByRole("link")).toHaveAttribute(
+    "href",
+    "https://hosting.example/energy",
+  );
 
   // Newest first: October 2025 with its total, and the month nobody entered
   // named as left out.

@@ -95,6 +95,12 @@ export const EMPTY_LEDGER: WireMonths = {
   next_before: null,
 };
 
+/** What an operator states beside the ledger, for the page of a hub. */
+export const STATED = {
+  hosting: { provider: "Example Hosting", energy_statement: "https://hosting.example/energy" },
+  prices: { stored_gb_month: "0.044", served_gb: "0.1" },
+} as const satisfies Pick<WireMonths, "hosting" | "prices">;
+
 /** One request as the fetch saw it. */
 type SeenRequest = { url: string; init: RequestInit };
 

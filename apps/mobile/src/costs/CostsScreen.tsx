@@ -3,9 +3,11 @@ import { IconButton, Panel, PillButton, Text, useSurface, useTheme } from "@whit
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { type LayoutChangeEvent, View } from "react-native";
+import { type LayoutChangeEvent, Linking, View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
+import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { OWN_COMPUTER_OPEN } from "../node/open";
 import {
   Timeline,
   type TimelineItem,
@@ -22,6 +24,7 @@ import {
   type Commission,
   type CostMonth,
   type Entered,
+  type Hosting,
   KIND_NAMES,
   type Money,
   type MonthPayments,
@@ -34,7 +37,8 @@ import type { CostSnapshot, CostStore } from "./store";
  * The platform's costs, one finished month per row, newest first, in pages
  * as the hub pages them. It is public: it reads the store it is given,
  * which sends no signature and names no account, and shows only numbers the
- * hub served. On a hub that takes payments the commission rate and the
+ * hub served. The hosting provider the operator names stands above the
+ * months. On a hub that takes payments the commission rate and the
  * numbers that produced it stand above the months. A month shows its total,
  * its categories, its payments and its accounts at close; its entries and
  * corrections, per day they were entered, open on request.
@@ -61,7 +65,7 @@ export function CostsScreen({ store }: { store: CostStore }) {
     () => itemsOf(snapshot.months, open, toggle, intl),
     [snapshot.months, open, toggle, intl],
   );
-  const { first, commission } = snapshot;
+  const { first, commission, hosting } = snapshot;
   const empty = first.kind === "ready" && first.ledger === "empty";
   return (
     <View style={{ flex: 1 }} testID="costs">
@@ -84,9 +88,8 @@ export function CostsScreen({ store }: { store: CostStore }) {
             </View>
             <Text>{intl.formatMessage({ id: "costs.intro" })}</Text>
             <Text tone="muted">{intl.formatMessage({ id: "costs.months" })}</Text>
-            <Text tone="muted">
-              {intl.formatMessage({ id: commission ? "costs.notYetNodes" : "costs.notYet" })}
-            </Text>
+            {!commission && <Text tone="muted">{intl.formatMessage({ id: "costs.notYet" })}</Text>}
+            {hosting && <HostingPanel hosting={hosting} />}
             {commission && <CommissionPanel commission={commission} />}
             {commission && <Text tone="muted">{intl.formatMessage({ id: "costs.waits" })}</Text>}
           </View>
@@ -237,6 +240,27 @@ function Hairline() {
   const theme = useTheme();
   const surface = useSurface();
   return <View style={{ height: theme.borderWidth.thin, backgroundColor: surface.hairline }} />;
+}
+
+/** Who runs the servers, and that provider's own statement on its energy, which is no claim of ours. */
+function HostingPanel({ hosting }: { hosting: Hosting }) {
+  const intl = useIntl();
+  const provider = isolate(hosting.provider);
+  const { energyStatement } = hosting;
+  return (
+    <Panel gap="lg" testID="cost-hosting">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "costs.hosting" }, { provider })}
+      </Text>
+      <Text>{intl.formatMessage({ id: "costs.hostingEnergy" }, { provider })}</Text>
+      <PillButton
+        role="link"
+        href={energyStatement}
+        onPress={() => void Linking.openURL(energyStatement).catch(() => undefined)}
+        label={intl.formatMessage({ id: "costs.hostingOpen" }, { provider })}
+      />
+    </Panel>
+  );
 }
 
 /** `amount` with the other sign, for a list whose other rows go the other way. */
@@ -430,6 +454,14 @@ function MonthPanel({
                 name={intl.formatMessage({ id: "costs.perAccount" })}
                 amount={money(month.accounts.perAccount)}
               />
+            )}
+            {OWN_COMPUTER_OPEN && month.accounts.nodeShare !== null && (
+              <Text>
+                {intl.formatMessage(
+                  { id: "costs.nodeShare" },
+                  { share: formatRate(intl, month.accounts.nodeShare) },
+                )}
+              </Text>
             )}
           </>
         )}
