@@ -66,13 +66,11 @@ export const avatarSize = {
 export type AvatarSize = keyof typeof avatarSize;
 
 /**
- * The ring around a story preview. An unopened story has a thick ring and an
- * opened one a thin ring, so the state shows in the shape and not in colour
- * alone. `gap` is the space between the ring and the avatar.
+ * The ring around the preview of an unopened story; an opened one has none.
+ * `gap` is the space between the ring and the avatar.
  */
 export const storyRing = {
-  unopened: 3,
-  opened: 1,
+  width: 3,
   gap: 2,
   /** The round add badge on "your story" when it shows your photo. */
   badge: 20,

@@ -19,17 +19,19 @@ export type StoryRowEntry = StoryRowAccount & { readonly byline: Byline };
 export type StoryRowSnapshot = {
   /** The previews, in the hub's order, each with its byline. */
   readonly shown: readonly StoryRowEntry[];
+  /** Which stories were opened when the row was read. */
+  readonly opened: ReadonlySet<string>;
   /** The accounts of the hub's answer not shown yet, in its order. */
   readonly rest: readonly StoryRowAccount[];
   /** Whether the bylines of the next accounts are being read. */
   readonly loadingMore: boolean;
 };
 
-const EMPTY: StoryRowSnapshot = { shown: [], rest: [], loadingMore: false };
+const EMPTY: StoryRowSnapshot = { shown: [], opened: new Set(), rest: [], loadingMore: false };
 
 /**
- * The one owner of the row. Which stories were opened is not its part:
- * `OpenedStories` keeps that, and the screen joins the two.
+ * The one owner of the row. Which stories are opened is not its part:
+ * `OpenedStories` keeps that, and the row takes note of it for its order.
  */
 export class StoryRowStore {
   #snapshot = EMPTY;
@@ -40,13 +42,16 @@ export class StoryRowStore {
   readonly #dropped = new Set<string>();
   readonly #readRow: AccountApi["readStoryRow"];
   readonly #bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>;
+  readonly #opened: () => ReadonlySet<string>;
 
   constructor(
     readRow: AccountApi["readStoryRow"],
     bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>,
+    opened: () => ReadonlySet<string>,
   ) {
     this.#readRow = readRow;
     this.#bylines = bylines;
+    this.#opened = opened;
   }
 
   getSnapshot = (): StoryRowSnapshot => this.#snapshot;
@@ -73,7 +78,7 @@ export class StoryRowStore {
     const first = answer.value.slice(0, ROW_STEP);
     const shown = await this.#entries(first);
     if (read !== this.#read) return;
-    this.#show(shown, answer.value.slice(ROW_STEP));
+    this.#show(shown, answer.value.slice(ROW_STEP), this.#opened());
   }
 
   /**
@@ -83,13 +88,18 @@ export class StoryRowStore {
    */
   drop(account: string): void {
     this.#dropped.add(account);
-    const { shown, rest } = this.#snapshot;
-    if ([...shown, ...rest].some((entry) => entry.account === account)) this.#show(shown, rest);
+    const { shown, rest, opened } = this.#snapshot;
+    if ([...shown, ...rest].some((entry) => entry.account === account))
+      this.#show(shown, rest, opened);
   }
 
-  #show(shown: readonly StoryRowEntry[], rest: readonly StoryRowAccount[]): void {
+  #show(
+    shown: readonly StoryRowEntry[],
+    rest: readonly StoryRowAccount[],
+    opened: ReadonlySet<string>,
+  ): void {
     const kept = (entry: StoryRowAccount) => !this.#dropped.has(entry.account);
-    this.#set({ shown: shown.filter(kept), rest: rest.filter(kept), loadingMore: false });
+    this.#set({ shown: shown.filter(kept), opened, rest: rest.filter(kept), loadingMore: false });
   }
 
   /**
@@ -105,6 +115,7 @@ export class StoryRowStore {
     if (this.#snapshot.rest !== rest) return;
     this.#set({
       shown: [...this.#snapshot.shown, ...next],
+      opened: this.#snapshot.opened,
       rest: rest.slice(ROW_STEP),
       loadingMore: false,
     });

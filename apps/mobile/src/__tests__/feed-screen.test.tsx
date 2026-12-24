@@ -4,12 +4,13 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { graphemes, palettes, storyRing } from "@whitespace/ui";
 import { Stack, useRouter } from "expo-router";
-import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Pressable, Text } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { FeedScreen } from "../feed/FeedScreen";
 import { storedFeedSeen } from "../feed/rules";
 import type { AccountApi, Story } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { ROW_STEP } from "../state/storyRow";
 import { storedOpened } from "../stories/opened";
 import { StoriesScreen } from "../stories/StoriesScreen";
@@ -581,13 +582,8 @@ it("does not read the row again when the feed comes back into view from a viewer
 });
 
 it.each([
-  ["a storage that keeps it", memoryStorage(), "open their stories", storyRing.opened],
-  [
-    "a storage that fails",
-    memoryStorage(true),
-    "new story, open their stories",
-    storyRing.unopened,
-  ],
+  ["a storage that keeps it", memoryStorage(), "open their stories", 0],
+  ["a storage that fails", memoryStorage(true), "new story, open their stories", storyRing.width],
 ])(
   "draws a preview as opened once the viewer showed its newest story, with %s, and reads no row for it",
   async (_, storage, after, ring) => {
@@ -637,6 +633,29 @@ it("draws a preview as new again for a newer story, and forgets an id no answer 
   await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
   expect(await preview("new story, open their stories")).toBeOnTheScreen();
   expect([...storedOpened(storage).of(OWN).read()]).toEqual([]);
+});
+
+it("puts unopened stories first once the row is read again, and shows no request what was opened", async () => {
+  const stories = new Map([
+    [B, [storyOf(B, 60)]],
+    [C, [storyOf(C, 120)]],
+    [D, [storyOf(D, 180)]],
+  ]);
+  const memory = memoryApi({ ...world(), stories });
+  await renderFeed(memory.api);
+  await screen.findByTestId("story-row");
+  const order = () =>
+    screen.getAllByTestId(/^story-[bcd]{32}$/).map((node) => String(node.props["testID"])[6]);
+  expect(order()).toEqual(["b", "c", "d"]);
+  const profiles = () => memory.requests.filter((one) => one.startsWith("GET /profiles/"));
+  const before = profiles();
+  await act(async () => storesFor(memory.api).opened.open(`s-${B}`));
+  // Nothing moves under a person who comes back from the viewer.
+  expect(order()).toEqual(["b", "c", "d"]);
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  await waitFor(() => expect(order()).toEqual(["c", "d", "b"]));
+  expect(screen.getByText(en["storyRow.rule"])).toBeOnTheScreen();
+  expect(profiles().slice(before.length)).toEqual(before);
 });
 
 it("reads the names of the first accounts of the row only, and of the next on request", async () => {

@@ -1,4 +1,5 @@
-// What the app itself adds to the order the hub gives the following feed.
+// What the app itself adds to the order the hub gives the following feed
+// and the row of stories above it.
 // The orders of the hub stand in `crates/modules/posts/src/ordering.rs`.
 //
 // The end of what is new: the feed has a mark after the last post that is
@@ -15,6 +16,13 @@
 // feed holds. A run ends at a post of another account, at one the app could
 // not verify, whose author it does not know, and where the new posts
 // end: so a card never holds new posts together with ones from before.
+//
+// The row of stories: the accounts whose newest story this device has not
+// shown stand first, then the others, each group newest first as the hub
+// orders it. What counts is what was opened when the row was read, so
+// nothing moves as the person comes back from a story. The app reads the
+// names in the order of the hub, a part at a time, or the requests would
+// tell what was opened.
 
 import type { Post } from "../session/controller";
 import type { DeviceValue } from "../session/deviceValue";
@@ -99,4 +107,16 @@ export function endOfNew(
 /** The time to remember once the person reached the mark of a feed that holds `items`. */
 export function newestOf(items: readonly FeedEntry[]): SeenUntil {
   return items.map(publishedAt).find((at) => at !== null) ?? null;
+}
+
+/** The previews of `shown`, which the hub ordered, as the row shows them. */
+export function unopenedFirst<T extends { readonly newestStoryId: string }>({
+  shown,
+  opened,
+}: {
+  readonly shown: readonly T[];
+  readonly opened: ReadonlySet<string>;
+}): readonly T[] {
+  const isOpened = ({ newestStoryId }: T) => opened.has(newestStoryId);
+  return [...shown.filter((entry) => !isOpened(entry)), ...shown.filter(isOpened)];
 }

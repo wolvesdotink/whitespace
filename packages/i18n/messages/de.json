@@ -1024,6 +1024,7 @@
   "comments.appealDecisionsLink": "Zur Entscheidung",
   "comments.appealGone": "Für diesen Kommentar lässt sich kein Einspruch mehr einlegen. Er wurde vielleicht veröffentlicht, gelöscht oder ersetzt.",
   "storyRow.label": "Storys von Konten, denen du folgst",
+  "storyRow.rule": "Zuerst die Storys, die du noch nicht geöffnet hast, dann die anderen, jeweils die neuesten zuerst",
   "storyRow.open": "{name}, Storys öffnen",
   "storyRow.openNew": "{name}, neue Story, Storys öffnen",
   "storyRow.more": "Weitere Storys",
