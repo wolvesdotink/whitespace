@@ -12,7 +12,7 @@ import { swipeStep } from "../page/PostImages";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { deferred, imagePost, memoryApi, photo, profileOf, type World } from "../testing/memoryApi";
-import { renderScreens } from "../testing/screens";
+import { renderScreens, showRows } from "../testing/screens";
 
 const en = MESSAGES.en;
 const B = "b".repeat(32);
@@ -43,13 +43,8 @@ async function renderFeed(api: AccountApi) {
 }
 
 /** Tells the list which rows are on screen, as it does after a layout or a scroll. */
-async function onScreen(first: number, last: number, testID = "home-feed") {
-  const viewableItems = Array.from({ length: last - first + 1 }, (_, i) => ({ index: first + i }));
-  await fireEvent(screen.getByTestId(testID), "viewableItemsChanged", {
-    viewableItems,
-    changed: [],
-  });
-}
+const onScreen = (first: number, last: number, testID = "home-feed") =>
+  showRows(testID, first, last);
 
 const fetched = (memory: ReturnType<typeof memoryApi>) =>
   memory.requests.filter((request) => request.startsWith("GET /v1/objects/"));

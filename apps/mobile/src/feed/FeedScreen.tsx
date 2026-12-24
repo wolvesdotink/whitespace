@@ -24,7 +24,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
-  const { feed, images, likes, storyRow, opened } = storesFor(api);
+  const { feed, images, likes, seen, storyRow, opened } = storesFor(api);
   const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
   const row = useSnapshot(storyRow);
@@ -67,6 +67,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
     <Timeline
       testID="home-feed"
       images={{ store: images, active: focused }}
+      onSeen={(id) => seen.saw("posts", id)}
       startRef={start}
       header={
         <View style={{ gap: theme.space.md }}>

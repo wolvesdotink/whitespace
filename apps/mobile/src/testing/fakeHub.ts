@@ -360,6 +360,12 @@ export function fakeHub(
         return answer(200, { post_id: pathname.split("/")[3], liked: true });
       case "DELETE /social/post-likes/{post_id}":
         return next === undefined ? new Response(null, { status: 204 }) : answer(0, null);
+      case "POST /posts/views":
+      case "POST /stories/views":
+        return answer(204, null);
+      case "GET /posts/views":
+      case "GET /stories/views":
+        return answer(200, { counts: [] });
       case "GET /social/post-likes/{post_id}/likers":
         return answer(200, {
           post_id: pathname.split("/")[3],

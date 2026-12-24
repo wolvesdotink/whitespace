@@ -12,6 +12,7 @@ import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { type FeedEntry, storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
+import { useSeen } from "../views/useSeen";
 
 /**
  * The post its comments stand under, under a heading of its own: whole, or
@@ -65,6 +66,7 @@ function WholePost({
     linkTo(pageHref(handle, post.kind === "text" ? post.author : undefined)),
   );
   const other = post.kind === "text" && post.author !== api?.account;
+  useSeen(api, "posts", other ? post.id : undefined);
   const item = postItem(post, intl, {
     byline,
     menu: (

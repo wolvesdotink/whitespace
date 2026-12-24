@@ -7,7 +7,7 @@ import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Activity } from "react";
-import { AppState, type AppStateStatus, Text } from "react-native";
+import { Text } from "react-native";
 import { type CommentMode, useCommentMode } from "../comments/CommentWriter";
 import { AccountNotices } from "../devices/AccountNotices";
 import type { AccountApi } from "../session/controller";
@@ -21,7 +21,7 @@ import { flush } from "../testing/manualClock";
 import { memoryApi, OWN, type PublishStep, refused } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { memoryStorage } from "../testing/memoryStorage";
-import { renderScreens } from "../testing/screens";
+import { renderScreens, turnApp as turn } from "../testing/screens";
 import { environmentFor, newDevice, startedController } from "../testing/session";
 
 const en = MESSAGES.en;
@@ -35,12 +35,6 @@ function start(before = memoryStorage()) {
   const memory = memoryApi(world(), { kept, photos: memoryPhotos().kit });
   return { memory, storage, ...storesFor(memory.api) };
 }
-
-/** The Jest preset records who listens for it. */
-const turn = (to: AppStateStatus) =>
-  act(async () => {
-    for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed(to);
-  });
 
 const notices = ({ memory }: ReturnType<typeof start>) =>
   renderScreens(memory.api, {

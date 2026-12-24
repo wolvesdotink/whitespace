@@ -165,7 +165,7 @@ it.each([
   expect(readingTimeMs(text)).toBe(ms);
 });
 
-it("moves on by itself, keeps the time left across a pause, goes back after the last, and sends nothing for it", async () => {
+it("moves on by itself, keeps the time left across a pause, goes back after the last, and sends nothing for it but the report of what was seen", async () => {
   jest.useFakeTimers({ doNotFake: ["Date"] });
   try {
     const memory = memoryApi(world());
@@ -191,6 +191,7 @@ it("moves on by itself, keeps the time left across a pause, goes back after the 
     expect(memory.requests).toEqual([
       `GET /profiles/by-account/${B}`,
       `GET /stories/by-account/${B}`,
+      "POST /stories/views s1",
     ]);
   } finally {
     jest.useRealTimers();

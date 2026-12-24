@@ -3,11 +3,11 @@
 // covers it, and the person cannot see what it would fetch. Coming to the
 // front starts the downloads; going behind again stops them.
 
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, screen } from "expo-router/testing-library";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageRead } from "../images/read";
 import { imagePost, memoryApi, photo, profileOf } from "../testing/memoryApi";
-import { renderScreens } from "../testing/screens";
+import { renderScreens, showRows } from "../testing/screens";
 
 /** Whether the feed is the screen in front, as expo-router would say. */
 const mockFocus = { value: false, listeners: new Set<() => void>() };
@@ -53,11 +53,7 @@ it("fetches nothing on a screen behind another, starts once it is in front and s
   });
   await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> });
   await screen.findByText("Post 0.");
-  const report = () =>
-    fireEvent(screen.getByTestId("home-feed"), "viewableItemsChanged", {
-      viewableItems: [{ index: 0 }],
-      changed: [],
-    });
+  const report = () => showRows("home-feed", 0, 0);
   await report();
   const fetched = () => memory.requests.filter((r) => r.startsWith("GET /v1/objects/"));
   expect(fetched()).toEqual([]);

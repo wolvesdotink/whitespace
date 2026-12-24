@@ -23,7 +23,7 @@ export type PostMenuProps = {
    * post. The caller takes the post out of its list once the hub did.
    */
   onDelete?: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-  /** Where the menu leads, such as to who likes the own post, or to the report of another account's. */
+  /** Where the menu leads, such as to the likes and views of the own post, or to the report of another account's. */
   links?: readonly { readonly href: Href; readonly label: string; readonly name?: string }[];
   /**
    * What `onDelete` ends, which the words name: a post, one of the account's

@@ -1,9 +1,9 @@
 import { Notice, Text } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useIntl } from "react-intl";
-import { AppState } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useAppShows } from "../components/useAppShows";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { ConversationStore, MessagesSnapshot } from "./store";
@@ -16,12 +16,7 @@ import type { ConversationStore, MessagesSnapshot } from "./store";
 export function useConversations(api: AccountApi, account: string | null) {
   const store = storesFor(api).conversations;
   const focused = useIsFocused();
-  const [shows, setShows] = useState(AppState.currentState !== "background");
-  useEffect(() => {
-    const change = AppState.addEventListener("change", (state) => setShows(state !== "background"));
-    return () => change.remove();
-  }, []);
-  const front = focused && shows;
+  const front = useAppShows() && focused;
   useEffect(() => (front ? store.watch(account) : undefined), [store, account, front]);
   return { store, front, ...useSnapshot(store) };
 }

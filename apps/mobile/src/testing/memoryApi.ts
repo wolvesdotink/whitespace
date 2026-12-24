@@ -229,6 +229,8 @@ export type World = {
    * erasure, as on the hub: the author's total counts it, its list does not.
    */
   likes: Map<string, string[]>;
+  /** How often the own posts and stories were viewed, by id; one missing here has no views yet. */
+  views: Map<string, number>;
   /** The published comments under each post, oldest first, by post id, all verified. */
   comments: Map<string, PostComment[]>;
   /** The ids of the comments in `comments` that the post's author hid, which its list leaves out. */
@@ -392,6 +394,7 @@ export function memoryApi(
     deleted: world.deleted ?? new Set(),
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
+    views: world.views ?? new Map(),
     comments: world.comments ?? new Map(),
     hiddenComments: world.hiddenComments ?? new Set(),
     pinnedComments: world.pinnedComments ?? new Set(),
@@ -908,6 +911,21 @@ export function memoryApi(
       const before = state.likes.get(postId) ?? [];
       if (!before.includes(OWN)) state.likes.set(postId, [OWN, ...others]);
       return { ok: true, value: null };
+    },
+    reportSeen: async (kind, ids) => {
+      requests.push(`POST /${kind}/views ${ids.join(",")}`);
+      return queued<null>("reportSeen") ?? { ok: true, value: null };
+    },
+    readOwnViews: async (kind, id) => {
+      if (!isPostId(id)) return { ok: true, value: null };
+      requests.push(`GET /${kind}/views?ids=${id}`);
+      const answer = queued<number | null>("readOwnViews");
+      if (answer !== undefined) return answer;
+      const own =
+        kind === "posts"
+          ? authorOfPost(id) === OWN
+          : (state.stories.get(OWN) ?? []).some((story) => story.id === id);
+      return { ok: true, value: own ? (state.views.get(id) ?? 0) : null };
     },
     readLikers: async (postId, cursor) => {
       // As the session's API: an id of another form is no post, unasked.

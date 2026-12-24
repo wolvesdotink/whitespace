@@ -36,6 +36,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EntryBoundary, FailedEntry } from "../components/DrawingError";
 import type { FocusTarget } from "../components/focus";
 import { FieldScroll } from "../components/keyboard";
+import { useAppShows } from "../components/useAppShows";
 import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
@@ -43,6 +44,7 @@ import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import type { ImageStore } from "../state/images";
 import { controlBeside, feedMove } from "./feedKeys";
+import { useLatest } from "./LikeControl";
 import { PostImages } from "./PostImages";
 import { UnsupportedCard } from "./UnsupportedCard";
 
@@ -157,6 +159,12 @@ export type TimelineProps = {
    * screen or next to it.
    */
   images?: { readonly store: ImageStore; readonly active: boolean };
+  /**
+   * Called with each post a person had in front of them: the screen is open,
+   * the app shows, and for a second half of the post was visible, or it
+   * covered half of the screen. The same post can come again.
+   */
+  onSeen?: (postId: string) => void;
   testID?: string;
 };
 
@@ -277,6 +285,7 @@ export function Timeline({
   showLess,
   startRef,
   images,
+  onSeen,
   testID,
 }: TimelineProps) {
   const theme = useTheme();
@@ -314,6 +323,35 @@ export function Timeline({
   const [nearness] = useState(() => new Nearness());
   const near = useMemo(() => nearIds(items, active ? window : null), [items, active, window]);
   useEffect(() => nearness.set(near), [nearness, near]);
+  const counting = useAppShows() && active;
+  const looked = useRef<readonly (readonly TimelineItem[])[]>([[], []]);
+  const tell = useLatest(() => {
+    if (!counting || onSeen === undefined) return;
+    // The list says nothing when it loses its last row, so what it named
+    // before may be gone.
+    const ids = new Set(looked.current.flat().map((item) => item.id));
+    for (const item of items) {
+      if (ids.has(item.id) && (item.kind === "text" || item.kind === "post")) onSeen(item.id);
+    }
+  });
+  // What a covered screen or a hidden tab drew counts a second after it shows.
+  useEffect(() => {
+    if (!counting) return;
+    const shown = setTimeout(() => tell.current(), SEEN_AFTER_MS);
+    return () => clearTimeout(shown);
+  }, [counting, tell]);
+  const [viewability] = useState(() => [
+    { viewabilityConfig: VIEWABILITY, onViewableItemsChanged: onViewable },
+    ...SEEN.map((viewabilityConfig, rule) => ({
+      viewabilityConfig,
+      onViewableItemsChanged: ({ viewableItems }: { viewableItems: { item: TimelineItem }[] }) => {
+        looked.current = looked.current.map((items, at) =>
+          at === rule ? viewableItems.map(({ item }) => item) : items,
+        );
+        tell.current();
+      },
+    })),
+  ]);
   const web = Platform.OS === "web";
   const feedId = useId();
   const entryId = (index: number) => `${feedId}-${index}`;
@@ -484,8 +522,7 @@ export function Timeline({
           };
           return inset(<EntryBoundary>{entry}</EntryBoundary>);
         }}
-        onViewableItemsChanged={onViewable}
-        viewabilityConfig={VIEWABILITY}
+        viewabilityConfigCallbackPairs={viewability}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={emptyContent === null ? undefined : inset(emptyContent)}
         ListFooterComponent={footer === null ? undefined : inset(footer)}
@@ -517,6 +554,15 @@ export function Timeline({
 
 /** A row counts as on screen once any of it shows. */
 const VIEWABILITY = { itemVisiblePercentThreshold: 1 };
+
+/** How long a post is on screen before it counts as seen. */
+const SEEN_AFTER_MS = 1000;
+
+/** When a post counts as seen: half of it shows, or, for one taller than the screen, it covers half of that. */
+const SEEN = [
+  { itemVisiblePercentThreshold: 50, minimumViewTime: SEEN_AFTER_MS },
+  { viewAreaCoveragePercentThreshold: 50, minimumViewTime: SEEN_AFTER_MS },
+];
 
 /** One row. It renders again only when its own props change, not on every scroll. */
 const TimelineEntry = memo(function TimelineEntry({

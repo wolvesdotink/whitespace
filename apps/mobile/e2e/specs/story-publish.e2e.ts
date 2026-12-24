@@ -99,9 +99,14 @@ test("a person writes a text story, publishes it from the own profile, and delet
   await expect(story.getByText(WORDS, { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/account-stories/${account}`);
   await expectAnnounced(page, "announcements", text("storyWriter.published"));
+  // The open viewer reads the story, and for its author how often it was viewed.
+  const viewing = ["/stories/by-account/", "/stories/views"];
   expect(
     sent
-      .filter(({ path }) => path.startsWith("/stories/") && !path.startsWith("/stories/by-account"))
+      .filter(
+        ({ path }) =>
+          path.startsWith("/stories/") && !viewing.some((read) => path.startsWith(read)),
+      )
       .map(({ method, signed }) => `${method} ${signed ? "signed" : "unsigned"}`),
   ).toEqual(["PUT signed"]);
 
