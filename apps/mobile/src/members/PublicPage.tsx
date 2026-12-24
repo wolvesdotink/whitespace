@@ -36,7 +36,7 @@ import type { PublicWords } from "./api";
  * is not public, one that a moderator removed and one that does not exist
  * read the same. Its owners and admins can take the posts of others off it.
  * `voiceMenu` is what the menu of a post in its own voice offers besides the
- * report.
+ * report; a post it deleted leaves the page.
  */
 export function PublicPage<P extends PublicWords>({
   api,
@@ -138,25 +138,29 @@ function Found<P extends PublicWords>({
   useEffect(() => void list.load(), [list]);
   const snapshot = useSnapshot(list);
   const menuOf = useCallback(
-    (post: { id: string; author: string }): PostMenuProps =>
+    (post: { id: string; author: string }): PostMenuProps => {
+      const leaves =
+        (remove: NonNullable<PostMenuProps["onDelete"]>, said: MessageId) => async () => {
+          const answer = await remove();
+          if (!answer.ok) return answer;
+          list.filter((entry) => entry.id !== post.id);
+          // The focused menu left with its post.
+          focus(start.current);
+          announcer.say(said);
+          return { ok: true } as const;
+        };
       // A post in the voice of the page is its own, and not attached to it.
-      post.author === id
-        ? (voiceMenu?.(page, post.id) ?? {})
-        : !manages
-          ? {}
-          : {
-              subject: "pagePost",
-              values: { name: isolate(name) },
-              onDelete: async () => {
-                const answer = await api.takeOffPage(post.id, id);
-                if (!answer.ok) return answer;
-                list.filter((entry) => entry.id !== post.id);
-                // The focused menu left with its post.
-                focus(start.current);
-                announcer.say("pagePost.takenOff");
-                return { ok: true };
-              },
-            },
+      if (post.author === id) {
+        const { onDelete, ...menu } = voiceMenu?.(page, post.id) ?? {};
+        return onDelete ? { ...menu, onDelete: leaves(onDelete, "postMenu.deleted") } : menu;
+      }
+      if (!manages) return {};
+      return {
+        subject: "pagePost",
+        values: { name: isolate(name) },
+        onDelete: leaves(() => api.takeOffPage(post.id, id), "pagePost.takenOff"),
+      };
+    },
     [api, id, page, name, manages, voiceMenu, list, announcer],
   );
   const items = useEntryItems(api, snapshot.items, menuOf);

@@ -16,10 +16,12 @@ import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import type { Role } from "../organisations/api";
 import { useLatest } from "../page/LikeControl";
 import { nameOf } from "../people/PeopleList";
-import { reportStoryHref } from "../people/routes";
+import { publishedByHref, reportStoryHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -63,22 +65,34 @@ const web = Platform.OS === "web";
  * and reports that it was seen with other stories, later (`SeenStore`).
  * Nothing is sent when it moves on.
  *
- * On the account's own stories, "Delete story" deletes the one on screen
+ * On the account's own stories, and on those of an organisation where its
+ * `role` is editor or more, "Delete story" deletes the one on screen
  * after a question. The next story shows then, or the one before it, with
  * focus on the heading; after the last one the screen closes to the own
  * profile. The announcements say that the story is deleted, and the
- * profile shows it.
+ * profile shows it. An admin or owner of the organisation also finds who
+ * published the one on screen.
  *
  * On another account's stories, "Report" asks about the one on screen and
  * then opens the form over the viewer. While a screen covers it, the viewer
  * stands still: no story moves on, none counts as opened, and what ended
  * meanwhile is said when the person is back.
  */
-export function StoriesScreen({ api, account }: { api: AccountApi; account: string }) {
+export function StoriesScreen({
+  api,
+  account,
+  role = null,
+}: {
+  api: AccountApi;
+  account: string;
+  role?: Role | null;
+}) {
   const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const leave = useLeave(account === api.account ? "/profile" : "/");
+  const linkTo = useLinkTo();
+  const own = account === api.account;
+  const leave = useLeave(own ? "/profile" : "/");
   const focused = useIsFocused();
   const inView = useLatest(focused);
   const { announcer, opened, images } = storesFor(api);
@@ -206,7 +220,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   useSeen(api, "stories", ready && account !== api.account ? shownId : undefined);
 
   const deleteStory = async (id: string) => {
-    const answer = await api.deleteStory(id);
+    const answer = await api.deleteStory(id, own ? undefined : account);
     if (!answer.ok) return answer;
     announcer.say("stories.deleted");
     const after = shown[index + 1] ?? shown[index - 1];
@@ -321,9 +335,9 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           />
         )}
         {body}
-        {account === api.account && story !== undefined && (
+        {(own || (role !== null && role !== "member")) && story !== undefined && (
           <View style={{ gap: theme.space.sm }}>
-            <OwnViews key={story.id} api={api} kind="stories" id={story.id} />
+            {own && <OwnViews key={story.id} api={api} kind="stories" id={story.id} />}
             <DeleteStory
               key={story.id}
               onAsk={() => setPlaying(false)}
@@ -331,7 +345,15 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
             />
           </View>
         )}
-        {account !== api.account && read.kind === "ready" && story !== undefined && (
+        {(role === "admin" || role === "owner") && story !== undefined && (
+          <View style={{ flexDirection: "row" }}>
+            <PillButton
+              {...linkTo(publishedByHref("story", story.id, account))}
+              label={intl.formatMessage({ id: "publishedBy.title" })}
+            />
+          </View>
+        )}
+        {!own && read.kind === "ready" && story !== undefined && (
           <ReportStory id={story.id} author={read.name} onAsk={() => setPlaying(false)} />
         )}
       </View>

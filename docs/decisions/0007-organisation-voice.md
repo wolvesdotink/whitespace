@@ -220,8 +220,8 @@ Built in step 8:
 - An editor or above publishes, and the role and the account of the organisation hold until the publication commits. The page is asked in the same transaction and can stop being public just before the commit. How long the uploads before it took does not matter. The posts README says what each refusal answers.
 - A new post needs a public page, `page_not_public` otherwise, since docs/PLAN.md lets an organisation only draft before its website is verified. Rejected: publishing while a moderator keeps the page down, to an account that no reader can look up.
 - A voice key that was replaced works until it is revoked, or the editors who have no share of the new one yet could not publish. Rejected: the newest key alone.
-- An editor or above deletes, whoever published. Who published a post and lost the role does not.
-- Owners and admins read who published a post at `GET /posts/{post_id}/publisher`. The member does not read it there, but finds the post in their export, also after they left.
+- An editor or above deletes, whoever published, a story too. Who published a post and lost the role does not. **Built** in the app.
+- Owners and admins read who published a post at `GET /posts/{post_id}/publisher`. **Built** in the app, for a story too. The member does not read it there, but finds the post in their export, also after they left.
 - The member who published reads the statement about a removal of that post at `GET /moderation/statements?organisation=…`, and the post at `GET /posts/withheld/{post_id}`, while they are a member. They do not complain. No other member below admin learns that there is a statement.
 - A post counts for the budget of the member and of the organisation. A deletion counts for the member alone, so that a flood keeps nobody from taking posts down.
 

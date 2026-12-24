@@ -85,7 +85,8 @@ it("is the organisation's, in its language, once the writer said who sees who pu
   expect(memory.requests.filter((request) => request.startsWith("PUT"))).toEqual([]);
   await press(PUBLISH_AS);
   expect(await screen.findByText("stories screen")).toBeOnTheScreen();
-  expect(screen).toHavePathname(`/account-stories/${NORTH}`);
+  // Where they can delete it, as every editor.
+  expect(screen).toHavePathnameWithParams(`/account-stories/${NORTH}?role=editor`);
   expect(memory.world.stories.get(NORTH)).toMatchObject([{ account: NORTH, language: "fr" }]);
   expect(draft.getSnapshot()).toMatchObject({ text: "", voice: null });
 });

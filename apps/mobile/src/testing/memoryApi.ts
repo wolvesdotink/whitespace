@@ -107,6 +107,8 @@ import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
 
+const ofOrganisation = (id?: string) => (id === undefined ? "" : `?organisation=${id}`);
+
 /** What a hub without a payment provider answers to every request about money. */
 const OFF = { kind: "payment", code: "payments_off" } as const;
 const CLOSED = { kind: "organisation", code: "voices_closed" } as const;
@@ -239,6 +241,8 @@ export type World = {
   likes: Map<string, string[]>;
   /** How often the own posts and stories were viewed, by id; one missing here has no views yet. */
   views: Map<string, number>;
+  /** Who published each post or story of an organisation, `null` for a deleted account. */
+  publishers: Map<string, string | null>;
   /** The published comments under each post, oldest first, by post id, all verified. */
   comments: Map<string, PostComment[]>;
   /** The ids of the comments in `comments` that the post's author hid, which its list leaves out. */
@@ -405,6 +409,7 @@ export function memoryApi(
     followers: world.followers ?? [],
     blocked: world.blocked ?? [],
     deleted: world.deleted ?? new Set(),
+    publishers: world.publishers ?? new Map(),
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
     views: world.views ?? new Map(),
@@ -955,8 +960,7 @@ export function memoryApi(
     readLikers: async (postId, cursor, organisation) => {
       // As the session's API: an id of another form is no post, unasked.
       if (!isPostId(postId)) return { ok: true, value: null };
-      const by = organisation === undefined ? "" : `?organisation=${organisation}`;
-      requests.push(`GET /social/post-likes/${postId}/likers${by}`);
+      requests.push(`GET /social/post-likes/${postId}/likers${ofOrganisation(organisation)}`);
       const answer = queued<{ total: number; accounts: string[]; nextCursor: string | null }>(
         "readLikers",
       );
@@ -1048,8 +1052,14 @@ export function memoryApi(
       };
       return runStory(run, contentId, { kind: "video", recording });
     },
-    deleteStory: async (storyId) => {
-      requests.push(`DELETE /stories/${storyId}`);
+    readPublisher: async (what, id, organisation) => {
+      const path = what === "post" ? "posts" : "stories";
+      requests.push(`GET /${path}/${id}/publisher${ofOrganisation(organisation)}`);
+      const by = state.publishers.get(id);
+      return { ok: true, value: by === undefined ? null : { account: by } };
+    },
+    deleteStory: async (storyId, organisation) => {
+      requests.push(`DELETE /stories/${storyId}${ofOrganisation(organisation)}`);
       const answer = queued<null>("deleteStory");
       if (answer !== undefined) return answer;
       for (const [account, stories] of state.stories) {
@@ -1466,14 +1476,15 @@ export function memoryApi(
       );
       return { ok: true, value: null };
     },
-    deletePost: async (postId) => {
-      requests.push(`DELETE /posts/${postId}`);
+    deletePost: async (postId, organisation) => {
+      requests.push(`DELETE /posts/${postId}${ofOrganisation(organisation)}`);
       const answer = queued<null>("deletePost");
       if (answer !== undefined) return answer;
       deletedPosts.add(postId);
+      const author = organisation ?? OWN;
       state.posts.set(
-        OWN,
-        (state.posts.get(OWN) ?? []).filter((post) => post.id !== postId),
+        author,
+        (state.posts.get(author) ?? []).filter((post) => post.id !== postId),
       );
       return { ok: true, value: null };
     },
