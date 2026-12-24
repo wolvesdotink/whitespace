@@ -1,5 +1,5 @@
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
@@ -11,12 +11,14 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PersonTitle } from "../page/PersonTitle";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
-import { pageHref } from "../people/routes";
+import { likersHref, pageHref } from "../people/routes";
+import type { PostMenuProps } from "../profile/PostMenu";
 import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { bylinesOf } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { StoriesLink } from "../stories/StoriesLink";
+import type { PublicPage as PublicPageOf } from "./api";
 import { reportOrganisationHref } from "./routes";
 import { NoticeText, WebsiteMark } from "./WebsiteMark";
 
@@ -26,6 +28,17 @@ const WORDS = { loading: "organisation.loading", missing: "organisationPage.miss
 export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const theme = useTheme();
+  const voiceMenu = useCallback(
+    ({ role }: PublicPageOf, post: string): PostMenuProps =>
+      role === null
+        ? {}
+        : {
+            links: [
+              { href: likersHref(post, id), label: intl.formatMessage({ id: "likers.howMany" }) },
+            ],
+          },
+    [intl, id],
+  );
   return (
     <PublicPage
       api={api}
@@ -34,6 +47,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
       read={api.organisations.readPublicPage}
       words={WORDS}
       followable={VOICES_OFFERED}
+      voiceMenu={voiceMenu}
     >
       {({ name, website, verifiedAt, legalNotice }) => (
         <>

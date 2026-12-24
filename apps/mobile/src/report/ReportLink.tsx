@@ -10,19 +10,22 @@ import { openReportHref } from "./openReport";
 
 /**
  * The menu of another account's post, with the way to the form that reports
- * it, and on a page the account manages the way to take the post off it.
+ * it. On a page, `links` come before that, and `onDelete` takes the post off
+ * it, where the account may.
  */
 export function ReportMenu({
   postId,
   author,
+  links = [],
   ...takeOff
-}: { postId: string; author: string } & Pick<PostMenuProps, "onDelete" | "subject" | "values">) {
+}: { postId: string; author: string } & PostMenuProps) {
   const intl = useIntl();
   const { label, name } = NAMED_LABELS.report;
   return (
     <PostMenu
       {...takeOff}
       links={[
+        ...links,
         {
           href: reportHref(postId),
           label: intl.formatMessage({ id: label }),

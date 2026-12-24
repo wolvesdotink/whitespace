@@ -560,6 +560,14 @@ describe("the public page", () => {
       problem,
     });
   });
+
+  it.each([
+    ["editor", "editor"],
+    [null, null],
+  ])("says what the account is there: %s", async (role, expected) => {
+    const page = await organisationsApi(answering({ ...verified, role })).readPublicPage(ID);
+    expect(page).toMatchObject({ ok: true, value: { role: expected } });
+  });
 });
 
 it("shows no match of a search whose website it cannot read", async () => {

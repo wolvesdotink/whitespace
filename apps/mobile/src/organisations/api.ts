@@ -63,6 +63,8 @@ export type PublicPage = PublicWords & {
   /** `https://` and a host name in ASCII, so a name in other letters shows its `xn--` form. */
   readonly website: string;
   readonly verifiedAt: number;
+  /** The account's own, or null for somebody who is no member. */
+  readonly role: Role | null;
 };
 /** An organisation in a list that everyone who is signed in can open, such as a match of the search. */
 export type FoundOrganisation = {
@@ -157,6 +159,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         verifiedAt: verified_at,
         legalNotice: legal_notice,
         manages: managesPage(answer.data),
+        role: ROLES.find((role) => role === answer.data.role) ?? null,
       };
       return { ok: true, value: page };
     },

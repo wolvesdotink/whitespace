@@ -952,16 +952,23 @@ export function memoryApi(
           : (state.stories.get(OWN) ?? []).some((story) => story.id === id);
       return { ok: true, value: own ? (state.views.get(id) ?? 0) : null };
     },
-    readLikers: async (postId, cursor) => {
+    readLikers: async (postId, cursor, organisation) => {
       // As the session's API: an id of another form is no post, unasked.
       if (!isPostId(postId)) return { ok: true, value: null };
-      requests.push(`GET /social/post-likes/${postId}/likers`);
+      const by = organisation === undefined ? "" : `?organisation=${organisation}`;
+      requests.push(`GET /social/post-likes/${postId}/likers${by}`);
       const answer = queued<{ total: number; accounts: string[]; nextCursor: string | null }>(
         "readLikers",
       );
       if (answer !== undefined) return answer;
-      if (authorOfPost(postId) !== OWN) return { ok: true, value: null };
+      if (authorOfPost(postId) !== (organisation ?? OWN)) return { ok: true, value: null };
       const all = state.likes.get(postId) ?? [];
+      if (organisation !== undefined) {
+        const { members = [] } = state.organisations.get(organisation) ?? {};
+        const member = members.some(({ account }) => account === OWN);
+        const value = member ? { total: all.length, accounts: [], nextCursor: null } : null;
+        return { ok: true, value };
+      }
       const { items, nextCursor } = page(
         all.filter((account) => !state.deleted.has(account)),
         cursor,

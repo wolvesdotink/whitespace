@@ -2,27 +2,34 @@
 // the way to its page and from there to its stories.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen } from "expo-router/testing-library";
+import { fireEvent, screen, within } from "expo-router/testing-library";
+import LikersRoute from "../app/likes/[post]";
 import { FeedScreen } from "../feed/FeedScreen";
 import { PublicPageScreen } from "../organisations/PublicPageScreen";
+import type { AccountApi } from "../session/controller";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
-import { memoryApi, textPost } from "../testing/memoryApi";
+import { memoryApi, OWN, textPost } from "../testing/memoryApi";
+import type { StoredOrganisation } from "../testing/memoryPages";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
+let mockApi: AccountApi;
+jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => mockApi }));
 
 const en = MESSAGES.en;
 const NORTH = "a1".repeat(16);
 const GONE = "a2".repeat(16);
+const POST = `01${"1".repeat(64)}`;
 const NOW = 1_800_000_000;
 
-/** Studio North, and an account that has neither a profile nor a public page. */
-const hub = () =>
+/** Studio North with its `members`, and an account that has neither a profile nor a public page. */
+const hub = (members: StoredOrganisation["members"] = []) =>
   memoryApi({
+    likes: new Map([[POST, [GONE, "a3".repeat(16)]]]),
     following: [NORTH, GONE],
     posts: new Map([
-      [NORTH, [textPost("1".repeat(64), NORTH, "Doors open at eight", 2)]],
+      [NORTH, [textPost(POST, NORTH, "Doors open at eight", 2)]],
       [GONE, [textPost("2".repeat(64), GONE, "The last one", 1)]],
     ]),
     organisations: new Map([
@@ -32,7 +39,7 @@ const hub = () =>
           name: "Studio North",
           description: "Prints and paper.",
           invitations: [],
-          members: [],
+          members,
           legalNotice: { entity: "Mira North", address: "1 Quay Street", contact: "421 555" },
           website: "https://studio.north.example",
           verifiedAt: 1,
@@ -77,6 +84,30 @@ it("leads from a post under its name in the feed to its page, and from there to 
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   expect(await screen.findByRole("heading", { name: "Studio North" })).toBeOnTheScreen();
   expect(screen.getByText("The ink is dry.")).toBeOnTheScreen();
+});
+
+const openMenu = async (api: AccountApi) => {
+  mockApi = api;
+  await renderScreens(api, {
+    index: () => <PublicPageScreen api={api} id={NORTH} />,
+    "likes/[post]": LikersRoute,
+  });
+  await fireEvent.press(await screen.findByRole("button", { name: en["postMenu.label"] }));
+  return screen.queryByRole("link", { name: en["likers.howMany"] });
+};
+
+it("tells its members how many like a post in its voice, and not who", async () => {
+  const { api } = hub([{ account: OWN, role: "member" }]);
+  const link = await openMenu(api);
+  if (link === null) throw new Error("no way to the number");
+  await fireEvent.press(link);
+  expect(await screen.findByText("2 people like this post.")).toBeOnTheScreen();
+  expect(screen.getByText(en["likers.forMembers"])).toBeOnTheScreen();
+});
+
+it("shows nobody else the way to that number", async () => {
+  expect(await openMenu(hub().api)).toBeNull();
+  expect(within(screen.getByTestId("post-menu")).getAllByRole("link")).toHaveLength(1);
 });
 
 it("says that nothing is there for an account with neither a profile nor a page", async () => {

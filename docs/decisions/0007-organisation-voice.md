@@ -275,7 +275,7 @@ Built in step 7. The query `organisation` lets a member act as the author of a p
 
 | Role | May |
 |---|---|
-| Every member | Read how many like a post |
+| Every member | Read how many like a post. **Built** in the app |
 | Editor and above | Hide a comment and show it again, read the hidden ones, close and open the comments of a post |
 | Admin and above | Block an account for the organisation, lift the block, read the blocks |
 
