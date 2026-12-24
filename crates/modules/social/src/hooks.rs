@@ -40,7 +40,8 @@ mod points {
         /// accounts and no row of this module. An unlike holds the
         /// liker's alone.
         StandingLocked,
-        /// A like holds the shared lock on the post id and nothing else.
+        /// A like holds the shared lock on the post or story and nothing
+        /// else.
         PostLocked,
         /// A like or an unlike holds the post's row in `liked_posts` and
         /// has changed nothing yet.

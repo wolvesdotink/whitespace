@@ -51,7 +51,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     // new modules at the end and never reorder existing ones.
     registry.register(ws_identity::Identity::new())?;
     registry.register(ws_profiles::Profiles::new())?;
-    registry.register(ws_social::Social::new(published_posts()))?;
+    registry.register(social())?;
     registry.register(ws_posts::Posts::new())?;
     registry.register(ws_media::Media::new())?;
     registry.register(ws_directory::Directory::new())?;
@@ -130,11 +130,28 @@ pub fn worker_state(pool: PgPool, texts: Option<LegalTexts>) -> AppState {
 /// The posts module's published posts, which asks the pages of organisations
 /// and projects whether everyone reads a post there.
 pub fn published_posts() -> ws_posts::PostsRecords {
+    ws_posts::PostsRecords::new(pages())
+}
+
+/// The stories module's published stories.
+pub fn published_stories() -> ws_stories::StoryRecords {
+    ws_stories::StoryRecords::new(
+        ws_identity::IdentityDirectory::new(),
+        ws_media::MediaRecords,
+    )
+}
+
+/// The social module, whose export asks for the posts, stories and pages.
+pub fn social() -> ws_social::Social {
+    ws_social::Social::new(published_posts(), published_stories(), pages())
+}
+
+fn pages() -> Vec<Box<dyn ws_core::Pages>> {
     let owners = Box::new(ws_identity::IdentityDirectory::new());
-    ws_posts::PostsRecords::new(vec![
+    vec![
         Box::new(ws_organisations::OrganisationRecords(owners)),
         Box::new(ws_projects::ProjectPages(Box::new(ws_organisations::Roles))),
-    ])
+    ]
 }
 
 #[cfg(test)]

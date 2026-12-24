@@ -22,7 +22,8 @@
 //! through [`ws_core::HubDirectory`], and the media manifests through
 //! [`ws_core::ManifestRecords`]. It depends on no other module crate,
 //! reads no other module's tables, publishes
-//! `media.manifest_released` when a story with media is deleted, and keeps
+//! `stories.story_ended` when a story ended, is deleted or loses its project, and
+//! `media.manifest_released` when one with media does, and keeps
 //! nothing about who read a story. The moderation module withholds a story and
 //! reads one a case names through [`ws_core::PublishedStories`], and the
 //! task asks it through [`ws_core::ContentCases`] which ended stories a case
@@ -206,7 +207,7 @@ impl Module for Stories {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion()]
+        vec![export::erase_on_deletion(), export::end_with_project()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

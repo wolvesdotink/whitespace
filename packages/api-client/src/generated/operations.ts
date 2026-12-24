@@ -1681,6 +1681,36 @@ export const operationTable = {
       }
     }
   },
+  "/social/story-likes": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/social/story-likes/{story_id}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/social/story-likes/{story_id}/likers": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/staff/keys/{key_id}": {
     "delete": {
       "signed": true,

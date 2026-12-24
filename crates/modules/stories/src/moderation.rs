@@ -1,4 +1,5 @@
-//! What a moderation case does to a story and reads of it.
+//! What a moderation case does to a story and reads of it, and which stories
+//! are live, for the modules that keep records about them.
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
@@ -7,6 +8,7 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId};
 
+use crate::error::Failure;
 use crate::store::{
     account_from_db, content_id_from_db, ended_by, key_id_from_db, media_key_of, release_manifest,
 };
@@ -40,8 +42,35 @@ impl StoryRecords {
 /// and manifest id.
 type HeldRow = (bool, bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
 
-/// The account of a story, and the manifest it names or its project.
+/// The account of a story and the manifest it names.
 type Named = (Vec<u8>, Option<Vec<u8>>);
+
+/// A live story's id, its account and the project whose members alone read it.
+type LiveRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+/// Reads the [`LiveRow`]s of the stories a condition on `$1` names. `$2` is the
+/// publication time up to which they have ended.
+macro_rules! live {
+    ($which:literal $(, $lock:literal)?) => {
+        concat!(
+            "SELECT story_id, account, CASE WHEN for_members THEN project END
+             FROM stories.stories WHERE ",
+            $which,
+            " AND NOT deleted AND withheld_by IS NULL AND NOT taken_off AND published_at > $2",
+            $($lock)?
+        )
+    };
+}
+
+fn live_from_db((id, account, project): &LiveRow) -> Result<(ContentId, LiveStory), Failure> {
+    let author = account_from_db(account)?;
+    let project = project.as_deref().map(account_from_db).transpose()?;
+    Ok((content_id_from_db(id)?, LiveStory { author, project }))
+}
+
+fn to_db(ids: &[ContentId]) -> Vec<Vec<u8>> {
+    ids.iter().map(|id| id.to_bytes().to_vec()).collect()
+}
 
 impl PublishedStories for StoryRecords {
     fn sent_at<'a>(
@@ -62,12 +91,11 @@ impl PublishedStories for StoryRecords {
         story_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ContentId>> {
         Box::pin(async move {
-            let ids: Vec<Vec<u8>> = story_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
             let found: Vec<Vec<u8>> = sqlx::query_scalar(
                 "SELECT story_id FROM stories.stories
                  WHERE story_id = ANY($1) AND published_by = $2",
             )
-            .bind(ids)
+            .bind(to_db(story_ids))
             .bind(&person.as_bytes()[..])
             .fetch_all(&mut *conn)
             .await?;
@@ -83,22 +111,55 @@ impl PublishedStories for StoryRecords {
     ) -> LookupFuture<'a, Option<LiveStory>> {
         Box::pin(async move {
             let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
-            let row: Option<Named> = sqlx::query_as(
-                "SELECT account, CASE WHEN for_members THEN project END FROM stories.stories WHERE story_id = $1
-                 AND NOT deleted AND withheld_by IS NULL AND NOT taken_off
-                 AND published_at > $2 FOR SHARE",
+            let row: Option<LiveRow> = sqlx::query_as(live!("story_id = $1", " FOR SHARE"))
+                .bind(&story_id.to_bytes()[..])
+                .bind(ended)
+                .fetch_optional(&mut *conn)
+                .await?;
+            Ok(row
+                .as_ref()
+                .map(live_from_db)
+                .transpose()?
+                .map(|(_, story)| story))
+        })
+    }
+
+    fn live_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, LiveStory)>> {
+        Box::pin(async move {
+            let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
+            let found: Vec<LiveRow> = sqlx::query_as(live!("story_id = ANY($1)"))
+                .bind(to_db(story_ids))
+                .bind(ended)
+                .fetch_all(&mut *conn)
+                .await?;
+            Ok(found
+                .iter()
+                .map(live_from_db)
+                .collect::<Result<_, Failure>>()?)
+        })
+    }
+
+    fn for_members<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
+        Box::pin(async move {
+            let found: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+                "SELECT story_id, project FROM stories.stories
+                 WHERE story_id = ANY($1) AND for_members",
             )
-            .bind(&story_id.to_bytes()[..])
-            .bind(ended)
-            .fetch_optional(&mut *conn)
+            .bind(to_db(story_ids))
+            .fetch_all(&mut *conn)
             .await?;
-            let Some((account, project)) = row else {
-                return Ok(None);
-            };
-            Ok(Some(LiveStory {
-                author: account_from_db(&account)?,
-                project: project.as_deref().map(account_from_db).transpose()?,
-            }))
+            let stories = found
+                .iter()
+                .map(|(id, project)| Ok((content_id_from_db(id)?, account_from_db(project)?)));
+            Ok(stories.collect::<Result<_, Failure>>()?)
         })
     }
 

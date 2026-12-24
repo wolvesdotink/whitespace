@@ -1849,7 +1849,9 @@ async fn editors_keep_the_comments_under_a_post_of_the_organisation(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
-async fn members_read_how_many_like_a_post_of_the_organisation_and_nobody_who(pool: PgPool) {
+async fn members_read_how_many_like_a_post_or_story_of_the_organisation_and_nobody_who(
+    pool: PgPool,
+) {
     let site = moderated(pool).await;
     let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
     let (editor, member) = (setup.device().await, setup.device().await);
@@ -1867,6 +1869,13 @@ async fn members_read_how_many_like_a_post_of_the_organisation_and_nobody_who(po
         let total = json!({"post_id": post, "total": 1, "accounts": [], "next_cursor": null});
         assert_eq!(site.own(by, &of_org).await, total);
     }
+    let story = story_of(setup, &editor, &org, "Moss.").await;
+    let like = format!("/social/story-likes/{story}");
+    let liked = setup.call(stranger, "PUT", &like).await;
+    assert_eq!(liked.status, StatusCode::OK, "{:?}", liked.body);
+    let likers = format!("{like}/likers?organisation={}", id(&org));
+    let total = json!({"story_id": story, "total": 1, "accounts": [], "next_cursor": null});
+    assert_eq!(site.own(&member, &likers).await, total);
     not_acting(&setup.call(stranger, "GET", &of_org).await);
     for by in [&editor, owner, stranger] {
         let refused = setup.call(by, "GET", &own).await;
@@ -3701,10 +3710,13 @@ async fn what_was_commented_in_a_private_project_stays_with_its_members(pool: Pg
 const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     // For its author, the members of the organisation that is, or the owner and
     // the admins of its project.
+    "GET /social/story-likes/{story_id}/likers",
     "DELETE /stories/{story_id}",
     "DELETE /stories/{story_id}/pages/{project}",
     "GET /stories/{story_id}/publisher",
     "PUT /stories/{story_id}",
+    // Takes back a like, with the same answer for every story.
+    "DELETE /social/story-likes/{story_id}",
     // What the caller reported, or a decision about it.
     "GET /moderation/reports",
     "GET /moderation/statements",
@@ -3781,7 +3793,7 @@ async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
         ids
     };
     let row = "/stories/following";
-    let naming = named_by(&["story", "story_id", "newest_story_id"]);
+    let naming = named_by(&["story", "story_id", "story_ids", "newest_story_id"]);
     for (by, reads) in [
         (&member, true),
         (&admin, true),
@@ -3793,7 +3805,17 @@ async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
         let mut signed = reported.clone();
         signed.as_object_mut().unwrap().remove("request_id");
         let opened = "/moderation/open-reports";
+        let likes = "/social/story-likes";
+        let like = format!("{likes}/{}", early[0]);
         let asked = [
+            (
+                "PUT /social/story-likes/{story_id}",
+                setup.signed(by, "PUT", &like, ""),
+            ),
+            (
+                "GET /social/story-likes",
+                setup.signed(by, "GET", likes, ""),
+            ),
             ("GET /stories/by-account/{account}", public(&project)),
             ("GET /stories/by-account/{account}", public(&id(&author))),
             ("GET /stories/by-account/{account}", public(&id(&org))),
@@ -3818,8 +3840,8 @@ async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
             let signed = request.headers().contains_key("whitespace-signature");
             let reply = setup.send(request).await;
             let body = String::from_utf8_lossy(&reply.body);
-            let reports = operation.starts_with("POST");
-            let found = reply.status.is_success() && (reports || body.contains(&early[0]));
+            let writes = !operation.starts_with("GET");
+            let found = reply.status.is_success() && (writes || body.contains(&early[0]));
             let expected = reads && signed && !operation.ends_with("/following");
             assert_eq!(found, expected, "{operation} {}: {body}", reply.status);
         }
@@ -3918,6 +3940,28 @@ async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
         run(site.setup.state.pool(), end).await;
         assert_eq!(shown(public(&project)).await, [""; 0], "{end}");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_project_takes_the_likes_of_its_stories(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let project = project(&site, "02").await;
+    let (sent, story) = story_in(setup, (owner, owner), &project, "Moss.").await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{:?}", sent.body);
+    let like = format!("/social/story-likes/{story}");
+    let liked = setup.call(owner, "PUT", &like).await;
+    assert_eq!(liked.status, StatusCode::OK, "{:?}", liked.body);
+    let kept = "SELECT (SELECT count(*) FROM social.post_likes),
+                       (SELECT count(*) FROM social.liked_posts)";
+    let kept = async || -> (i64, i64) { sqlx::query_as(kept).fetch_one(&pool).await.unwrap() };
+    assert_eq!(kept().await, (1, 1));
+    for route in ["archive", "leave"] {
+        let path = format!("/projects/{project}/{route}");
+        worked(&setup.call(owner, "POST", &path).await);
+    }
+    site.run_outbox().await;
+    assert_eq!(kept().await, (0, 0));
 }
 
 #[sqlx::test(migrations = false)]
@@ -5039,9 +5083,10 @@ async fn an_owner_takes_an_organisation_along_without_the_names_of_its_readers(p
     let post = post_of(setup, &editor, &org).await;
     let story = story_of(setup, &editor, &org, "Rain.").await;
     assert_eq!(follow(setup, reader, &org).await.0, StatusCode::CREATED);
-    let like = format!("/social/post-likes/{post}");
-    let liked = setup.call(reader, "PUT", &like).await;
-    assert_eq!(liked.status, StatusCode::OK);
+    for liked in [format!("post-likes/{post}"), format!("story-likes/{story}")] {
+        let like = format!("/social/{liked}");
+        worked(&setup.call(reader, "PUT", &like).await);
+    }
     let block = format!("/social/blocks/{}?organisation={}", id(&blocked), id(&org));
     let block = setup.call(&admin, "PUT", &block).await;
     assert_eq!(block.status, StatusCode::CREATED, "{:?}", block.body);
@@ -5084,6 +5129,10 @@ async fn an_owner_takes_an_organisation_along_without_the_names_of_its_readers(p
     assert_eq!(
         of("social", "likes_received"),
         [&json!({"post_id": post, "total": 1})]
+    );
+    assert_eq!(
+        of("social", "story_likes_received"),
+        [&json!({"story_id": story, "total": 1})]
     );
     assert_eq!(of("social", "block"), [&json!({"account": id(&blocked)})]);
     assert_eq!(of("organisations", "organisation")[0]["name"], "Moss Works");

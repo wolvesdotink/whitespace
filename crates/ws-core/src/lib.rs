@@ -234,7 +234,7 @@ pub use page::{
     page_query, search_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
-pub use posts::{ManifestReleased, PostDeleted};
+pub use posts::{ManifestReleased, PostDeleted, StoryEnded};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};

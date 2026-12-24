@@ -3,8 +3,9 @@
 //! [`PostDeleted`] lives here, like [`AccountDeleted`](crate::AccountDeleted),
 //! so that a module that keeps records about posts, such as the likes of
 //! the social module, can subscribe to it without depending on the posts
-//! module, and [`ManifestReleased`] so that the media module learns what
-//! the posts and the stories module gave up.
+//! module, [`StoryEnded`] for the same of a story, and [`ManifestReleased`]
+//! so that the media module learns what the posts and the stories module gave
+//! up.
 
 use serde::{Deserialize, Serialize};
 use ws_protocol::{AccountId, ContentId};
@@ -37,6 +38,39 @@ impl PostDeleted {
 
 impl Event for PostDeleted {
     const TOPIC: &'static str = "posts.post_deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `stories.story_ended`: the story `story_id` of `account` reached its end, its
+/// author deleted it, or the project it was in is gone. It shows nowhere again,
+/// and its id is never published again.
+///
+/// The stories module publishes it in the transaction that takes the story away
+/// or finds that it ended, which is up to a round of its task after the end. It
+/// can publish it more than once for one story. An account deletion publishes
+/// none, as for [`PostDeleted`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryEnded {
+    /// The story id, as 66 lowercase hex digits.
+    pub story_id: String,
+    /// The account of the story, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl StoryEnded {
+    /// The story, or `None` if the payload does not hold a story id.
+    pub fn story(&self) -> Option<ContentId> {
+        ContentId::from_text(&self.story_id).ok()
+    }
+}
+
+impl Event for StoryEnded {
+    const TOPIC: &'static str = "stories.story_ended";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

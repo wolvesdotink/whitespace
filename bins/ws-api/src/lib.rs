@@ -446,10 +446,7 @@ pub fn state(
         ))
         .with_published_posts(ws_app::published_posts())
         .with_published_comments(ws_comments::CommentRecords)
-        .with_published_stories(ws_stories::StoryRecords::new(
-            IdentityDirectory::new(),
-            MediaRecords,
-        ))
+        .with_published_stories(ws_app::published_stories())
         .with_published_profiles(ws_profiles::ProfileRecords::new())
         .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
             IdentityDirectory::new(),

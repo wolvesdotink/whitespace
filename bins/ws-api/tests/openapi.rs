@@ -265,6 +265,26 @@ fn documents_the_social_routes() {
             "get",
             &["200", "400", "401", "404", "410", "413", "429"][..],
         ),
+        (
+            "/social/story-likes/{story_id}",
+            "put",
+            &["200", "400", "401", "404", "409", "410", "413", "429"][..],
+        ),
+        (
+            "/social/story-likes/{story_id}",
+            "delete",
+            &["204", "400", "401", "410", "413", "429"][..],
+        ),
+        (
+            "/social/story-likes",
+            "get",
+            &["200", "400", "401", "410", "413", "429"][..],
+        ),
+        (
+            "/social/story-likes/{story_id}/likers",
+            "get",
+            &["200", "400", "401", "404", "410", "413", "429"][..],
+        ),
     ];
     // Every route of the module is signed and listed here.
     let social: usize = paths

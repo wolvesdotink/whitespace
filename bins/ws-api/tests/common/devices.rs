@@ -74,7 +74,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
     let mut registry = ModuleRegistry::new();
     registry
         .register(ws_identity::Identity::with_clock(clock.clone()))
-        .and_then(|r| r.register(ws_social::Social::new(ws_app::published_posts())))
+        .and_then(|r| r.register(ws_app::social()))
         .and_then(|r| r.register(ws_posts::Posts::new()))
         .and_then(|r| r.register(ws_media::Media::new()))
         .and_then(|r| r.register(ws_directory::Directory::new()))

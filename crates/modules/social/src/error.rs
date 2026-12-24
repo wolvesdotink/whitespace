@@ -41,14 +41,18 @@ pub enum Code {
     /// likes of a post, the caller is not its author. The same code as the
     /// posts module's for a post it does not serve.
     PostNotFound,
-    /// `like_not_allowed`: a block between the caller and the post's
-    /// account prevents the like. The answer names no reason.
+    /// `story_not_found`: no live story has the id, or, for the likes of a
+    /// story, the caller is not its author. The stories module's code for a
+    /// story it does not serve.
+    StoryNotFound,
+    /// `like_not_allowed`: a block between the caller and the account of the
+    /// post or story prevents the like. The answer names no reason.
     LikeNotAllowed,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -60,6 +64,7 @@ impl Code {
         Self::CannotBlockSelf,
         Self::BlockLimitReached,
         Self::PostNotFound,
+        Self::StoryNotFound,
         Self::LikeNotAllowed,
     ];
 
@@ -77,6 +82,7 @@ impl Code {
             Self::CannotBlockSelf => "cannot_block_self",
             Self::BlockLimitReached => "block_limit_reached",
             Self::PostNotFound => "post_not_found",
+            Self::StoryNotFound => "story_not_found",
             Self::LikeNotAllowed => "like_not_allowed",
         }
     }
@@ -86,7 +92,7 @@ impl Code {
     /// A path or query that does not parse is 400. A follow that breaks a
     /// rule of its own, whatever the state, is 422. A follow or a like that
     /// the state of the caller's graph rules out is 409. A request about an
-    /// account the hub deleted is 410. A post or a page that is not there,
+    /// account the hub deleted is 410. A post, a story or a page that is not there,
     /// for the caller, is 404.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -97,7 +103,7 @@ impl Code {
             | Self::BlockLimitReached
             | Self::LikeNotAllowed => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::PageNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
+            Self::PageNotFound | Self::PostNotFound | Self::StoryNotFound => StatusCode::NOT_FOUND,
         }
     }
 }

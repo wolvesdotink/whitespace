@@ -7,7 +7,7 @@
 //! names the other end of one of the caller's own follows, or a page whose
 //! members ask how many follow it. The routes of
 //! likes answer only about the caller's own likes, and about the likes of
-//! the caller's own posts.
+//! the caller's own posts and stories.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -27,10 +27,13 @@ use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::store::{self, FOLLOWING_LIMIT, Follow, List, Page};
+use crate::store::{self, FOLLOWING_LIMIT, Follow, List, Page, Work};
 use crate::text;
 
 mod blocks;
+mod story_likes;
+
+pub use story_likes::{LikedStories, StoryLikeView, StoryLikersPage};
 
 /// The largest body the module reads: none. No route takes a body, and a
 /// body of one byte or more gets 413 before the signature is checked.
@@ -78,6 +81,18 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Like, routes!(put_like, delete_like)))
         .routes(limited(LimitClass::AccountRead, routes!(get_likes)))
         .routes(limited(LimitClass::AccountRead, routes!(list_likers)))
+        .routes(limited(
+            LimitClass::Like,
+            routes!(story_likes::put_story_like, story_likes::delete_story_like),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(story_likes::list_liked_stories),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(story_likes::list_story_likers),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -247,11 +262,12 @@ type PostPath = Result<Path<String>, PathRejection>;
 /// The post id of a path: the text form of a content id, 66 lowercase hex
 /// digits.
 fn path_post(path: PostPath) -> Result<ContentId, Failure> {
-    let refused = || malformed("A post id is 66 lowercase hex digits.");
-    let Ok(Path(text)) = path else {
-        return Err(refused());
-    };
-    text::parse_post_id(text.as_bytes()).ok_or_else(refused)
+    path_content(path).ok_or_else(|| malformed("A post id is 66 lowercase hex digits."))
+}
+
+fn path_content(path: PostPath) -> Option<ContentId> {
+    let Path(text) = path.ok()?;
+    text::parse_post_id(text.as_bytes())
 }
 
 /// The `post_ids` parameter: 1 to [`MAX_LIKE_QUERY`] post ids, separated
@@ -1084,7 +1100,7 @@ async fn put_like(
     store::like(
         state.pool(),
         standing(&state)?,
-        published_posts(&state)?,
+        Work::Post(published_posts(&state)?),
         &liker,
         &post_id,
         &shared.env,
@@ -1147,6 +1163,7 @@ async fn delete_like(
     store::unlike(
         state.pool(),
         standing(&state)?,
+        false,
         &liker,
         &post_id,
         &shared.env,
@@ -1299,41 +1316,41 @@ async fn list_likers(
     signed: SignedRequest,
 ) -> Result<Json<LikersPage>, Failure> {
     let post_id = path_post(post)?;
+    let posts = Work::Post(published_posts(&state)?);
+    let (total, accounts, next_cursor) = read_likers(&state, &signed, posts, &post_id).await?;
+    Ok(Json(LikersPage {
+        post_id: post_id.to_text(),
+        total,
+        accounts,
+        next_cursor,
+    }))
+}
+
+/// The total and one page of the accounts that like `id`, by the query of the
+/// request, and the cursor of the next page. For an organisation the total
+/// alone.
+async fn read_likers(
+    state: &AppState,
+    signed: &SignedRequest,
+    work: Work<'_>,
+    id: &ContentId,
+) -> Result<(u64, Vec<AccountEntry>, Option<String>), Failure> {
+    let (pool, accounts) = (state.pool(), standing(state)?);
     if signed.query_values(b"organisation").next().is_some() {
-        query(&signed, [b"organisation"])?;
-        let author = reading_account(&state, &signed, ActingRole::Member).await?;
-        let (standing, posts) = (standing(&state)?, published_posts(&state)?);
+        query(signed, [b"organisation"])?;
+        let author = reading_account(state, signed, ActingRole::Member).await?;
         let asks = (&author, &signed.caller().account());
-        return Ok(Json(LikersPage {
-            post_id: post_id.to_text(),
-            total: store::likes_total(state.pool(), standing, posts, asks, &post_id).await?,
-            accounts: Vec::new(),
-            next_cursor: None,
-        }));
+        let total = store::likes_total(pool, accounts, work, asks, id).await?;
+        return Ok((total, Vec::new(), None));
     }
-    let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
+    let [cursor, limit] = query(signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
     let before = decode_cursor(Cursor::Likes, cursor)?;
     let author = signed.caller().account();
-    let likes = store::likes_page(
-        state.pool(),
-        standing(&state)?,
-        published_posts(&state)?,
-        &author,
-        &post_id,
-        before,
-        limit,
-    )
-    .await?;
-    Ok(Json(LikersPage {
-        post_id: post_id.to_text(),
-        total: likes.total,
-        accounts: entries(&likes.page, false),
-        next_cursor: likes
-            .page
-            .next
-            .map(|position| encode_cursor(Cursor::Likes, position)),
-    }))
+    let likes = store::likes_page(pool, accounts, work, &author, id, before, limit).await?;
+    let next = likes.page.next;
+    let next = next.map(|position| encode_cursor(Cursor::Likes, position));
+    Ok((likes.total, entries(&likes.page, false), next))
 }
 
 #[cfg(test)]

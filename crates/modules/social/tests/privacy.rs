@@ -1,7 +1,7 @@
 //! Nobody learns anything about another account's graph or likes beyond
 //! what the plan allows: whether the caller follows X, whether X follows
 //! the caller, whether the caller likes a post, and who likes the caller's
-//! own posts.
+//! own posts and stories.
 //!
 //! The test builds two worlds that are the same from moss's side and
 //! differ everywhere else in quill's graph: whom quill follows, who
@@ -34,7 +34,7 @@ use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_protocol::{AccountId, ContentId};
 
@@ -64,6 +64,16 @@ fn mosss_post() -> ContentId {
     post(2)
 }
 
+/// Quill's story, which moss likes in both worlds, and wren in the second.
+fn quills_story() -> ContentId {
+    story(1)
+}
+
+/// Moss's story, which quill likes in both worlds.
+fn mosss_story() -> ContentId {
+    story(2)
+}
+
 /// Wren's post, which quill likes in the second world only.
 fn wrens_post() -> ContentId {
     post(3)
@@ -90,6 +100,13 @@ async fn build(site: &Site, which: u8) {
         (deleted_post(), quill),
     ] {
         TestPosts::publish(&site.pool, post, author).await;
+    }
+    for (story, author) in [(quills_story(), quill), (mosss_story(), moss)] {
+        TestStories::publish(&site.pool, story, author).await;
+    }
+    for (liker, story) in [(moss, quills_story()), (quill, mosss_story())] {
+        let reply = site.like_story(liker, story).await;
+        reply.assert_status(StatusCode::OK);
     }
     site.follow(fern, moss)
         .await
@@ -141,6 +158,8 @@ async fn build(site: &Site, which: u8) {
             site.like(quill, mosss_post())
                 .await
                 .assert_status(StatusCode::OK);
+            let reply = site.like_story(wren, quills_story()).await;
+            reply.assert_status(StatusCode::OK);
             // Quill is at the follow limit, followed by wren and rook, and
             // follows moss last.
             site.fill_following(quill, ws_social::FOLLOWING_LIMIT - 1)
@@ -208,12 +227,19 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         unknown_post().to_text(),
         "not-a-post".to_owned(),
     ];
-    let with_post = |prefix: &str, suffix: &str| {
-        posts
-            .iter()
-            .map(|post| format!("{prefix}/{post}{suffix}"))
+    let stories = [
+        quills_story().to_text(),
+        mosss_story().to_text(),
+        story(99).to_text(),
+        "not-a-story".to_owned(),
+    ];
+    let with_ids = |prefix: &str, ids: &[String], suffix: &str| {
+        ids.iter()
+            .map(|id| format!("{prefix}/{id}{suffix}"))
             .collect::<Vec<_>>()
     };
+    let with_post = |prefix: &str, suffix: &str| with_ids(prefix, &posts, suffix);
+    let with_story = |suffix: &str| with_ids("/social/story-likes", &stories, suffix);
     match (method, template) {
         ("put" | "delete", "/social/post-likes/{post_id}") => {
             Some(with_post("/social/post-likes", ""))
@@ -226,6 +252,14 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         ]),
         ("get", "/social/post-likes/{post_id}/likers") => Some(
             with_post("/social/post-likes", "/likers")
+                .iter()
+                .flat_map(|path| lists(path))
+                .collect(),
+        ),
+        ("put" | "delete", "/social/story-likes/{story_id}") => Some(with_story("")),
+        ("get", "/social/story-likes") => Some(lists("/social/story-likes")),
+        ("get", "/social/story-likes/{story_id}/likers") => Some(
+            with_story("/likers")
                 .iter()
                 .flat_map(|path| lists(path))
                 .collect(),
@@ -304,7 +338,7 @@ async fn script(
                 let rank = |t: &str| -> u8 {
                     if t.contains("/following") {
                         0
-                    } else if t.contains("/post-likes") {
+                    } else if t.contains("-likes") {
                         1
                     } else {
                         2
@@ -348,7 +382,8 @@ async fn script(
 
 /// What an account's own routes show of its graph and its likes: its
 /// counts, its following list and its followers list, each walked to the
-/// end, its blocks, the likes of its post, and which posts it likes.
+/// end, its blocks, the likes of its post and of its story, and which posts
+/// and stories it likes.
 #[derive(Debug, PartialEq)]
 struct Graph {
     following_count: u64,
@@ -358,9 +393,16 @@ struct Graph {
     blocks: Vec<String>,
     likes_of_own_post: (u64, Vec<String>),
     likes: Vec<bool>,
+    likes_of_own_story: Value,
+    liked_stories: Value,
 }
 
-async fn graph(site: &Site, account: AccountId, own_post: ContentId) -> Graph {
+async fn graph(
+    site: &Site,
+    account: AccountId,
+    own_post: ContentId,
+    own_story: ContentId,
+) -> Graph {
     let (following_count, follower_count) = site.counts(account).await;
     Graph {
         following_count,
@@ -375,6 +417,8 @@ async fn graph(site: &Site, account: AccountId, own_post: ContentId) -> Graph {
                 &[quills_post(), mosss_post(), wrens_post(), deleted_post()],
             )
             .await,
+        likes_of_own_story: site.story_likers(account, own_story).await.body,
+        liked_stories: site.liked_stories(account).await,
     }
 }
 
@@ -456,7 +500,8 @@ async fn stored(
 async fn reset(site: &Site) {
     sqlx::query(
         "TRUNCATE social.follows, social.blocks, social.accounts, social.post_likes,
-                  social.liked_posts, test_posts.posts, ws_core.events CASCADE",
+                  social.liked_posts, test_posts.posts, test_stories.stories,
+                  ws_core.events CASCADE",
     )
     .execute(&site.pool)
     .await
@@ -474,7 +519,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 16, "{routes:?}");
+    assert_eq!(routes.len(), 20, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut quill_has = Vec::new();
@@ -482,9 +527,9 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     for which in [1, 2] {
         reset(&site).await;
         build(&site, which).await;
-        quill_has.push(graph(&site, account(QUILL), quills_post()).await);
+        quill_has.push(graph(&site, account(QUILL), quills_post(), quills_story()).await);
         moss_has.push((
-            graph(&site, account(MOSS), mosss_post()).await,
+            graph(&site, account(MOSS), mosss_post(), mosss_story()).await,
             stored(&site, account(MOSS)).await,
         ));
         let moss = script(&site, &routes, Some(account(MOSS))).await;
@@ -503,12 +548,17 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     assert_ne!(a.likes_of_own_post.0, b.likes_of_own_post.0);
     assert_ne!(a.likes_of_own_post.1, b.likes_of_own_post.1);
     assert_ne!(a.likes, b.likes);
+    assert_ne!(a.likes_of_own_story["total"], b.likes_of_own_story["total"]);
     assert_eq!(moss_has[0], moss_has[1]);
     assert_eq!(
         moss_has[0].0.likes_of_own_post,
         (1, vec![id(account(QUILL))])
     );
     assert_eq!(moss_has[0].0.likes, [true, false, false, false]);
+    assert_eq!(
+        moss_has[0].0.liked_stories,
+        json!([quills_story().to_text()])
+    );
     assert_eq!(
         moss_has[0].0.followers,
         [id(account(QUILL)), id(account(FERN))]
@@ -592,11 +642,15 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     assert_eq!(follow, Some(StatusCode::CREATED));
 
     // The likes routes showed moss its own likes and the likes of its own
-    // post, and no other account's like and no other total.
+    // post and story, and no other account's like and no other total.
     let others = [WREN, FERN, ROOK, LARK, DOVE].map(|seed| id(account(seed)));
-    let mut totals = 0;
+    let own = [
+        format!("/social/post-likes/{}/likers", mosss_post().to_text()),
+        format!("/social/story-likes/{}/likers", mosss_story().to_text()),
+    ];
+    let mut totals = [0, 0];
     for (request, reply) in &one.0 {
-        if !request.contains("/social/post-likes") || request.starts_with("head ") {
+        if !request.contains("-likes") || request.starts_with("head ") {
             continue;
         }
         let body = reply.body.to_string();
@@ -604,19 +658,22 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             assert!(!body.contains(other.as_str()), "{request}: {body}");
         }
         if !reply.body["total"].is_null() {
-            assert!(
-                request.contains(&format!(
-                    "/social/post-likes/{}/likers",
-                    mosss_post().to_text()
-                )),
-                "{request}: {body}"
-            );
-            totals += 1;
+            let of = own.iter().position(|path| request.contains(path));
+            totals[of.unwrap_or_else(|| panic!("{request}: {body}"))] += 1;
         } else if request.contains("/likers") && reply.status != StatusCode::BAD_REQUEST {
-            reply.assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+            let story = request.contains("/story-likes");
+            let code = if story {
+                "story_not_found"
+            } else {
+                "post_not_found"
+            };
+            reply.assert_refused(StatusCode::NOT_FOUND, code);
         }
     }
-    assert!(totals > 0, "moss never read the likes of its own post");
+    assert!(
+        totals.iter().all(|&total| total > 0),
+        "moss never read the likes of its own post or story: {totals:?}"
+    );
     let liked = one
         .0
         .iter()
@@ -647,6 +704,10 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
     TestPosts::publish(&site.pool, quills_post(), quill).await;
     site.like(moss, quills_post())
+        .await
+        .assert_status(StatusCode::OK);
+    TestStories::publish(&site.pool, quills_story(), quill).await;
+    site.like_story(moss, quills_story())
         .await
         .assert_status(StatusCode::OK);
     let snapshot = |site: Site| async move {
@@ -702,6 +763,8 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
             ),
             format!("/social/post-likes/{}/likers", quills_post().to_text()),
             format!("/social/post-likes/{}/likers", unknown_post().to_text()),
+            "/social/story-likes".to_owned(),
+            format!("/social/story-likes/{}/likers", quills_story().to_text()),
             format!("/social/blocks/{}", id(account(MOSS))),
             format!("/social/blocks/{}", id(account(NOBODY))),
             "/social/blocks".to_owned(),
