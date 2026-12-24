@@ -31,7 +31,9 @@ use ws_mls::{
     DirectoryAnswer, MessengerError, MlsIdentity, Outcome, RecordName, Records, Request,
     StateError, Unsaved,
 };
-use ws_protocol::message::{Evidence, MessageContent, MessageId, MessageRef, ReplyTo, encode_text};
+use ws_protocol::message::{
+    Evidence, MessageContent, MessageId, MessageRef, ReplyTo, encode_group_name, encode_text,
+};
 use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
@@ -115,7 +117,10 @@ struct Inner {
 /// - `{"ask": account}`: ask the directory for the account, hand what
 ///   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
 ///   the answer to [`learn`](Self::learn) and repeat the operation.
-/// - `null`: the messenger refused, and nothing changed.
+/// - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+///   the same for a group that would hold too many devices, `group_full`, or
+///   get too many at once, `too_many_added`, and for an account that nobody can
+///   take out before it is back with a device, `no_device`.
 /// - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
 ///   [`change`](Self::change) of it, all or none, and call
 ///   [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -256,15 +261,16 @@ impl Messenger {
         )
     }
 
-    /// Starts a conversation with `account`. Outcome: its id.
-    pub fn create(&self, account: &str, packages: Vec<String>, now: u64) -> Result<String> {
-        let with = AccountId::from_bytes(id(account)?);
+    /// Starts a direct chat with the one of `accounts`, or a group with
+    /// several. Outcome: its id.
+    pub fn create(&self, accounts: Vec<String>, packages: Vec<String>, now: u64) -> Result<String> {
+        let with = all_accounts(&accounts)?;
         let packages = decode_all(&packages)?;
         self.operate(
             None,
             now,
             |engine, basis| {
-                let unsaved = engine.create(with, &packages, basis)?;
+                let unsaved = engine.create(&with, &packages, basis)?;
                 let id = hex(unsaved.id());
                 Ok((unsaved, Some(id.into())))
             },
@@ -332,6 +338,44 @@ impl Messenger {
             .collect())
     }
 
+    /// The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+    /// says it.
+    pub fn accounts(&self, conversation: &str) -> Result<Vec<String>> {
+        let accounts = self.lock().engine.accounts(&id(conversation)?);
+        let accounts = accounts.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(accounts.iter().map(|one| hex(one.as_bytes())).collect())
+    }
+
+    /// Makes the request that brings `accounts` into a group, with `packages` of
+    /// their devices.
+    pub fn invite(
+        &self,
+        conversation: &str,
+        accounts: Vec<String>,
+        packages: Vec<String>,
+        now: u64,
+    ) -> Result<String> {
+        let id = id(conversation)?;
+        let (accounts, packages) = (all_accounts(&accounts)?, decode_all(&packages)?);
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.invite(&id, &accounts, &packages, basis)?, None)),
+            |()| Value::Null,
+        )
+    }
+
+    /// Makes the request that takes `account` out of a group.
+    pub fn expel(&self, conversation: &str, account: &str, now: u64) -> Result<String> {
+        let (id, account) = (id(conversation)?, AccountId::from_bytes(id(account)?));
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.expel(&id, account, basis)?, None)),
+            |()| Value::Null,
+        )
+    }
+
     /// Leaves a conversation with every device of the account. If another
     /// commit comes first, [`refresh`](Self::refresh) makes the request again.
     pub fn leave(&self, conversation: &str, now: u64) -> Result<String> {
@@ -359,10 +403,11 @@ impl Messenger {
 
     /// Processes an entry of the queue as the hub served it, with the tree of
     /// a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-    /// `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
-    /// `evidence` of a message is what a report of it needs beside the text,
-    /// the group, the sender and the time, or `null` for one that nobody can
-    /// report: one that this version cannot show, or that came without a tag.
+    /// `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+    /// `stuck`. The `evidence` of a message is what a report of it needs beside
+    /// the text, the group, the sender and the time, or `null` for one that
+    /// nobody can report: one that this version cannot show, or that came
+    /// without a tag.
     /// An entry that this version cannot read is refused.
     pub fn process(&self, entry: &str, tree: Option<String>, now: u64) -> Result<String> {
         let Some((entry, conversation, content)) = read_entry(entry, tree.as_deref()) else {
@@ -425,6 +470,42 @@ impl Messenger {
         let reply_to = reference(reply_to, reply_account)?;
         let plaintext = encode_text(MessageId::from_bytes(id(message)?), text, reply_to)?;
         Ok(base64url(&plaintext))
+    }
+
+    /// Encrypts the name of a group under the id `message`, as
+    /// [`encrypt`](Self::encrypt) does a text.
+    #[cfg_attr(
+        all(target_arch = "wasm32", target_os = "unknown"),
+        wasm_bindgen(js_name = "encryptName")
+    )]
+    pub fn encrypt_name(
+        &self,
+        conversation: &str,
+        message: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<String> {
+        let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.encrypt_name(&chat, message, name, basis)?, None)),
+            |sent| base64url(&sent).into(),
+        )
+    }
+
+    /// Whether a group can have this name.
+    ///
+    /// # Errors
+    ///
+    /// The code of the first rule that it breaks.
+    #[cfg_attr(
+        all(target_arch = "wasm32", target_os = "unknown"),
+        wasm_bindgen(js_name = "checkName")
+    )]
+    pub fn check_name(&self, name: &str) -> Result<()> {
+        encode_group_name(MessageId::from_bytes([0; 16]), name)?;
+        Ok(())
     }
 
     /// Whether a text can be sent.
@@ -535,6 +616,9 @@ impl Messenger {
             Err(MessengerError::State(error)) => return Err(state_error(error)),
             Err(MessengerError::Unsaved) => return Err(ErrorCode::InvalidInput.into()),
             Err(MessengerError::Text(code)) => return Err(code.into()),
+            Err(MessengerError::GroupFull) => json!({ "refused": "group_full" }),
+            Err(MessengerError::TooManyAdded) => json!({ "refused": "too_many_added" }),
+            Err(MessengerError::NoDevice) => json!({ "refused": "no_device" }),
             Err(_) => Value::Null,
         };
         Ok(answer.to_string())
@@ -567,6 +651,7 @@ struct Entry {
     data: String,
     sender: Option<Sender>,
     tag: Option<String>,
+    group: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -588,7 +673,7 @@ fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId,
             Content::Message(device, data)
         }
         "commit" => Content::Commit(data),
-        "welcome" => Content::Welcome(data, decode(tree?).ok()?),
+        "welcome" => Content::Welcome(data, decode(tree?).ok()?, entry.group.is_some()),
         "leave" => Content::Leave(data),
         "device_revoked" => Content::DeviceRevoked(encoding::key_id(&data).ok()?),
         "account_deleted" => Content::AccountDeleted(encoding::account(&data).ok()?),
@@ -615,11 +700,18 @@ fn show(outcome: &Outcome, entry: &Entry) -> Value {
         let one = |d: &Device| json!({ "account": hex(d.account.as_bytes()), "device": hex(d.key_id.as_bytes()) });
         devices.iter().map(one).collect()
     };
+    let accounts = |accounts: &[AccountId]| -> Vec<String> {
+        accounts.iter().map(|one| hex(one.as_bytes())).collect()
+    };
     match outcome {
         Outcome::Message(message, evidence) => {
             let id = hex(message.id.as_bytes());
-            let MessageContent::Text { text, reply_to } = &message.content else {
-                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
+            let (text, reply_to) = match &message.content {
+                MessageContent::Text { text, reply_to } => (text, reply_to),
+                MessageContent::GroupName(name) => return json!({ "kind": "name", "name": name }),
+                MessageContent::Unsupported(_) => {
+                    return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
+                }
             };
             let reply_to = reply_to.map(|to| match to {
                 ReplyTo::Message(to) => {
@@ -636,10 +728,18 @@ fn show(outcome: &Outcome, entry: &Entry) -> Value {
         Outcome::Unsupported => {
             json!({ "kind": "message", "id": null, "text": null, "reply_to": null, "evidence": null })
         }
-        Outcome::Joined(with) => json!({ "kind": "joined", "with": hex(with.as_bytes()) }),
-        Outcome::Changed { added, removed } => {
-            json!({ "kind": "changed", "added": devices(added), "removed": devices(removed) })
+        Outcome::Joined(with) => {
+            json!({ "kind": "joined", "with": with.map(|with| hex(with.as_bytes())) })
         }
+        Outcome::Changed {
+            added,
+            removed,
+            came,
+            went,
+        } => json!({
+            "kind": "changed", "added": devices(added), "removed": devices(removed),
+            "came": accounts(came), "went": accounts(went),
+        }),
         Outcome::DevicesGo => json!({ "kind": "devices_go" }),
         Outcome::Ended => json!({ "kind": "ended" }),
         Outcome::Repeated => json!({ "kind": "repeated" }),
@@ -665,6 +765,11 @@ fn reference(reply_to: Option<String>, account: Option<String>) -> Result<Option
             ContentId::from_text(&story).map_err(|_| ErrorCode::InvalidInput)?,
         )),
     })
+}
+
+fn all_accounts(texts: &[String]) -> Result<Vec<AccountId>> {
+    let one = |text: &String| Ok(AccountId::from_bytes(id(text)?));
+    texts.iter().map(one).collect()
 }
 
 /// The `N` bytes that `text` names in lowercase hex.

@@ -39,7 +39,8 @@ async fn write(
                  EXISTS (SELECT 1 FROM messaging.groups g \
                      WHERE g.group_id = devices.group_id AND g.founder = $1) \
              FROM (SELECT group_id, device_key_id, account FROM messaging.members \
-                 UNION ALL SELECT group_id, NULL, account FROM messaging.former) devices \
+                 UNION ALL SELECT group_id, NULL, account FROM messaging.former \
+                     WHERE account = $1) devices \
              WHERE group_id IN ( \
                  SELECT group_id FROM messaging.members WHERE account = $1 AND group_id > $2 \
                  UNION SELECT group_id FROM messaging.former WHERE account = $1 AND group_id > $2 \

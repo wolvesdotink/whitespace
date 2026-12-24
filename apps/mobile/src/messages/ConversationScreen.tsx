@@ -23,14 +23,15 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { BylineView } from "../page/Timeline";
 import { useStateOf } from "../people/FollowControl";
-import { bylineOf, nameOf } from "../people/PeopleList";
+import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Story } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { useStoriesOfBoth } from "../stories/useStories";
-import { LineView, stateMessage } from "./lines";
+import { namesIn } from "./group";
+import { type Among, LineView, stateOf } from "./lines";
 import { MessageField, useAction } from "./MessageField";
 import { MESSAGES_PATH, reportMessagesHref } from "./routes";
 import type { ConversationStore, Thread } from "./store";
@@ -40,6 +41,75 @@ import { OpeningState, useConversations } from "./useConversations";
 const LINES = 50;
 /** From how close to the end, in points, the newest line stays in sight. */
 const NEAR = 40;
+
+/**
+ * What stands on the page of `place`, the account of a person or the id of a
+ * group, and marks it as seen. `account` needs a name also without a line.
+ */
+export function useThread(api: AccountApi, place: string, account: string | null) {
+  const page = useConversations(api, account);
+  const { store, front, phase, conversations } = page;
+  const [most, setMost] = useState(LINES);
+  const [thread, setThread] = useState<Thread | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another array of conversations has other lines.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let live = true;
+    store.read(place, most).then(
+      (read) => live && setThread(read),
+      // The store is gone, as after a sign-out. The next look says so.
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, place, phase, most, conversations]);
+  useEffect(() => {
+    if (front && thread !== null) store.seen(place).catch(() => {});
+  }, [store, place, front, thread]);
+  const { scroll, keep, toEnd } = useEnd();
+  const last = thread?.lines.at(-1);
+  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
+  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
+  useLayoutEffect(() => {
+    if (wroteLast !== null) toEnd();
+  }, [wroteLast, toEnd]);
+  const earlier = () => {
+    keep.current = true;
+    setMost(most + LINES);
+  };
+  return { page, thread, scroll, earlier };
+}
+
+/** The lines, with a button for older ones if there are any. */
+export function ThreadLines({
+  thread,
+  earlier,
+  among,
+  stories,
+}: {
+  thread: Thread;
+  earlier: () => void;
+  among: Among;
+  stories: readonly Story[];
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <>
+      {thread.earlier && (
+        <PillButton label={intl.formatMessage({ id: "messages.earlier" })} onPress={earlier} />
+      )}
+      {thread.lines.length > 0 && (
+        <View role="list" style={{ gap: theme.space.md }}>
+          {thread.lines.map((line) => (
+            <LineView key={line.key} line={line} among={among} stories={stories} />
+          ))}
+        </View>
+      )}
+    </>
+  );
+}
 
 /**
  * What the account and one person wrote to each other, oldest first, with the
@@ -52,40 +122,17 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   const theme = useTheme();
   const linkTo = useLinkTo();
   const leave = useLeave(MESSAGES_PATH);
-  const page = useConversations(api, account);
+  const { page, thread, scroll, earlier } = useThread(api, account, account);
   const { store, front, phase, conversations, people, problem } = page;
   const { blockStore } = storesFor(api);
   useEffect(() => blockStore.watch(account), [blockStore, account]);
   const block = useStateOf(blockStore, account);
-  const [most, setMost] = useState(LINES);
-  const [thread, setThread] = useState<Thread | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another array of conversations has other lines.
-  useEffect(() => {
-    if (phase !== "ready") return;
-    let live = true;
-    store.read(account, most).then(
-      (read) => live && setThread(read),
-      // The store is gone, as after a sign-out. The next look says so.
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [store, account, phase, most, conversations]);
-  useEffect(() => {
-    if (front && thread !== null) store.seen(account).catch(() => {});
-  }, [store, account, front, thread]);
   const byline = people.get(account);
-  const name = isolate(nameOf(byline ?? { kind: "unknown" }, intl));
-  useHeard(api, thread, front, name);
+  const nameOf = namesIn(people, intl);
+  const name = nameOf(account);
+  const among = { own: api.account, nameOf, other: account, founder: null };
+  useHeard(api, thread, front, among);
   const stories = useStoriesOfBoth(api, account);
-  const { scroll, keep, toEnd } = useEnd();
-  const last = thread?.lines.at(-1);
-  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
-  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
-  useLayoutEffect(() => {
-    if (wroteLast !== null) toEnd();
-  }, [wroteLast, toEnd]);
   const ending = useConfirmation(thread?.open);
 
   if (phase !== "ready" || byline === undefined || thread === null) {
@@ -153,22 +200,7 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
           />
         </View>
       )}
-      {thread.earlier && (
-        <PillButton
-          label={intl.formatMessage({ id: "messages.earlier" })}
-          onPress={() => {
-            keep.current = true;
-            setMost(most + LINES);
-          }}
-        />
-      )}
-      {thread.lines.length > 0 && (
-        <View role="list" style={{ gap: theme.space.md }}>
-          {thread.lines.map((line) => (
-            <LineView key={line.key} line={line} own={api.account} name={name} stories={stories} />
-          ))}
-        </View>
-      )}
+      <ThreadLines thread={thread} earlier={earlier} among={among} stories={stories} />
       <OpeningState store={store} phase={phase} problem={problem} />
     </ActionScreen>
   );
@@ -178,10 +210,17 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
  * Says each message that comes while the page shows, once and all of one look
  * together, and else what became of the last one that this device sent.
  */
-function useHeard(api: AccountApi, thread: Thread | null, front: boolean, name: string): void {
+export function useHeard(
+  api: AccountApi,
+  thread: Thread | null,
+  front: boolean,
+  among: Among,
+): void {
   const intl = useIntl();
   const { announcer } = storesFor(api);
   const before = useRef<Thread | null>(null);
+  const names = useRef(among);
+  names.current = among;
   useEffect(() => {
     if (!front || thread === null) return;
     const { current } = before;
@@ -190,19 +229,31 @@ function useHeard(api: AccountApi, thread: Thread | null, front: boolean, name: 
     const known = new Map(current.lines.map((line) => [line.key, line]));
     // Not the older lines that a person asked for.
     const from = thread.lines.findLastIndex((line) => known.has(line.key)) + 1;
-    const texts = thread.lines.slice(from).flatMap((line) => {
-      if (line.kind !== "message" || line.account === api.account) return [];
-      return line.text ?? intl.formatMessage({ id: "messages.unreadable" });
-    });
-    if (texts.length > 0) {
-      return announcer.say("messages.heard", { name, text: isolate(texts.join("\n")) });
+    const heard: { readonly account: string; readonly texts: string[] }[] = [];
+    for (const line of thread.lines.slice(from)) {
+      if (line.kind !== "message" || line.account === api.account) continue;
+      const text = line.text ?? intl.formatMessage({ id: "messages.unreadable" });
+      const last = heard.at(-1);
+      if (last?.account === line.account) last.texts.push(text);
+      else heard.push({ account: line.account, texts: [text] });
+    }
+    const { nameOf } = names.current;
+    const [first, ...rest] = heard.map(({ account, texts }) => ({
+      name: nameOf(account),
+      text: isolate(texts.join("\n")),
+    }));
+    if (first !== undefined) {
+      const others = rest.map((one) => intl.formatMessage({ id: "messages.heard" }, one));
+      const text = [first.text, ...others].join("\n");
+      return announcer.say("messages.heard", { name: first.name, text });
     }
     const last = thread.lines.findLast((line) => line.kind === "message");
     const was = last === undefined ? undefined : known.get(last.key);
     if (last?.kind !== "message" || was?.kind !== "message") return;
     if (was.state === last.state) return;
-    announcer.say(stateMessage(last, api.account), { name, date: dateOf(last.at) });
-  }, [api.account, announcer, thread, front, name, intl]);
+    const { id, whose } = stateOf(last, names.current);
+    announcer.say(id, { name: nameOf(whose), date: dateOf(last.at) });
+  }, [api.account, announcer, thread, front, intl]);
 }
 
 /** Keeps the end of the content in sight, unless the person reads further up. */

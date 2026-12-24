@@ -51,7 +51,9 @@ A route that takes MLS messages also answers with the codes of `ws_mls::HubError
 
 The account that creates a group of more than two is its founder, and alone brings accounts in and takes them out (protocol sections 7.4 and 7.6). Every member does what has to be done, also after the founder left: removes a device that is revoked, whose account left, was deleted or closed, or that comes back with a new leaf, and adds and removes devices of its own account. `founder.rs` holds the rule. It runs in the transaction of the commit, by what the directory and the standings say then.
 
-`messaging.former` keeps, for as long as the group exists, which accounts left, so that nobody brings them back, and which went because their last device was revoked or the hub closed them, so that any member may. An account that the founder took out has no row there.
+`messaging.former` keeps, for as long as the group exists, which accounts left, so that nobody brings them back, and which went because their last device was revoked or the hub closed them, so that any member may. An account that the founder took out has no row there. One whose devices are all revoked or whose account is closed gets its row from the founder's commit too, since the hub cannot tell why the commit removes them (protocol section 7.6).
+
+The founder's rule comes before the blocks, so a member that may bring nobody in learns nothing about them. An account that comes back is not held against the blocks made since (protocol section 7.2).
 
 A welcome in the queue says whether its group is one, and who founded it.
 
@@ -99,9 +101,9 @@ A creation, a commit or a leave loads the stored group, parses it and checks wha
 
 A message takes the same steps with its caller alone. After step 3 it reads the epoch and the members, never the state, checks the message and, in a direct chat, looks for a block and for a closed account. Step 5 marks the devices whose queue is full. The check of a message parses a frame of at most 256 KiB, before a queue is locked.
 
-An acknowledgement takes step 1 for its own account, its own queue and then step 6. The expiry takes one device's queue per transaction, then steps 5 and 6.
+An acknowledgement takes step 1 for its own account, the queues of all devices of the account in the order of step 4, and then steps 5 and 6. With its own queue alone it could wait in a circle with the acknowledgement of another device of the account, as both write the same memberships. The expiry takes one device's queue per transaction, then steps 5 and 6.
 
-The handlers of a deletion and of a revocation run after it committed. They take one group per transaction, from step 3 on, and then each queue that ends as an acknowledgement does. They read no state of a group. The handler of a revocation takes step 1 first and stops for a deleted account, which the other handler takes care of.
+The handlers of a deletion and of a revocation run after it committed. They take one group per transaction, from step 3 on, and then each queue that ends, alone, with step 6. They read no state of a group. The handler of a revocation takes step 1 first and stops for a deleted account, which the other handler takes care of.
 
 - **Two commits, two leaves, or one of each.** The second waits for the row of the group and finds another revision. A leave keeps the epoch, so the epoch alone would let a commit undo it.
 - **A message and a commit or a leave.** The row of the group orders them. A message that comes second finds the next epoch, or that its account left or its device was removed. So a queue never holds a message after the commit that ended its epoch.

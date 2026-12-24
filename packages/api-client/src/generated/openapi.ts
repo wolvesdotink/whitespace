@@ -7960,6 +7960,12 @@ export interface components {
              *     in and takes them out. Absent once that account is deleted.
              */
             founder?: string | null;
+            /**
+             * @description Whether the account of the device was not in the group before, and no
+             *     device of it acknowledged its welcome yet. A device whose person blocks
+             *     somebody in there then leaves (messaging section 7.2).
+             */
+            invited: boolean;
         };
         /** @description The body of a successful health check. */
         Health: {

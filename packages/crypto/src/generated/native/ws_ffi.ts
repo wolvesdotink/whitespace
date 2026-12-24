@@ -3522,7 +3522,10 @@ export type MessengerLike = Messenger;
  * - `{"ask": account}`: ask the directory for the account, hand what
  * [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
  * the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ * the same for a group that would hold too many devices, `group_full`, or
+ * get too many at once, `too_many_added`, and for an account that nobody can
+ * take out before it is back with a device, `no_device`.
  * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
  * [`change`](Self::change) of it, all or none, and call
  * [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -3571,6 +3574,28 @@ private constructor(pointer: UniffiHandle) {
     }
     
 
+    
+/**
+ * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+ * says it.
+ */
+    accounts(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_accounts(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
     
 /**
  * Takes the hub's answer to the [`request`](Self::request): the code of
@@ -3655,15 +3680,34 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Starts a conversation with `account`. Outcome: its id.
+ * Whether a group can have this name.
+ *
+ * # Errors
+ *
+ * The code of the first rule that it breaks.
  */
-    create(account: string, packages: Array<string>, now: bigint): string /*throws*/ {
+    checkName(name: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check_name(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Starts a direct chat with the one of `accounts`, or a group with
+ * several. Outcome: its id.
+ */
+    create(accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
@@ -3727,6 +3771,54 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Encrypts the name of a group under the id `message`, as
+ * [`encrypt`](Self::encrypt) does a text.
+ */
+    encryptName(conversation: string, message: string, name: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt_name(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that takes `account` out of a group.
+ */
+    expel(conversation: string, account: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_expel(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Before the first entry of a page of the queue: from now on only a new
  * answer of the directory says that it does not list a device. With
  * `all`, no earlier answer counts any more.
@@ -3750,6 +3842,31 @@ private constructor(pointer: UniffiHandle) {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_hide(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that brings `accounts` into a group, with `packages` of
+ * their devices.
+ */
+    invite(conversation: string, accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_invite(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -3879,10 +3996,11 @@ private constructor(pointer: UniffiHandle) {
 /**
  * Processes an entry of the queue as the hub served it, with the tree of
  * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
- * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
- * `evidence` of a message is what a report of it needs beside the text,
- * the group, the sender and the time, or `null` for one that nobody can
- * report: one that this version cannot show, or that came without a tag.
+ * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+ * `stuck`. The `evidence` of a message is what a report of it needs beside
+ * the text, the group, the sender and the time, or `null` for one that
+ * nobody can report: one that this version cannot show, or that came
+ * without a tag.
  * An entry that this version cannot read is refused.
  */
     process(entry: string, tree: string | undefined, now: bigint): string /*throws*/ {
@@ -7075,6 +7193,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_messenger_open() !== 23327) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_messenger_open");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_accounts() !== 14349) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_accounts");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_answered() !== 1104) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_answered");
     }
@@ -7087,7 +7208,10 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check() !== 52780) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 24392) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check_name() !== 2005) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check_name");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 12962) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_create");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
@@ -7096,11 +7220,20 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 60168) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt_name() !== 6381) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt_name");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_expel() !== 61292) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_expel");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_forget() !== 17171) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_forget");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_hide() !== 19486) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_hide");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_invite() !== 41752) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_invite");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_learn() !== 17204) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_learn");
@@ -7117,7 +7250,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_prepare() !== 31813) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_prepare");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 37651) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 27148) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_process");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 64433) {

@@ -136,6 +136,9 @@ export { MemoryMessageStore, type MessageStore, type RowChanges } from "./messag
 export {
   type Conversation,
   type ConversationState,
+  type Group,
+  type GroupRefusal,
+  type GroupResult,
   type MessageDevice,
   type MessageLine,
   type MessageRef,

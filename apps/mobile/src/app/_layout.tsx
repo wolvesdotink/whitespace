@@ -527,6 +527,18 @@ function Routes({
           name="report/messages/[account]"
           options={{ title: intl.formatMessage({ id: "report.messagesTitle" }) }}
         />
+        <Stack.Screen
+          name="group/[group]"
+          options={{ title: intl.formatMessage({ id: "messages.group.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="group-members/[group]"
+          options={{ title: intl.formatMessage({ id: "messages.group.people" }) }}
+        />
+        <Stack.Screen
+          name="new-group"
+          options={{ title: intl.formatMessage({ id: "messages.group.new" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={!onboarding && COLLABORATIONS_OFFERED}>
         <Stack.Screen

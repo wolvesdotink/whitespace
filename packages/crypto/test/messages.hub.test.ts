@@ -7,6 +7,7 @@ import {
   loadCrypto,
   MemoryMessageStore,
   type MessageLine,
+  type MessageRef,
   type MessageStore,
   Messages,
   systemClock,
@@ -28,6 +29,19 @@ beforeAll(async () => {
 });
 
 afterAll(stopAllHubs);
+
+function inShort(line: MessageLine): string {
+  switch (line.kind) {
+    case "message":
+      return `${line.state}: ${line.text}`;
+    case "name":
+      return `name: ${line.name}`;
+    case "hidden":
+      return "hidden";
+    case "devices":
+      return `+${line.added.length} -${line.removed.length}`;
+  }
+}
 
 /** A device that a test can start again over what it stored. */
 class Device {
@@ -70,8 +84,11 @@ class Device {
   }
 
   async say(id: string, text: string, replyTo?: MessageLine): Promise<void> {
-    if (replyTo?.kind === "devices" || replyTo?.id === null) throw new Error("no message");
-    const to = replyTo === undefined ? null : { id: replyTo.id, account: replyTo.account };
+    let to: MessageRef | null = null;
+    if (replyTo !== undefined) {
+      if (replyTo.kind !== "message" || replyTo.id === null) throw new Error("no message");
+      to = { id: replyTo.id, account: replyTo.account };
+    }
     await (await this.messages()).send(id, text, to);
     await this.sync();
   }
@@ -82,11 +99,7 @@ class Device {
 
   /** The lines as `name: text`, or what the devices of the conversation did. */
   async shown(id: string): Promise<string[]> {
-    return (await this.lines(id)).map((line) =>
-      line.kind === "message"
-        ? `${line.state}: ${line.text}`
-        : `+${line.added.length} -${line.removed.length}`,
-    );
+    return (await this.lines(id)).map(inShort);
   }
 }
 
@@ -554,4 +567,253 @@ test("a conversation ends for both accounts, also when a commit comes before the
   await phone.say(next, "Again.");
   await alice.sync();
   expect(await alice.shown(next)).toEqual(["received: Again."]);
+});
+
+/** `count` people on a device each, whom others can reach. */
+async function people(count: number): Promise<Device[]> {
+  const all: Device[] = [];
+  for (let n = 0; n < count; n++) {
+    const device = new Device(await newAccount(crypto, hub));
+    await device.sync();
+    all.push(device);
+  }
+  return all;
+}
+
+async function startGroup(founder: Device, others: Device[], name: string | null) {
+  const accounts = others.map((other) => other.session.accountText);
+  const started = await (await founder.messages()).startGroup(accounts, name);
+  if (!started.ok) throw new Error(String(started.error));
+  return started.id;
+}
+
+test("a group hears its founder's name for it, takes somebody in and lets others go", async () => {
+  const [alice, bob, carol, dave] = (await people(4)) as [Device, Device, Device, Device];
+  const [a, b, c, d] = [alice, bob, carol, dave].map((one) => one.session.accountText);
+  const members = async (device: Device) => [...(await device.messages()).members(id)].sort();
+  const id = await startGroup(alice, [bob, carol], "Choir");
+  await alice.say(id, "Hello.");
+  for (const device of [bob, carol]) await device.sync();
+  await bob.say(id, "Hello from Bob.");
+  await carol.sync();
+  expect((await carol.messages()).conversations).toMatchObject([
+    { id, with: null, group: { founder: a, name: "Choir" }, state: "open", unread: true },
+  ]);
+  expect(await carol.shown(id)).toEqual([
+    "name: Choir",
+    "received: Hello.",
+    "received: Hello from Bob.",
+  ]);
+  expect((await carol.lines(id)).at(-1)).toMatchObject({ account: b });
+  expect(await members(carol)).toEqual([a, b].sort());
+
+  // Who comes reads from then on, and learns the name.
+  const founder = await alice.messages();
+  expect(await founder.invite(id, [d ?? ""])).toEqual({ ok: true, id, waiting: false });
+  await alice.say(id, "Welcome, Dave.");
+  for (const device of [bob, carol, dave]) await device.sync();
+  expect(await dave.shown(id)).toEqual(["name: Choir", "received: Welcome, Dave."]);
+  const came = (await bob.lines(id)).find((line) => line.kind === "devices");
+  expect(came).toMatchObject({ came: [d], went: [] });
+
+  // Who is taken out reads no more. Who leaves stays away.
+  expect(await founder.expel(id, c ?? "")).toEqual({ ok: true, id, waiting: false });
+  await (await bob.messages()).end(id);
+  await bob.sync();
+  await founder.rename(id, "Quartet");
+  await alice.say(id, "Only for Dave.");
+  for (const device of [carol, bob, dave]) await device.sync();
+  const state = async (device: Device) => (await device.messages()).conversations[0]?.state;
+  expect(await Promise.all([carol, bob, dave].map(state))).toEqual(["ended", "left", "open"]);
+  expect((await carol.shown(id)).at(-1)).toBe("received: Welcome, Dave.");
+  expect((await dave.shown(id)).slice(-2)).toEqual(["name: Quartet", "received: Only for Dave."]);
+  expect(await members(dave)).toEqual([a]);
+  const refused = { ok: false, error: "account_left", accounts: [] };
+  expect(await founder.invite(id, [b ?? ""])).toEqual(refused);
+
+  // The founder leaves, and nobody is left to read.
+  await founder.end(id);
+  for (const device of [alice, dave]) await device.sync();
+  expect(await Promise.all([alice, dave].map(state))).toEqual(["left", "gone"]);
+});
+
+test("a change of a group is made again when another commit comes first, and names whom nobody reaches", async () => {
+  const [alice, carol, dave] = (await people(3)) as [Device, Device, Device];
+  const { first, second } = await withSecondDevice(crypto, hub);
+  const [phone, laptop] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const id = await startGroup(alice, [phone, carol], null);
+  for (const device of [phone, carol, laptop]) await device.sync();
+
+  // The phone brings the laptop in just before the founder's commit.
+  let commits = 0;
+  alice.fetch = async (input, init) => {
+    if (String(input).endsWith("/commits") && ++commits === 1) {
+      phone.ahead = DAY;
+      await phone.sync();
+    }
+    return globalThis.fetch(input, init);
+  };
+  alice.stop();
+  const founder = await alice.messages();
+  const { accountText } = dave.session;
+  expect(await founder.invite(id, [accountText])).toEqual({ ok: true, id, waiting: false });
+  expect(commits).toBe(2);
+  await alice.say(id, "Hello.");
+  for (const device of [laptop, dave]) {
+    await device.sync();
+    expect((await device.shown(id)).at(-1)).toBe("received: Hello.");
+  }
+
+  const away = (await newAccount(crypto, hub)).session.accountText;
+  const refused = { ok: false, error: "not_reachable", accounts: [away] };
+  expect(await founder.invite(id, [away])).toEqual(refused);
+  expect(await founder.startGroup([accountText, away], null)).toEqual(refused);
+});
+
+test("an account reads nothing in a group from one that it blocks, and leaves one it is brought into", async () => {
+  const [alice, bob, carol, dave] = (await people(4)) as [Device, Device, Device, Device];
+  const path = { account: carol.session.accountText };
+  const block = async (device: Device, { session } = carol) => {
+    const path = { account: session.accountText };
+    const done = await clientOf(hub, device.session).put("/social/blocks/{account}", { path });
+    expect(done.ok).toBe(true);
+  };
+  const id = await startGroup(alice, [bob, carol, dave], null);
+  for (const device of [bob, carol, dave]) await device.sync();
+  await block(bob);
+  for (const text of ["One.", "Two."]) await carol.say(id, text);
+  await alice.say(id, "Hello.");
+  await carol.say(id, "Three.");
+  await bob.sync();
+  await (await bob.messages()).seen(id, 3);
+  const free = await clientOf(hub, bob.session).delete("/social/blocks/{account}", { path });
+  expect(free.ok).toBe(true);
+  await carol.say(id, "Four.");
+  await bob.sync();
+  const shown = ["hidden", "received: Hello.", "hidden", "received: Four."];
+  expect(await bob.shown(id)).toEqual(shown);
+
+  // The name that a blocked founder gives is text like any other.
+  await block(bob, alice);
+  const founder = await alice.messages();
+  await founder.rename(id, "Read this, Bob");
+  await alice.sync();
+  await bob.sync();
+  expect(await bob.shown(id)).toEqual([...shown, "hidden"]);
+  expect((await bob.messages()).conversations).toMatchObject([{ group: { name: null } }]);
+
+  // Dave keeps what is from before, and nothing of the group that he leaves at once.
+  const { accountText } = dave.session;
+  await dave.sync();
+  const before = await dave.shown(id);
+  expect(await founder.expel(id, accountText)).toEqual({ ok: true, id, waiting: false });
+  await dave.sync();
+  expect(await founder.invite(id, [accountText])).toEqual({ ok: true, id, waiting: false });
+  await alice.say(id, "Welcome, Dave.");
+  await block(dave);
+  await dave.sync();
+  expect((await dave.messages()).conversations).toMatchObject([{ state: "left" }]);
+  expect(await dave.shown(id)).toEqual(before);
+  await alice.sync();
+  expect(founder.members(id)).not.toContain(accountText);
+});
+
+test("what somebody wrote before they were out of a group goes to nobody after they are back", async () => {
+  const [alice, bob, carol, dave] = (await people(4)) as [Device, Device, Device, Device];
+  const id = await startGroup(alice, [bob, carol], null);
+  await bob.sync();
+  const founder = await alice.messages();
+  const { accountText } = bob.session;
+  await founder.expel(id, accountText);
+  await (await bob.messages()).send(id, "Only for Alice and Carol.");
+  await bob.sync();
+  expect(await bob.shown(id)).toEqual(["late: Only for Alice and Carol."]);
+
+  await founder.invite(id, [dave.session.accountText]);
+  await founder.invite(id, [accountText]);
+  await bob.sync();
+  await bob.say(id, "Hello.");
+  await dave.sync();
+  expect(await bob.shown(id)).toEqual(["late: Only for Alice and Carol.", "sent: Hello."]);
+  expect(await dave.shown(id)).toEqual(["+1 -0", "received: Hello."]);
+});
+
+test("a change that the hub did not confirm waits, and the last member can be taken out", async () => {
+  const [alice, bob, carol, dave] = (await people(4)) as [Device, Device, Device, Device];
+  let commits: (() => Response)[] = [];
+  alice.fetch = async (input, init) => {
+    const answer = String(input).endsWith("/commits") ? commits.shift() : undefined;
+    return answer?.() ?? globalThis.fetch(input, init);
+  };
+  alice.stop();
+  const id = await startGroup(alice, [bob, carol], null);
+  const founder = await alice.messages();
+  const later = { ok: true, id, waiting: true };
+  const lost = () => {
+    throw new TypeError("lost on its way to the hub");
+  };
+  commits = [() => problem(429, "rate_limited"), lost, lost];
+  expect(await founder.invite(id, [dave.session.accountText])).toEqual(later);
+  // No other change goes out before the one that waits.
+  expect(await founder.expel(id, carol.session.accountText)).toMatchObject({
+    ok: false,
+    error: { kind: "network" },
+  });
+  expect(founder.members(id)).toHaveLength(2);
+  commits = [];
+  await alice.sync();
+  expect(founder.members(id)).toHaveLength(3);
+
+  for (const { session } of [bob, carol, dave]) {
+    const out = await founder.expel(id, session.accountText);
+    expect(out).toEqual({ ok: true, id, waiting: false });
+  }
+  expect(founder.conversations).toMatchObject([{ state: "gone" }]);
+  // Nobody hears a name any more.
+  expect(await founder.rename(id, "Alone")).toBe(false);
+  // Two people write to each other in a direct chat.
+  const { accountText } = bob.session;
+  await expect(founder.startGroup([accountText, accountText], null)).rejects.toMatchObject({
+    code: "invalid_input",
+  });
+});
+
+test("a group that did not reach the hub is started once", async () => {
+  const [alice, bob, carol] = (await people(3)) as [Device, Device, Device];
+  let lost = false;
+  alice.fetch = async (input, init) => {
+    if (String(input).endsWith("/messaging/groups") && !lost) {
+      lost = true;
+      throw new TypeError("lost on its way to the hub");
+    }
+    return globalThis.fetch(input, init);
+  };
+  alice.stop();
+  const id = await startGroup(alice, [bob, carol], "Choir");
+  expect((await alice.messages()).conversations).toMatchObject([{ id, state: "new" }]);
+  await alice.say(id, "Hello.");
+  await bob.sync();
+  expect(await bob.shown(id)).toEqual(["name: Choir", "received: Hello."]);
+});
+
+test("a name that somebody else than the founder gives a group counts for nobody", async () => {
+  const [alice, bob, carol] = (await people(3)) as [Device, Device, Device];
+  // To this device the name comes from a member who did not start the group.
+  carol.fetch = async (input, init) => {
+    const answer = await globalThis.fetch(input, init);
+    if (init?.method !== "GET" || !String(input).endsWith("/queue")) return answer;
+    const text = await answer.text();
+    const founder = (account: string) => `"founder":"${account}"`;
+    const { accountText } = bob.session;
+    return new Response(text.replace(founder(alice.session.accountText), founder(accountText)), {
+      headers: answer.headers,
+    });
+  };
+  carol.stop();
+  const id = await startGroup(alice, [bob, carol], "Choir");
+  await alice.say(id, "Hello.");
+  for (const device of [bob, carol]) await device.sync();
+  expect(await bob.shown(id)).toEqual(["name: Choir", "received: Hello."]);
+  expect(await carol.shown(id)).toEqual(["received: Hello."]);
 });

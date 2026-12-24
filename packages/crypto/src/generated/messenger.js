@@ -10,7 +10,10 @@
  * - `{"ask": account}`: ask the directory for the account, hand what
  *   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
  *   the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ *   the same for a group that would hold too many devices, `group_full`, or
+ *   get too many at once, `too_many_added`, and for an account that nobody can
+ *   take out before it is back with a device, `no_device`.
  * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
  *   [`change`](Self::change) of it, all or none, and call
  *   [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -27,6 +30,23 @@ export class Messenger {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_messenger_free(ptr, 0);
+    }
+    /**
+     * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+     * says it.
+     * @param {string} conversation
+     * @returns {string[]}
+     */
+    accounts(conversation) {
+        const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_accounts(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
     }
     /**
      * Takes the hub's answer to the [`request`](Self::request): the code of
@@ -94,6 +114,22 @@ export class Messenger {
         return v1;
     }
     /**
+     * Whether a group can have this name.
+     *
+     * # Errors
+     *
+     * The code of the first rule that it breaks.
+     * @param {string} name
+     */
+    checkName(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_checkName(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Whether a text can be sent.
      *
      * # Errors
@@ -110,26 +146,27 @@ export class Messenger {
         }
     }
     /**
-     * Starts a conversation with `account`. Outcome: its id.
-     * @param {string} account
+     * Starts a direct chat with the one of `accounts`, or a group with
+     * several. Outcome: its id.
+     * @param {string[]} accounts
      * @param {string[]} packages
      * @param {bigint} now
      * @returns {string}
      */
-    create(account, packages, now) {
+    create(accounts, packages, now) {
         let deferred5_0;
         let deferred5_1;
         try {
             const val3 = BigInt.asIntN(64, now);
             let ptr0, len0, ptr1, len1;
             try {
-                ptr0 = passStringToWasm0(account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                ptr0 = passArrayJsValueToWasm0(accounts, wasm.__wbindgen_malloc);
                 len0 = WASM_VECTOR_LEN;
                 ptr1 = passArrayJsValueToWasm0(packages, wasm.__wbindgen_malloc);
                 len1 = WASM_VECTOR_LEN;
             } catch (e) {
                 if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                if (ptr0) { wasm.__externref_drop_slice(ptr0, len0); wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
                 throw e;
             }
             const ret = wasm.messenger_create(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
@@ -161,6 +198,48 @@ export class Messenger {
         var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v2;
+    }
+    /**
+     * Encrypts the name of a group under the id `message`, as
+     * [`encrypt`](Self::encrypt) does a text.
+     * @param {string} conversation
+     * @param {string} message
+     * @param {string} name
+     * @param {bigint} now
+     * @returns {string}
+     */
+    encryptName(conversation, message, name, now) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            const val4 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_encryptName(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+        }
     }
     /**
      * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
@@ -211,6 +290,43 @@ export class Messenger {
             return getStringFromWasm0(ptr7, len7);
         } finally {
             wasm.__wbindgen_free(deferred8_0, deferred8_1, 1);
+        }
+    }
+    /**
+     * Makes the request that takes `account` out of a group.
+     * @param {string} conversation
+     * @param {string} account
+     * @param {bigint} now
+     * @returns {string}
+     */
+    expel(conversation, account, now) {
+        let deferred5_0;
+        let deferred5_1;
+        try {
+            const val3 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_expel(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+            var ptr4 = ret[0];
+            var len4 = ret[1];
+            if (ret[3]) {
+                ptr4 = 0; len4 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred5_0 = ptr4;
+            deferred5_1 = len4;
+            return getStringFromWasm0(ptr4, len4);
+        } finally {
+            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
         }
     }
     /**
@@ -274,6 +390,48 @@ export class Messenger {
             return getStringFromWasm0(ret[0], ret[1]);
         } finally {
             wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * Makes the request that brings `accounts` into a group, with `packages` of
+     * their devices.
+     * @param {string} conversation
+     * @param {string[]} accounts
+     * @param {string[]} packages
+     * @param {bigint} now
+     * @returns {string}
+     */
+    invite(conversation, accounts, packages, now) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            const val4 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArrayJsValueToWasm0(accounts, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArrayJsValueToWasm0(packages, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+                if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_invite(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
         }
     }
     /**
@@ -425,10 +583,11 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
-     * `evidence` of a message is what a report of it needs beside the text,
-     * the group, the sender and the time, or `null` for one that nobody can
-     * report: one that this version cannot show, or that came without a tag.
+     * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+     * `stuck`. The `evidence` of a message is what a report of it needs beside
+     * the text, the group, the sender and the time, or `null` for one that
+     * nobody can report: one that this version cannot show, or that came
+     * without a tag.
      * An entry that this version cannot read is refused.
      * @param {string} entry
      * @param {string | null | undefined} tree

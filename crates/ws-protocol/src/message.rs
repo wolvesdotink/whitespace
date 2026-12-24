@@ -14,7 +14,10 @@ use crate::{
     AccountId, ContentId, Error,
     codec::{Reader, Writer, narrow},
     ids::encode_hex,
-    limits::{MAX_MESSAGE_TEXT_BYTES, MAX_MESSAGE_TEXT_CLUSTERS},
+    limits::{
+        MAX_GROUP_NAME_BYTES, MAX_GROUP_NAME_CLUSTERS, MAX_MESSAGE_TEXT_BYTES,
+        MAX_MESSAGE_TEXT_CLUSTERS,
+    },
     object::{read_extensions, write_extensions},
     post::{
         PublishCode,
@@ -30,6 +33,9 @@ const TEXT: u8 = 1;
 
 /// The type code of a reply to a story.
 const STORY_REPLY: u8 = 2;
+
+/// The type code of the name of a group.
+const GROUP_NAME: u8 = 129;
 
 /// The length of the opening key at the end of the application data.
 const OPENING_KEY_LEN: usize = 32;
@@ -97,6 +103,9 @@ pub enum MessageContent {
         /// What it answers.
         reply_to: Option<ReplyTo>,
     },
+    /// The name of the group from now on, never empty and in one line. Only
+    /// that of the group's founder counts, which the app knows from the hub.
+    GroupName(Box<str>),
     /// A message of a type this version does not show, with its type code.
     /// The app keeps it and says so.
     Unsupported(u8),
@@ -106,6 +115,7 @@ impl fmt::Debug for MessageContent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Text { .. } => f.write_str("Text(..)"),
+            Self::GroupName(_) => f.write_str("GroupName(..)"),
             Self::Unsupported(kind) => write!(f, "Unsupported({kind})"),
         }
     }
@@ -119,17 +129,41 @@ pub fn encode_text(
     text: &str,
     reply_to: Option<ReplyTo>,
 ) -> Result<Vec<u8>, PublishCode> {
+    check_composed(text, MAX_MESSAGE_TEXT_BYTES, MAX_MESSAGE_TEXT_CLUSTERS)?;
+    write_text(id, text, reply_to).map_err(|_| PublishCode::TooLong)
+}
+
+/// The plaintext of the message that names a group, for [`frank`], or the
+/// first rule that the name breaks, as for [`encode_text`]. A line break gives
+/// [`PublishCode::InvalidFormat`] too.
+pub fn encode_group_name(id: MessageId, name: &str) -> Result<Vec<u8>, PublishCode> {
+    check_composed(name, MAX_GROUP_NAME_BYTES, MAX_GROUP_NAME_CLUSTERS)?;
+    if name.contains('\n') {
+        return Err(PublishCode::InvalidFormat);
+    }
+    let mut body = Writer::new();
+    narrow(name.len())
+        .map(|len| body.u16(len))
+        .and_then(|()| {
+            body.bytes(name.as_bytes());
+            write_message(id, GROUP_NAME, &body.into_vec())
+        })
+        .map_err(|_| PublishCode::TooLong)
+}
+
+/// The rules of a composer for `text`, with these limits.
+fn check_composed(text: &str, bytes: usize, clusters: usize) -> Result<(), PublishCode> {
     if text.is_empty() {
         return Err(PublishCode::InvalidFormat);
     }
-    if text.len() > MAX_MESSAGE_TEXT_BYTES {
+    if text.len() > bytes {
         return Err(PublishCode::TooLong);
     }
     check_format(text).map_err(|_| PublishCode::InvalidCharacters)?;
-    if check_publishable(text)? > MAX_MESSAGE_TEXT_CLUSTERS {
+    if check_publishable(text)? > clusters {
         return Err(PublishCode::TooLong);
     }
-    write_text(id, text, reply_to).map_err(|_| PublishCode::TooLong)
+    Ok(())
 }
 
 fn write_text(id: MessageId, text: &str, reply_to: Option<ReplyTo>) -> Result<Vec<u8>, Error> {
@@ -152,13 +186,16 @@ fn write_text(id: MessageId, text: &str, reply_to: Option<ReplyTo>) -> Result<Ve
         }
         Some(ReplyTo::Story(_)) => STORY_REPLY,
     };
-    let body = body.into_vec();
+    write_message(id, kind, &body.into_vec())
+}
+
+fn write_message(id: MessageId, kind: u8, body: &[u8]) -> Result<Vec<u8>, Error> {
     let mut w = Writer::new();
     w.u8(MESSAGE_VERSION);
     w.bytes(id.as_bytes());
     w.u8(kind);
     w.u32(narrow(body.len())?);
-    w.bytes(&body);
+    w.bytes(body);
     write_extensions(&[], &mut w)?;
     Ok(w.into_vec())
 }
@@ -217,6 +254,7 @@ pub fn read(plaintext: &[u8]) -> Result<Message, Error> {
     r.finish()?;
     let content = match kind {
         TEXT | STORY_REPLY => read_text_body(kind, body)?,
+        GROUP_NAME => read_group_name(body)?,
         _ => MessageContent::Unsupported(kind),
     };
     Ok(Message { id, content })
@@ -260,17 +298,32 @@ pub fn evidence(epoch: u64, application_data: &[u8], message: &Message) -> Optio
     })
 }
 
+/// A text of at least one byte, with its length before it.
+fn read_filled(r: &mut Reader<'_>) -> Result<Box<str>, Error> {
+    let len = usize::from(r.u16()?);
+    if len == 0 {
+        return Err(Error::Malformed);
+    }
+    read_text(r.bytes(len)?)
+}
+
+fn read_group_name(body: &[u8]) -> Result<MessageContent, Error> {
+    let mut r = Reader::new(body);
+    let name = read_filled(&mut r)?;
+    r.finish()?;
+    if name.contains('\n') {
+        return Err(Error::Malformed);
+    }
+    Ok(MessageContent::GroupName(name))
+}
+
 fn read_text_body(kind: u8, body: &[u8]) -> Result<MessageContent, Error> {
     let mut r = Reader::new(body);
     let story = match kind {
         STORY_REPLY => Some(ReplyTo::Story(ContentId::read(&mut r)?)),
         _ => None,
     };
-    let len = usize::from(r.u16()?);
-    if len == 0 {
-        return Err(Error::Malformed);
-    }
-    let text = read_text(r.bytes(len)?)?;
+    let text = read_filled(&mut r)?;
     let reply_to = if story.is_some() {
         story
     } else {

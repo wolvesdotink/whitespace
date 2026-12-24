@@ -22,7 +22,8 @@ pub struct Origin {
 
 /// Refuses a commit of `caller` that only the founder may send, and one that
 /// brings back an account that left. Else it keeps why each account went that
-/// is not in `after`. The caller holds the row of the group.
+/// is not in `after`, and gives the accounts that come for the first time. The
+/// caller holds the row of the group.
 pub async fn apply(
     state: &AppState,
     conn: &mut PgConnection,
@@ -31,7 +32,7 @@ pub async fn apply(
     origin: &Origin,
     change: &CommitChange,
     after: &[AccountId],
-) -> Result<(), Failure> {
+) -> Result<BTreeSet<AccountId>, Failure> {
     let former: Vec<(Vec<u8>, bool)> =
         sqlx::query_as("SELECT account, by_itself FROM messaging.former WHERE group_id = $1")
             .bind(&group[..])
@@ -51,18 +52,19 @@ pub async fn apply(
             ));
         }
     }
+    let new = change.new_accounts.iter().copied();
+    let first = new.filter(|account| !former.contains_key(&account.as_bytes()[..]));
+    let first: BTreeSet<_> = first.collect();
     let active = active(state, conn, &change.removed).await?;
     if origin.founder.as_deref() != Some(&caller.as_bytes()[..]) {
         // The rules of a direct chat bound who joins it.
-        let invited = |account: &AccountId| {
-            origin.direct.is_none() && !former.contains_key(&account.as_bytes()[..])
-        };
+        let invites = origin.direct.is_none() && !first.is_empty();
         let returns = |key: &KeyId| change.added.iter().any(|device| device.key_id == *key);
         let expelled = |device: &GroupDevice| {
             let key = &device.key_id;
             device.account != caller && active.contains(key) && !returns(key)
         };
-        if change.new_accounts.iter().any(invited) || change.removed.iter().any(expelled) {
+        if invites || change.removed.iter().any(expelled) {
             return Err(Failure::refuse(
                 Code::NotFounder,
                 "Only the account that started the group brings people in and takes them out.",
@@ -100,7 +102,7 @@ pub async fn apply(
     .bind(&by_itself)
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(first)
 }
 
 /// The devices in `removed` that could stay: neither leaving nor revoked, of

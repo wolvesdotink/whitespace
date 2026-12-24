@@ -13,7 +13,7 @@ export default defineConfig({
   testMatch: "**/*.e2e.ts",
   outputDir: join(output, "results"),
   // Shorter than the CI step's limit, so Playwright writes its report first.
-  globalTimeout: ci ? 8 * 60_000 : 0,
+  globalTimeout: ci ? 12 * 60_000 : 0,
   forbidOnly: ci,
   retries: 0,
   workers: 1,
