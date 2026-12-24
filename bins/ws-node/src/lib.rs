@@ -4,8 +4,8 @@
 //! [`run`] is the entry point for both the binary and the tests. It
 //! claims the provider state, runs restart recovery (a failure ends the
 //! start with an error), starts the reads of the hub's keys, the delist
-//! poller and the sweep, and serves the router until `shutdown` is cancelled or the claim's
-//! connection drops. [`adopt`] adopts existing unbound storage, as
+//! poller and the sweep, and serves the router until `shutdown` is cancelled
+//! or the claim is lost. [`adopt`] adopts existing unbound storage, as
 //! `ws-node --adopt-storage` runs. [`connect`] says whom the node serves,
 //! as `ws-node --connect` runs, also while the node serves.
 //!
@@ -50,20 +50,21 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::{error, info, warn};
 use ws_protocol::ProviderId;
 use ws_storage::{
-    ClaimMode, FsBackend, OsClock, PgStateStore, Provider, ProviderError, ProviderOptions,
-    StateClaim, UploadPolicy,
+    BackendBinding, ClaimMode, FsBackend, OsClock, PgStateStore, Provider, ProviderError,
+    ProviderOptions, S3Backend, StateClaim, StorageBackend, UploadPolicy,
 };
 use ws_storage_http::StorageHttp;
 
-use crate::config::Config;
+use crate::config::{BucketConfig, Config, Place};
 use crate::hub_keys::NodeHubKeys;
 
 /// The drain timeout: how long the node waits for connections in flight
 /// after it stops accepting.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long the node waits for its claim and for its pool to close, each.
-/// A database that does not answer must not keep the process from ending.
+/// How long the node waits to release each claim, and for its pool to close.
+/// A database or a bucket that does not answer must not keep the process
+/// from ending.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Why the node did not start, or why it shut down with an error.
@@ -94,6 +95,9 @@ pub enum NodeError {
     /// The HTTP adapter refused the configuration.
     #[error("configuration: {0}")]
     Config(#[from] ws_storage_http::ConfigError),
+    /// The settings of the bucket make no client.
+    #[error("bucket: {0}")]
+    Bucket(#[from] ws_s3::SettingsError),
     /// Binding the listener failed.
     #[error("cannot listen on {addr}: {source}")]
     Listen {
@@ -105,8 +109,9 @@ pub enum NodeError {
     /// Installing the signal handlers failed.
     #[error("cannot install signal handlers: {0}")]
     Signal(#[source] std::io::Error),
-    /// The claim on the provider state was lost while the node served.
-    #[error("lost the claim on the provider state")]
+    /// The claim on the provider state or on the bucket was lost while the
+    /// node served.
+    #[error("lost the claim on the provider state or on the bucket")]
     ClaimLost,
 }
 
@@ -132,22 +137,36 @@ pub async fn provider_id(pool: &PgPool) -> Result<ProviderId, NodeError> {
     Ok(identity::identity_key(pool).await?.provider_id())
 }
 
-/// Opens the node's directory and claims its state.
+/// Claims the node's state for `backend`.
 async fn claim(
-    config: &Config,
     pool: &PgPool,
+    backend: &impl BackendBinding,
     mode: ClaimMode,
-) -> Result<(ProviderId, FsBackend, PgStateStore, StateClaim), NodeError> {
+) -> Result<(ProviderId, PgStateStore, StateClaim), NodeError> {
     let id = provider_id(pool).await?;
     let state = PgStateStore::new(pool.clone());
     state.migrate().await?;
-    let backend = FsBackend::open(&config.dir).await?;
-    let (state, claim) = state.claim(id, &backend, mode).await?;
-    Ok((id, backend, state, claim))
+    let (state, claim) = state.claim(id, backend, mode).await?;
+    Ok((id, state, claim))
+}
+
+async fn open_bucket(config: &BucketConfig) -> Result<S3Backend, NodeError> {
+    Ok(S3Backend::open(config.bucket()?, config.timings).await?)
+}
+
+/// Gives the bucket up, so that the next start need not wait.
+async fn release_bucket(backend: &S3Backend) {
+    match tokio::time::timeout(CLOSE_TIMEOUT, backend.release()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!(%error, "could not release the bucket"),
+        Err(_) => warn!("releasing the bucket did not finish in time"),
+    }
 }
 
 /// Runs the storage node on `listener` with `config` and `pool` until
-/// `shutdown` is cancelled or the claim's connection drops.
+/// `shutdown` is cancelled or a claim is lost: the one on the provider
+/// state, when its connection drops, or the one on the bucket, when another
+/// process took it.
 ///
 /// Recovery runs before the first request is served: a failure ends the
 /// start with an error. After recovery, the background tasks (the reads of
@@ -159,15 +178,43 @@ async fn claim(
 /// # Errors
 ///
 /// A [`NodeError`] if a step fails before the node serves, or
-/// [`NodeError::ClaimLost`] if the claim's connection drops while it
-/// serves.
+/// [`NodeError::ClaimLost`] if it loses a claim while it serves.
 pub async fn run(
     config: &Config,
     pool: PgPool,
     listener: TcpListener,
     shutdown: CancellationToken,
 ) -> Result<(), NodeError> {
-    let (provider_id, backend, state, claim) = claim(config, &pool, ClaimMode::Bind).await?;
+    match &config.place {
+        Place::Directory(dir) => {
+            let backend = FsBackend::open(dir).await?;
+            let never = std::future::pending();
+            serve(config, pool, backend, never, listener, shutdown).await
+        }
+        Place::Bucket(bucket) => {
+            // This can wait for the claim of a process that crashed.
+            let backend = tokio::select! {
+                opened = open_bucket(bucket) => opened?,
+                () = shutdown.cancelled() => return Ok(()),
+            };
+            let (own, lost) = (backend.clone(), backend.lost());
+            let ended = serve(config, pool, own, lost, listener, shutdown).await;
+            release_bucket(&backend).await;
+            ended
+        }
+    }
+}
+
+/// [`run`] on an open backend, which `backend_lost` says is lost.
+async fn serve<B: StorageBackend + BackendBinding>(
+    config: &Config,
+    pool: PgPool,
+    backend: B,
+    backend_lost: impl Future<Output = ()> + Send,
+    listener: TcpListener,
+    shutdown: CancellationToken,
+) -> Result<(), NodeError> {
+    let (provider_id, state, claim) = claim(&pool, &backend, ClaimMode::Bind).await?;
     let hub_keys = NodeHubKeys::load(pool.clone(), state.clone(), &config.hub.base).await?;
     let hub_keys = Arc::new(hub_keys);
     let options = ProviderOptions {
@@ -206,6 +253,10 @@ pub async fn run(
                 error!("lost the claim on the provider state; shutting down");
                 lost = true;
             }
+            () = backend_lost => {
+                error!("another process took the bucket; shutting down");
+                lost = true;
+            }
             () = shutdown.cancelled() => {}
         }
     };
@@ -236,15 +287,29 @@ pub async fn run(
 /// # Errors
 ///
 /// A [`NodeError`] if a step fails, the state is bound to another
-/// provider or directory, or the validation finds a mismatch.
+/// provider, directory or bucket, or the validation finds a mismatch.
 pub async fn adopt(config: &Config, pool: PgPool) -> Result<(), NodeError> {
     // Before the claim binds the storage, so that a repeat after a crash
     // between the two still records the accounts.
     identity::migrate(&pool).await?;
     PgStateStore::new(pool.clone()).migrate().await?;
     connect::serve_unbound_accounts(&pool).await?;
-    let (_, _, _, claim) = claim(config, &pool, ClaimMode::Adopt).await?;
-    claim.release().await;
+    match &config.place {
+        Place::Directory(dir) => {
+            let backend = FsBackend::open(dir).await?;
+            claim(&pool, &backend, ClaimMode::Adopt)
+                .await?
+                .2
+                .release()
+                .await;
+        }
+        Place::Bucket(bucket) => {
+            let backend = open_bucket(bucket).await?;
+            let claimed = claim(&pool, &backend, ClaimMode::Adopt).await;
+            release_bucket(&backend).await;
+            claimed?.2.release().await;
+        }
+    }
     info!("storage adopted");
     Ok(())
 }

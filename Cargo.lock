@@ -5074,6 +5074,7 @@ dependencies = [
  "ws-fetch",
  "ws-process",
  "ws-protocol",
+ "ws-s3",
  "ws-storage",
  "ws-storage-http",
  "zeroize",

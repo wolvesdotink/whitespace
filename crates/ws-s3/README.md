@@ -1,6 +1,6 @@
 # ws-s3
 
-A client for one S3-compatible bucket, for the bucket backend of [ws-storage](../ws-storage/README.md). It holds the operations that the backend needs and no other: write, read a range, delete and list objects, multipart uploads, and the question whether the bucket keeps versions.
+A client for one S3-compatible bucket, for the bucket backend of `ws-storage`. It holds the operations that the backend needs and no other: write, read a range, delete and list objects, multipart uploads, and the question whether the bucket keeps versions.
 
 ## Use
 
