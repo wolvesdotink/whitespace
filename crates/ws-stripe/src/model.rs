@@ -8,8 +8,8 @@ use ws_core::{
     AccountStatus, BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, Charge,
     ChargeId, Checkout, CheckoutId, CheckoutState, ConnectedAccount, ConnectedAccountId, Currency,
     Dispute, DisputeId, DisputeStatus, Money, Payout, PayoutId, PayoutStatus, ProviderError,
-    Refund, RefundId, RefundStatus, SettledCharge, Transfer, TransferId, TransferReversal,
-    TransferReversalId,
+    Refund, RefundId, RefundStatus, SettledCharge, SubscriptionId, Transfer, TransferId,
+    TransferReversal, TransferReversalId,
 };
 
 use crate::{is_word, malformed};
@@ -118,6 +118,9 @@ pub(crate) struct SentCheckout {
     currency: Option<String>,
     url: Option<String>,
     payment_intent: Option<PaymentIntent>,
+    /// The first month of a monthly session.
+    invoice: Option<String>,
+    subscription: Option<String>,
     #[serde(default)]
     payment_method_types: Vec<String>,
 }
@@ -139,16 +142,31 @@ impl SentCheckout {
         self.payment_method_types == ["card"]
     }
 
-    pub(crate) fn read(self) -> Read<Checkout> {
+    /// The invoice of a monthly session that is paid, which names no charge
+    /// itself.
+    pub(crate) fn paid_invoice(&self) -> Option<&str> {
+        let invoice = self.invoice.as_deref();
+        invoice.filter(|_| self.payment_status == "paid")
+    }
+
+    /// The subscription that a monthly session began once it was paid.
+    pub(crate) fn paid_subscription(&self) -> Option<&str> {
+        let subscription = self.subscription.as_deref();
+        subscription.filter(|_| self.payment_status == "paid")
+    }
+
+    /// With `month`, the charge of [`paid_invoice`](Self::paid_invoice).
+    pub(crate) fn read(self, month: Option<ChargeId>) -> Read<Checkout> {
         let state = match (self.status.as_deref(), self.payment_status.as_str()) {
             (Some("open"), _) => CheckoutState::Open {
                 url: web(self.url.unwrap_or_default())?,
             },
             (Some("complete"), "paid") => {
                 let charge = self.payment_intent.and_then(|intent| intent.latest_charge);
+                let charge = month.or(charge.map(ChargeId::new));
                 CheckoutState::Paid {
-                    charge_id: ChargeId::new(charge.ok_or_else(malformed)?),
-                    subscription: None,
+                    charge_id: charge.ok_or_else(malformed)?,
+                    subscription: self.subscription.map(SubscriptionId::new),
                 }
             }
             (Some("expired"), _) => CheckoutState::Expired,
@@ -164,11 +182,12 @@ impl SentCheckout {
 
 #[derive(Deserialize)]
 pub(crate) struct SentCharge {
-    id: String,
+    pub(crate) id: String,
     amount: u64,
     currency: String,
     balance_transaction: Option<SentMovement>,
-    transfer_group: Option<String>,
+    pub(crate) payment_intent: Option<String>,
+    pub(crate) transfer_group: Option<String>,
     created: i64,
 }
 

@@ -20,7 +20,13 @@ What the owner of the platform sets in Stripe's dashboard, not here: the name, t
 
 A supporter pays on Stripe's own page, with a card or a wallet that holds one. Stripe takes the hub's list of allowed ways to pay as a filter on what the account switched on, so the hub drops a page that does not take cards alone. The hub sends the amount, its id of the payment, when the page closes and where the browser goes afterwards, and nothing about the person. It drops a page whose sum is another one than it asked for, and one whose address is not `https`. A session counts as paid only when Stripe names the charge.
 
-The client begins no monthly payment yet: it refuses to.
+A monthly payment is a subscription with an end (`cancel_at`): the end of the last month the hub asked for. Asking for the next one moves it by a month. Stripe's page for the first payment can set no end, so `read_checkout` sets it once the page is paid, and `read_subscription` if it is still missing.
+
+**Until one of the two succeeds the subscription has no end**, and Stripe charges every month. That is seconds while `ws-api` gets Stripe's events. If the hub is away, or refuses the events, it lasts until Stripe sends one again or `ws-worker` reads the session. Whoever switches a hub off for good must therefore cancel in Stripe's dashboard each subscription that has no end.
+
+The group of a month stands in the subscription's metadata, from which Stripe copies it into the month's invoice, and `read_charge` puts it onto the charge. These reads therefore change something at Stripe; a repeat finds it done.
+
+In the account's settings a subscription has to end when Stripe gives up on a month.
 
 ## Transfers and payouts
 

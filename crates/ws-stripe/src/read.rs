@@ -38,21 +38,35 @@ impl Stripe {
         Ok(accounts.into_iter().map(SentAccount::read).collect())
     }
 
-    /// Reads a Checkout session (`checkout/sessions/retrieve`).
+    /// Reads a Checkout session (`checkout/sessions/retrieve`), and gives the
+    /// subscription that it began an end if it has none.
     pub async fn read_checkout(&self, id: &CheckoutId) -> Result<Checkout, ProviderError> {
         let path = format!("{SESSIONS}/{}?expand[]=payment_intent", word(id.as_str())?);
-        let session: SentCheckout = self.get(&path, None, in_time()).await?;
-        let checkout = session.read()?;
+        let deadline = in_time();
+        let session: SentCheckout = self.get(&path, None, deadline).await?;
+        if let Some(subscription) = session.paid_subscription() {
+            self.with_end(subscription, deadline).await?;
+        }
+        let month = match session.paid_invoice() {
+            Some(invoice) => Some(self.charge_of(invoice, deadline).await?),
+            None => None,
+        };
+        let checkout = session.read(month)?;
         same(checkout.id == *id, checkout)
     }
 
-    /// Reads a charge (`charges/retrieve`).
+    /// Reads a charge (`charges/retrieve`), and gives that of a month the
+    /// group of its month if it has none yet.
     pub async fn read_charge(&self, id: &ChargeId) -> Result<Charge, ProviderError> {
         let path = format!(
             "/v1/charges/{}?expand[]=balance_transaction",
             word(id.as_str())?
         );
-        let charge: SentCharge = self.get(&path, None, in_time()).await?;
+        let deadline = in_time();
+        let mut charge: SentCharge = self.get(&path, None, deadline).await?;
+        if charge.transfer_group.is_none() {
+            charge = self.grouped(charge, deadline).await?;
+        }
         let charge = charge.read()?;
         same(charge.id == *id, charge)
     }
