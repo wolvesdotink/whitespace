@@ -14506,7 +14506,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider.",
+            "description": "`payments_off`: the hub has no payment provider, or the goal is a new one and the hub is not open for goals.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -33918,6 +33918,7 @@
         "type": "object",
         "description": "What an account raises, as only its owner reads it.",
         "required": [
+          "goals_open",
           "total"
         ],
         "properties": {
@@ -33931,6 +33932,10 @@
                 "type": "null"
               }
             ]
+          },
+          "goals_open": {
+            "type": "boolean",
+            "description": "Whether the hub is open for goals. If not, the owner sets no new one\nand nobody else sees the open one."
           },
           "shown": {
             "oneOf": [

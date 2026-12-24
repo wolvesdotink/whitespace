@@ -17,7 +17,13 @@ const ID = "9".repeat(32);
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const goal = { id: ID, amount: 50_000, words: "A saddle.", public: true, removed: false };
 const own = { ...goal, raised: 21_234 };
-const nothing: Raising = { goal: null, total: 0, total_public: null, shown: null };
+const nothing: Raising = {
+  goal: null,
+  goals_open: true,
+  total: 0,
+  total_public: null,
+  shown: null,
+};
 const raising: Raising = { ...nothing, goal: own, total: 30_000, total_public: false };
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 const type = (into: string, text: string) => fireEvent.changeText(screen.getByTestId(into), text);
@@ -192,6 +198,17 @@ it("lets somebody who can receive no money now take back a yes, and offers them 
   await press(en["money.no"]);
   expect(wishes()).toEqual([{ goal: null, total_public: false }]);
   expect(await screen.findByText(en["money.goal.unable"])).toBeOnTheScreen();
+});
+
+it("offers no goal on a hub that is not open for them, and says why nobody sees an earlier one", async () => {
+  const { queue } = await open(true, { ...raising, goals_open: false });
+  expect(await screen.findByText(en["money.goal.closed"])).toBeOnTheScreen();
+  await press(en["money.goal.end"]);
+  queue("readRaising", answer(raising), answer({ ...nothing, goals_open: false }));
+  queue("raise", answer(nothing));
+  await press(en["money.goal.end"]);
+  await waitFor(() => expect(screen.queryByText(en["money.goal.title"])).toBeNull());
+  expect(screen.getByText(en["money.goal.sumQuestion"])).toBeOnTheScreen();
 });
 
 const page = async (

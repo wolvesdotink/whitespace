@@ -24,7 +24,8 @@ type Wish = Parameters<MoneyApi["raise"]>[0];
 /**
  * What a person collects money for, and what others see of it and of the
  * total. Who cannot receive money now (`able`) can still change or end a goal
- * and take back a yes to the total.
+ * and take back a yes to the total, and so can people on a hub that is not open
+ * for goals.
  */
 export function GoalPanel({ api, able }: { api: AccountApi; able: boolean }) {
   const intl = useIntl();
@@ -109,7 +110,7 @@ function Raise({
 
   return (
     <>
-      {(able || goal) && (
+      {((able && raising.goals_open) || goal) && (
         <Panel gap="lg" testID="goal">
           <View ref={heading} tabIndex={-1}>
             <Text variant="title" level={2}>
@@ -134,6 +135,9 @@ function Raise({
               {!goal.public && <Text>{intl.formatMessage({ id: "money.goal.hidden" })}</Text>}
               {goal.public && !able && (
                 <Text>{intl.formatMessage({ id: "money.goal.unable" })}</Text>
+              )}
+              {goal.public && able && !raising.goals_open && (
+                <Text>{intl.formatMessage({ id: "money.goal.closed" })}</Text>
               )}
             </>
           )}

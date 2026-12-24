@@ -33,7 +33,8 @@ async function open(
 ) {
   const { api, queue } = memoryApi();
   queue("readReceiving", answer({ state: "enabled", countries: ["DE"] }));
-  queue("readRaising", answer({ goal: null, total: 0, total_public: null, shown: null }));
+  const nothing = { goal: null, goals_open: true, total: 0, total_public: null, shown: null };
+  queue("readRaising", answer(nothing));
   queue("readYears", ...answers);
   const saveFile = jest.fn();
   const money = { ...api.money, saveFile };

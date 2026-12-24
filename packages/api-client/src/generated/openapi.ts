@@ -9755,6 +9755,11 @@ export interface components {
         /** @description What an account raises, as only its owner reads it. */
         Raising: {
             goal?: components["schemas"]["OwnGoal"] | null;
+            /**
+             * @description Whether the hub is open for goals. If not, the owner sets no new one
+             *     and nobody else sees the open one.
+             */
+            goals_open: boolean;
             shown?: components["schemas"]["ShownRaising"] | null;
             /**
              * Format: int64
@@ -19559,7 +19564,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider. */
+            /** @description `payments_off`: the hub has no payment provider, or the goal is a new one and the hub is not open for goals. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -1927,6 +1927,7 @@
   "money.goal.raised": "People have paid {raised} of {amount}.",
   "money.goal.hidden": "You hide this goal, so nobody else sees it.",
   "money.goal.unable": "Nobody else sees this goal now, because you cannot receive money at the moment.",
+  "money.goal.closed": "Nobody else sees this goal now, because Whitespace shows no goals at the moment.",
   "money.goal.removed": "Whitespace removed what you wrote about this goal, so nobody else sees the goal. You can write something else and show it again.",
   "money.goal.reasons": "Read the reasons, or complain",
   "money.goal.limits": "From {amount}. You cannot change the amount later.",

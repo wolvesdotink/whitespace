@@ -72,7 +72,7 @@ fn take_payments(setup: &mut Setup) {
         recipient_cap: 0,
         platform_reserve: 0,
         payout_from: 2500,
-        also: Vec::new(),
+        also: vec![ws_payments::SupportKind::Goals],
     };
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     let state = setup.state.clone().with_extension(service);
