@@ -1,6 +1,6 @@
 # ws-profiles
 
-The profiles module: the public face of an account. An account has at most one profile, with a unique handle, a display name, an optional bio, optional links and, for a person who collects money for something, the words of that goal. The module knows an account only by the `AccountId` that `ws_core::SignedRequest` hands it. It depends on no other module crate and reads no other module's tables.
+The profiles module: the public face of an account. An account has at most one profile, with a unique handle, a display name, an optional bio, optional links, an optional title and, for a person who collects money for something, the words of that goal. The module knows an account only by the `AccountId` that `ws_core::SignedRequest` hands it. It depends on no other module crate and reads no other module's tables.
 
 The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This file is the short version.
 
@@ -49,19 +49,20 @@ A profile matches when its handle starts with the query or every word of the que
 
 ### Removal by a moderator
 
-The moderation module withholds the handle, the display name, the bio, the goal or the links of a profile, or several of them, through `ProfileRecords`, this module's `ws_core::PublishedProfiles`. It withholds a field only while the profile still says in it what the case says, and answers which fields it withheld.
+The moderation module withholds the handle, the display name, the bio, the goal, the links or the title of a profile, or several of them, through `ProfileRecords`, this module's `ws_core::PublishedProfiles`. It withholds a field only while the profile still says in it what the case says, and answers which fields it withheld.
 
 - **The handle.** Every public read, the search included, answers as if the account had no profile, until its owner saves another handle, which needs no wait of 14 days. The removed handle stays taken while the account exists: everybody else gets `handle_held`, as for a handle its owner gave up, because `handle_taken` for a handle that no read shows would tell a stranger of the decision. Somebody who asks for longer than the 30 days of a hold can still conclude it.
 - **The display name.** Every public read shows the handle in its place, and the search no longer finds the profile by the removed name.
 - **The bio.** Every public read shows none.
 - **The goal.** Nobody but its owner sees the goal, whose amount and bar belong to the [payments module](../payments/README.md).
 - **The links.** Every public read shows none, also of the harmless ones among them, which the owner can save again at once.
+- **The title.** Every public read shows none.
 
 The public answers do not say that something was removed. The owner still reads the values at `GET /profiles/me`, where `removed_fields` names each with its case, and can save another at once. A removed goal is named there too, but its words are read and replaced at `/payments/goal`. A `PUT` that names a removed value again answers 409 with the pointer of the field, `handle_removed` for a handle and `value_removed` for the others, also after the owner replaced the value or deleted the profile. A member the `PUT` leaves out keeps its value, removed or not, so a removed bio does not stop its owner from saving a name.
 
 When a moderator reverses the removal, each value shows again if the profile still has it and no other case removed it too. A removed handle the profile no longer has becomes a hold of its owner for 30 days.
 
-The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name`, `bio` and `links` is refused.
+The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name`, `bio`, `links` and `title` is refused.
 
 A write for an account that was deleted answers 410 `account_deleted`. Every read treats a deleted account's profile as missing from the moment the hub accepts the deletion, before the handler below has run.
 
@@ -70,10 +71,11 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 - **Handle.** ASCII only: `a` to `z`, digits, `_` and `.`. 3 to 30 characters, starts and ends with a letter or digit, no two full stops in a row. Case-insensitive, stored in lowercase. The database makes it unique. The reserved list is in `src/reserved.rs` and nowhere else.
 - **Display name.** The size is checked first, then the characters as sent, then plain spaces (U+0020) are trimmed at both ends and nothing else, then NFC. 1 to 60 grapheme clusters, with at least one letter (`L`), number (`N`) or emoji (a character with the `Emoji` property outside ASCII). A name of punctuation, symbols, marks or spaces alone answers `too_short`. A tab, line break or other separator at an edge is refused, not trimmed.
 - **Bio.** Optional. The size is checked first. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio. A bio needs no letter.
+- **Title.** Optional. What a person says they are, such as their work, by the rules of a display name. Empty means none. The hub does not check whether it is true, so whoever shows it says that it is the person's own word, above all beside a member on the page of an organisation.
 - **Goal.** The rules of a bio, and not empty. No route of this module takes it or shows it: the payments module reads and writes it, and whether others see it, through `ProfileRecords`, which is its `ws_core::GoalWordRecords`. It needs a profile. A save publishes no event, since nobody waits for one.
 - **Links.** Optional, at most 5, in the order of their owner. Each is an https address of at most 200 characters with a host name of letters, digits, `-` and `_` that has a full stop, and without a user name or password. The hub stores the ASCII form that a browser asks for, a repeated one once, and never asks for what a link names. Any other list answers `invalid_format` at `/links`. The rule is `ws_core::text::parse_links`, which organisations and projects follow too.
-- **Size.** Before any character is looked at, a display name of more than 960 code points (60 clusters of at most 16) or a bio of more than 4,800 is refused with `too_long`. The size counts the value as sent, spaces included, and a bio's CR LF as one. No valid value is longer. Every later check is one pass with a fixed amount of work per character and looks at most 7 characters ahead, so the cost is linear in a size that is bounded first.
-- **Characters** of a display name and a bio. They are text that people read. The rule has three goals and no others:
+- **Size.** Before any character is looked at, a display name or a title of more than 960 code points (60 clusters of at most 16) or a bio of more than 4,800 is refused with `too_long`. The size counts the value as sent, spaces included, and a bio's CR LF as one. No valid value is longer. Every later check is one pass with a fixed amount of work per character and looks at most 7 characters ahead, so the cost is linear in a size that is bounded first.
+- **Characters** of a display name, a title and a bio. They are text that people read. The rule has three goals and no others:
   1. Nothing sets the direction of text by hand: no bidirectional control characters, which could show a value as something else than it stores, or reorder text far around it.
   2. Nothing hides: no control characters, no invisible characters except where a script or an emoji needs one, and a display name always shows something.
   3. Checking is cheap: the cost is linear in the input and bounded before any scan.
@@ -82,7 +84,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 
   Names and bios in right-to-left scripts are valid, and the rule does not isolate them. Like any right-to-left text, such a value changes the order in which neutral characters next to it are shown, for example digits and punctuation that follow it on the same line. That is a matter of display. Whoever shows a display name or a bio inside other text isolates it: `<bdi>` or `dir="auto"` in HTML, `unicode-bidi: isolate` in CSS, or U+2068 FIRST STRONG ISOLATE before it and U+2069 POP DIRECTIONAL ISOLATE after it in plain text. In plain text, wrap each LF-delimited line of a bio separately with U+2068 before the line and U+2069 after it. A stored value never holds these characters, so adding them needs no check.
 
-  | Character | Display name and bio |
+  | Character | Display name, title and bio |
   |---|---|
   | `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused |
   | Controls (`Cc`) | refused, except LF in a bio |
@@ -118,6 +120,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 | The wait of 14 days after a removal | Does not apply while the profile has a removed handle | Applying it: a person who renamed last week could show no profile for days |
 | What a link shows | Its own address, in ASCII, so a host name that only looks like another shows as `xn--` and a reader knows where it leads | A title beside the address: it could name another place than the one the link opens. A preview: the hub would ask strangers' servers for it |
 | A removal of links | All of them together, as one value like the bio | One link at a time: the case would need a list of values for one field, and its owner can save the others at once anyway |
+| A title | One for each person, a field of the profile that nobody else decides | One for each membership, which an organisation gives or confirms: a person would keep as many as they have memberships, and an organisation would answer for words the hub cannot check |
 | Deleting a profile | Holds its handle like a change | Freeing the handle at once: someone could take it and pose as the person who just left |
 | Status codes | 400 for a body that does not parse, 422 for a field that breaks a rule or a reserved handle, 409 for a handle taken, held or changed too soon, 404 for no profile | 429 for a change too soon: it would read as a rate limit that clients may retry automatically |
 | When a change can happen again | `Retry-After` as an HTTP-date on the 409, and `next_handle_change_at` in `GET /profiles/me` | A custom member in the problem |
@@ -125,7 +128,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 | Caching | `public, no-cache` for public reads that find a profile, so a cache asks the hub again before each use and never serves a profile the hub stopped returning. `public, max-age=60` for public reads that find none or get a malformed account id. `no-store` for what a read with a reading pass gets, and `Vary` names the header of the pass, so a cache never answers such a read from what it kept of one without. `no-store` also for every signed answer and for public errors that may pass, such as 503. A public 400 or 404 is public only when the module built it, so an error from an extractor or another layer inside the module gets `no-store`. Answers that `ws-api` builds before or after the module, such as 413 over the server's body limit and 503 at the timeout, get `no-store` from its outermost layer, which sets it on every response without `Cache-Control` | No caching: every lookup that finds nothing would reach the database. A fresh lifetime for found profiles: a cache would keep serving a deleted profile until it expired |
 | Body limit | 96 KiB, above the largest valid profile with every character written as a `\u` escape | The server's 1 MiB: a profile never needs that much |
 | Time | One module clock, the larger of the system time and the largest value stored. A write locks the clock row last, samples the system time only then, and uses that one reading for every decision and for its answer. A read uses the larger of the system time and the stored value and stores nothing. So if `GET /profiles/me` sees a system time past the end of a hold or the change limit that no write has stored, and the system clock then goes back, the next `GET` can show the hold or the limit again, and a `PUT` can refuse the change. The cleanup of ended holds uses the stored value from before the write samples its own reading, so a hold that ends in between stays until a later write | The raw system time: if it went back, recorded times would go back too. A sample taken before waiting for a lock: a hold could end during the wait and the write would not see it |
-| Public view | Account, handle, display name, bio, links, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
+| Public view | Account, handle, display name, bio, links, title, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
 | Search minimum query length | 2 characters. A single character matches too many profiles for a useful answer. CJK and other scripts whose words are one character need 2, so a one-character name cannot find itself; this is a known limit | 1: one ASCII letter matches most profiles. 3: excludes two-letter names and handles common in some scripts |
 | The search trait | Deferred to the second implementation. This step is one SQL query in the store, and a trait around one implementation adds a type, a constructor and a test without a second user | Adding `SearchIndex` now: the plan names it, but "Smallest change" says to add an abstraction with its second implementation, not before |
 | Search rate limit class | `profile_search` (600/60, a fifth of `handle_lookup`), because a search runs three statements and a common word sorts every match | Sharing `handle_lookup`: search would use up the budget for opening profiles and would allow fifty searches a second |
@@ -149,7 +152,7 @@ The payloads are the contract with subscribers. They carry no more than the publ
 
 - `account` is 32 lowercase hex digits.
 - `handle` is the profile's handle after the change, or null while a decision withholds it, since the public routes show no profile then.
-- `changed` names the fields that changed, in the order `handle`, `display_name`, `bio`, `links`. For a created profile it names every field the profile has.
+- `changed` names the fields that changed, in the order `handle`, `display_name`, `bio`, `links`, `title`. For a created profile it names every field the profile has.
 - The topic is the kind of change.
 
 No payload names a handle the account gave up, and the deletion event names no handle: a held handle answers 404 to everyone, and an event must not keep the link between an account and a handle the profile no longer shows. No payload carries the new display name or bio, or a time. A subscriber that needs a value reads the public routes, and the outbox records when the event happened.
@@ -167,7 +170,7 @@ The module adds the section `profiles` to the account export of the identity mod
 | Kind | Data |
 |---|---|
 | `account` (at most one) | `handle_changed_at`: when the account last changed its handle, in seconds since the Unix epoch, or `null` |
-| `profile` (at most one) | `handle`, `display_name`, `bio` and `goal` (or `null`), `goal_public`, `links`, `created_at`, `updated_at` |
+| `profile` (at most one) | `handle`, `display_name`, `bio` and `goal` (or `null`), `goal_public`, `links`, `title` (or `null`), `created_at`, `updated_at` |
 | `held_handle` (one per handle held for the account, in handle order, also holds that ended but whose row is still there) | `handle`, `held_until` |
 | `removed_value` (one per value and case, also of a value its owner replaced since) | `field`, `value`, `case_id` |
 

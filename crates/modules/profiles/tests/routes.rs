@@ -222,6 +222,12 @@ async fn every_field_refusal_names_its_code_and_field(pool: PgPool) {
             "invalid_format",
             "/links",
         ),
+        (
+            json!({"handle": "quill", "display_name": "Q", "title": "a".repeat(61)}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_long",
+            "/title",
+        ),
         // The first field at fault decides.
         (
             body("ab", "", Some("a\tb")),
@@ -458,8 +464,9 @@ async fn the_largest_valid_profile_fits_the_limit_in_any_escaping(pool: PgPool) 
     let name = cluster.repeat(60);
     let bio = cluster.repeat(300);
     let raw = format!(
-        r#"{{"handle":"{}","display_name":"{}","bio":"{}"}}"#,
+        r#"{{"handle":"{}","display_name":"{}","title":"{}","bio":"{}"}}"#,
         escaped("abcdefghijklmnopqrstuvwxyz0123"),
+        escaped(&name),
         escaped(&name),
         escaped(&bio)
     );

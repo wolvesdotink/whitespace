@@ -123,6 +123,7 @@ async fn copy(
                     "bio": words.bio,
                     "goal": words.goal,
                     "links": words.links,
+                    "title": words.title,
                 }})
             })
         }

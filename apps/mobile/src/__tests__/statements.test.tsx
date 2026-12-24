@@ -90,8 +90,9 @@ const ABOUT_PROFILE = {
     ...{ handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
     goal: "A moss bed.",
     links: "https://moss.example/",
+    title: "Moss taster",
   },
-  withheld_fields: ["display_name", "bio", "goal", "links"],
+  withheld_fields: ["display_name", "bio", "goal", "links", "title"],
   media_delisted: false,
 };
 const ABOUT_PAGE = {
@@ -467,9 +468,10 @@ describe("the page", () => {
     expect(says("Eats moss.")).toEqual([1, 1, 1]);
     expect(says("A moss bed.")).toEqual([1, 1, 1]);
     expect(says("https://moss.example/")).toEqual([1, 1, 1]);
+    expect(says("Moss taster")).toEqual([1, 1, 1]);
     // A decision that removed nothing shows all the words it was about.
     expect(says("@moss.eater")).toEqual([0, 1, 0]);
-    expect(says(/^Whitespace removed the (name|bio) in your profile on/)).toEqual([2, 0, 2]);
+    expect(says(/^Whitespace removed the (name|bio|title) in your profile on/)).toEqual([3, 0, 3]);
     expect(says(/^Whitespace removed the (description of your goal|links)/)).toEqual([2, 0, 2]);
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);

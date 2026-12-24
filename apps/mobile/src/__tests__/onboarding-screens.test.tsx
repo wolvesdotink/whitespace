@@ -428,7 +428,7 @@ describe("the profile form", () => {
     await renderForm(accountApi, { onSaved });
     await fill("Quill.Fern", LONG_NAME, RTL_NAME);
     expect(sent).toEqual([
-      { handle: "quill.fern", display_name: LONG_NAME, bio: RTL_NAME, links: [] },
+      { handle: "quill.fern", display_name: LONG_NAME, bio: RTL_NAME, links: [], title: null },
     ]);
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
@@ -461,6 +461,8 @@ describe("the profile form", () => {
     [{ field: "bio", code: "value_removed" }, "profileForm.error.bioRemoved"],
     [{ field: "links", code: "invalid_format" }, "links.error"],
     [{ field: "links", code: "value_removed" }, "links.removed"],
+    [{ field: "title", code: "too_long" }, "title.error"],
+    [{ field: "title", code: "value_removed" }, "title.removed"],
   ] as const)("puts the hub's refusal %j under its field", async (refusal, id) => {
     const { api: accountApi } = api([{ ok: false, problem: { kind: "field", ...refusal } }]);
     await renderForm(accountApi);
@@ -468,19 +470,27 @@ describe("the profile form", () => {
     expect(await screen.findByText(en[id])).toBeOnTheScreen();
   });
 
-  it("sends the links, one to a line, and those a decision removed only once they changed", async () => {
+  it("sends the title and the links, one to a line, and those a decision removed only once they changed", async () => {
     const { api: accountApi, sent } = api([]);
     const { value: initial } = saved({
       links: ["https://example.org/a", "https://example.org/b"],
-      removed_fields: [{ field: "links", case_id: "1d".repeat(16) }],
+      title: "Moss taster",
+      removed_fields: (["links", "title"] as const).map((field) => ({
+        field,
+        case_id: "1d".repeat(16),
+      })),
     });
     await renderForm(accountApi, { initial });
     expect(screen.getByText(en["links.removed"])).toBeOnTheScreen();
+    expect(screen.getByText(en["title.removed"])).toBeOnTheScreen();
     await fill("quill", "Quill");
     const field = screen.getByLabelText(en["links.label"]);
     await fireEvent.changeText(field, "example.org/b\n");
+    await fireEvent.changeText(screen.getByLabelText(en["title.label"]), "Baker");
     await fill("quill", "Quill");
-    expect(sent.map(({ links }) => links)).toEqual([undefined, ["https://example.org/b"]]);
+    const base = { handle: "quill", display_name: "Quill", bio: null };
+    const changed = { links: ["https://example.org/b"], title: "Baker" };
+    expect(sent).toEqual([base, { ...base, ...changed }]);
   });
 
   it("says which value was removed and sends it only once it changed", async () => {
@@ -494,7 +504,7 @@ describe("the profile form", () => {
     await fill("quill", "Quill Fern");
     await fill("quill", "Quill Fern", "Grows moss.");
     expect(screen.queryByText(en["profileForm.error.bioRemoved"])).toBeNull();
-    const kept = { handle: "quill", display_name: "Quill Fern", links: [] };
+    const kept = { handle: "quill", display_name: "Quill Fern", links: [], title: null };
     expect(sent).toEqual([kept, { ...kept, bio: "Grows moss." }]);
   });
 

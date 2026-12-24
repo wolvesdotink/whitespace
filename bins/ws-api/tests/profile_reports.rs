@@ -451,46 +451,59 @@ async fn the_words_of_a_goal_are_removed_and_come_back_like_a_bio(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_links_of_a_profile_are_removed_together_and_come_back(pool: PgPool) {
+async fn the_links_and_the_title_of_a_profile_are_removed_and_come_back(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let owner = &site.owner;
     let shown = async || {
         let path = format!("/profiles/by-account/{}", id(owner));
-        site.setup.send(common::get(&path)).await.json()["links"].clone()
+        let shown = site.setup.send(common::get(&path)).await.json();
+        (shown["links"].clone(), shown["title"].clone())
     };
     site.owner_says(&words("moss.eater", None)).await;
     let without = site.case().await;
     let both = json!(["https://example.org/moss", "https://example.org/fern"]);
     let links = json!({"links": both});
     site.owner_says(&links).await;
+    let titled = json!({"title": " Moss taster "});
+    site.owner_says(&titled).await;
     site.owner_says(&json!({"bio": "Eats moss."})).await;
-    assert_eq!(shown().await, both);
+    let said = (both.clone(), json!("Moss taster"));
+    assert_eq!(shown().await, said);
 
     let case_id = site.case().await;
     assert_ne!(case_id, without);
     let lines = "https://example.org/moss\nhttps://example.org/fern";
-    assert_eq!(site.read(&case_id).await.1["links"], lines);
-    let withheld = site.withholds(&case_id, removed(&["links"])).await;
-    assert_eq!(withheld, json!(["links"]));
-    assert_eq!(shown().await, Value::Null);
-    assert_eq!(site.own(owner, "/profiles/me").await["links"], both);
-    let refused = site.save(owner, &links).await;
-    let problem = refused.assert_problem(StatusCode::CONFLICT);
-    assert_eq!(problem["code"], "value_removed");
-    assert_eq!(problem["pointer"], "/links");
+    let words = site.read(&case_id).await.1;
+    assert_eq!((&words["links"], &words["title"]), (&json!(lines), &said.1));
+    let fields = ["links", "title"];
+    let withheld = site.withholds(&case_id, removed(&fields)).await;
+    assert_eq!(withheld, json!(fields));
+    assert_eq!(shown().await, (Value::Null, Value::Null));
+    let own = site.own(owner, "/profiles/me").await;
+    assert_eq!((&own["links"], &own["title"]), (&said.0, &said.1));
+    for (removed, pointer) in [(&links, "/links"), (&titled, "/title")] {
+        let refused = site.save(owner, removed).await;
+        let problem = refused.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "value_removed");
+        assert_eq!(problem["pointer"], pointer);
+    }
     let statements = site.own(owner, "/moderation/statements").await;
     let statement = &statements["profile_statements"][0];
     assert_eq!(statement["profile"]["links"], lines);
+    assert_eq!(statement["profile"]["title"], said.1);
     let log = site.staff("GET", "/staff/log", None).await.to_string();
-    assert_eq!(log.matches("\"links_remove\"").count(), 1, "{log}");
+    for action in ["\"links_remove\"", "\"title_remove\""] {
+        assert_eq!(log.matches(action).count(), 1, "{log}");
+    }
     site.reverse(owner, json!({"case_id": case_id}), None).await;
-    assert_eq!(shown().await, both);
-    site.owner_says(&json!({"links": []})).await;
-    assert_eq!(shown().await, Value::Null);
+    assert_eq!(shown().await, said);
+    let nothing = json!({"links": [], "title": ""});
+    site.owner_says(&nothing).await;
+    assert_eq!(shown().await, (Value::Null, Value::Null));
 
     site.delete_account(owner).await;
     site.run_outbox().await;
-    let kept: i64 = sqlx::query_scalar("SELECT count(links) FROM moderation.cases")
+    let kept: i64 = sqlx::query_scalar("SELECT count(links) + count(title) FROM moderation.cases")
         .fetch_one(&pool)
         .await
         .unwrap_or(-1);

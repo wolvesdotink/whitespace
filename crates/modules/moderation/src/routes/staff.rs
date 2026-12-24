@@ -765,8 +765,8 @@ pub(super) async fn get_case_project(
 /// after, also when the author's account is deleted in between. A comment and a
 /// profile have no media, and `delist_media` on their cases is refused. A
 /// removal of a profile names in `fields` what is at fault. A removed display
-/// name, bio or goal and removed links are shown to their owner alone, with the handle in place of the
-/// name, and with a removed handle the whole profile is, until its owner saves
+/// name, bio, goal or title and removed links are shown to their owner alone, with the handle in
+/// place of the name, and with a removed handle the whole profile is, until its owner saves
 /// another value. A removal of content its author or the account deletion
 /// removed before, of a story that ended, or of fields that say other words
 /// than the case is about still decides the case, and answers `withheld`
@@ -785,7 +785,7 @@ pub(super) async fn get_case_project(
 /// withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
 /// `account_close` or, as grave, `account_close_grave`, and one
 /// of a profile `handle_remove`, `display_name_remove`, `bio_remove`,
-/// `goal_remove` or `links_remove` for each
+/// `goal_remove`, `links_remove` or `title_remove` for each
 /// field it withheld. A decision of no action can call reports manifestly
 /// unfounded, with what follows for their reporters, and one that sets their
 /// reports aside writes `reports_set_aside`. The same moderator sending the same decision again

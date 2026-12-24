@@ -28,7 +28,7 @@ function hubWith(role: Role, mira: Role = "member", more: Partial<StoredOrganisa
   return memoryApi({
     profiles: new Map([
       [OWN, profileOf(OWN, "quill", "Quill")],
-      [MIRA, profileOf(MIRA, "mira", "Mira")],
+      [MIRA, { ...profileOf(MIRA, "mira", "Mira"), title: "Photographer" }],
       [NOA, profileOf(NOA, "noa", "Noa")],
     ]),
     organisations: new Map([
@@ -505,7 +505,7 @@ describe("the public page", () => {
     expect(screen).toHavePathname(`/report/organisation/${ID}`);
   });
 
-  it("names the members when asked, without a role, and none who hides", async () => {
+  it("names the members when asked, with their title as their own word, without a role, and none who hides", async () => {
     const members = [
       { account: NOA, role: "editor" as const, hidden: true },
       { account: MIRA, role: "owner" as const },
@@ -517,7 +517,10 @@ describe("the public page", () => {
       await screen.findByRole("button", { name: en["projectPage.showMembers"] }),
     );
     expect(await screen.findByText("Mira")).toBeOnTheScreen();
-    expect(screen.getAllByTestId("member")).toHaveLength(1);
+    expect(screen.getByTestId("member")).toHaveTextContent(
+      `Says about themselves: ${inSentence("Photographer")}`,
+      { exact: false },
+    );
     expect(screen.queryByText(/role/i)).toBeNull();
   });
 

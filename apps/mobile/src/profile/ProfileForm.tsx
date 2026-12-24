@@ -14,7 +14,7 @@ export type ProfileFormProps = {
   api: AccountApi;
   /** The profile as it is, to edit it, or nothing to make one. */
   initial?: OwnProfile | null;
-  /** Shows the bio and the links. Onboarding asks only for the handle and the name. */
+  /** Shows the title, the bio and the links. Onboarding asks only for the handle and the name. */
   withBio: boolean;
   title: string;
   intro?: string;
@@ -35,10 +35,11 @@ const REMOVED = {
   display_name: "profileForm.error.nameRemoved",
   bio: "profileForm.error.bioRemoved",
   links: "links.removed",
+  title: "title.removed",
 } as const satisfies Record<ProfileField, MessageId>;
 
 /**
- * The handle, the display name and, when editing, the bio and the links. It checks what it
+ * The handle, the display name and, when editing, the title, the bio and the links. It checks what it
  * can before it sends, then turns each refusal of the hub into a sentence
  * under the field it concerns, such as a handle that is taken. A value that a
  * moderation decision removed says so until the person changes it, and is not
@@ -62,11 +63,13 @@ export function ProfileForm({
     display_name: initial?.display_name ?? "",
     bio: initial?.bio ?? "",
     links: linesOf(initial?.links),
+    title: initial?.title ?? "",
   };
   const [handle, setHandle] = useState(before.handle);
   const [name, setName] = useState(before.display_name);
   const [bio, setBio] = useState(before.bio);
   const [links, setLinks] = useState(before.links);
+  const [personTitle, setPersonTitle] = useState(before.title);
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +77,8 @@ export function ProfileForm({
     handle !== before.handle ||
       name !== before.display_name ||
       bio !== before.bio ||
-      links !== before.links,
+      links !== before.links ||
+      personTitle !== before.title,
   );
 
   const say = (field: ProfileField) => {
@@ -84,7 +88,7 @@ export function ProfileForm({
     return intl.formatMessage({ id }, values);
   };
 
-  const typed = { handle, display_name: name, bio, links };
+  const typed = { handle, display_name: name, bio, links, title: personTitle };
   /** Whether `field` still holds a value that a decision removed. */
   const isRemoved = (field: ProfileField) =>
     typed[field] === before[field] &&
@@ -111,6 +115,8 @@ export function ProfileForm({
       ...(!isRemoved("display_name") && { display_name: name }),
       ...(withBio && !isRemoved("bio") && { bio: bio.trim() === "" ? null : bio }),
       ...(withBio && !isRemoved("links") && { links: linksFrom(links) }),
+      ...(withBio &&
+        !isRemoved("title") && { title: personTitle.trim() === "" ? null : personTitle }),
     });
     setBusy(false);
     if (saved.ok) {
@@ -134,6 +140,7 @@ export function ProfileForm({
   const nameError = say("display_name");
   const bioError = say("bio");
   const linksError = say("links");
+  const titleError = say("title");
 
   return (
     <ActionScreen
@@ -180,6 +187,16 @@ export function ProfileForm({
         />
         {withBio && (
           <>
+            <TextField
+              testID="profile-title"
+              label={intl.formatMessage({ id: "title.label" })}
+              value={personTitle}
+              onChangeText={setPersonTitle}
+              hint={hintOf("title", intl.formatMessage({ id: "title.hint" }))}
+              {...(titleError !== undefined && { error: titleError })}
+              autoComplete="organization-title"
+              disabled={busy}
+            />
             <TextField
               testID="profile-bio"
               label={intl.formatMessage({ id: "profileForm.bio" })}

@@ -17,12 +17,12 @@
 //! after the change, which the public routes show, or null while a decision
 //! withholds the profile. `changed` names the
 //! fields that changed, in the order `handle`, `display_name`, `bio`,
-//! `links`: for a created profile, every field it has. The topic says the kind of
+//! `links`, `title`: for a created profile, every field it has. The topic says the kind of
 //! change. No payload names a handle the account gave up, and the deletion
 //! event names no handle at all: a held handle answers 404 to everyone,
 //! and an event must not keep the link between an account and a handle
 //! the profile no longer shows. Nor does a payload carry the new values
-//! of the display name, bio or links, or the time: a subscriber that needs a
+//! of the display name, bio, links or title, or the time: a subscriber that needs a
 //! value reads it from the public routes, and the outbox records when the
 //! event happened.
 
@@ -39,7 +39,8 @@ pub struct ProfileCreated {
     pub account: String,
     /// The profile's handle.
     pub handle: String,
-    /// The fields the profile has, in the order handle, display name, bio, links.
+    /// The fields the profile has, in the order handle, display name, bio, links,
+    /// title.
     pub changed: Vec<ProfileField>,
 }
 
@@ -59,7 +60,8 @@ pub struct ProfileUpdated {
     /// The profile's handle after the change, never the handle before it.
     /// `None` while a decision withholds the profile.
     pub handle: Option<String>,
-    /// The fields that changed, in the order handle, display name, bio, links.
+    /// The fields that changed, in the order handle, display name, bio, links,
+    /// title.
     pub changed: Vec<ProfileField>,
 }
 

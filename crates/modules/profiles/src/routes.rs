@@ -19,7 +19,7 @@ use ws_core::{
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
-use crate::fields::{Bio, DisplayName, Field, FieldError, Handle};
+use crate::fields::{Bio, DisplayName, Field, FieldError, Handle, parse_title};
 use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
 use crate::text;
 
@@ -28,7 +28,7 @@ mod search;
 pub use search::SearchPage;
 
 /// The largest body the module reads: 96 KiB. The largest valid profile
-/// is below 80 KiB as JSON when every character is written as a `\u`
+/// is below 90 KiB as JSON when every character is written as a `\u`
 /// escape, so every valid profile fits in any encoding without padding.
 /// The server-wide limit of `ws-api` is larger, and this one applies first.
 pub const BODY_LIMIT_BYTES: usize = 96 * 1024;
@@ -167,6 +167,12 @@ pub struct ProfileInput {
     #[serde(default, deserialize_with = "present")]
     #[schema(example = json!(["https://example.org/"]), nullable = false)]
     pub links: Option<Vec<String>>,
+    /// What the person says they are, such as their work, under the rules of
+    /// `display_name`. The hub does not check whether it is true. Null, an
+    /// empty title, or one of only spaces means no title.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, example = "Baker")]
+    pub title: Option<Option<String>>,
 }
 
 /// Reads a member that is there, so that only a missing one is `None`.
@@ -203,6 +209,11 @@ pub struct ProfileView {
     /// Show each address itself, so that a reader knows where it leads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// What the person says they are. Absent when they say nothing. Nobody
+    /// checked it, so show it as the person's own word, also beside a member
+    /// on the page of an organisation, and isolate it as a display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
 }
@@ -244,6 +255,9 @@ pub struct OwnProfileView {
     /// The links, in the order of their owner. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// What the person says they are. Absent when they say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
     /// When the profile last changed, in seconds since the Unix epoch.
@@ -255,7 +269,7 @@ pub struct OwnProfileView {
     /// end of their hold.
     pub held_handles: Vec<HeldHandleView>,
     /// The fields whose value a moderation decision removed, in the order
-    /// `handle`, `display_name`, `bio`, `goal`, `links`. Only this account
+    /// `handle`, `display_name`, `bio`, `goal`, `links`, `title`. Only this account
     /// reads such a value, and with a removed handle the whole profile. Another
     /// value saved in its place is shown at once. The words of a goal are no
     /// member here: `/payments/goal` answers and replaces them.
@@ -266,6 +280,7 @@ fn profile_view(profile: Profile) -> ProfileView {
     ProfileView {
         account: text::hex(profile.account.as_bytes()),
         links: profile.links(),
+        title: profile.title,
         handle: profile.handle,
         display_name: profile.display_name,
         bio: profile.bio,
@@ -283,6 +298,7 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
     OwnProfileView {
         account: text::hex(profile.account.as_bytes()),
         links: profile.links(),
+        title: profile.title,
         handle: profile.handle,
         display_name: profile.display_name,
         bio: profile.bio,
@@ -311,7 +327,7 @@ fn field_refusal(error: FieldError) -> Failure {
 }
 
 /// Parses and checks a profile body. The first field that breaks a rule,
-/// in the order handle, display name, bio, links, decides the refusal.
+/// in the order handle, display name, bio, links, title, decides the refusal.
 fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
     let input: ProfileInput =
         serde_json::from_slice(body).map_err(|_| Failure::malformed_body())?;
@@ -324,11 +340,15 @@ fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
         let refused = Failure::refuse(Code::InvalidFormat, LINKS_RULE);
         parse_links(&links).ok_or_else(|| refused.at(Field::Links.pointer()))
     });
+    let title = input
+        .title
+        .map(|title| title.as_deref().map_or(Ok(None), parse_title));
     Ok(NewProfile {
         handle: handle.transpose().map_err(field_refusal)?,
         display_name: display_name.transpose().map_err(field_refusal)?,
         bio: bio.transpose().map_err(field_refusal)?,
         links: links.transpose()?,
+        title: title.transpose().map_err(field_refusal)?,
     })
 }
 
@@ -395,9 +415,9 @@ type PathParam = Result<Path<String>, PathRejection>;
                            ago, and `Retry-After` says when it can change again. \
                            `handle_removed`: a moderation decision removed the caller's \
                            profile with this handle. `value_removed`: a moderation \
-                           decision removed this display name or bio, or these links, \
+                           decision removed this display name, bio or title, or these links, \
                            from the caller's profile. The `pointer` member names the \
-                           field: `/handle`, `/display_name`, `/bio` or `/links`.",
+                           field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "With `handle_change_too_soon` \
@@ -420,8 +440,8 @@ type PathParam = Result<Path<String>, PathRejection>;
             description = "A field breaks a rule. `code` says which rule: `too_short`, \
                            `too_long`, `invalid_characters`, `invalid_format`, \
                            `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. \
-                           `pointer` names the field: `/handle`, `/display_name`, `/bio` \
-                           or `/links`.",
+                           `pointer` names the field: `/handle`, `/display_name`, `/bio`, \
+                           `/links` or `/title`.",
             body = Problem,
             content_type = "application/problem+json",
         ),

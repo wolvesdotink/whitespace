@@ -82,7 +82,7 @@ describe("a found page", () => {
     ).toBeOnTheScreen();
   });
 
-  it("shows each link as the address it opens, and only opens it when it is pressed", async () => {
+  it("shows the title as the person's word and each link as the address it opens once it is pressed", async () => {
     const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
     const links = [
       "https://example.org/",
@@ -92,11 +92,12 @@ describe("a found page", () => {
       "https://bank.example@example.org/",
       "https://nоrth.example/",
     ];
-    const profile = { ...profileOf(C, "noa", "Noa"), links };
+    const profile = { ...profileOf(C, "noa", "Noa"), links, title: "Baker" };
     await openPage(memoryApi({ profiles: new Map([[C, profile]]) }), "/u/noa");
     await fireEvent.press(await screen.findByRole("link", { name: "example.org/moss?a=1" }));
     expect(within(screen.getByTestId("page-links")).getAllByRole("link")).toHaveLength(2);
     expect(screen.getByRole("link", { name: "example.org" })).toBeOnTheScreen();
+    expect(screen.getByText(`Says about themselves: ${inSentence("Baker")}`)).toBeOnTheScreen();
     expect(opened.mock.calls).toEqual([["https://example.org/moss?a=1"]]);
   });
 

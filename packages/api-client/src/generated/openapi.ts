@@ -1954,8 +1954,8 @@ export interface paths {
          *     after, also when the author's account is deleted in between. A comment and a
          *     profile have no media, and `delist_media` on their cases is refused. A
          *     removal of a profile names in `fields` what is at fault. A removed display
-         *     name, bio or goal and removed links are shown to their owner alone, with the handle in place of the
-         *     name, and with a removed handle the whole profile is, until its owner saves
+         *     name, bio, goal or title and removed links are shown to their owner alone, with the handle in
+         *     place of the name, and with a removed handle the whole profile is, until its owner saves
          *     another value. A removal of content its author or the account deletion
          *     removed before, of a story that ended, or of fields that say other words
          *     than the case is about still decides the case, and answers `withheld`
@@ -1974,7 +1974,7 @@ export interface paths {
          *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
          *     `account_close` or, as grave, `account_close_grave`, and one
          *     of a profile `handle_remove`, `display_name_remove`, `bio_remove`,
-         *     `goal_remove` or `links_remove` for each
+         *     `goal_remove`, `links_remove` or `title_remove` for each
          *     field it withheld. A decision of no action can call reports manifestly
          *     unfounded, with what follows for their reporters, and one that sets their
          *     reports aside writes `reports_set_aside`. The same moderator sending the same decision again
@@ -5430,6 +5430,8 @@ export interface components {
             handle: string;
             /** @description The links, one to a line. Absent when there are none. */
             links?: string | null;
+            /** @description What the person says they are. Absent when they say nothing. */
+            title?: string | null;
         };
         /**
          * @description The project a case names, as [`CaseOrganisation`] an organisation. Its
@@ -6396,7 +6398,8 @@ export interface components {
             explanation: string;
             /**
              * @description For the removal of a profile only: the fields it names, in the order
-             *     `handle`, `display_name`, `bio`, `goal`, `links`. Absent for every other decision.
+             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`. Absent for every
+             *     other decision.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -7503,8 +7506,8 @@ export interface components {
             /**
              * @description For the removal of a profile only, and then required: the fields at
              *     fault. The hub withholds each that still says what the case is about,
-             *     and with the handle the whole profile. A profile without a bio, a goal
-             *     or links has none to name.
+             *     and with the handle the whole profile. A profile without a bio, a goal,
+             *     links or a title has none to name.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -8389,12 +8392,14 @@ export interface components {
             next_handle_change_at?: number | null;
             /**
              * @description The fields whose value a moderation decision removed, in the order
-             *     `handle`, `display_name`, `bio`, `goal`, `links`. Only this account
+             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`. Only this account
              *     reads such a value, and with a removed handle the whole profile. Another
              *     value saved in its place is shown at once. The words of a goal are no
              *     member here: `/payments/goal` answers and replaces them.
              */
             removed_fields: components["schemas"]["RemovedFieldView"][];
+            /** @description What the person says they are. Absent when they say nothing. */
+            title?: string | null;
             /**
              * Format: int64
              * @description When the profile last changed, in seconds since the Unix epoch.
@@ -8860,7 +8865,7 @@ export interface components {
          *     takes away. The order is the one in which lists of fields name them.
          * @enum {string}
          */
-        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links";
+        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links" | "title";
         /**
          * @description A profile, as the caller wants it to be.
          *
@@ -8906,6 +8911,13 @@ export interface components {
              *     ]
              */
             links?: string[];
+            /**
+             * @description What the person says they are, such as their work, under the rules of
+             *     `display_name`. The hub does not check whether it is true. Null, an
+             *     empty title, or one of only spaces means no title.
+             * @example Baker
+             */
+            title?: string | null;
         };
         /**
          * @description A profile as anyone sees it.
@@ -8951,6 +8963,12 @@ export interface components {
              *     Show each address itself, so that a reader knows where it leads.
              */
             links?: string[];
+            /**
+             * @description What the person says they are. Absent when they say nothing. Nobody
+             *     checked it, so show it as the person's own word, also beside a member
+             *     on the page of an organisation, and isolate it as a display name.
+             */
+            title?: string | null;
         };
         /** @description The membership of a person who accepted an invitation. */
         ProjectAcceptView: {
@@ -9904,7 +9922,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -21170,7 +21188,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name or bio, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio` or `/links`. */
+            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name, bio or title, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`. */
             409: {
                 headers: {
                     /** @description With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date. */
@@ -21193,7 +21211,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio` or `/links`. */
+            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
