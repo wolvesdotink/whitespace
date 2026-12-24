@@ -1353,6 +1353,14 @@ export const operationTable = {
       }
     }
   },
+  "/posts/{post_id}/in-project": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/{post_id}/pages": {
     "put": {
       "signed": true,

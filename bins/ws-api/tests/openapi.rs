@@ -428,6 +428,12 @@ fn documents_the_posts_routes() {
             &["200", "400", "401", "413", "429", "500", "503"][..],
         ),
         (
+            "/posts/{post_id}/in-project",
+            "get",
+            true,
+            &["200", "400", "401", "404", "413", "429", "500", "503"][..],
+        ),
+        (
             "/posts/explore",
             "get",
             false,

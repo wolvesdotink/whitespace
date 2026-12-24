@@ -340,7 +340,7 @@ Rules:
 
 Several reads need no signature today: a post, an account's posts, an account's stories and the comments under a post **[code]**. Comments and likes ask the posts module whether a post is published, and it looks only at deletion and removal **[code]**. All of these, and the explore sample, must refuse a post that is on no public page before the first such post can exist, so step 11 changed them together, and step 11b lets posts be attached. Step 14 does the same for the posts of a private project, and step 14d for its stories.
 
-The author reads their posts on no page, and a project's members its private posts, through signed requests: `GET /posts/own` and `GET /posts/by-project/{project}`, which the posts module answers because it holds the posts. Its stories are read by `GET /stories/by-project/{project}`, from the stories module.
+The author reads their posts on no page, and a project's members its private posts, through signed requests: `GET /posts/own`, `GET /posts/by-project/{project}` and `GET /posts/{post_id}/in-project`, which the posts module answers because it holds the posts. Its stories are read by `GET /stories/by-project/{project}`, from the stories module.
 
 **A story in a project** (step 14d) names it when it is published, as the member who sends it or in the voice of an organisation that is a member, for which its owners and admins ask. The project's page and the row of its followers show it, and its author's page does not. To be confirmed by the owner:
 

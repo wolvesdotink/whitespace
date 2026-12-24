@@ -19,6 +19,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/by-project/{project}` | yes | The posts in a project for its members, also while it is not public, newest first, in pages | 200, 400, 401, 413, 500, 503 |
+| `GET /posts/{post_id}/in-project` | yes | A post in a project for its members, also while it is not public | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
@@ -27,7 +28,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 
 The three unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore leaves the posts out.
 
-Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's own list, a project's list for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -143,9 +144,10 @@ One function, `store::places::shown`, decides for every read. It asks the `Pages
 | The post | Who reads it |
 |---|---|
 | On a timeline, or on a page that everyone reads | Everyone. The answer names only such pages |
-| In a project that is not public, wherever else it stands | The members of the project now, at `GET /posts/by-project/{project}`, and moderators with a case about it. Its author at `GET /posts/own`, also once they left |
+| In a project that is not public, wherever else it stands | The members of the project now, at `GET /posts/by-project/{project}` and `GET /posts/{post_id}/in-project`, and moderators with a case about it. Its author at `GET /posts/own`, also once they left |
 | In a project that went public after its author left it | Its author alone, wherever else it stands, until they say again where it shows |
-| On no page, or only on one that is not public, that a moderator removed or whose organisation is no longer verified | Its author alone |
+| In a public project whose page a moderator removed, and nowhere else | The members of the project now, and its author |
+| On no page, or only on one of an organisation that is not public, that a moderator removed or whose website is no longer verified | Its author alone |
 | In the voice of an organisation whose page not everyone reads | Its members alone, wherever it stands. In a project that is not public, those below admin only if they are in it |
 
 A post starts where its publication says, or on its author's timeline and nowhere else. The hub takes the pages in the transaction that publishes, so a post for a private project is at no moment public. A retry of the publication changes no page. Rejected: only a second request after the publication, during which everyone reads the post. Then:
