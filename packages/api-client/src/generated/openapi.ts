@@ -3893,6 +3893,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/{post_id}/in-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A post in a project, for its members.
+         * @description The same answer as `GET /posts/{post_id}`, also while the project is not public,
+         *     for a member of it and for an owner or admin of an organisation that is one.
+         *     Everybody else gets what everyone does.
+         */
+        get: operations["get_project_post"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/{post_id}/pages": {
         parameters: {
             query?: never;
@@ -21433,6 +21455,73 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_project_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post, its record and the directory answers that verify them. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PostAnswer"];
+                };
+            };
+            /** @description `malformed`: as for `GET /posts/{post_id}`, or the request has a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves the caller no post with this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error, as for `GET /posts/{post_id}`. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

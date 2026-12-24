@@ -2598,6 +2598,10 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
                 as_by("GET", &format!("/posts/by-project/{project}"), ""),
             ),
             (
+                "GET /posts/{post_id}/in-project",
+                as_by("GET", &format!("{single}/in-project"), ""),
+            ),
+            (
                 "GET /comments/by-post/{post_id}/in-project",
                 as_by("GET", &in_project, ""),
             ),

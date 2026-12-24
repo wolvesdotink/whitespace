@@ -30,6 +30,7 @@
 //! | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, in pages |
 //! | `GET /posts/{post_id}/publisher` | yes | Who published a post of an organisation, for its owners and admins |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
+//! | `GET /posts/{post_id}/in-project` | yes | A post in a project, for its members |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |

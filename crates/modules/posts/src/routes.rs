@@ -81,6 +81,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountRead,
             routes!(list_project_posts),
         ))
+        .routes(limited(LimitClass::AccountRead, routes!(get_project_post)))
         .routes(limited(LimitClass::PostRead, routes!(get_explore)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
         .routes(open_to_closed(limited(
@@ -722,6 +723,17 @@ fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
     })
 }
 
+/// The caller of `signed`, who also reads what the members of their projects do.
+fn member_audience<'a>(
+    state: &'a AppState,
+    signed: &SignedRequest,
+) -> Result<Audience<'a>, Failure> {
+    Ok(Audience {
+        member: Some(signed.caller().account()),
+        ..audience(state, Reader::signed_in())?
+    })
+}
+
 fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
     state.content_cases().ok_or(Failure::Internal(
         "the app cannot tell which posts a case needs",
@@ -1040,27 +1052,69 @@ async fn get_post(
     let post_id = path_post_id(post_id)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
     let audience = audience(&state, reader)?;
+    Ok(Json(read_post(&state, &audience, &post_id).await?))
+}
+
+/// A post in a project, for its members.
+///
+/// The same answer as `GET /posts/{post_id}`, also while the project is not public,
+/// for a member of it and for an owner or admin of an organisation that is one.
+/// Everybody else gets what everyone does.
+#[utoipa::path(
+    get,
+    path = "/{post_id}/in-project",
+    tag = "posts",
+    params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The post, its record and the directory answers that verify them.", body = PostAnswer),
+        (status = 400, description = "`malformed`: as for `GET /posts/{post_id}`, or the request has a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`post_not_found`: the hub serves the caller no post with this id.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
+    ),
+)]
+async fn get_project_post(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<PostAnswer>, Failure> {
+    let post_id = path_post_id(post_id)?;
+    pick(signed.query_pairs(), [])?;
+    no_body(signed.body())?;
+    let audience = member_audience(&state, &signed)?;
+    Ok(Json(read_post(&state, &audience, &post_id).await?))
+}
+
+/// The post `post_id` as `audience` reads it.
+async fn read_post(
+    state: &AppState,
+    audience: &Audience<'_>,
+    post_id: &ContentId,
+) -> Result<PostAnswer, Failure> {
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let served = store::read(
             state.pool(),
-            directory(&state)?,
-            hub(&state)?,
-            records(&state)?,
-            &audience,
-            &post_id,
+            directory(state)?,
+            hub(state)?,
+            records(state)?,
+            audience,
+            post_id,
         )
         .await?
         .ok_or_else(|| {
             Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
         })?;
-        if let Some(answers) = directory_answers(&state, &served, None).await? {
+        if let Some(answers) = directory_answers(state, &served, None).await? {
             found = Some((served, answers));
             break;
         }
     }
     let (served, directory) = found.ok_or(Failure::Busy)?;
-    Ok(Json(answer(&state, &served, directory).await?))
+    answer(state, &served, directory).await
 }
 
 /// The answer that serves the one post of `served`, which its reader may
@@ -1649,10 +1703,7 @@ async fn list_project_posts(
     no_body(signed.body())?;
     let before = decode(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
-    let audience = Audience {
-        member: Some(signed.caller().account()),
-        ..audience(&state, Reader::signed_in())?
-    };
+    let audience = member_audience(&state, &signed)?;
     let place = (&project, before, limit);
     let page = list_posts(&state, &audience, Kind::Account, place).await?;
     Ok(Json(page))
