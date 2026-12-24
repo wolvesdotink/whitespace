@@ -7,7 +7,8 @@ mod stub;
 use serde_json::{Value, json};
 use stub::{SECRET, Stub, body, cut_off, example, list};
 use ws_core::{
-    BalanceTransactionKind as Kind, Currency, Money, ProviderError, RefundId, RefundStatus,
+    BalanceTransactionKind as Kind, ChargeId, Currency, DisputeId, DisputeStatus, Money,
+    ProviderError, RefundId, RefundStatus,
 };
 use ws_stripe::{MAX_ANSWER_LEN, Mode, SecretKey, SetupError, Stripe};
 
@@ -177,6 +178,144 @@ async fn a_refund_in_a_state_the_hub_does_not_know_is_read_again() {
     }
 }
 
+/// A charge of the example, with its balance transaction expanded as the hub
+/// asks for it.
+fn charge(change: impl FnOnce(&mut Value)) -> Value {
+    example("charge", |sent| {
+        sent["transfer_group"] = json!("payment");
+        sent["balance_transaction"] = example("balance_transaction", |moved| {
+            moved["type"] = json!("charge");
+            moved["amount"] = json!(1099);
+            moved["fee"] = json!(62);
+        });
+        change(sent);
+    })
+}
+
+#[tokio::test]
+async fn a_charge_has_its_fee_once_the_provider_settled_it() {
+    let id = ChargeId::new("ch_3MmlLrLkdIwHu7ix0snN0B15".to_owned());
+    let undocumented = "the answer is not what Stripe documents".to_owned();
+    let undocumented = || Err(ProviderError::Transient(undocumented.clone()));
+    for (sent, fee) in [
+        (charge(|_| {}), Ok(Some(62))),
+        (
+            charge(|sent| sent["balance_transaction"] = Value::Null),
+            Ok(None),
+        ),
+        // The balance took the charge in another currency or another amount.
+        (
+            charge(|sent| sent["balance_transaction"]["currency"] = json!("eur")),
+            undocumented(),
+        ),
+        (
+            charge(|sent| sent["balance_transaction"]["amount"] = json!(1098)),
+            undocumented(),
+        ),
+        (
+            charge(|sent| sent["balance_transaction"]["fee"] = json!(-62)),
+            undocumented(),
+        ),
+    ] {
+        let stub = Stub::new(vec![body(200, &sent)]).await;
+        let read = stub.stripe.read_charge(&id).await;
+        if let Ok(read) = &read {
+            assert_eq!(read.id, id);
+            assert_eq!(read.amount, Money::new(1099, Currency::Usd));
+            assert_eq!(read.transfer_group.as_deref(), Some("payment"));
+            assert_eq!(read.created_at, 1_679_090_539);
+        }
+        let read = read.map(|read| read.settled.map(|settled| settled.fee.amount()));
+        assert_eq!(read, fee);
+        let path = format!("GET /v1/charges/{id}?expand[]=balance_transaction");
+        assert_eq!(stub.asked().await[0].line, path);
+    }
+}
+
+#[tokio::test]
+async fn a_transfer_is_read_with_every_reversal() {
+    let reversal = |id: &str| example("transfer_reversal", |sent| sent["id"] = json!(id));
+    let transfer = |id: &str, has_more: bool| {
+        example("transfer", |sent| {
+            sent["id"] = json!(id);
+            sent["source_transaction"] = json!("ch_1");
+            sent["metadata"] = json!({"intent": "1"});
+            sent["reversals"] = list(vec![reversal("trr_1")], has_more);
+        })
+    };
+    // One without a charge, which the hub cannot have made.
+    let foreign = example("transfer", |_| {});
+    let transfers = vec![transfer("tr_1", false), transfer("tr_2", true), foreign];
+    let stub = Stub::new(vec![
+        body(200, &list(transfers, false)),
+        body(
+            200,
+            &list(vec![reversal("trr_1"), reversal("trr_2")], false),
+        ),
+    ])
+    .await;
+    let read = stub.stripe.list_transfers("ORDER_95").await.unwrap();
+    let reversals = read
+        .iter()
+        .map(|sent| (sent.id.as_str(), sent.reversals.len()));
+    assert_eq!(reversals.collect::<Vec<_>>(), [("tr_1", 1), ("tr_2", 2)]);
+    let first = &read[0];
+    assert_eq!(first.amount, Money::new(400, Currency::Usd));
+    assert_eq!(first.destination.as_str(), "acct_1MTfjCQ9PRzxEwkZ");
+    assert_eq!(first.source_transaction.as_str(), "ch_1");
+    assert_eq!(first.metadata, [("intent".to_owned(), "1".to_owned())]);
+    assert_eq!(first.reversals[0].amount, Money::new(400, Currency::Usd));
+    for group in ["", "a&b=c"] {
+        let refused = stub.stripe.list_transfers(group).await;
+        assert!(matches!(refused, Err(ProviderError::Refused(_))), "{group}");
+    }
+    let asked = stub.asked().await;
+    assert_eq!(
+        asked[0].line,
+        "GET /v1/transfers?transfer_group=ORDER_95&limit=100"
+    );
+    assert_eq!(asked[1].line, "GET /v1/transfers/tr_2/reversals?limit=100");
+}
+
+#[tokio::test]
+async fn a_dispute_in_a_state_the_hub_does_not_know_goes_to_staff() {
+    let id = DisputeId::new("du_1MtJUT2eZvKYlo2CNaw2HvEv".to_owned());
+    let unknown = |word: &str| DisputeStatus::Unknown(word.to_owned());
+    for (status, expected) in [
+        ("warning_needs_response", DisputeStatus::Inquiry),
+        ("warning_under_review", DisputeStatus::Inquiry),
+        ("warning_closed", DisputeStatus::InquiryClosed),
+        ("needs_response", DisputeStatus::Open),
+        ("under_review", DisputeStatus::Open),
+        ("appeal_needs_response", DisputeStatus::Open),
+        ("appeal_under_review", DisputeStatus::Open),
+        ("won", DisputeStatus::Won),
+        ("lost", DisputeStatus::Lost),
+        ("prevented", unknown("prevented")),
+        ("a sentence", unknown("unreadable")),
+    ] {
+        let moved = example("balance_transaction", |moved| {
+            moved["type"] = json!("adjustment");
+            moved["source"] = json!(id.as_str());
+        });
+        let sent = example("dispute", |sent| {
+            sent["status"] = json!(status);
+            sent["balance_transactions"] = json!([moved]);
+        });
+        let stub = Stub::new(vec![body(200, &sent)]).await;
+        let read = stub.stripe.read_dispute(&id).await.unwrap();
+        assert_eq!(read.status, expected);
+        assert_eq!(read.amount, Money::new(1000, Currency::Usd));
+        assert_eq!(read.balance_transactions[0].kind, Kind::Dispute);
+    }
+    let page = list(vec![example("dispute", |_| {})], false);
+    let stub = Stub::new(vec![body(200, &page)]).await;
+    let listed = stub.stripe.list_disputes(5).await.unwrap();
+    assert_eq!(listed[0].id, id);
+    let line = "GET /v1/disputes?created[gt]=5&limit=10";
+    assert_eq!(stub.asked().await[0].line, line);
+}
+
 #[tokio::test]
 async fn an_id_that_would_lead_to_another_path_is_asked_for_nowhere() {
     let stub = Stub::new(vec![]).await;
@@ -201,7 +340,7 @@ fn a_key_says_whether_it_moves_money_and_never_prints() {
     ] {
         let key = SecretKey::new(text).unwrap();
         assert_eq!(key.mode(), mode);
-        let stripe = Stripe::with_base("http://127.0.0.1:1", key).unwrap();
+        let stripe = Stripe::with_base("http://127.0.0.1:1", key, Vec::new()).unwrap();
         assert!(!format!("{stripe:?}").contains("made_up"));
     }
     for text in [

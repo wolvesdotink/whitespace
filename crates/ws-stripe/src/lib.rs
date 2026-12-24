@@ -39,6 +39,7 @@
 
 mod model;
 mod read;
+mod webhook;
 
 use std::fmt;
 use std::time::Duration;
@@ -52,6 +53,8 @@ use ws_core::ProviderError;
 use ws_fetch::{Answer, FetchError, HubClient, Method};
 use zeroize::Zeroizing;
 
+pub use crate::webhook::{MAX_AGE, WebhookSecret};
+
 /// Where Stripe answers.
 pub const API: &str = "https://api.stripe.com";
 
@@ -59,8 +62,9 @@ pub const API: &str = "https://api.stripe.com";
 /// at Stripe has to be set to the same one.
 pub const API_VERSION: &str = "2026-12-16.endive";
 
-/// The largest answer the client reads. A page of 100 refunds or movements
-/// stays far below it.
+/// The largest answer the client reads. A page of ten disputes stays below it,
+/// each with the 150,000 characters of evidence that Stripe takes, in German
+/// or English.
 pub const MAX_ANSWER_LEN: usize = 4 * 1024 * 1024;
 
 /// The time limit on one call, every request it takes included. The
@@ -122,6 +126,9 @@ pub enum SetupError {
     /// The key is not one of Stripe's for servers.
     #[error("the key does not begin with sk_test_, rk_test_, sk_live_ or rk_live_")]
     Key,
+    /// The webhook secret is none of Stripe's.
+    #[error("the webhook secret does not begin with whsec_")]
+    WebhookSecret,
     /// The base or the system's certificate roots are not usable.
     #[error("{0}")]
     Client(FetchError),
@@ -131,17 +138,21 @@ pub enum SetupError {
 pub struct Stripe {
     client: HubClient,
     key: SecretKey,
+    webhook_secrets: Vec<WebhookSecret>,
 }
 
 impl Stripe {
-    /// A client for the account of `key`. It reads the system's certificate
-    /// roots from disk.
+    /// A client for the account of `key`, which takes events signed with one
+    /// of `webhook_secrets`. The endpoint for the platform's own events and
+    /// the one for those of connected accounts have a secret each, and Stripe
+    /// signs with two while one replaces another. It reads the system's
+    /// certificate roots from disk.
     ///
     /// # Errors
     ///
     /// [`SetupError::Client`] if the system holds no certificate root.
-    pub fn new(key: SecretKey) -> Result<Self, SetupError> {
-        Self::with_base(API, key)
+    pub fn new(key: SecretKey, webhook_secrets: Vec<WebhookSecret>) -> Result<Self, SetupError> {
+        Self::with_base(API, key, webhook_secrets)
     }
 
     /// As [`Stripe::new`], for the server at `base`, which is `https`, or
@@ -150,9 +161,17 @@ impl Stripe {
     /// # Errors
     ///
     /// [`SetupError::Client`] also for any other base.
-    pub fn with_base(base: &str, key: SecretKey) -> Result<Self, SetupError> {
+    pub fn with_base(
+        base: &str,
+        key: SecretKey,
+        webhook_secrets: Vec<WebhookSecret>,
+    ) -> Result<Self, SetupError> {
         let client = HubClient::new(base).map_err(SetupError::Client)?;
-        Ok(Self { client, key })
+        Ok(Self {
+            client,
+            key,
+            webhook_secrets,
+        })
     }
 
     /// Reads `path`.

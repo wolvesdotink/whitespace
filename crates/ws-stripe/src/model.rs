@@ -1,10 +1,14 @@
 //! Stripe's objects, as far as the hub reads them, and what they are in the
 //! hub's words.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use ws_core::{
-    BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, ChargeId, Currency, Money,
-    ProviderError, Refund, RefundId, RefundStatus,
+    BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, Charge, ChargeId,
+    ConnectedAccountId, Currency, Dispute, DisputeId, DisputeStatus, Money, ProviderError, Refund,
+    RefundId, RefundStatus, SettledCharge, Transfer, TransferId, TransferReversal,
+    TransferReversalId,
 };
 
 use crate::{is_word, malformed};
@@ -26,6 +30,99 @@ fn unknown(word: String) -> String {
         word
     } else {
         "unreadable".to_owned()
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct List<T> {
+    pub(crate) data: Vec<T>,
+    pub(crate) has_more: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentCharge {
+    id: String,
+    amount: u64,
+    currency: String,
+    balance_transaction: Option<SentMovement>,
+    transfer_group: Option<String>,
+    created: i64,
+}
+
+impl SentCharge {
+    pub(crate) fn read(self) -> Read<Charge> {
+        let amount = money(self.amount, &self.currency)?;
+        let settled = self.balance_transaction.map(|moved| {
+            // Both amounts are in one currency only if the balance holds that
+            // of the charge.
+            let fee = u64::try_from(moved.fee).map_err(|_| malformed())?;
+            let fee = money(fee, &moved.currency)?;
+            if fee.currency() != amount.currency() || Ok(moved.amount) != i64::try_from(self.amount)
+            {
+                return Err(malformed());
+            }
+            Ok(SettledCharge {
+                fee,
+                balance_transaction_id: BalanceTransactionId::new(moved.id),
+            })
+        });
+        Ok(Charge {
+            id: ChargeId::new(self.id),
+            amount,
+            settled: settled.transpose()?,
+            transfer_group: self.transfer_group,
+            created_at: self.created,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentTransfer {
+    pub(crate) id: String,
+    amount: u64,
+    currency: String,
+    destination: String,
+    source_transaction: Option<String>,
+    transfer_group: Option<String>,
+    #[serde(default)]
+    metadata: HashMap<String, String>,
+    pub(crate) reversals: List<SentReversal>,
+}
+
+impl SentTransfer {
+    /// `None` for one the hub did not make: it names no charge or no group.
+    pub(crate) fn read(self) -> Read<Option<Transfer>> {
+        let (Some(source), Some(group)) = (self.source_transaction, self.transfer_group) else {
+            return Ok(None);
+        };
+        let reversals = self.reversals.data.into_iter().map(SentReversal::read);
+        Ok(Some(Transfer {
+            id: TransferId::new(self.id),
+            amount: money(self.amount, &self.currency)?,
+            destination: ConnectedAccountId::new(self.destination),
+            source_transaction: ChargeId::new(source),
+            transfer_group: group,
+            metadata: self.metadata.into_iter().collect(),
+            reversals: reversals.collect::<Result<_, _>>()?,
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentReversal {
+    id: String,
+    amount: u64,
+    currency: String,
+    transfer: String,
+}
+
+impl SentReversal {
+    pub(crate) fn read(self) -> Read<TransferReversal> {
+        Ok(TransferReversal {
+            id: TransferReversalId::new(self.id),
+            transfer_id: TransferId::new(self.transfer),
+            amount: money(self.amount, &self.currency)?,
+        })
     }
 }
 
@@ -96,6 +193,42 @@ impl SentMovement {
             fee: self.fee,
             currency: currency(&self.currency)?,
             source: self.source,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentDispute {
+    id: String,
+    amount: u64,
+    currency: String,
+    charge: String,
+    status: String,
+    balance_transactions: Vec<SentMovement>,
+}
+
+impl SentDispute {
+    pub(crate) fn read(self) -> Read<Dispute> {
+        let moved = self
+            .balance_transactions
+            .into_iter()
+            .map(SentMovement::read);
+        Ok(Dispute {
+            id: DisputeId::new(self.id),
+            charge_id: ChargeId::new(self.charge),
+            amount: money(self.amount, &self.currency)?,
+            status: match self.status.as_str() {
+                "warning_needs_response" | "warning_under_review" => DisputeStatus::Inquiry,
+                "warning_closed" => DisputeStatus::InquiryClosed,
+                "needs_response"
+                | "under_review"
+                | "appeal_needs_response"
+                | "appeal_under_review" => DisputeStatus::Open,
+                "won" => DisputeStatus::Won,
+                "lost" => DisputeStatus::Lost,
+                _ => DisputeStatus::Unknown(unknown(self.status)),
+            },
+            balance_transactions: moved.collect::<Result<_, _>>()?,
         })
     }
 }

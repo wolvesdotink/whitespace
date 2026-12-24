@@ -1,0 +1,12 @@
+{
+  "id": "trr_1Mio2eLkdIwHu7ixN5LPJS4a",
+  "object": "transfer_reversal",
+  "amount": 400,
+  "balance_transaction": "txn_1Mio2eLkdIwHu7ixosfrbjhW",
+  "created": 1678147568,
+  "currency": "usd",
+  "destination_payment_refund": "pyr_1Mio2eQ9PRzxEwkZYewpaIFB",
+  "metadata": {},
+  "source_refund": null,
+  "transfer": "tr_1Mio2dLkdIwHu7ixsUuCxJpu"
+}
