@@ -28,6 +28,7 @@ on:
       - crates/ws-ffi/**
       - crates/ws-crypto/**
       - crates/ws-protocol/**
+      - crates/ws-mls/**
       - crates/ws-video/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
@@ -62,6 +63,7 @@ on:
       - crates/ws-ffi/**
       - crates/ws-crypto/**
       - crates/ws-protocol/**
+      - crates/ws-mls/**
       - crates/ws-video/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
