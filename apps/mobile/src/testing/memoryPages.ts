@@ -219,7 +219,7 @@ export function memoryProjects(
       description: stored?.description ?? "",
       links: stored?.links ?? [],
       archived: stored?.archived === true,
-      isPrivate: stored?.isPublic !== true,
+      isPrivate: stored?.isPublic !== true || stored.pageRemoved === true,
       publicAt: stored?.publicAt ?? null,
       pageRemoved: stored?.pageRemoved === true,
     };

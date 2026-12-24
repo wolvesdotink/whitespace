@@ -11,7 +11,7 @@ import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { Project, ProjectEntry, Role } from "./api";
 import { editsWords, invites, offers, ROLE_WORDS } from "./roles";
-import { projectPageHref, projectPostsHref } from "./routes";
+import { membersPostsHref, projectPageHref, projectPostsHref } from "./routes";
 
 const WORDS = {
   loading: "project.loading",
@@ -136,6 +136,12 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
         <>
           {PROJECTS_OFFERED && (
             <Section title={intl.formatMessage({ id: "project.posts" })}>
+              {isPrivate && (
+                <WayToPage
+                  href={membersPostsHref(id)}
+                  label={intl.formatMessage({ id: "membersPosts.title" })}
+                />
+              )}
               <WayToPage
                 href={projectPostsHref(id)}
                 label={intl.formatMessage({ id: "projectPosts.title" })}

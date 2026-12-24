@@ -213,12 +213,16 @@ export async function readOwnComments(
  * Reads a page of the published comments of the post `postId` (hex),
  * oldest first, and verifies each with `viewer` (`verifyComments`). Only
  * the comments that pass are returned. Store `viewer` afterwards: the
- * call can advance its floor and add keys, pins and evidence.
+ * call can advance its floor and add keys, pins and evidence. With
+ * `asMember` the request is signed, and the hub also answers for a post in
+ * a private project of the caller's.
  */
-export async function readPostComments(
-  options: PostPageOptions,
-): Promise<CommentPage<PublishedComment>> {
-  const answer = await options.client.get("/comments/by-post/{post_id}", {
+export async function readPostComments({
+  asMember = false,
+  ...options
+}: PostPageOptions & { readonly asMember?: boolean }): Promise<CommentPage<PublishedComment>> {
+  const path = asMember ? "/comments/by-post/{post_id}/in-project" : "/comments/by-post/{post_id}";
+  const answer = await options.client.get(path, {
     path: { post_id: options.postId },
     ...pageRequest(options),
   });

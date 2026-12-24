@@ -53,7 +53,8 @@ export function useEntryItems(
             <>
               {!own && <LikeControl store={likes} postId={id} />}
               <CommentsLink postId={id} author={post.author} />
-              <ShareButton post={id} />
+              {/* An address is only for a post that everybody reads. */}
+              {post.readers !== "project" && <ShareButton post={id} />}
               {!own && (
                 <ReportMenu
                   postId={id}

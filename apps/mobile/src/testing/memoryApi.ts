@@ -734,6 +734,13 @@ export function memoryApi(
       return { ok: true, value: { posts: items, nextCursor } };
     },
     readPagePosts: (page, cursor) => api.readPostsOf(page, cursor),
+    readProjectPosts: async (project, cursor, membersOnly) => {
+      requests.push(`GET /posts/by-project/${project}`);
+      const { items, nextCursor } = page(state.posts.get(project) ?? [], cursor);
+      const readers: "project" | null = membersOnly ? "project" : null;
+      const posts = items.map((post) => (post.kind === "text" ? { ...post, readers } : post));
+      return { ok: true, value: { posts, nextCursor } };
+    },
     readPageFollowers: async (page) => {
       requests.push(`GET /social/pages/${page}`);
       return queued<number>("readPageFollowers") ?? { ok: true, value: state.followers.length };

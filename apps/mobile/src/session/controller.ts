@@ -165,7 +165,10 @@ export type Post =
       readonly publishedAt: number;
       /** Only of an own post, from the hub's list of those, which says it also of a page nobody reads now. */
       readonly places?: PostPlaces;
-      /** Who reads it, with `places`. Null while the hub has not said it of where the post shows now. */
+      /**
+       * Who reads it, with `places`. Null while the hub has not said it of where the post shows now.
+       * Of a post without `places` only "project": the account read it as a member of its project.
+       */
       readonly readers?: components["schemas"]["PostReaders"] | null;
     }
   /** A post that did not verify. The app shows that, and none of its content. */
@@ -630,11 +633,23 @@ export interface AccountApi {
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the posts of an organisation's or a project's page, each with its own author. */
   readPagePosts(page: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One page of the posts of a project as its members read them, also while nobody else does.
+   * With `membersOnly`, for a project that is not public, each says so. Signed.
+   */
+  readProjectPosts(
+    project: string,
+    cursor: string | null,
+    membersOnly: boolean,
+  ): Promise<Outcome<PostsPage>>;
   /** How many accounts follow an organisation or project this account is a member of. */
   readPageFollowers(page: string): Promise<Outcome<number>>;
   /**
    * One post, verified as the feed's posts are. An id that is not a post id
-   * gets the answer of a post that is gone without a request. Unsigned.
+   * gets the answer of a post that is gone without a request. Unsigned, and
+   * signed only once the hub serves everybody no such post: a member of a
+   * private project reads its posts, and the hub does not learn who opens a
+   * public one.
    */
   readPost(postId: string, signal: AbortSignal): Promise<Outcome<Post>>;
   /** One page of the explore sample, the same for everyone. Unsigned. */
@@ -2347,6 +2362,15 @@ export class SessionController {
       if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
       return verifyOthers(answer.data, author);
     };
+    /** The hub's answer for one post, as `readPost` asks. */
+    const getPost = async (postId: string, signal: AbortSignal) => {
+      const request = { path: { post_id: postId }, signal };
+      const answer = await hub.get("/posts/{post_id}", request);
+      if (answer.ok || account === "" || problemOf(answer.error).kind !== "post_gone") {
+        return { answer, asMember: false };
+      }
+      return { answer: await hub.get("/posts/{post_id}/in-project", request), asMember: true };
+    };
     const hubHost = new URL(env.hub.baseUrl).hostname;
     const elsewhere = (address: string) => new URL(address).hostname !== hubHost;
     /** The image store's `gate` for a download, told whether the provider is a storage node. */
@@ -2362,7 +2386,7 @@ export class SessionController {
      */
     const openRecording: PostMedia["open"] = async (postId, original, signal, gate) => {
       const failed = (failure: RecordingFailure) => ({ kind: "failed", failure }) as const;
-      const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
+      const { answer } = await getPost(postId, signal);
       if (!answer.ok) {
         const { kind } = problemOf(answer.error);
         if (kind === "sign_in_required") return failed("signed_in_only");
@@ -2727,6 +2751,16 @@ export class SessionController {
       readPostsOf: async (other, cursor) =>
         other === account ? api.readPosts(cursor) : readPostsAt(other, cursor, other),
       readPagePosts: (page, cursor) => readPostsAt(page, cursor, null),
+      readProjectPosts: async (project, cursor, membersOnly) => {
+        const answer = await hub.get("/posts/by-project/{project}", {
+          path: { project },
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const page = await verifyOthers(answer.data, null);
+        if (!page.ok || !membersOnly) return page;
+        return { ok: true, value: { ...page.value, posts: page.value.posts.map(ofMembers) } };
+      },
       readPageFollowers: async (page) => {
         const answer = await hub.get("/social/pages/{page}", { path: { page } });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
@@ -2734,14 +2768,15 @@ export class SessionController {
       },
       readPost: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: false, problem: { kind: "post_gone" } };
-        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
+        const { answer, asMember } = await getPost(postId, signal);
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         const { directory } = answer.data;
         const page = await verifyOthers({ posts: [answer.data], directory }, null);
         if (!page.ok) return page;
         // Only the post asked for stands for it.
         const post = page.value.posts.find((shown) => shown.id === postId);
-        return { ok: true, value: post ?? { id: postId, kind: "unverified" } };
+        if (post === undefined) return { ok: true, value: { id: postId, kind: "unverified" } };
+        return { ok: true, value: asMember ? ofMembers(post) : post };
       },
       readExplore: async (cursor) => {
         const answer = await hub.get("/posts/explore", {
@@ -3589,19 +3624,18 @@ export class SessionController {
       const viewer =
         this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
       if (viewer === null) return unexpected;
+      const options = { client: hub, viewer, postId, signal, ...(cursor !== null && { cursor }) };
+      const gone = (error: ApiError) =>
+        error.kind === "problem" && error.status === 404 && error.is("post_not_found");
       const read = hidden ? env.core.readHiddenComments : env.core.readPostComments;
-      const page = await read({
-        client: hub,
-        viewer,
-        postId,
-        signal,
-        ...(cursor !== null && { cursor }),
-      });
+      let page = await read(options);
+      // Signed only then, for the reason `readPost` gives.
+      if (!page.ok && !hidden && account !== "" && gone(page.error)) {
+        page = await env.core.readPostComments({ ...options, asMember: true });
+      }
       if (!page.ok) {
         const { error } = page;
-        if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
-          return { ok: true, value: null };
-        }
+        if (gone(error)) return { ok: true, value: null };
         return { ok: false, problem: problemOf(error, hidden ? "signed" : undefined) };
       }
       if (!live() || this.#othersPins !== viewer) return unexpected;
@@ -4232,6 +4266,10 @@ function versionsIn(
     return () => [];
   }
 }
+
+/** A post that the account read as a member of its project, when nobody else does. */
+const ofMembers = (post: Post): Post =>
+  post.kind === "text" ? { ...post, readers: "project" } : post;
 
 /** Reads what to play of `playback`, which verified, and says how to load it. */
 async function readRecording(
