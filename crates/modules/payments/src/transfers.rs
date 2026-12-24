@@ -257,10 +257,17 @@ pub(crate) fn task() -> Task {
 }
 
 async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    let pool = state.pool();
     let Some(service) = state.extension::<PaymentService>() else {
+        let any = sqlx::query_scalar("SELECT EXISTS (SELECT FROM payments.payments)");
+        let any: Result<bool, _> = any.fetch_one(pool).await;
+        if any.is_ok_and(|any| any) {
+            warn!(
+                "payments: this hub has payments, and this worker has no provider: none moves on"
+            );
+        }
         return TaskExit::NothingToRun;
     };
-    let pool = state.pool();
     loop {
         let step = async {
             let sent = transfer_step(pool, service, clock(pool).await?).await?;

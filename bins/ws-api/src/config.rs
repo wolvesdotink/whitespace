@@ -28,6 +28,8 @@
 //! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
 //! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
 //! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
+//! | `WS_STRIPE_KEY`, `WS_STRIPE_WEBHOOK_SECRETS`, `WS_STRIPE_LIVE`, `WS_PAYMENTS_APP_URL` | unset: no payments | The payment provider. See [`Config::payments`] |
+//! | `WS_PAYMENTS_GIVER_CAP_CENTS`, `WS_PAYMENTS_RECIPIENT_CAP_CENTS`, `WS_PAYMENTS_RESERVE_CENTS`, `WS_PAYMENTS_PAYOUT_FROM_CENTS` | 25000, 100000, 50000, 2500 | The limits of payments. See [`Config::payments`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -60,6 +62,7 @@ use std::time::Duration;
 use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
+use ws_app::payments::Payments;
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
@@ -558,6 +561,9 @@ pub struct Config {
     /// The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings: the
     /// senders of pushes, which here only check where a device registers.
     pub push: PushSenders,
+    /// The `WS_STRIPE` and `WS_PAYMENTS` settings. Without them the hub takes
+    /// no payments.
+    pub payments: Payments,
     /// `WS_TRANSCODER_URLS`: the servers that make smaller versions of videos.
     /// `None` leaves each video as it was uploaded.
     pub transcoders: Option<Transcoders>,
@@ -671,6 +677,8 @@ impl Config {
         let audience = audience(vars, &root_key)?;
         let certificates = certificates(vars)?;
         let media_key = media_key(vars, &root_key)?;
+        let legal_texts = legal_texts(vars)?;
+        let payments = Payments::from_vars(vars, legal_texts.as_ref())?;
         Ok(Self {
             common,
             audience,
@@ -684,7 +692,7 @@ impl Config {
             egress: vars
                 .get("WS_FETCH_SOCKET")
                 .map_or(Egress::Own, |path| Egress::Process(path.into())),
-            legal_texts: legal_texts(vars)?,
+            legal_texts,
             sign_up: sign_up(vars)?,
             video_stories: video_stories(vars)?,
             root_key,
@@ -708,6 +716,7 @@ impl Config {
             )?,
             first_owner: first_owner(vars)?,
             push: PushSenders::from_vars(vars)?,
+            payments,
             transcoders: transcoders(vars)?,
         })
     }
@@ -2457,9 +2466,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 12 shared and
+        // Every variable whose README default is a value: 17 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 19);
+        assert_eq!(checked, 24);
     }
 
     #[test]

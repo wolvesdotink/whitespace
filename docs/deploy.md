@@ -135,6 +135,19 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 
 After each change here, copy `~/whitespace-keys` to the second disk again, or a later `pack` from that copy switches the part off. Then run `pack` and the commands after it as for a renewal, without `certify`. For the comment reviewer, carry `database` to its server in the same way too: that server tells you of a comment that waits, and only if its own site file names the reviewer.
 
+### Payments
+
+**Not for a hub with people on it yet.** [Decision 0006](decisions/0006-money.md) lists what a test account has to show first, and what the lawyer and the tax adviser have to answer before a live one. A hub without the key takes no payments and shows no way to give any. With a test key everybody on the hub sees the way to give, and no money moves.
+
+**Set no key on any hub before support for organisations, support for projects and monthly support have a setting of their own that is off.** Today one key opens all three at once, and each waits for an answer of its own.
+
+1. Set the Stripe account up as [`crates/ws-stripe`](../crates/ws-stripe/README.md) says, with both webhook endpoints at `https://<HUB_HOST>/payments/webhook`.
+2. Write the key into `~/whitespace-keys/secrets/stripe.key` on the offline machine, and the signing secrets of both endpoints into `stripe.webhooks` beside it, one on each line. To change a secret without losing an event, add the new one as a line of its own, and take the old one out once Stripe no longer signs with it.
+3. Put `support.en.md`, `support.de.md` or both into the legal texts. Neither process starts with a key and without this text.
+4. Run `pack` and the commands after it as for a renewal, without `certify`.
+
+A live key works only with `WS_STRIPE_LIVE=on` in the site file. The limits have defaults, see `WS_PAYMENTS_` in the table of settings in the README.
+
 ### Smaller versions of videos
 
 A video plays as it was uploaded, and on a slow line it stops again and again. A server of its own makes smaller versions ([decision 0008](decisions/0008-transcoding-service.md)). `infra/` declares it and rents none: rent one when that is worth its price to you.
@@ -458,6 +471,14 @@ If both were lost, start with the database. Switch the old database server off f
 
 `infra/` refuses to replace the database server or a volume, on purpose. For a lost server that still exists there, rebuild it in the console and set it up; for a volume that is gone, `tofu state rm` it and apply. The database server's rebuild protection refuses the rebuild at first: lift it in the console, and the next `tofu apply` sets it again. A new server or volume has a new address or id. Correct `DATABASE_IP`, `APP_IPS` and the volumes in the site file, pack again and carry both folders over before `setup.sh`, and correct the DNS if the hub's public address changed.
 
+**On a hub that takes payments, look at Stripe before `ws@worker` starts.** A restore can lose the last minute, and with it transfers that the hub had just sent, which the worker could then send a second time. No setting stops the transfers alone, so leave the whole worker off: run `systemctl stop ws@worker` on a hub server that still runs before you restore the database, and restore a lost hub server with `setup.sh hub` instead of `setup.sh hub worker`. Then compare the newest transfers in Stripe's dashboard with those the hub knows, on the database server:
+
+```sh
+runuser -u postgres -- psql whitespace -c "SELECT id AS intent, transfer_id, payment_id, state FROM payments.transfer_intents ORDER BY sent_at DESC LIMIT 50"
+```
+
+A transfer at Stripe names its `intent` in its metadata. If the hub has that intent, the worker finds the transfer itself, also when `transfer_id` is empty here. If it does not, reverse the transfer in the dashboard, since the hub makes it again. Then run `setup.sh hub worker` without `RESTORE`.
+
 The hub can be away for days or weeks: it keeps every photo whose post still exists and shows them again a few minutes after the start, while stories that ended and photos that were deleted go at the start.
 
 Rehearse this twice a year on two fresh servers with a Storage Box snapshot, and delete the servers afterwards. A backup nobody has restored is a guess.
@@ -487,7 +508,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 
 ## Decisions
 
-- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys and the reviewer's token. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
+- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys, the reviewer's token and what payments need. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
 - **systemd units, not containers.** Five programs on two servers, and a sixth on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.

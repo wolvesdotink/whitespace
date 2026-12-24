@@ -63,7 +63,7 @@ pack)
   for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}" "${!ORDERS_@}"; do
     case $name in
     # Both servers get the site file.
-    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | ORDERS_PASSWORD)
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | ORDERS_PASSWORD)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
   done
@@ -95,6 +95,16 @@ pack)
     push+=$'\n'"WS_GOOGLE_PUSH_SERVICE_ACCOUNT=$(base64 -w0 "$dir/secrets/google.json")"
   else
     echo "off: pushes to Android phones. $dir/secrets/google.json is missing or empty"
+  fi
+  pay=
+  if has stripe.key; then
+    has stripe.webhooks || stop "$dir/secrets/stripe.webhooks is missing or empty, and payments need it"
+    pay="WS_STRIPE_KEY=$(secret stripe.key)"$'\n'"WS_STRIPE_WEBHOOK_SECRETS=$(grep . "$dir/secrets/stripe.webhooks" | paste -sd,)"
+    pay+=$'\n'"WS_PAYMENTS_APP_URL=https://$APP_HOST"
+  elif [ "${WS_STRIPE_LIVE:-off}" != off ]; then
+    stop "the site file has WS_STRIPE_LIVE, and $dir/secrets/stripe.key is missing or empty"
+  else
+    echo "off: payments. $dir/secrets/stripe.key is missing or empty"
   fi
   reviewer=
   if [ -n "${WS_REVIEWER_URL:-}" ]; then
@@ -147,15 +157,17 @@ WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
 WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || grep . "$dir/secrets/franking.retired" | paste -sd,)
 $(settings ^WS_ | grep -vE '^WS_(REVIEWER|WEB_PUSH)_' || true)
 $push
+$pay
 EOF
   printf '{"providers": [{"identity_key": "%s", "addresses": ["https://%s/hosted-storage"]}]}\n' \
     "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"
   cat >"$dir/hub/worker.env" <<EOF
 $database_url
 WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
-$(settings '^WS_(APPLE_PUSH|DATABASE|LOG|REPORTER)_')
+$(settings '^WS_(APPLE_PUSH|DATABASE|LOG|PAYMENTS|REPORTER|STRIPE)_')
 $reviewer
 $push
+$pay
 EOF
   secret files.password >"$dir/hub/restic.password"
   secret database.password >"$dir/database/database.password"
