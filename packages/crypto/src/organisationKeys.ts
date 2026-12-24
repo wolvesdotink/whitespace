@@ -9,11 +9,13 @@ import {
   type OrganisationKey,
   type Session,
   systemClock,
+  unixSeconds,
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { CryptoError } from "./errors.ts";
+import { hubTime, type Voice } from "./publish.ts";
 import type { SecretStore } from "./store.ts";
 
 /** `voice` signs what an organisation publishes. `root` says which voice key counts. */
@@ -334,14 +336,22 @@ export class OrganisationKeys {
    * organisation its identity. What a set-up makes meanwhile stays as well.
    */
   async receive(organisation: string): Promise<HeldKeys> {
+    await this.#receive(organisation);
+    return this.read(organisation);
+  }
+
+  /** What `receive` does. It answers the hub's time, or this device's if the hub names none. */
+  async #receive(organisation: string): Promise<number> {
     const { session } = this.#options;
     if ((await this.read(organisation)).unfinished) await this.#settle(organisation);
     // The answer says nothing about a key that came to this device after it.
     const before = (await this.#stored()).organisations[organisation] ?? NOTHING;
     const query = { organisation };
-    const { shares } = need(await this.#client.get("/identity/key-shares", { query }));
+    const answer = await this.#client.get("/identity/key-shares", { query });
+    const { shares } = need(answer);
+    const now = (answer.ok ? hubTime(answer.headers) : null) ?? this.#clock();
     if (shares.length === 0) await this.#nameReceivingKey();
-    if (before.unfinished) return this.read(organisation);
+    if (before.unfinished) return now;
     const came = shares.map((share) => ({ share, bytes: fromBase64(share) }));
     const kindOf = (bytes: Uint8Array): KeyKind => (bytes[5] === 2 ? "root" : "voice");
     if (!came.some(({ bytes }) => kindOf(bytes) === "voice")) {
@@ -383,7 +393,25 @@ export class OrganisationKeys {
         need(await this.#client.delete("/identity/key-shares", { query: dropped }));
       }
     }
-    return this.read(organisation);
+    return now;
+  }
+
+  /**
+   * The voice of `organisation` for one post, for `PublishOptions.voice`: it
+   * takes what the hub shares with this device now, as `receive` does, so a
+   * key that was replaced signs nothing more. `null` if this device has none.
+   */
+  async voice(organisation: string): Promise<Voice | null> {
+    const now = await this.#receive(organisation);
+    const { keys, unfinished } = (await this.#stored()).organisations[organisation] ?? NOTHING;
+    if (keys.voice === undefined || unfinished) return null;
+    const key = this.#open(organisation, keys.voice);
+    try {
+      const session = key.session(this.#options.session);
+      return { session, createdAt: unixSeconds(now - (now % 60)) };
+    } finally {
+      key.dispose();
+    }
   }
 
   /**

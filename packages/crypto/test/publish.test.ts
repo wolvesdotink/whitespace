@@ -10,6 +10,7 @@ import {
   abandonPost,
   type Clock,
   fromBase64,
+  fromHex,
   loadCrypto,
   MemoryPendingStore,
   type PendingPost,
@@ -20,7 +21,9 @@ import {
   revisePost,
   type SavePending,
   type Session,
+  toHex,
   unixSeconds,
+  type Voice,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import {
@@ -104,6 +107,7 @@ function harness(
   images: readonly Uint8Array[] = [first, second],
   hubClock: number = now,
   file?: Blob,
+  voice?: () => Promise<Voice | null>,
 ): Harness {
   const world = new World(hubClock);
   const drafts = new Drafts();
@@ -126,6 +130,7 @@ function harness(
       bytes: async (id) => byId.get(id) ?? file ?? new Uint8Array(),
       save,
       ...(signal !== undefined && { signal }),
+      ...(voice !== undefined && { voice }),
     });
   return {
     world,
@@ -1011,6 +1016,136 @@ describe("the hub's post answers", () => {
       ok: false,
       fault: { code: "post_signed" },
     });
+  });
+});
+
+describe("a post by an organisation", () => {
+  const organisation = "0e".repeat(16);
+  const north = (images: readonly Uint8Array[], text?: string) => ({
+    ...draftWith(images, text),
+    organisation,
+  });
+  /** A device to which the hub shares another voice key at each question. */
+  const speaking = () => {
+    const keyIds: string[] = [];
+    const voice = async () => {
+      const key = crypto.generateVoiceKey(fromHex(organisation));
+      keyIds.push(toHex(key.keyId));
+      return { session: key.session(session), createdAt: unixSeconds(now - 3600) };
+    };
+    return { keyIds, voice };
+  };
+  const hexOf = (envelope = "") => toHex(fromBase64(envelope));
+
+  test("its key signs the manifest and the post, and its account takes the uploads", async () => {
+    const { keyIds, voice } = speaking();
+    const { world, run } = harness(undefined, undefined, undefined, voice);
+    const { pending } = expectPublished(await run(prepared(north([first, second]))));
+    expect(keyIds).toHaveLength(1);
+    const signed = [hexOf(pending.manifest?.envelope), hexOf(pending.post?.envelope)];
+    for (const envelope of signed) {
+      expect(envelope).toContain(keyIds[0]);
+      expect(envelope).toContain(organisation);
+      expect(envelope).toContain((now - 3600).toString(16).padStart(16, "0"));
+    }
+    const media = world.requests.filter(({ url }) => url.startsWith("/media/"));
+    expect(media).toHaveLength(3);
+    for (const { url } of media) expect(url).toContain(`?organisation=${organisation}`);
+  });
+
+  test.each([["PUT /media/manifests/"], ["PUT /posts/"]])(
+    "after a key that ended, %s goes again with the one that took its place",
+    async (step) => {
+      const { keyIds, voice } = speaking();
+      const { world, run } = harness(undefined, undefined, undefined, voice);
+      world.once(step, () => problem(403, "wrong_signer"));
+      const { pending } = expectPublished(await run(prepared(north([first, second]))));
+      expect(keyIds).toHaveLength(2);
+      for (const signed of [pending.manifest, pending.post]) {
+        expect(hexOf(signed?.envelope)).toContain(keyIds[1]);
+      }
+      expect(world.manifests.size).toBe(1);
+      expect(world.sent("POST provider:/v1/uploads")).toHaveLength(2);
+    },
+  );
+
+  test("a key that the hub refuses twice, or that the device lacks, stops it with nothing signed", async () => {
+    const twice = harness([], undefined, undefined, speaking().voice);
+    for (let i = 0; i < 2; i += 1) {
+      twice.world.once("PUT /posts/", () => problem(403, "wrong_signer"));
+    }
+    const none = harness([], undefined, undefined, async () => null);
+    for (const { run } of [twice, none]) {
+      expect(await run(prepared(north([], "Words.")))).toMatchObject({
+        kind: "refused",
+        refusal: { code: "voice_key_ended" },
+        pending: { post: null },
+      });
+    }
+  });
+
+  test("one that the hub may hold is not signed again", async () => {
+    const { voice } = speaking();
+    const { world, run, again } = harness([], undefined, undefined, voice);
+    world.lose("PUT /posts/");
+    const lost = await run(prepared(north([], "Words.")));
+    world.once("PUT /posts/", () => problem(403, "wrong_signer"));
+    expect(await again()).toMatchObject({
+      kind: "refused",
+      refusal: { code: "voice_key_ended" },
+      pending: { post: { id: "pending" in lost ? lost.pending.post?.id : null } },
+    });
+    expect(world.sent("PUT /posts/")).toHaveLength(2);
+  });
+
+  test("whoever may no longer act for it is told so, and has nothing to give up", async () => {
+    const { voice } = speaking();
+    const { world, run, abandon } = harness(undefined, undefined, undefined, voice);
+    world.once("PUT /posts/", () => problem(403, "wrong_account"));
+    const refusal = { code: "wrong_account" };
+    expect(await run(prepared(north([first, second])))).toMatchObject({ refusal });
+    const left = () => problem(404, "organisation_not_found");
+    world.once("DELETE /media/manifests/", left);
+    expect(await abandon()).toEqual({ kind: "abandoned" });
+    world.once("POST /media/grants", left);
+    expect(await run(prepared(north([first])))).toMatchObject({ refusal });
+    // Its registration may still arrive, so an abandon first sends it again.
+    const late = harness(undefined, undefined, undefined, voice);
+    late.world.lose("PUT /media/manifests/");
+    await late.run(prepared(north([first, second])));
+    late.world.once("PUT /media/manifests/", left);
+    expect(await late.abandon()).toEqual({ kind: "abandoned" });
+  });
+
+  test("abandoning finds one that only its members read", async () => {
+    const { world, drafts, run, abandon } = harness([], undefined, undefined, speaking().voice);
+    world.lose("PUT /posts/");
+    await run(prepared(north([], "Words.")));
+    world.once("GET /posts/", () => problem(404, "post_not_found"));
+    const postId = drafts.current().post?.id;
+    expect(await abandon()).toEqual({ kind: "published", postId });
+    for (const { url } of world.sent("GET /posts/own")) {
+      expect(url).toContain(`organisation=${organisation}`);
+    }
+  });
+
+  test("a change of the author uploads for the new one and gives up what the other had", async () => {
+    const { voice } = speaking();
+    const { world, drafts, run } = harness(undefined, undefined, undefined, voice);
+    world.once("PUT /posts/", () => problem(422, "invalid_format", { block: 0 }));
+    await run(prepared(north([first, second])));
+    const revised = revisePost(crypto, drafts.current(), draftWith([first, second]));
+    if (!revised.ok) throw new Error(revised.fault.code);
+    const before = world.requests.length;
+    expect(await drafts.save(revised.pending)).toBe(true);
+    expectPublished(await run(revised.pending));
+    const media = world.requests.slice(before).filter(({ url }) => url.startsWith("/media/"));
+    expect(media.map(({ method, url }) => [method, url.includes("?organisation=")])).toEqual([
+      ["DELETE", true],
+      ["POST", false],
+      ["POST", false],
+      ["PUT", false],
+    ]);
   });
 });
 

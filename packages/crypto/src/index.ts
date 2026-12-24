@@ -201,6 +201,7 @@ export {
   type SavePending,
   type UploadRefusalCode,
   type UploadState,
+  type Voice,
 } from "./publish.ts";
 export {
   type CaseCommentRead,
