@@ -4659,6 +4659,7 @@ dependencies = [
  "ws-profiles",
  "ws-projects",
  "ws-protocol",
+ "ws-shield",
  "ws-social",
  "ws-staff",
  "ws-storage",
@@ -5315,6 +5316,19 @@ dependencies = [
  "tokio",
  "ws-fetch",
  "ws-s3",
+]
+
+[[package]]
+name = "ws-shield"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "ws-core",
+ "ws-fetch",
+ "zeroize",
 ]
 
 [[package]]

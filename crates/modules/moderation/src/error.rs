@@ -44,6 +44,8 @@ pub(crate) enum Code {
     OrderEntered,
     OrderNotFound,
     OrderUndecided,
+    CaseChanged,
+    KnownImage,
 }
 
 impl Code {
@@ -84,6 +86,8 @@ impl Code {
             Self::OrderEntered => "order_entered",
             Self::OrderNotFound => "order_not_found",
             Self::OrderUndecided => "order_undecided",
+            Self::CaseChanged => "case_changed",
+            Self::KnownImage => "known_image",
         }
     }
 
@@ -91,7 +95,8 @@ impl Code {
     /// 400, a report, a decision or a complaint that parses but breaks a
     /// rule 422, as does a reversal this version cannot make,
     /// what does not exist 404, a case or a complaint decided before and a
-    /// decision the records do not allow 409, a deleted account 410,
+    /// decision the records do not allow 409, as is a known picture that the
+    /// caller did not say it expects, a deleted account 410,
     /// and a report of an account whose reports are set aside 403.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
@@ -125,6 +130,8 @@ impl Code {
             | Self::NoPriorSuspension
             | Self::SuspensionNotRunning
             | Self::OrderUndecided
+            | Self::CaseChanged
+            | Self::KnownImage
             | Self::YearNotOver => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
             Self::ReportsSetAside => StatusCode::FORBIDDEN,
@@ -211,6 +218,18 @@ impl From<LookupError> for Failure {
             LookupError::HubKeyUnusable(_) | LookupError::Busy => {
                 Self::Internal("a lookup of posts or standings failed otherwise")
             }
+        }
+    }
+}
+
+/// `failure` as the modules read it that ask through a trait of ws-core.
+pub(crate) fn lookup(failure: Failure) -> LookupError {
+    match failure {
+        Failure::Database(err) => LookupError::Database(err),
+        Failure::Busy => LookupError::Busy,
+        Failure::Internal(what) => LookupError::Internal(what),
+        Failure::Refused { .. } | Failure::Problem(_) => {
+            LookupError::Internal("holding content was refused")
         }
     }
 }

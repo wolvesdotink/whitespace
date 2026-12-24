@@ -323,11 +323,19 @@ export class StaffClient {
    * one the hub serves to nobody else, as the `fetch` of `downloadImage`,
    * which checks the bytes: a refusal is an answer with the hub's status, and
    * it rejects without one. In the staff log it shares the `case_read` of the
-   * case's other reads.
+   * case's other reads. One that a list of known pictures knows, by the case's
+   * `known_images`, comes only when `known` says so, and each such read writes
+   * `match_view`.
    */
-  async caseImage(caseId: string, contentId: string, signal?: AbortSignal): Promise<Response> {
+  async caseImage(
+    caseId: string,
+    contentId: string,
+    signal?: AbortSignal,
+    known = false,
+  ): Promise<Response> {
     const answer = await this.#client.get("/moderation/cases/{case_id}/images/{content_id}", {
       path: { case_id: caseId, content_id: contentId },
+      ...(known && { query: { known } }),
       ...withSignal(signal),
     });
     if (answer.ok) return answer.data;
@@ -342,14 +350,17 @@ export class StaffClient {
    * none. Nothing signed names these bytes, so whoever shows them says that
    * they are a preview. Rejects without an answer and on any other refusal.
    * In the staff log it shares the `case_read` of the case's other reads.
+   * `known` is that of `caseImage`.
    */
   async casePreview(
     caseId: string,
     contentId: string,
     signal?: AbortSignal,
+    known = false,
   ): Promise<Uint8Array | null> {
     const answer = await this.#client.get("/moderation/cases/{case_id}/previews/{content_id}", {
       path: { case_id: caseId, content_id: contentId },
+      ...(known && { query: { known } }),
       ...withSignal(signal),
     });
     if (answer.ok) return new Uint8Array(await answer.data.arrayBuffer());
@@ -528,6 +539,20 @@ export class StaffClient {
     return this.#client.post("/moderation/cases/{case_id}/decision", {
       path: { case_id: caseId },
       body: decision,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/cases/{case_id}/notice`: lets the author read the removal
+   * of a known picture before its time. For an owner. A repeat changes nothing.
+   */
+  tellAuthor(
+    caseId: string,
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/cases/{case_id}/notice"> {
+    return this.#client.post("/moderation/cases/{case_id}/notice", {
+      path: { case_id: caseId },
       ...withSignal(signal),
     });
   }

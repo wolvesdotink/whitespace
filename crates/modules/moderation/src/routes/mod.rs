@@ -31,13 +31,13 @@ pub use bodies::{
     CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile,
     CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
     CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport,
-    NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReporterRecord, ReviewStatement,
-    Statement, StatementList, StatementOrganisation, StatementProject, StatementReview,
-    SuspensionEnd, Unfounded,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, HeldEntry,
+    HeldList, KnownImageView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision,
+    NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd, OtherRead, OwnOrganisationReport,
+    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    ReporterRecord, ReviewStatement, Statement, StatementList, StatementOrganisation,
+    StatementProject, StatementReview, SuspensionEnd, Unfounded,
 };
 pub use orders::{
     NamedContent, NewOrder, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
@@ -49,9 +49,9 @@ pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};
 /// The routes, with their rate limit classes: a report, an appeal and a
 /// complaint are `report`, a budget per account, so one person cannot
 /// flood the queue; the staff routes are `staff`, spent against the
-/// client address as every staff route; the author's statements and the
-/// reporter's reports are `account_read`, as every signed read of the
-/// caller's own records. A report without an account is `open_report`, spent
+/// client address as every staff route; the author's statements, what of
+/// theirs waits for a check and the reporter's reports are `account_read`,
+/// as every signed read of the caller's own records. A report without an account is `open_report`, spent
 /// against the client address, and so is a complaint with its code, which a
 /// moderator reads too; the read by the code is `post_read`, as other
 /// unsigned reads by an id. The published transparency numbers are
@@ -96,9 +96,14 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_request)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
+        .routes(limited(LimitClass::Staff, routes!(staff::tell_author)))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_statements),
+        )))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(people::list_held),
         )))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,
@@ -196,7 +201,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
     })
 }
 
-fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
+pub(crate) fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
     Ok(store::Restrictions {
         state,
         posts: posts(state)?,

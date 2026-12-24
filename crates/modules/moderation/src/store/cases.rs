@@ -7,15 +7,16 @@ use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, CollaborationRequests, CommentStanding, HeldComment, HeldManifest, HeldPage,
     HeldPicture, HeldPost, HeldProfile, HeldRequest, HeldStory, LookupError, ManifestRecords,
-    PagePictures, PageWords, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
-    PublishedProfiles, PublishedStories, RequestWords, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffResource,
+    MatchedImage, PagePictures, PageWords, ProfileWords, PublishedComments, PublishedPages,
+    PublishedPosts, PublishedProfiles, PublishedStories, RequestWords, StaffAction, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided, left_to};
 use super::decisions::{Decided, account_ids, decision_of};
 use super::earlier::{Earlier, earlier};
+use super::known::matched;
 use super::orders::{Which, orders};
 use super::unfounded::{records, unfounded};
 use super::{
@@ -50,10 +51,11 @@ pub(crate) const NO_DEADLINE: i64 = i64::MAX - 1;
 /// When a case is due that no order names: after every order.
 pub(crate) const NO_ORDER: i64 = i64::MAX;
 
-/// A position in the queue: when the case is due, whether a report of it names
-/// an urgent category, whether one says `illegal`, and its seq. The queue sorts
-/// by the first, then by the second, urgent before the rest, then by the third,
-/// `illegal` before the rest, then by the fourth.
+/// A position in the queue: when the case is due, whether it is urgent, since a
+/// report of it names an urgent category or it has a known picture, whether a
+/// report says `illegal`, and its seq. The queue sorts by the first, then by the
+/// second, urgent before the rest, then by the third, `illegal` before the rest,
+/// then by the fourth.
 pub(crate) type Position = (i64, bool, bool, i64);
 
 /// The position after every order and every urgent case.
@@ -77,7 +79,9 @@ pub(crate) async fn queue(
                               JOIN moderation.orders o USING (order_id)
                               WHERE n.case_id = c.case_id), $7) AS due,
                     EXISTS (SELECT FROM moderation.reports r
-                            WHERE r.case_id = c.case_id AND r.category = ANY($1)) AS urgent,
+                            WHERE r.case_id = c.case_id AND r.category = ANY($1))
+                        OR EXISTS (SELECT FROM moderation.known_images k
+                                   WHERE k.case_id = c.case_id) AS urgent,
                     EXISTS (SELECT FROM moderation.reports r
                             WHERE r.case_id = c.case_id AND r.ground = 'illegal') AS illegal
              FROM moderation.cases c WHERE c.state = 'open')
@@ -167,6 +171,8 @@ pub(crate) struct Case {
     pub(crate) author_organisation: Option<String>,
     /// The orders that name the content.
     pub(crate) orders: Vec<OrderView>,
+    /// The pictures of the content that a list of known pictures knows.
+    pub(crate) known_images: Vec<MatchedImage>,
     /// See [`removals_by_owners`]; 0 for a closed case and an appeal.
     pub(crate) owner_removals: i64,
     /// Who decides the open complaints if the reader made the decision, see
@@ -276,6 +282,7 @@ pub(crate) async fn read_case(
         earlier: None,
         author_organisation: None,
         orders: orders(&mut tx, Which::OfCase(&case_id)).await?,
+        known_images: matched(&mut tx, case_id).await?,
         owner_removals: 0,
         complaints_left_to: Vec::new(),
     };

@@ -30,7 +30,8 @@
 //! store keeps them with an accepted verdict, under the same four, for the
 //! posts module, which checks the aspect ratio of each image block against
 //! the size and serves the hints with the post. The preview is kept only for an
-//! image on a storage node, see `store::publish`.
+//! image on a storage node, see `store::publish`. The fingerprints go to the
+//! list of known pictures of a hub that has one, see `crate::known`.
 //!
 //! Where the work runs. A registration scans its objects one after the
 //! other. For an object without a kept verdict it waits, inside the
@@ -80,6 +81,18 @@ pub const SCAN_SLOTS: usize = 2;
 /// Revision 3 keeps the display hints with every accepted verdict.
 pub const SCANNER_REVISION: u32 = 3;
 
+/// What a scan derives from an image it accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// The display hints.
+    pub hints: DisplayHints,
+    /// The preview.
+    pub preview: Preview,
+    /// What a list of known pictures is asked with, see
+    /// [`ws_imaging::Derived::fingerprints`].
+    pub fingerprints: Vec<[u8; 32]>,
+}
+
 /// Scans the bytes of one object. The module runs it on a blocking thread.
 pub trait Scanner: Send + Sync + 'static {
     /// Names the scanner and every setting that changes its verdicts. The
@@ -92,19 +105,15 @@ pub trait Scanner: Send + Sync + 'static {
     /// bytes of an object.
     fn max_input_bytes(&self) -> u64;
 
-    /// Scans `bytes`, declared as `declared`, and derives the display hints
-    /// and the preview of an image it accepts. Synchronous and CPU-bound.
+    /// Scans `bytes`, declared as `declared`, and derives what an image it
+    /// accepts shows. Synchronous and CPU-bound.
     ///
     /// # Errors
     ///
     /// [`DeriveError::Refused`] with the scanner's [`Refusal`], or another
     /// [`DeriveError`] for a defect of the scanner, of which the hub keeps
     /// no verdict.
-    fn scan(
-        &self,
-        bytes: &[u8],
-        declared: ImageType,
-    ) -> Result<(DisplayHints, Preview), DeriveError>;
+    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<Shown, DeriveError>;
 
     /// The smaller versions of a JPEG this scanner accepted, the largest
     /// first, see [`MediaProcessor::renditions`]. Synchronous and CPU-bound. A
@@ -159,13 +168,13 @@ impl Scanner for ImageScanner {
         u64::try_from(self.processor.limits().max_input_bytes).unwrap_or(u64::MAX)
     }
 
-    fn scan(
-        &self,
-        bytes: &[u8],
-        declared: ImageType,
-    ) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<Shown, DeriveError> {
         let derived = self.processor.derive(bytes, declared)?;
-        Ok((derived.hints, derived.preview))
+        Ok(Shown {
+            hints: derived.hints,
+            preview: derived.preview,
+            fingerprints: derived.fingerprints,
+        })
     }
 
     fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {

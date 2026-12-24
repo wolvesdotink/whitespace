@@ -1,6 +1,6 @@
 //! What a body, a path and a cursor may hold, and its refusal otherwise.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::Path;
 use axum::extract::rejection::PathRejection;
@@ -276,6 +276,14 @@ pub(super) fn parse_unfounded(body: &mut NewDecision) -> Result<Marks, Failure> 
     marks.ok_or_else(|| malformed("A report id is 32 lowercase hex digits."))
 }
 
+/// Takes the known pictures out of the decision `body` states.
+pub(super) fn parse_known(body: &mut NewDecision) -> Result<BTreeSet<ContentId>, Failure> {
+    let known = std::mem::take(&mut body.known_images);
+    let ids = known.iter().map(|id| ContentId::from_text(id));
+    let ids = ids.collect::<Result<_, _>>();
+    ids.map_err(|_| malformed("A known picture is named by its content id."))
+}
+
 /// The decision a body states, or the refusal of its first broken rule.
 pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
     if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
@@ -398,6 +406,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
         ruling,
         explanation: body.explanation,
         fields,
+        matched: body.matched,
     })
 }
 
@@ -417,6 +426,8 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         fields: body.fields,
         unfounded: BTreeMap::new(),
         not_followed: None,
+        matched: None,
+        known_images: Vec::new(),
     };
     parse_decision(decision).map_err(|failure| match failure {
         Failure::Refused {

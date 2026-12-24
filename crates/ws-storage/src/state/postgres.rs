@@ -486,6 +486,13 @@ pub type RenewedObjects =
 pub type RenewedFuture<'c> =
     Pin<Box<dyn Future<Output = Result<Vec<ContentId>, sqlx::Error>> + Send + 'c>>;
 
+/// Whether the hub lets nobody download the object for now, see
+/// [`PgStateStore::withheld_by`].
+pub type WithheldObject = for<'c> fn(&'c mut PgConnection, ContentId) -> WithheldFuture<'c>;
+
+/// The future of a [`WithheldObject`].
+pub type WithheldFuture<'c> = Pin<Box<dyn Future<Output = Result<bool, sqlx::Error>> + Send + 'c>>;
+
 /// A [`StateStore`] in the `storage` schema of a Postgres database.
 ///
 /// A store runs in one of two ownership modes:
@@ -507,6 +514,7 @@ pub struct PgStateStore {
     pool: PgPool,
     claim: Option<Arc<ClaimState>>,
     renewed: Option<(ProviderId, RenewedObjects)>,
+    withheld: Option<WithheldObject>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -519,6 +527,7 @@ impl PgStateStore {
             pool,
             claim: None,
             renewed: None,
+            withheld: None,
             #[cfg(test)]
             hooks: Hooks::new(),
         }
@@ -532,6 +541,17 @@ impl PgStateStore {
     #[must_use]
     pub fn renewed_by(mut self, provider: ProviderId, renewed: RenewedObjects) -> Self {
         self.renewed = Some((provider, renewed));
+        self
+    }
+
+    /// Answers a download of an object that `withheld` names as one of an
+    /// object the provider does not have, until it names it no longer. Nothing
+    /// else changes: its holds, its bytes and what the hub itself reads. A
+    /// download that runs goes on. Only for the provider in the hub's own
+    /// process.
+    #[must_use]
+    pub fn withheld_by(mut self, withheld: WithheldObject) -> Self {
+        self.withheld = Some(withheld);
         self
     }
 
@@ -2717,6 +2737,13 @@ impl StateStore for PgStateStore {
         .await?;
         tx.commit().await?;
         Ok(delisted)
+    }
+
+    async fn is_withheld(&self, content_id: ContentId) -> Result<bool, StorageError> {
+        match self.withheld {
+            Some(withheld) => Ok(withheld(&mut *self.pool.acquire().await?, content_id).await?),
+            None => Ok(false),
+        }
     }
 }
 

@@ -9716,7 +9716,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `case_changed`: the case has other `known_images` than the decision names; the case stays open. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9726,7 +9726,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9760,7 +9760,7 @@
           "moderation"
         ],
         "summary": "The bytes of an image of the post or the story a case is about, of an\nobject the hub derived from its video or sound, or of the picture of the\npage a case is about. Requires `moderate`.",
-        "description": "Also of one that a removal withholds, that its author deleted or that\nended, whose images storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest or the derivation. The staff\nlog holds an entry `case_read` of this opening of the case before it\nanswers.",
+        "description": "Also of one that a removal withholds, that its author deleted or that\nended, whose images storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest or the derivation. The staff\nlog holds an entry `case_read` of this opening of the case before it\nanswers.\n\nA picture that a list of known pictures knows is answered only to\n`known=true`, and each such request writes `match_view` to the staff log.",
         "operationId": "get_case_image",
         "parameters": [
           {
@@ -9779,6 +9779,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "description": "`true`: the caller expects a picture that a list of known pictures knows, and covers it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -9830,6 +9839,98 @@
           },
           "404": {
             "description": "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image, no such derived object and no such picture of what the case is about, or delisted it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`known_image`: a list of known pictures knows this one, by the case's `known_images`, and the request does not say `known=true`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/cases/{case_id}/notice": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Let the author read a removal that says `matched`. Requires `manage_staff`.",
+        "description": "For when the police agree. The author gets a notification and the statement,\nand can complain. The hub does the same by itself 28 days after the decision.\nWrites `match_tell` to the staff log. Once they can read it, a repeat\nchanges nothing.",
+        "operationId": "tell_author",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The author can read the removal."
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case with this id has a removal that says `matched`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10051,7 +10152,7 @@
           "moderation"
         ],
         "summary": "The small preview of a photo of the post or the story a case is about, whose\nbytes are on a computer its author chose. Requires `moderate`.",
-        "description": "The hub made it when the photo was published and shows it to nobody else.\nThe route asks nothing of that computer, so its owner does not learn of the\nmoderator. These are not the bytes the content id names: the caller cannot\ncheck them, and says that they are a preview. The staff log holds an entry\n`case_read` of this opening of the case before it answers.",
+        "description": "The hub made it when the photo was published and shows it to nobody else.\nThe route asks nothing of that computer, so its owner does not learn of the\nmoderator. These are not the bytes the content id names: the caller cannot\ncheck them, and says that they are a preview. The staff log holds an entry\n`case_read` of this opening of the case before it answers.\n\nA picture that a list of known pictures knows is answered only to\n`known=true`, and each such request writes `match_view` to the staff log.",
         "operationId": "get_case_preview",
         "parameters": [
           {
@@ -10070,6 +10171,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "description": "`true`: the caller expects a picture that a list of known pictures knows, and covers it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -10121,6 +10231,16 @@
           },
           "404": {
             "description": "`case_not_found`: no case has this id. `image_not_found`: the post or the story the case is about has no such photo, or the hub keeps no preview of it, as of every photo it holds itself, or delisted it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`known_image`: a list of known pictures knows this one, by the case's `known_images`, and the request does not say `known=true`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10940,7 +11060,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands or its open case has `known_images`, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10976,6 +11096,85 @@
           }
         ],
         "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/held": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The caller's posts, stories and picture that wait for a person's check.",
+        "description": "The hub shows such a post, story or picture to nobody until a person looked\nat it.\nThe list says since when, and not why. It also holds one whose removal the\ncaller cannot read yet. It leaves out what the caller deleted\nor replaced and a story that ended. What a person then removed has a statement at\n`GET /moderation/statements`. Reading writes nothing.\n\nWith `organisation` its owners and admins read what waits of the\norganisation, and every other member what they published themselves.",
+        "operationId": "list_held",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose posts and stories to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What waits, the last one first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `organisation`, or one that is no id. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/moderation/open-reports": {
@@ -19596,7 +19795,7 @@
           "posts"
         ],
         "summary": "Read a post of the caller that a moderator removed.",
-        "description": "The author of a post that a moderation decision withholds reads it\nhere, with the id of the case that withheld it, which the statement of\nreasons at `GET /moderation/statements` names. The request is signed by\na device key of the account. The answer is the post as stored, with\nwhat `GET /posts/{post_id}` serves beside it, so the author's device\nverifies it as any post. That route still answers `post_not_found` for\nit, to everyone: a withheld post is never served under the address\neveryone asks. A post id the caller did not write, one that is\npublished, deleted or never existed, and a withheld post the hub may\nnot serve for a reason of its keys or its manifest all get the same\n404. The read writes nothing.\n\nWith `organisation` its owners and admins read a post of the organisation,\nand every other member one that they published themselves.",
+        "description": "The author of a post that a moderation decision withholds reads it\nhere, with the id of the case that withheld it, which the statement of\nreasons at `GET /moderation/statements` names. The request is signed by\na device key of the account. The answer is the post as stored, with\nwhat `GET /posts/{post_id}` serves beside it, so the author's device\nverifies it as any post. That route still answers `post_not_found` for\nit, to everyone: a withheld post is never served under the address\neveryone asks. A post id the caller did not write, one that is\npublished, deleted or never existed, one that waits for a check by a\nperson (`GET /moderation/held`), and a withheld post the hub may\nnot serve for a reason of its keys or its manifest all get the same\n404. The read writes nothing.\n\nWith `organisation` its owners and admins read a post of the organisation,\nand every other member one that they published themselves.",
         "operationId": "get_withheld_post",
         "parameters": [
           {
@@ -29137,7 +29336,7 @@
           },
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
-            "description": "What started the case: `report`, `appeal` or `order`."
+            "description": "What started the case: `report`, `appeal`, `order` or `scan`."
           }
         }
       },
@@ -29213,6 +29412,13 @@
               }
             ]
           },
+          "known_images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnownImageView"
+            },
+            "description": "The pictures of the content that a list of known pictures of child abuse\nknows. The hub withholds the content while the case is open. Then no\naction says that the pictures are none of those, and shows it. Absent\nwhen there is none."
+          },
           "opened_at": {
             "type": "integer",
             "format": "int64",
@@ -29250,7 +29456,7 @@
           },
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
-            "description": "What started the case: `report`, `appeal` or `order`."
+            "description": "What started the case: `report`, `appeal`, `order` or `scan`."
           },
           "state": {
             "$ref": "#/components/schemas/CaseState",
@@ -30797,6 +31003,13 @@
             ],
             "description": "For the ground `illegal`, the law; otherwise null."
           },
+          "matched": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the case's `known_images` are the pictures that the list knows.\nAbsent for every decision but a removal of such a case."
+          },
           "not_followed": {
             "oneOf": [
               {
@@ -30857,6 +31070,14 @@
           "terrorist": {
             "type": "boolean",
             "description": "Whether the moderator removed it as terrorist content."
+          },
+          "untold_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when at the latest the author reads nothing of the decision, in\nseconds since the Unix epoch. Absent once they can read it."
           },
           "withheld": {
             "type": "boolean",
@@ -31635,6 +31856,41 @@
           }
         }
       },
+      "HeldEntry": {
+        "type": "object",
+        "description": "A post, a story or the picture of a page that nobody sees until a person\nlooked at it, or whose removal its author cannot read yet.",
+        "required": [
+          "since"
+        ],
+        "properties": {
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The content id of the picture of the page, 66 lowercase hex digits.\nAbsent for the others."
+          },
+          "post_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post id, 66 lowercase hex digits. Absent for the others."
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Since when it waits, in seconds since the Unix epoch."
+          },
+          "story_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The story id, 66 lowercase hex digits. Absent for the others."
+          }
+        }
+      },
       "HeldHandleView": {
         "type": "object",
         "description": "A handle held for the caller's account.",
@@ -31652,6 +31908,22 @@
             "format": "int64",
             "description": "When the hold ends, in seconds since the Unix epoch. Until then\nonly this account can take the handle.",
             "minimum": 0
+          }
+        }
+      },
+      "HeldList": {
+        "type": "object",
+        "description": "The posts and stories of an account that wait for a person's check.",
+        "required": [
+          "held"
+        ],
+        "properties": {
+          "held": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldEntry"
+            },
+            "description": "What waits, the last one first. At most 50."
           }
         }
       },
@@ -31841,6 +32113,34 @@
               "type": "string"
             },
             "description": "One key standing envelope (structure type 49) for each device key\nthe hub recorded for the account, revoked ones included, in\nascending order of key id, in base64url without padding. A key that\nthe root key changes of the account leave out has none."
+          }
+        }
+      },
+      "KnownImageView": {
+        "type": "object",
+        "description": "A picture that a list knows, as the list says it.",
+        "required": [
+          "content_id",
+          "list",
+          "category",
+          "exact"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "What the list calls this kind of picture, in its own words."
+          },
+          "content_id": {
+            "type": "string",
+            "description": "The content id of the picture, 66 lowercase hex digits."
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "Whether the fingerprint is the one on the list, and not only close."
+          },
+          "list": {
+            "type": "string",
+            "description": "The name of the list."
           }
         }
       },
@@ -32981,12 +33281,26 @@
               }
             ]
           },
+          "known_images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `content_id` of each of the case's `known_images` that the moderator\nhad before them. The hub decides nothing if a list knows others by now.\nAbsent means none."
+          },
           "law": {
             "type": [
               "string",
               "null"
             ],
             "description": "For the ground `illegal` only, and then required: the law the\ncontent breaks, 1 to 200 characters on one line."
+          },
+          "matched": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For `removed` in a case with `known_images` only, and then required:\nwhether they are the pictures of child abuse that the list knows. True\ntakes the ground `illegal`. The author then reads nothing of the removal\nuntil an owner says so, at the latest after 28 days, and the hub keeps\nwhat it removes as it keeps terrorist content."
           },
           "not_followed": {
             "oneOf": [
@@ -37946,7 +38260,9 @@
           "payment_close",
           "order_enter",
           "order_answer",
-          "transparency_publish"
+          "transparency_publish",
+          "match_tell",
+          "match_view"
         ]
       },
       "StartedBy": {
@@ -37955,7 +38271,8 @@
         "enum": [
           "report",
           "appeal",
-          "order"
+          "order",
+          "scan"
         ]
       },
       "Statement": {
@@ -39210,6 +39527,10 @@
           "decisions": {
             "$ref": "#/components/schemas/Tally",
             "description": "Decisions of cases that reports opened, also those reversed later."
+          },
+          "known_images": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Decisions of cases with a picture that a list of known pictures of child\nabuse knew, also those reversed later: whether a person `confirmed` or\n`refuted` the match. The total is null in a year published before the hub\ncounted them."
           },
           "measures": {
             "$ref": "#/components/schemas/Tally",

@@ -102,6 +102,8 @@ interface Tools {
 interface CaseImages {
   readonly staff: StaffClient;
   readonly caseId: string;
+  /** The originals that a list of known pictures knows. */
+  readonly known: ReadonlySet<string>;
 }
 
 /**
@@ -138,11 +140,18 @@ function readContent<T>(
           signal,
           fetch: ofCase
             ? (_, init) =>
-                ofCase.staff.caseImage(ofCase.caseId, image.original, init.signal ?? signal)
+                ofCase.staff.caseImage(
+                  ofCase.caseId,
+                  image.original,
+                  init.signal ?? signal,
+                  ofCase.known.has(image.original),
+                )
             : noStore,
         }),
       ...(ofCase && {
-        preview: (original, signal) => ofCase.staff.casePreview(ofCase.caseId, original, signal),
+        known: ofCase.known,
+        preview: (original, signal) =>
+          ofCase.staff.casePreview(ofCase.caseId, original, signal, ofCase.known.has(original)),
       }),
       addresses: ofCase ? async () => [origin] : directoryAddresses(client, viewer),
       origin,
@@ -302,6 +311,8 @@ interface Reading<S> {
 
 /** What shows of what a case names, and how to read it again after a failed read. */
 interface CaseRead<S> extends Reading<S> {
+  /** The originals that a list of known pictures knows. */
+  readonly known: ReadonlySet<string>;
   /** Whether the case was decided after this read, so the state it names may be past. */
   readonly outdated: boolean;
   readonly retry: () => void;
@@ -327,6 +338,7 @@ function useCaseRead<S>(
   const [state, setState] = useState<Reading<S>>(UNREAD);
   const [readOpen, setReadOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const known = new Set(view?.known_images?.map(({ content_id }) => content_id));
   // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `reversed` and `attempt` start a new read.
   useEffect(() => {
     if (view === null) return;
@@ -337,11 +349,15 @@ function useCaseRead<S>(
       (tools) => read(view, tools),
       (shown, open, load) => setState({ shown, open, load }),
       undefined,
-      staff && { staff, caseId: view.case_id },
+      staff && {
+        staff,
+        caseId: view.case_id,
+        known,
+      },
     );
   }, [hub, caseId, author, reversed, attempt]);
   const outdated = readOpen && view !== null && closed(view);
-  return { ...state, outdated, retry: () => setAttempt((n) => n + 1) };
+  return { ...state, known, outdated, retry: () => setAttempt((n) => n + 1) };
 }
 
 const UNREAD = { shown: null, open: null, load: null } as const;
@@ -770,10 +786,13 @@ export function ReportedRequest({
   );
 }
 
-/** What opens the pictures of the page the case `caseId` names, as the hub's staff read gives them. */
-export function pictureOpener(staff: StaffClient, caseId: string): Open {
-  return ({ original }, signal) =>
-    openPicture((stop) => staff.caseImage(caseId, original, stop), webDecoder, signal);
+/** What opens the pictures of the page the case `view` names, as the hub's staff read gives them. */
+export function pictureOpener(staff: StaffClient, view: CaseView): Open {
+  return ({ original }, signal) => {
+    const known = view.known_images?.some(({ content_id }) => content_id === original) === true;
+    const read = (stop: AbortSignal) => staff.caseImage(view.case_id, original, stop, known);
+    return openPicture(read, webDecoder, known, signal);
+  };
 }
 
 /** A picture as `PostImages` takes one, at the place `block`: square, aspect ratio code 1, which the hub checked. */

@@ -316,7 +316,7 @@ The answer carries `Cache-Control: private, max-age=300` and the content id as `
 - The platform pays for the bytes, at most 128 KiB a page. Rejected: the account of the page. A project has none, and somebody whose storage is full could set no picture.
 - One size. Rejected for now: a second, smaller one for lists. It saves few bytes of a file this small and doubles what a removal has to follow.
 - A browser keeps a picture for five minutes. Rejected: no caching, which costs a read of the database for every face at every scroll; and `public`, which would let a shared cache keep a removed one.
-- After a removal the page does not take the same bytes again. The same picture encoded anew is another file, which the hub does not notice: that needs a report.
+- After a removal the page does not take the same bytes again. It does while a list of known pictures knows them and the removal is not told yet, since a refusal would tell; the picture stays withheld. The same picture encoded anew is another file, which the hub does not notice: that needs a report.
 - A decision that delists media does not name a picture. It is removed from its page, and another page can still set the same file.
 
 ## Account deletion
@@ -446,7 +446,7 @@ A refusal of the scanner refuses the manifest. Its code is the scanner's code wi
 
 The hub first asks the provider, for every object, whether it serves it and at which size, without reading the bytes. Objects the provider does not serve are refused first (`objects_missing`), then objects it serves with another size (`size_mismatch`); in both cases nothing is fetched or scanned, and no kept verdict is looked up. Only then does it look up the verdict of each object, or fetch and scan it, and answer: other bytes first (`hash_mismatch`), then the scan, with the code of the first object the scan refused, in the manifest's order, and every object refused for that code in `objects`. An object that goes away between the provider's first answer and its fetch is refused with `objects_missing` too.
 
-What the scan does not do: it checks the structure, the limits and the metadata of an image, not what the picture shows. Moderation (`ModerationScanner` in the plan) is open work, see "Not here yet".
+What the scan does not do: it checks the structure, the limits and the metadata of an image, not what the picture shows. What a list of known pictures says of it is no part of the verdict, see "Known pictures".
 
 **Where the work runs and what it costs.** A registration scans its objects one after the other. For each object without a kept verdict it waits, inside the request, for the turn of its account, of which each account has one. With the turn it starts a task of its own, which looks for a verdict again, waits for one of `SCAN_SLOTS` (2) slots of the process, fetches the object, scans it on a blocking thread (`spawn_blocking`), never on a thread of the async runtime, keeps the verdict and frees the slot and the turn. The task goes on when the request ends, so the place in line belongs to the account, not to the request. So:
 
@@ -500,6 +500,21 @@ The fetch reads at most the entry's size, which is at most the scanner's 64 MiB 
 
 **Metering and events.** The fetch is the hub's own read (`Download::unmetered`), so it counts as served bytes for nobody, as the costs module's README already says ("The hub's own check of an upload reads the object too"). The scan publishes no event: nothing would consume one.
 
+### Known pictures
+
+By [decision 0010](../../../docs/decisions/0010-known-images.md). It is off until the operator sets `WS_SHIELD_USER`: then `ws-api` gives `HostedMedia::with_known_images` a list, [Shield](../../ws-shield/README.md). Without a list nothing is asked and nothing is kept.
+
+With one, `scan_bytes`, through which every picture passes, asks about each picture it accepts, with its fingerprints alone. The answer is a row of `media.known_images`, one for each content id, written before the verdict. It names no account.
+
+| State | Means |
+|---|---|
+| `waiting` | The list did not answer within ten seconds. The registration goes on. Every five minutes the hub asks again, first about the pictures it asked about longest ago, and stops at the first without an answer: so one for which the list always fails holds up no other. Once an upload got no answer, the next ones wait for none until the list gives one again. Only such a row has the fingerprints |
+| `clear` | The list does not know the picture. The hub never asks again |
+| `match` | The list knows it. The hosted provider answers a download of it, and of what the hub made of it, as if it did not have it (`withheld`). The hub itself still reads it, and the registration goes on as for any other, so the author learns nothing from it |
+| `refuted` | A person said that a match is none. No later answer changes that |
+
+A picture without a fingerprint, such as one that is all one colour, has no row. What was scanned without a list is asked about when somebody publishes the picture again, and not before: verdicts of a hub with a list have a name of their own. A post or a story with a match is withheld as it is published (see "Known pictures" in the [moderation README](../moderation/README.md)). One published before the match is withheld by the next pass of the five minutes (`hold_matched`), and `held` in the row says that it was. The picture of a page is always withheld by that pass (`hold_pictures`), also one that was set after the match: the hub serves it to nobody from the match on, so only its case comes later. Rejected: a case in the request that sets it, which would take the locks of a decision for every picture. A picture on a storage node is not kept from anybody there: the hub cannot stop that node.
+
 ### Decisions
 
 These are choices the owner may want different. Each names the alternative we rejected.
@@ -520,6 +535,7 @@ These are choices the owner may want different. Each names the alternative we re
 14. **The account export carries the account's manifests and names its pictures, not the objects' bytes, grants or leases.** A post in the export names its manifest, and the manifest lists the objects by content id, so the person can fetch the bytes while the provider serves them. Rejected: the bytes in the bundle, which can be gigabytes and would hold an export transaction open while they stream; leaving the manifests out, which left every exported post naming a manifest the person could not get back; and grants and leases, which are short-lived instructions of the hub to the provider and say nothing about the account the manifests do not.
 15. **Migration 4 adds a check that only the new binary meets, and the old binary deletes manifests without asking the posts module.** Drain the previous release's API processes before applying it: an old process fails, with a database error, every registration whose scan accepts an image, and its manifest deletion could remove a manifest a new process's post names, which would withhold that post for good. Posts migration 3 needs the same drain: an old process fails to delete a post with an image, and serves such a post without its manifest, which no viewer can verify. Rejected: a release that keeps hints optional first, which keeps accepted verdicts without hints that the posts module must then refuse.
 16. **Migration 10 removes every accepted scan and adds a check that only the new binary meets.** Drain the previous release's API processes before applying it: an old process fails, with a database error, to store the verdict of a scan it finished, and the scan runs again until its tries are used up. The scans it removed run again when the app reports the file or registers its manifest. Rejected: filling the new columns for the old rows, which needs the bytes of every file read again.
+17. **A match is no refusal, and the list is asked inside the scan.** Rejected: a code of its own for the upload, which would tell the author at once and let anybody test pictures against the list; asking after the registration, which would leave each picture public for a moment.
 
 ## Protocol change
 
@@ -537,7 +553,7 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 
 ## Not here yet
 
-- Scanning of AVIF and HEIC, which the hub refuses with `media_type_not_supported`, and moderation of what an image or a video shows. See "Scanning".
+- Scanning of AVIF and HEIC, which the hub refuses with `media_type_not_supported`, and moderation of what a video shows. See "Scanning".
 - Previews from the scan (posts section 10.4). `derive` encodes one and the scanner drops it. Serving it needs a derivation for images and a route, and the posts README says why posts do without it for now. For an image on a node the hub keeps it, for moderators alone.
 - A sweep of `media.scanned_objects` and of the verdicts in `media.video_scans`. Their rows are never removed: rows of an older scanner version stay, and so do rows of objects the provider no longer holds, which outlive the objects and the accounts that uploaded them. One account can add about 3 rows a second (64 objects in each of the 30 registrations `media_manifest` allows in 10 minutes), and many accounts together as many as the slots scan, hundreds a second for small images. A row of an object that is gone tells nobody anything, since the hub answers a kept verdict only about an object the provider serves, so the cost is space. The open work is a sweep that removes the verdicts of objects the provider no longer holds, and those of older scanner versions.
 - A viewer endpoint for published manifests, and a hub-signed receipt for it. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing (section 12 of the storage protocol); for the manifest of a post the publication record carries it.
@@ -546,7 +562,7 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 - Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
 - Uploads to storage nodes in the running hub, and videos and sound on them. See "Storage nodes".
 - A sweep of `media.provider_objects`: a row of an object that is never delisted stays after the provider dropped the object.
-- Delisting by anything but a moderator's decision: a media scan hit, an authority's order without a case, a hash list shared with other platforms. Relisting, which version 1 of the protocol does not have.
+- Delisting by anything but a moderator's decision: an authority's order without a case, a hash list shared with other platforms. Relisting, which version 1 of the protocol does not have.
 - Deleting a manifest that was registered for a post or a story which was never published, when the app does not delete it itself. It counts against the account and stays at its address until the account deletes it.
 - Stopping the leases of a manifest whose post a moderator withheld without delisting, so that its objects go when their lease ends. Until then such objects stay served to anyone who knows a content id while the manifest lives.
 - Thumbnails and usage metering.

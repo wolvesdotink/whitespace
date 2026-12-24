@@ -181,11 +181,11 @@ pub(super) async fn scan_at_node(
     };
     let _turn = hosted.scans.account_turn(account).await;
     let _slot = hosted.scans.slot().await?;
-    let (verdict, shown) = scan_bytes(hosted, bytes, image).await?;
-    let hints = shown.as_ref().map(|(hints, _)| hints);
+    let (verdict, shown) = scan_bytes(pool, hosted, &entry.id(), bytes, image).await?;
+    let hints = shown.as_ref().map(|shown| &shown.hints);
     keep_verdict(pool, &key, verdict, hints).await?;
-    if let Some((_, preview)) = shown {
-        previews::store(hub, &entry.id(), preview).await?;
+    if let Some(shown) = shown {
+        previews::store(hub, &entry.id(), shown.preview).await?;
     }
     Ok(Scanned::Verdict(verdict))
 }

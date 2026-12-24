@@ -55,6 +55,8 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   order_enter: "log.action.order_enter",
   order_answer: "log.action.order_answer",
   transparency_publish: "log.action.transparency_publish",
+  match_tell: "log.action.match_tell",
+  match_view: "log.action.match_view",
 };
 
 /**

@@ -1,5 +1,7 @@
 //! Decisions of cases.
 
+use std::collections::BTreeSet;
+
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
@@ -13,6 +15,7 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
+use super::known::{matched, refuse_match, refute};
 use super::orders::unanswered;
 use super::preserved::preserve;
 use super::suspension::ended;
@@ -153,6 +156,9 @@ pub(crate) struct Decision {
     /// The fields a removal of a profile names, in order, or the picture for a
     /// removal of a page's picture alone; empty for every other decision.
     pub(crate) fields: Vec<ProfileField>,
+    /// Whether the known pictures of the case are those that the list knows,
+    /// in a removal of such a case; `None` for every other decision.
+    pub(crate) matched: Option<bool>,
 }
 
 /// What a decision withheld.
@@ -196,6 +202,8 @@ pub(crate) struct Decided {
     pub(crate) ends_at: Option<i64>,
     pub(crate) staff: StaffId,
     pub(crate) decided_at: i64,
+    /// Whether its author reads nothing of it yet, see [`super::tell`].
+    pub(crate) untold: bool,
 }
 
 /// The decision of `case_id`, if a moderator decided it.
@@ -207,7 +215,7 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist, not_followed
+                suspension_end_staff, terrorist, not_followed, matched, untold
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -265,6 +273,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
             ruling,
             explanation: row.try_get("explanation")?,
             fields: profile_fields(row, "fields")?,
+            matched: row.try_get("matched")?,
         },
         withheld: Withheld {
             any: row.try_get("withheld")?,
@@ -279,6 +288,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         ends_at: row.try_get("ends_at")?,
         staff: StaffId::from_bytes(id16(row.try_get("staff")?)?),
         decided_at: row.try_get("decided_at")?,
+        untold: row.try_get("untold")?,
     })
 }
 
@@ -418,7 +428,7 @@ impl Restrictions<'_> {
 
     /// Withholds the picture the case of `content` is about, if `page` still
     /// has it.
-    async fn withhold_picture(
+    pub(super) async fn withhold_picture(
         &self,
         conn: &mut PgConnection,
         page: &AccountId,
@@ -431,6 +441,22 @@ impl Restrictions<'_> {
             }
             (None, _) | (_, None) => false,
         })
+    }
+
+    /// Whom to tell that the picture of a page is removed: an organisation with
+    /// an account, and otherwise the owners.
+    pub(super) async fn whom_to_tell(
+        &self,
+        conn: &mut PgConnection,
+        of: PageOf,
+        id: &[u8; 16],
+    ) -> Result<Vec<AccountId>, Failure> {
+        let page = AccountId::from_bytes(*id);
+        if of == PageOf::Organisation && self.owners_of_voice(conn, &page).await?.is_some() {
+            return Ok(vec![page]);
+        }
+        let owners = self.pages.of(of).owners(conn, id).await?;
+        self.standing_owners(conn, owners).await
     }
 
     /// Those of `owners` whose accounts stand, with their standing locked, so
@@ -556,14 +582,20 @@ impl Restrictions<'_> {
 /// the case is decided already, answers that decision when `caller` sent the
 /// same one, and refuses with `case_closed` otherwise, changing nothing. Refuses
 /// a decision that leaves an order of an authority [`unanswered`], so that nobody
-/// closes a case without having seen the order that joined it.
+/// closes a case without having seen the order that joined it. No action on
+/// content the hub withholds for a known picture ([`super::hold`]) shows it again
+/// and refutes the match. A removal of it says whether the match is right, and
+/// refutes it if not, and shows the picture of a page again that it does not
+/// name; if it is, the author reads nothing of the removal until
+/// [`super::tell`]. Refuses with `case_changed` a decision of a case whose known
+/// pictures are others than `known`, those the moderator had before them.
 pub(crate) async fn decide(
     pool: &PgPool,
     with: &Restrictions<'_>,
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
-    (decision, unfounded): (&Decision, &Marks),
+    (decision, unfounded, known): (&Decision, &Marks, &BTreeSet<ContentId>),
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
     // Read before the locks, and the author to tell again after them.
@@ -578,12 +610,23 @@ pub(crate) async fn decide(
     if of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
     }
+    refuse_match(!known.is_empty(), &content, decision)?;
     let withheld = match (&decision.ruling, &content.named) {
         (Ruling::Removed(..), _) => {
+            if !known.is_empty()
+                && let Some(page) = content.page()
+            {
+                with.lift_picture(&mut tx, &page, case_id).await?;
+            }
             with.withhold(&mut tx, &content, &decision.fields, case_id)
                 .await?
         }
-        (Ruling::NoAction(_), _) => Withheld::default(),
+        (Ruling::NoAction(_), _) => {
+            if !known.is_empty() {
+                with.lift(&mut tx, &content, case_id).await?;
+            }
+            Withheld::default()
+        }
         (
             Ruling::AppealUpheld,
             Named::Comment {
@@ -617,6 +660,18 @@ pub(crate) async fn decide(
     }
     if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
+    }
+    // A match that joins the case has its row first, or finds it closed.
+    let held = matched(&mut tx, case_id).await?;
+    let ids: BTreeSet<_> = held.iter().map(|image| image.content_id).collect();
+    if ids != *known {
+        return Err(Failure::refuse(
+            Code::CaseChanged,
+            "The case has other known pictures than the decision names. Read it again.",
+        ));
+    }
+    if !held.is_empty() && decision.matched != Some(true) {
+        refute(&mut tx, with, case_id, &held).await?;
     }
     // An order that joins the case has its row first, or finds it closed.
     if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
@@ -662,6 +717,7 @@ pub(crate) async fn decide(
         ends_at: None,
         staff: caller.staff(),
         decided_at,
+        untold: decision.matched == Some(true),
     }))
 }
 
@@ -986,11 +1042,11 @@ pub(super) async fn record_decision(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed, owners, terrorist, not_followed)
+              withheld_fields, closed, owners, terrorist, not_followed, matched)
          VALUES ($1, $2, $3, $4, $5, $6,
                  (SELECT started_by FROM moderation.cases WHERE case_id = $1), false, $7, $8,
                  greatest($15, $16, floor(extract(epoch FROM now()))::bigint), $9, $10, $11,
-                 $12, $13, $14, $17, $18, $19)
+                 $12, $13, $14, $17, $18, $19, $20)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -1012,9 +1068,10 @@ pub(super) async fn record_decision(
     .bind(account_ids(&withheld.owners))
     .bind(decision.ruling.terrorist())
     .bind(decision.ruling.not_followed().map(NotFollowed::as_str))
+    .bind(decision.matched)
     .fetch_one(&mut **tx)
     .await?;
-    if decision.ruling.terrorist() {
+    if decision.ruling.terrorist() || decision.matched == Some(true) {
         preserve(tx, with, case_id, content, decided_at).await?;
     }
     // The author as the locked row names them: an account deletion may have
@@ -1027,22 +1084,23 @@ pub(super) async fn record_decision(
     .fetch_one(&mut **tx)
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
+    let delists = decision.ruling.delists_media();
     let published = match (withheld.any, &content.named, account) {
         (false, _, _)
         | (true, Named::Comment { .. } | Named::Profile(_) | Named::Request { .. }, None) => Ok(()),
+        // The author reads nothing of it yet, see [`super::tell`].
+        (true, Named::Page { .. } | Named::Profile(_), _) if decision.matched == Some(true) => {
+            Ok(())
+        }
+        // Whoever ends something with a page, such as its support, goes on while
+        // only the picture is gone.
+        (true, Named::Page { .. }, _) if !withheld.fields.is_empty() => {
+            publish_picture_removed(tx, case_id, &withheld.told).await
+        }
         (true, Named::Page { of, .. }, _) => {
             let told = withheld.told.iter().map(|to| hex(to.as_bytes()));
             let case_id = hex(&case_id);
             match of {
-                // Whoever ends something with a page, such as its support, goes
-                // on while only the picture is gone.
-                _ if !withheld.fields.is_empty() => {
-                    let told = told.map(|account| PictureRemoved {
-                        case_id: case_id.clone(),
-                        account,
-                    });
-                    ws_core::publish_all(tx, &told.collect::<Vec<_>>()).await
-                }
                 PageOf::Organisation => {
                     let told = told.map(|account| OrganisationRemoved {
                         case_id: case_id.clone(),
@@ -1061,21 +1119,12 @@ pub(super) async fn record_decision(
             .map(drop)
         }
         (true, Named::Story(_), account) => {
-            let event = StoryRemoved {
-                case_id: hex(&case_id),
-                account,
-                delist_media: decision.ruling.delists_media(),
-            };
-            ws_core::publish(tx, &event).await.map(drop)
+            let told = account.filter(|_| decision.matched != Some(true));
+            publish_removed(tx, case_id, None, told, delists).await
         }
         (true, Named::Post(post_id), account) => {
-            let event = PostRemoved {
-                case_id: hex(&case_id),
-                post_id: post_id.to_text(),
-                account,
-                delist_media: decision.ruling.delists_media(),
-            };
-            ws_core::publish(tx, &event).await.map(drop)
+            let told = account.filter(|_| decision.matched != Some(true));
+            publish_removed(tx, case_id, Some(post_id), told, delists).await
         }
         (true, Named::Profile(_), Some(account)) => {
             let event = ProfileRemoved {
@@ -1102,6 +1151,51 @@ pub(super) async fn record_decision(
     published.map_err(|_| Failure::Internal("publishing an event failed"))?;
     tell_reporters(tx, case_id).await?;
     Ok(decided_at)
+}
+
+/// Tells each of `told` that the case `case_id` removed the picture of a page.
+pub(super) async fn publish_picture_removed(
+    tx: &mut Transaction<'static, Postgres>,
+    case_id: [u8; 16],
+    told: &[AccountId],
+) -> Result<(), ws_core::Error> {
+    let told = told.iter().map(|account| PictureRemoved {
+        case_id: hex(&case_id),
+        account: hex(account.as_bytes()),
+    });
+    let events: Vec<_> = told.collect();
+    ws_core::publish_all(tx, &events).await.map(drop)
+}
+
+/// Publishes that the removal of the case `case_id` withheld the post
+/// `post_id`, or a story without one, and tells `account` of it, if given.
+pub(super) async fn publish_removed(
+    tx: &mut Transaction<'static, Postgres>,
+    case_id: [u8; 16],
+    post_id: Option<&ContentId>,
+    account: Option<String>,
+    delist_media: bool,
+) -> Result<(), ws_core::Error> {
+    let case_id = hex(&case_id);
+    match post_id {
+        Some(post_id) => {
+            let event = PostRemoved {
+                case_id,
+                post_id: post_id.to_text(),
+                account,
+                delist_media,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+        None => {
+            let event = StoryRemoved {
+                case_id,
+                account,
+                delist_media,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+    }
 }
 
 /// Publishes [`ReportDecided`] for each report of the case `case_id` that

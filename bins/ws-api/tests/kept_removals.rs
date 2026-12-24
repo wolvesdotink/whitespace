@@ -75,16 +75,6 @@ async fn case_of_post(site: &Site, post: &str) -> String {
     site.case_of(json!({ "post_id": post }), content).await
 }
 
-/// Enters an order against terrorist content that names `named` alone.
-async fn enter(site: &Site, reference: &str, named: Value) -> Value {
-    let order = json!({"kind": "terrorist", "authority": "Office of the Interior",
-        "country": "DE", "cross_border": false, "reference": reference,
-        "legal_basis": "Article 3", "received_at": now().as_secs(),
-        "territory": "The Union", "redress": "The administrative court"});
-    let body = json!({"order": order, "content": [named]});
-    site.staff("POST", "/moderation/orders", Some(body)).await
-}
-
 /// [`terrorist`] without the mark, so that nothing is kept.
 fn unmarked() -> Value {
     let mut removal = terrorist();
@@ -231,7 +221,7 @@ async fn an_order_starts_the_keeping_of_a_removal_and_its_reversal_ends_it(pool:
     site.decide(&case, unmarked()).await;
     assert!(!site.keeps(&case).await);
     for reference in ["AO-1", "AO-2"] {
-        let entered = enter(&site, reference, json!({"post_id": post})).await;
+        let entered = site.enter(reference, json!({"post_id": post})).await;
         assert_eq!(entered["content"][0]["case_id"], json!(case));
     }
     let path = format!("/posts/{post}");
@@ -288,8 +278,8 @@ async fn two_orders_at_once_keep_one_copy_and_a_reversal_at_once_leaves_none(poo
     let (named, case) = &removed[0];
     let first = block().await;
     tokio::join!(
-        enter(&site, "AO-1", named.clone()),
-        enter(&site, "AO-2", named.clone()),
+        site.enter("AO-1", named.clone()),
+        site.enter("AO-2", named.clone()),
         commit(first)
     );
     assert!(site.keeps(case).await);
@@ -302,7 +292,7 @@ async fn two_orders_at_once_keep_one_copy_and_a_reversal_at_once_leaves_none(poo
         let reversed = common::reports::reversed(None);
         site.staff("POST", &path, Some(reversed)).await
     };
-    tokio::join!(enter(&site, "AO-3", named.clone()), reversal, commit(first));
+    tokio::join!(site.enter("AO-3", named.clone()), reversal, commit(first));
     assert!(!site.keeps(case).await);
 }
 
@@ -325,7 +315,7 @@ async fn a_forged_order_keeps_nothing_once_somebody_else_says_so(pool: PgPool) {
 
     let mut paths = Vec::new();
     for reference in ["AO-1", "AO-2"] {
-        let entered = enter(&site, reference, named.clone()).await;
+        let entered = site.enter(reference, named.clone()).await;
         let piece = &entered["content"][0];
         assert_eq!(
             (&piece["case_id"], &piece["withheld_fields"]),

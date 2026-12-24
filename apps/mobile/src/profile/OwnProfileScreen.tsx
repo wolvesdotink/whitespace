@@ -22,6 +22,7 @@ import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { pictureOf } from "../state/pictures";
+import { useHeld } from "../statements/useHeld";
 import { StoriesLink } from "../stories/StoriesLink";
 import { PostMenu } from "./PostMenu";
 import { type Loaded, useOwnProfile } from "./useOwnProfile";
@@ -48,6 +49,7 @@ export function OwnProfileScreen({
   const { ownPosts, highlights, announcer, images, newNotifications } = storesFor(api);
   const fresh = useSnapshot(newNotifications);
   const focused = useIsFocused();
+  const waits = useHeld(api).length > 0;
   const posts = useSnapshot(ownPosts);
   const start = useRef<FocusTarget>(null);
   // Deleting the last story leads here. The announcement that says so shows
@@ -345,6 +347,15 @@ export function OwnProfileScreen({
             <Text testID="story-deleted">{intl.formatMessage({ id: "stories.deleted" })}</Text>
           )}
           {reminder}
+          {waits && (
+            <Panel gap="md" testID="waits">
+              <Text>{intl.formatMessage({ id: "ownProfile.waits" })}</Text>
+              <PillButton
+                label={intl.formatMessage({ id: "statements.link" })}
+                {...linkTo("/decisions")}
+              />
+            </Panel>
+          )}
           {header}
           <HighlightRow list={highlights} images={images} active={focused} />
           <ShownOrganisations api={api} account={api.account} />

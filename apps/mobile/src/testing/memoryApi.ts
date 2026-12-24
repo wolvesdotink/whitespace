@@ -64,6 +64,7 @@ import {
   type ComplaintAbout,
   type ComplaintReceived,
   constructText,
+  type HeldEntry,
   type ImageStoryRun,
   isPostId,
   type LikersPage,
@@ -842,6 +843,10 @@ export function memoryApi(
           nextCursor,
         },
       };
+    },
+    readHeld: async (organisation) => {
+      requests.push(`GET /moderation/held${ofOrganisation(organisation)}`);
+      return queued<readonly HeldEntry[]>("readHeld") ?? { ok: true, value: [] };
     },
     readReports: async (cursor, organisation) => {
       requests.push(`GET /moderation/reports${ofOrganisation(organisation)}`);

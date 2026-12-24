@@ -52,6 +52,12 @@ pub struct TransparencyNumbers {
     pub reports: Tally,
     /// Decisions of cases that reports opened, also those reversed later.
     pub decisions: Tally,
+    /// Decisions of cases with a picture that a list of known pictures of child
+    /// abuse knew, also those reversed later: whether a person `confirmed` or
+    /// `refuted` the match. The total is null in a year published before the hub
+    /// counted them.
+    #[serde(default)]
+    pub known_images: Tally,
     /// Suspensions and closures of accounts by removals, and the reporters
     /// warned or whose reports were set aside, also those reversed, lifted or
     /// ended early later.
@@ -83,6 +89,7 @@ impl TransparencyNumbers {
         Self {
             reports: self.reports.published(),
             decisions: self.decisions.published(),
+            known_images: self.known_images.published(),
             measures: self.measures.published(),
             complaints: self.complaints.published(),
             complaint_decisions: self.complaint_decisions.published(),

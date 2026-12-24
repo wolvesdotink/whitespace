@@ -43,6 +43,7 @@ import {
 import { DecisionForm } from "../../moderation/DecisionForm";
 import { caseOutcomesFor } from "../../moderation/decision";
 import { delistedOf } from "../../moderation/images";
+import { KnownImages, NoticeForm } from "../../moderation/known";
 import { CaseOrders } from "../../moderation/orders";
 import { useImageFrames } from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
@@ -157,6 +158,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     caseId={caseId}
                     content={content}
                     startedBy={read.started_by}
+                    known={read.known_images?.map(({ content_id }) => content_id) ?? []}
                     reports={read.reports}
                     orders={read.orders}
                     me={step.me.staff}
@@ -178,10 +180,11 @@ function CaseScreen({ caseId }: { caseId: string }) {
                   />
                 )
           }
-          onSuspensionEnded={(decision) => {
+          owner={step.me.permissions.includes("manage_staff")}
+          onChanged={(decision, done) => {
             setRead((now) => (typeof now === "object" && now ? { ...now, decision } : now));
             setDecided("here");
-            announce("suspension.done");
+            announce(done);
           }}
           focusDecision={decided !== null}
           complaints={(content) =>
@@ -267,7 +270,8 @@ function CaseBody({
   hub,
   client,
   form,
-  onSuspensionEnded,
+  owner,
+  onChanged,
   focusDecision,
   complaints,
 }: {
@@ -276,7 +280,10 @@ function CaseBody({
   client: StaffClient;
   /** The form for an open case, given what the case names and what shows of it. */
   form: ((content: Shown) => ReactNode) | null;
-  onSuspensionEnded: (decision: Decision) => void;
+  /** Whether the signed-in member can let the author read a removal before its time. */
+  owner: boolean;
+  /** The decision holds something else now, and what to announce. */
+  onChanged: (decision: Decision, done: "suspension.done" | "notice.done") => void;
   focusDecision: boolean;
   /** The complaints, given what the case names, `null` for a kind this version does not know. */
   complaints: (content: Shown | null) => readonly ReactNode[];
@@ -309,7 +316,7 @@ function CaseBody({
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
   const frames = useImageFrames(
     kind === "profile" || paged !== null
-      ? pictureOpener(client, view.case_id)
+      ? pictureOpener(client, view)
       : (kind === "story" ? story : kind === "comment" ? under : post).open,
     delisted,
   );
@@ -372,6 +379,7 @@ function CaseBody({
         />
       )}
       <CaseOrders orders={view.orders} open={!closed(view)} />
+      <KnownImages view={view} />
       {view.reports.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.reports")}
@@ -408,8 +416,8 @@ function CaseBody({
       ))}
       {view.decision != null && (
         <DecisionPanel
-          // The end of the suspension takes focus anew.
-          key={view.decision.suspension_end?.ended_at}
+          // The end of the suspension and the notice take focus anew.
+          key={`${view.decision.suspension_end?.ended_at} ${view.decision.untold_until}`}
           decision={view.decision}
           kind={kind}
           reversed={reversed}
@@ -417,7 +425,21 @@ function CaseBody({
         />
       )}
       {suspensionRuns(view, systemClock()) && (
-        <SuspensionEndForm client={client} caseId={view.case_id} onEnded={onSuspensionEnded} />
+        <SuspensionEndForm
+          client={client}
+          caseId={view.case_id}
+          onEnded={(decision) => onChanged(decision, "suspension.done")}
+        />
+      )}
+      {owner && decision?.untold_until != null && (
+        <NoticeForm
+          client={client}
+          caseId={view.case_id}
+          onTold={() => {
+            const { untold_until: _, ...told } = decision;
+            onChanged(told, "notice.done");
+          }}
+        />
       )}
       {kind === "post" && (
         <ReportedPost

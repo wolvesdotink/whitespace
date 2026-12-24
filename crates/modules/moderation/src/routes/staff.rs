@@ -18,19 +18,21 @@ use super::bodies::{
     CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile, CaseProfileState,
     CaseProject, CaseRequest, CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView,
     ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact, CountedRemoval,
-    DecisionView, NewComplaintDecision, NewDecision, NewSuspensionEnd, OtherRead, ReportView,
+    DecisionView, KnownImageView, NewComplaintDecision, NewDecision, NewSuspensionEnd, OtherRead,
+    ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
-    one_cursor, parse_decision, parse_hex, parse_removal, parse_unfounded, read_cursor,
+    one_cursor, parse_decision, parse_hex, parse_known, parse_removal, parse_unfounded,
+    read_cursor,
 };
 use super::{
     PROBLEM, answer, comments, content_ref, pages, posts, profiles, requests, restrictions,
     staff_log, standing, stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
-use crate::hex;
 use crate::store::{self, AFTER_URGENT, Decided, Earlier, NO_DEADLINE, NO_ORDER, PageOf};
+use crate::{NOTICE_WAITS_SECS, hex};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -55,6 +57,10 @@ fn decision_view(decided: Decided) -> DecisionView {
         counted_removals: decided.counted_removals,
         account_closed,
         not_followed: decided.decision.ruling.not_followed(),
+        matched: decided.decision.matched,
+        untold_until: decided
+            .untold
+            .then(|| decided.decided_at.saturating_add(NOTICE_WAITS_SECS)),
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
     }
@@ -218,6 +224,16 @@ pub(super) async fn get_case(
             .map(|staff| hex(staff.as_bytes()))
             .collect(),
         orders: case.orders,
+        known_images: case
+            .known_images
+            .into_iter()
+            .map(|image| KnownImageView {
+                content_id: image.content_id.to_text(),
+                list: image.known.list,
+                category: image.known.category,
+                exact: image.known.exact,
+            })
+            .collect(),
     }))
 }
 
@@ -350,6 +366,9 @@ pub(super) async fn get_case_post(
 /// the content id and the size in the manifest or the derivation. The staff
 /// log holds an entry `case_read` of this opening of the case before it
 /// answers.
+///
+/// A picture that a list of known pictures knows is answered only to
+/// `known=true`, and each such request writes `match_view` to the staff log.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}/images/{content_id}",
@@ -357,6 +376,7 @@ pub(super) async fn get_case_post(
     params(
         ("case_id" = String, Path, description = "The case id, 32 lowercase hex digits."),
         ("content_id" = String, Path, description = "The content id of the image, 66 lowercase hex digits."),
+        ("known" = Option<bool>, Query, description = "`true`: the caller expects a picture that a list of known pictures knows, and covers it."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -365,6 +385,7 @@ pub(super) async fn get_case_post(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image, no such derived object and no such picture of what the case is about, or delisted it.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`known_image`: a list of known pictures knows this one, by the case's `known_images`, and the request does not say `known=true`.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn get_case_image(
@@ -393,6 +414,9 @@ pub(super) async fn get_case_image(
 /// moderator. These are not the bytes the content id names: the caller cannot
 /// check them, and says that they are a preview. The staff log holds an entry
 /// `case_read` of this opening of the case before it answers.
+///
+/// A picture that a list of known pictures knows is answered only to
+/// `known=true`, and each such request writes `match_view` to the staff log.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}/previews/{content_id}",
@@ -400,6 +424,7 @@ pub(super) async fn get_case_image(
     params(
         ("case_id" = String, Path, description = "The case id, 32 lowercase hex digits."),
         ("content_id" = String, Path, description = "The content id of the photo, 66 lowercase hex digits."),
+        ("known" = Option<bool>, Query, description = "`true`: the caller expects a picture that a list of known pictures knows, and covers it."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -408,6 +433,7 @@ pub(super) async fn get_case_image(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the post or the story the case is about has no such photo, or the hub keeps no preview of it, as of every photo it holds itself, or delisted it.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`known_image`: a list of known pictures knows this one, by the case's `known_images`, and the request does not say `known=true`.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn get_case_preview(
@@ -432,8 +458,9 @@ fn media_answer(bytes: Option<Vec<u8>>, missing: &'static str) -> Result<CaseMed
 }
 
 /// The manifest of the post or the story of the case in `path`, if it has one,
-/// the pictures of its page and the content id beside the case, once the staff log holds this opening of the
-/// case.
+/// the pictures of its page and the content id beside the case, once the staff
+/// log holds this opening of the case. Refuses a known picture that the query
+/// does not say it expects.
 async fn case_media<'a>(
     state: &'a AppState,
     path: Result<Path<(String, String)>, PathRejection>,
@@ -456,16 +483,20 @@ async fn case_media<'a>(
     let Path((case_id, object)) = path.map_err(|_| malformed())?;
     let object = ContentId::from_text(&object).map_err(|_| malformed())?;
     let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
+    let (case_id, log) = (case_id_of(Ok(Path(case_id)))?, staff_log(state)?);
     let (manifest, held) = store::read_case_media(
         state.pool(),
-        staff_log(state)?,
+        log,
         (posts(state)?, stories(state)?, manifests),
         state.page_pictures(),
         standing(state)?,
         staff.caller(),
-        case_id_of(Ok(Path(case_id)))?,
+        case_id,
     )
     .await?;
+    let expected = staff.query_values(b"known").any(|value| value == b"true");
+    let by = (log, staff.caller());
+    store::expect_known(state.pool(), by, case_id, &object, expected).await?;
     let manifest = manifest.map(|manifest| manifest.id);
     Ok((manifests, manifest, held, object))
 }
@@ -886,8 +917,8 @@ pub(super) async fn get_case_request(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `case_changed`: the case has other `known_images` than the decision names; the case stays open. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(
@@ -898,6 +929,7 @@ pub(super) async fn decide_case(
     let case_id = case_id_of(case_id)?;
     let mut body: NewDecision = staff.json()?;
     let unfounded = parse_unfounded(&mut body)?;
+    let known = parse_known(&mut body)?;
     let decision = parse_decision(body)?;
     let written = store::decide(
         state.pool(),
@@ -905,7 +937,7 @@ pub(super) async fn decide_case(
         staff_log(&state)?,
         staff.caller(),
         case_id,
-        (&decision, &unfounded),
+        (&decision, &unfounded, &known),
     )
     .await?;
     Ok(answer(written, decision_view))
@@ -947,6 +979,37 @@ pub(super) async fn end_suspension(
     let written =
         store::end_suspension(state.pool(), &with, log, staff.caller(), case_id, reasons).await?;
     Ok(answer(written, decision_view))
+}
+
+/// Let the author read a removal that says `matched`. Requires `manage_staff`.
+///
+/// For when the police agree. The author gets a notification and the statement,
+/// and can complain. The hub does the same by itself 28 days after the decision.
+/// Writes `match_tell` to the staff log. Once they can read it, a repeat
+/// changes nothing.
+#[utoipa::path(
+    post,
+    path = "/cases/{case_id}/notice",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The author can read the removal."),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `manage_staff`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case with this id has a removal that says `matched`.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn tell_author(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::ManageStaff>,
+) -> Result<StatusCode, Failure> {
+    let (case_id, log) = (case_id_of(case_id)?, staff_log(&state)?);
+    let with = restrictions(&state)?;
+    store::tell(state.pool(), &with, Some((log, staff.caller())), case_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Refuses reasons that break the rule of an explanation.
@@ -1060,7 +1123,7 @@ pub(super) async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this. `own_decision`: the signer made the contested decision and another member can decide the complaint; nothing changes.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands or its open case has `known_images`, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]

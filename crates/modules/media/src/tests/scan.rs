@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 use axum::http::{StatusCode, header};
 use sqlx::PgPool;
 use ws_core::{ImageHints, ManifestRecords, Migration, Module, ObjectHints};
-use ws_imaging::{
-    DeriveError, DisplayHints, ImageType, MediaProcessor, Preview, Refusal, RustProcessor,
-};
+use ws_imaging::{DeriveError, ImageType, MediaProcessor, Refusal, RustProcessor};
 use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole};
 
 use super::common::{
@@ -22,7 +20,7 @@ use super::common::{
 };
 use crate::scan::Verdict;
 use crate::store::{VerdictKey, keep_verdict, kept_verdict};
-use crate::{GrantKey, HostedMedia, ImageScanner, Limits, Media, Scanner};
+use crate::{GrantKey, HostedMedia, ImageScanner, Limits, Media, Scanner, Shown};
 
 /// What [`HeldScanner`] saw.
 #[derive(Default)]
@@ -75,7 +73,7 @@ impl Scanner for HeldScanner {
         u64::MAX
     }
 
-    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<Shown, DeriveError> {
         let mut seen = self.seen();
         seen.calls += 1;
         seen.running.push(bytes.to_vec());
@@ -381,7 +379,7 @@ impl Scanner for FailsOnce {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<Shown, DeriveError> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *calls += 1;
         if *calls != self.fails_at {
@@ -489,7 +487,7 @@ impl Scanner for Scripted {
         1000
     }
 
-    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<Shown, DeriveError> {
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
         if refused.iter().any(|r| r == bytes) {
@@ -796,7 +794,7 @@ impl Scanner for UnkeepableVersion {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<Shown, DeriveError> {
         Ok(test_shown(b""))
     }
 }
@@ -891,7 +889,7 @@ impl Scanner for StepScanner {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<Shown, DeriveError> {
         let mut steps = self.steps();
         steps.running += 1;
         let (mut steps, timeout) = self
@@ -1020,7 +1018,7 @@ impl Scanner for Versioned {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(DisplayHints, Preview), DeriveError> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<Shown, DeriveError> {
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         Ok(test_shown(b""))
     }

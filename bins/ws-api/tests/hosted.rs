@@ -499,6 +499,7 @@ async fn start_error(pool: &PgPool, config: &HostedConfig, clock: &ManualClock) 
 /// directory, which starts again and serves what it stored.
 #[sqlx::test(migrations = false)]
 async fn one_storage_database_admits_one_hosted_process_and_its_directory(pool: PgPool) {
+    migrate(&pool).await;
     let (dir_a, dir_b) = (TempDir::new(), TempDir::new());
     let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
     let first = start(&pool, &config(&dir_a, None), &clock).await;
@@ -636,6 +637,7 @@ async fn unbind(pool: &PgPool, dir: &TempDir) {
 /// only if they match; a mismatch binds nothing.
 #[sqlx::test(migrations = false)]
 async fn existing_unbound_storage_starts_only_after_adoption(pool: PgPool) {
+    migrate(&pool).await;
     let dir = TempDir::new();
     let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
     let first = start(&pool, &config(&dir, None), &clock).await;

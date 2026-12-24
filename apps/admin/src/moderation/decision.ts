@@ -40,7 +40,7 @@ export type Rule = components["schemas"]["ReportCategory"];
 export type UnfoundedMeasure = components["schemas"]["UnfoundedMeasure"];
 export type ReportView = components["schemas"]["ReportView"];
 
-/** The outcomes offered for a case that a report or an order started. */
+/** The outcomes offered for a case that a report, an order or a list of known pictures started. */
 export const REPORT_OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
 /** The outcomes an appeal case offers. */
 export const APPEAL_OUTCOMES = [
@@ -104,6 +104,9 @@ export interface Draft {
   /** What orders of authorities name the content for, `terrorist` if one of several does, and why they are not followed. */
   readonly ordered: OrderView["order"]["kind"] | null;
   readonly notFollowed: NotFollowed | null;
+  /** The pictures of the content that a list of known pictures knows, and whether they are those it knows. */
+  readonly known: readonly string[];
+  readonly matched: boolean | null;
   /** The parts of a profile chosen as at fault, in any order. */
   readonly fields: readonly ProfileField[];
   readonly ground: Ground | null;
@@ -126,6 +129,8 @@ export const EMPTY_DRAFT: Draft = {
   outcome: null,
   ordered: null,
   notFollowed: null,
+  known: [],
+  matched: null,
   fields: [],
   ground: null,
   law: "",
@@ -141,17 +146,19 @@ export const EMPTY_DRAFT: Draft = {
 };
 
 /**
- * The draft a case with `orders` starts with. The outcome stays for the
+ * The draft a case with `orders` starts with, whose pictures `known` a list of
+ * known pictures knows. The outcome stays for the
  * moderator to choose. A removal is one of illegal content by the legal basis
  * of the order that was entered last, and keeps the copy that an order against
  * terrorist content asks for.
  */
-export function draftFor(orders: readonly OrderView[]): Draft {
+export function draftFor(orders: readonly OrderView[], known: readonly string[] = []): Draft {
   const [last] = orders;
-  if (last === undefined) return EMPTY_DRAFT;
+  if (last === undefined) return { ...EMPTY_DRAFT, known };
   const terrorist = orders.some(({ order }) => order.kind === "terrorist");
   return {
     ...EMPTY_DRAFT,
+    known,
     ordered: terrorist ? "terrorist" : "content",
     ground: "illegal",
     law: last.order.legal_basis,
@@ -159,9 +166,33 @@ export function draftFor(orders: readonly OrderView[]): Draft {
   };
 }
 
+/**
+ * What the form chooses once a moderator says whether the pictures are those
+ * that the list knows, each for them to change: for a right match a removal of
+ * illegal content that delists the media and closes the account, if its author,
+ * of whom `record` tells, still has one. Of a page, whose parts `offered` names,
+ * the picture alone.
+ */
+export function matchedDraft(
+  matched: boolean,
+  record: AuthorRecord | null,
+  offered: readonly ProfileField[] = [],
+): Partial<Draft> {
+  const closes = matched && record !== null;
+  return {
+    matched,
+    fields: matched && offered.includes("picture") ? ["picture"] : [],
+    ground: matched ? "illegal" : null,
+    delist: matched,
+    sanction: closes ? "close" : null,
+    closing: closes ? "grave" : null,
+  };
+}
+
 /** A part of the form that a sentence can stand at. */
 export type Field =
   | "outcome"
+  | "matched"
   | "not_followed"
   | "fields"
   | "ground"
@@ -176,6 +207,7 @@ export type Field =
 /** The sentence at each field, for the form's own check and for the hub's pointer alike. */
 export const FIELD_ERRORS = {
   outcome: "decide.error.outcome",
+  matched: "decide.error.matched",
   not_followed: "decide.error.not_followed",
   fields: "decide.error.fields",
   ground: "decide.error.ground",
@@ -205,7 +237,7 @@ export function explanationFits(text: string): boolean {
 /** The outcomes the form offers for a case that `startedBy` started, or none for an unknown kind. */
 export function caseOutcomesFor(startedBy: string, kind: string | null = null): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
-  if (startedBy === "report" || startedBy === "order") return REPORT_OUTCOMES;
+  if (["report", "order", "scan"].includes(startedBy)) return REPORT_OUTCOMES;
   return [];
 }
 
@@ -423,11 +455,17 @@ export function bodyOf(
   const explanation = staysInternal(draft, content) ? draft.reason : draft.explanation;
   const offered = offeredFields(content);
   const atFault = offered.filter((field) => draft.fields.includes(field));
+  const known = draft.known.length > 0;
   if (outcome === null) fields.push("outcome");
   const refuses = outcome === "no_action" && draft.ordered !== null;
   if (refuses && draft.notFollowed === null) fields.push("not_followed");
   const unnamed = content.kind === "profile" && atFault.length === 0;
-  if (outcome === "removed" && unnamed) fields.push("fields");
+  if (outcome === "removed" && known && draft.matched === null) fields.push("matched");
+  // What the list knows of a page is its picture, so a right match removes that.
+  const spared = known && draft.matched === true && offered.includes("picture");
+  if (outcome === "removed" && (unnamed || (spared && !atFault.includes("picture")))) {
+    fields.push("fields");
+  }
   if (outcome === "removed" && ground === null) fields.push("ground");
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
@@ -443,13 +481,18 @@ export function bodyOf(
   }
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
+  const about = known ? { known_images: [...draft.known] } : {};
   if (outcome !== "removed") {
-    const why = refuses ? { not_followed: draft.notFollowed } : {};
+    const why = { ...about, ...(refuses && { not_followed: draft.notFollowed }) };
     const { unfounded } = draft;
     const of = outcome === "no_action" && Object.keys(unfounded).length > 0 ? { unfounded } : {};
     return { ok: true, body: { outcome, ...why, explanation, ...of } };
   }
-  const named = atFault.length > 0 ? { fields: atFault } : {};
+  const named = {
+    ...about,
+    ...(known && { matched: draft.matched }),
+    ...(atFault.length > 0 && { fields: atFault }),
+  };
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
   if (ground === "illegal") {
@@ -494,7 +537,7 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
  * What the question before the decision on content of `kind` says: the
  * decision in words, for a profile what it removes and what stays, with the
  * `days` typed and the end of a suspension it makes, or what closing the
- * account means, for no action what follows for the reporters of unfounded
+ * account means, whether the pictures are those that a list knows, for no action what follows for the reporters of unfounded
  * reports, then that it is final.
  */
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
@@ -519,6 +562,10 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
       ? ""
       : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
   const kept = body.terrorist === true ? ` ${t("decide.question_terrorist")}` : "";
+  const known =
+    body.known_images === undefined
+      ? ""
+      : ` ${t("decide.question_matched", { matched: body.matched ? "yes" : "no" })}`;
   const why =
     body.not_followed == null
       ? ""
@@ -534,7 +581,7 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
           aside: count("set_aside"),
           days: SET_ASIDE_DAYS,
         })}`;
-  return `${decision}${why}${kept}${parts}${suspension}${closing}${unfounded} ${t("decide.question_once")}`;
+  return `${decision}${known}${why}${kept}${parts}${suspension}${closing}${unfounded} ${t("decide.question_once")}`;
 }
 
 /** What the hub's answer means for a form that sends once, whose fields are `F`. */
@@ -576,6 +623,7 @@ const POINTERS = new Map<string | null, Field>([
   ["/explanation", "explanation"],
   ["/fields", "fields"],
   ["/ground", "ground"],
+  ["/matched", "matched"],
   ["/law", "law"],
   ["/rule", "rule"],
   ["/delist_media", "delist_media"],
@@ -597,6 +645,8 @@ const ORDERED = new Set<string | null>(["/not_followed", "/ground", "/terrorist"
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
+    if (problem.is("case_changed"))
+      return { kind: "refused", refusal: "decide.known_meanwhile", certain: true };
     if (problem.is("cannot_publish"))
       return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
     // The hub gives a decision that stands back before it looks for the

@@ -63,7 +63,7 @@ use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, ProviderId, UnixTime};
 
 use crate::usage::parse_account;
-use crate::{AppState, Event, ReviewReason};
+use crate::{AppState, Event, MatchedImage, ReviewReason, ShowsImage};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -700,6 +700,18 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>>;
 
+    /// The pictures of `manifest_id` that a list of known pictures knows. A
+    /// caller that holds the lock of [`lock_manifest`](Self::lock_manifest)
+    /// finds each match, or its content is found by whoever recorded the match
+    /// and held through [`ContentCases::hold`]. Locks nothing.
+    fn matched_images<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<MatchedImage>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The bytes of `object`, which the manifest `manifest_id` lists or the
     /// hub derived for it, also when the hub serves them to nobody, or `None`
     /// if it holds none, delisted them or they are more than a scan of an
@@ -772,6 +784,17 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         content_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<ContentId>>;
+
+    /// The posts and stories that name `manifest_id` and that the hub still
+    /// holds, also those it withholds, each with its account. Locks nothing,
+    /// and finds what [`manifest_use`](Self::manifest_use) finds.
+    fn contents<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ShowsImage, AccountId)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// The hub's delist list (section 16 of `docs/protocol/storage.md`), for the
@@ -824,6 +847,17 @@ pub trait MediaDelisting: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// Records that a person said of `images` that they are not the ones a list
+    /// knows: the hub serves them again, and no later answer of a list
+    /// withholds them.
+    fn refute_images<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _images: &'a [ContentId],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The posts the hub published, for modules that keep records about a
@@ -1824,6 +1858,43 @@ pub trait ContentCases: Any + Send + Sync + 'static {
         _pictures: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ContentId>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Opens a case about `content` of `account`, or joins the open one, since
+    /// a list of known pictures knows its pictures `matched`, and withholds the
+    /// content for it until a person decides. Changes nothing if a case about
+    /// the content named all of them before, or the content is gone. The app's
+    /// `state` answers for the modules that own the content. For the picture of a
+    /// page `account` is the id of the page.
+    ///
+    /// Locks the post id or the story's row exclusively, then the account's
+    /// standing, shared, then the case; for a picture the standing first. A publication calls it with these locks
+    /// held, once its row is written.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::Busy`] if the content's case changed meanwhile: roll back
+    /// and ask again.
+    fn hold<'a>(
+        &'a self,
+        _state: &'a AppState,
+        _tx: &'a mut Transaction<'static, Postgres>,
+        _content: ShowsImage,
+        _account: &'a AccountId,
+        _matched: &'a [MatchedImage],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Err(LookupError::Internal("the app opens no case for a match")) })
+    }
+
+    /// Whether the author of content that the case `case_id` withholds may know
+    /// of the case: not while it waits for a decision. Until then only
+    /// `GET /moderation/held` tells them that the content waits. Locks nothing.
+    fn told<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
     }
 }
 

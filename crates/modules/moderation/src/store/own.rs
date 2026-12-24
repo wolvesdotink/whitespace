@@ -84,7 +84,8 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// restricts nothing, and a removal of other content
 /// that was gone before it restricted nothing the author had not removed
 /// themselves. One as terrorist content is listed all the same, since the hub
-/// may keep a copy of what it still held.
+/// may keep a copy of what it still held. One they may not read yet
+/// ([`super::tell`]) is left out.
 /// Also what the review decided of `author`'s comments, until a moderator
 /// decided the appeal.
 /// With `member`, who published some of the organisation `author`'s posts and
@@ -155,11 +156,14 @@ async fn listed(
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
-                (SELECT d.decided_at + $7 FROM moderation.preserved p
+                d.matched, d.untold,
+                (SELECT coalesce(d.told_at, d.decided_at) + $7 FROM moderation.preserved p
                  WHERE p.case_id = d.case_id
-                   AND d.decided_at + $7 > extract(epoch FROM now())) AS kept_until
+                   AND coalesce(d.told_at, d.decided_at) + $7 > extract(epoch FROM now()))
+                    AS kept_until
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE (c.author = $1 OR c.organisation = ANY($5) OR c.project = ANY($5))
+           AND NOT d.untold
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                 OR d.fields <> '{}' OR d.terrorist OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
@@ -186,8 +190,12 @@ async fn listed(
             let decided = decided(row)?;
             let complaint = match decided.started_by {
                 StartedBy::Appeal => Complaint::NotAvailable,
-                StartedBy::Report | StartedBy::Order if member => Complaint::NotAvailable,
-                StartedBy::Report | StartedBy::Order => complaint(lodged.get(case_id).cloned()),
+                StartedBy::Report | StartedBy::Order | StartedBy::Scan if member => {
+                    Complaint::NotAvailable
+                }
+                StartedBy::Report | StartedBy::Order | StartedBy::Scan => {
+                    complaint(lodged.get(case_id).cloned())
+                }
             };
             Ok(Statement {
                 case_id: id16(case_id.clone())?,
@@ -291,7 +299,7 @@ async fn with_reviews(
 
 /// The ids of the posts and stories of `organisation` that a case names and
 /// `member` published.
-async fn published_by(
+pub(super) async fn published_by(
     pool: &PgPool,
     organisation: &AccountId,
     member: &AccountId,

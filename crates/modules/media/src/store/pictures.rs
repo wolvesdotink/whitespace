@@ -58,20 +58,43 @@ async fn lock_editor(
     ))
 }
 
-/// Refuses `picture` if a decision that stands removed it from `page`.
+/// Whether one of the `cases` that withhold a picture is decided and its owner
+/// may know of it.
+async fn told(
+    cases: &dyn ContentCases,
+    conn: &mut PgConnection,
+    by: &[Vec<u8>],
+) -> Result<bool, Failure> {
+    for case in by {
+        let case = <[u8; 16]>::try_from(&case[..]);
+        let case = case.map_err(|_| Failure::Internal("a case id of the wrong length"))?;
+        if cases.told(conn, case).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Refuses `picture` if a decision that stands removed it from `page`, unless
+/// its owner may not know of that yet.
 async fn refuse_removed(
+    state: &AppState,
     conn: &mut PgConnection,
     page: &AccountId,
     picture: &ContentId,
 ) -> Result<(), Failure> {
-    let removed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM media.pictures
-                        WHERE page = $1 AND content_id = $2 AND removed_by <> '{}')",
+    let by: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT DISTINCT unnest(removed_by) FROM media.pictures
+         WHERE page = $1 AND content_id = $2",
     )
     .bind(&page.as_bytes()[..])
     .bind(&picture.to_bytes()[..])
-    .fetch_one(conn)
+    .fetch_all(&mut *conn)
     .await?;
+    let removed = match state.content_cases() {
+        Some(cases) => told(cases, conn, &by).await?,
+        None => !by.is_empty(),
+    };
     if removed {
         return Err(Failure::refuse(
             Code::PictureRemoved,
@@ -101,16 +124,23 @@ pub(crate) async fn set(
     // Before the scan and the upload, which a stranger could otherwise ask for.
     let mut tx = begin(hub.pool).await?;
     lock_editor(state, &mut tx, signed, page).await?;
-    refuse_removed(&mut tx, page, &picture).await?;
+    refuse_removed(state, &mut tx, page, &picture).await?;
     refuse_delisted(&mut *tx, &[picture]).await?;
     tx.commit().await?;
     let caller = signed.caller().account();
     let now = {
         let _turn = hub.hosted.scans.account_turn(caller).await;
         let _slot = hub.hosted.scans.slot().await?;
-        match scan_bytes(hub.hosted, bytes.clone(), ImageType::Jpeg).await? {
-            (Verdict::Accepted, Some((shown, _)))
-                if shown.width == shown.height && SIDES.contains(&shown.width) => {}
+        let scanned = scan_bytes(
+            hub.pool,
+            hub.hosted,
+            &picture,
+            bytes.clone(),
+            ImageType::Jpeg,
+        );
+        match scanned.await? {
+            (Verdict::Accepted, Some(Shown { hints, .. }))
+                if hints.width == hints.height && SIDES.contains(&hints.width) => {}
             (Verdict::Accepted, _) => {
                 return Err(Failure::refuse(
                     Code::PictureDimensions,
@@ -124,7 +154,7 @@ pub(crate) async fn set(
     let mut tx = begin(hub.pool).await?;
     lock_editor(state, &mut tx, signed, page).await?;
     lock_picture(&mut tx, page).await?;
-    refuse_removed(&mut tx, page, &picture).await?;
+    refuse_removed(state, &mut tx, page, &picture).await?;
     refuse_delisted(&mut *tx, &[picture]).await?;
     let now_shown: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT content_id FROM media.pictures WHERE page = $1 AND NOT ended FOR UPDATE",
@@ -190,7 +220,9 @@ pub(crate) async fn access(
     let size: Option<i64> = sqlx::query_scalar(
         "SELECT size FROM media.pictures p
          WHERE page = $1 AND content_id = $2 AND NOT ended AND removed_by = '{}'
-           AND NOT EXISTS (SELECT FROM media.delisted d WHERE d.content_id = p.content_id)",
+           AND NOT EXISTS (SELECT FROM media.delisted d WHERE d.content_id = p.content_id)
+           AND NOT EXISTS (SELECT FROM media.known_images k
+                           WHERE k.content_id = p.content_id AND k.state = 'match')",
     )
     .bind(&page.as_bytes()[..])
     .bind(&picture.to_bytes()[..])
@@ -419,7 +451,9 @@ pub(crate) async fn drop_unneeded(pool: &PgPool, cases: &dyn ContentCases) -> Re
 }
 
 /// A picture as the export names it: the page, the content id, when it was
-/// set, whether it ended and whether a decision removed it.
+/// set, whether it ended and whether a decision removed it. Of one that a list
+/// of known pictures knows it does not say so: the statement of the decision
+/// does, once there is one to read.
 pub(crate) type ExportedPicture = (Vec<u8>, Vec<u8>, i64, bool, bool);
 
 /// The pictures of the page of `account` and those they set for others.
@@ -428,8 +462,11 @@ pub(crate) async fn export(
     account: &AccountId,
 ) -> Result<Vec<ExportedPicture>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT page, content_id, set_at, ended, removed_by <> '{}' FROM media.pictures
-         WHERE page = $1 OR set_by = $1 ORDER BY seq",
+        "SELECT page, content_id, set_at, ended,
+                removed_by <> '{}' AND NOT EXISTS (SELECT FROM media.known_images k
+                                                   WHERE k.content_id = p.content_id
+                                                     AND k.state = 'match')
+         FROM media.pictures p WHERE page = $1 OR set_by = $1 ORDER BY seq",
     )
     .bind(&account.as_bytes()[..])
     .fetch_all(conn)

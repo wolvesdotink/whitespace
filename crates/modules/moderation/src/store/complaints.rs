@@ -11,7 +11,7 @@ use ws_protocol::AccountId;
 use super::decisions::{
     Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
 };
-use super::preserved::release;
+use super::known::{matched, refute};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::unfounded::lift;
 use super::{
@@ -90,7 +90,7 @@ pub(crate) async fn complain(
             sqlx::query_scalar(
                 "SELECT d.case_id
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-                 WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
+                 WHERE d.case_id = $1 AND NOT d.untold AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
                    AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                         OR d.fields <> '{}' OR d.terrorist)",
             )
@@ -390,7 +390,8 @@ async fn decide_complaint_once(
                 .bind(&case_id[..])
                 .execute(&mut *tx)
                 .await?;
-            release(&mut tx, with.delisting, case_id).await?;
+            let known = matched(&mut tx, case_id).await?;
+            refute(&mut tx, with, case_id, &known).await?;
             None
         }
         (ComplaintOutcome::Upheld | ComplaintOutcome::UnfoundedLifted, _, _, Some(_))

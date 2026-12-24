@@ -46,6 +46,7 @@ import {
   type Field,
   type Format,
   type Ground,
+  matchedDraft,
   type NewDecision,
   notFollowedFor,
   offeredFields,
@@ -575,6 +576,11 @@ test.each<[string, ApiError, Sent<Field>]>([
     ],
   ),
   [
+    "case_changed, for a known picture that joined the case",
+    problem(409, "case_changed"),
+    { kind: "refused", refusal: "decide.known_meanwhile", certain: true },
+  ],
+  [
     "invalid_decision at a pointer the form has no field for",
     problem(422, "invalid_decision", "/other"),
     { kind: "refused", refusal: "refusal.other" },
@@ -1005,6 +1011,7 @@ test.each<[string, string, string | null, readonly string[]]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
   ["a report case of a comment", "report", "comment", ["no_action", "removed"]],
   ["a case of an order", "order", "post", ["no_action", "removed"]],
+  ["a case of a known picture", "scan", "story", ["no_action", "removed"]],
   ["an appeal case of a comment", "appeal", "comment", ["appeal_upheld", "appeal_rejected"]],
   ["an appeal case of a non-comment kind", "appeal", "post", []],
   ["an unknown started_by", "future", "post", []],
@@ -1055,6 +1062,52 @@ test("a removal that orders ask for is by the last one's law, keeps terrorist co
     body: { ...body, law: "Section 130", delist_media: true },
   });
   expect(draftFor([])).toEqual(EMPTY_DRAFT);
+});
+
+test("every decision on a known picture names it, and a right match closes the account", () => {
+  const content: Shown = { kind: "post", read: null, seen: 0, played: 0 };
+  const known = { ...draftFor([], ["a1"]), reason: "A lake.", explanation: "Abuse.", law: "184b" };
+  const said = (body: NewDecision) => questionOf(t, body, "post", "");
+  const removed: Draft = { ...known, outcome: "removed" };
+  expect(bodyOf({ ...removed, ground: "illegal" }, content, NOW)).toEqual({
+    ok: false,
+    fields: ["matched"],
+  });
+
+  const right = bodyOf({ ...removed, ...matchedDraft(true, record([])) }, content, NOW);
+  const body: NewDecision = {
+    outcome: "removed",
+    known_images: ["a1"],
+    matched: true,
+    ground: "illegal",
+    law: "184b",
+    delist_media: true,
+    close_account: "grave",
+    explanation: "Abuse.",
+  };
+  expect(right).toEqual({ ok: true, body });
+  expect(said(body)).toContain("You say that the match with the list is right.");
+  const gone = bodyOf({ ...removed, ...matchedDraft(true, null) }, content, NOW);
+  expect(gone.ok && gone.body.close_account).toBeUndefined();
+
+  expect(matchedDraft(false, record([]))).toMatchObject({ ground: null, delist: false });
+  // Of a page the list knows the picture, so a right match removes at least that.
+  const page = { ...aProfile, shown: null };
+  const ofPage = { ...removed, ...matchedDraft(true, null, ["bio", "picture"]) };
+  const picture = bodyOf(ofPage, page, NOW);
+  expect(picture.ok && picture.body.fields).toEqual(["picture"]);
+  const spared = bodyOf({ ...ofPage, fields: ["bio"] }, page, NOW);
+  expect(spared).toEqual({ ok: false, fields: ["fields"] });
+  const none = bodyOf({ ...known, outcome: "no_action" }, content, NOW);
+  const wrong: NewDecision = { outcome: "no_action", known_images: ["a1"], explanation: "A lake." };
+  expect(none).toEqual({ ok: true, body: wrong });
+  expect(said(wrong)).toContain("You say that the match with the list is wrong.");
+
+  const until = Date.UTC(2027, 0, 20) / 1000;
+  const waits = { ...decision(body), untold_until: until };
+  const notes = decisionNotes(t, waits, false, "post").map(([id, values]) => t(id, values));
+  expect(notes[0]).toContain("The match with the list was right.");
+  expect(notes[1]).toContain("until Wednesday, January 20, 2027");
 });
 
 const delists = draft({ ...illegal, delist: true });

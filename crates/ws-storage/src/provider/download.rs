@@ -172,7 +172,8 @@ where
     /// [`RangeRequest::resolve`] against the size the provider stored.
     /// The provider checks that it serves the object before it looks at
     /// the range, so an object it does not serve is not found whatever the
-    /// range (section 8.2 of the HTTP binding).
+    /// range (section 8.2 of the HTTP binding). Nor is one the hub withholds,
+    /// which [`open`](Self::open) still opens for the hub itself.
     ///
     /// # Errors
     ///
@@ -184,14 +185,19 @@ where
         content_id: ContentId,
         range: Option<RangeRequest>,
     ) -> Result<Download<B, S, K, C>, ProviderError> {
-        self.open_with(content_id, |size| match range {
-            None => Some(ByteRange {
-                start: 0,
-                end: size,
-            }),
-            Some(request) => request.resolve(size),
-        })
-        .await
+        let download = self
+            .open_with(content_id, |size| match range {
+                None => Some(ByteRange {
+                    start: 0,
+                    end: size,
+                }),
+                Some(request) => request.resolve(size),
+            })
+            .await?;
+        if self.inner.state.is_withheld(content_id).await? {
+            return Err(Refusal::NotFound.into());
+        }
+        Ok(download)
     }
 
     /// The bytes of the object `content_id` of `size` bytes, also when the

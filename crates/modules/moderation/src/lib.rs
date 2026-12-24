@@ -65,7 +65,9 @@
 //! | `GET /moderation/cases/{case_id}/request` | The words of a request to work together a case is about, and whether it still stands |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `POST /moderation/cases/{case_id}/suspension-end` | Ends the suspension the decision made, before its time |
+//! | `POST /moderation/cases/{case_id}/notice` | An owner lets the author read a removal of a known picture |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
+//! | `GET /moderation/held` | The caller's posts, stories and picture that wait for a person's check |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |
 //! | `GET /moderation/complaints` | The open complaints, oldest first |
@@ -109,15 +111,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use tracing::warn;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CancellationToken, ContentCases, LookupFuture, Migration, Module,
-    PublishedComments, PublishedPages, Subscription, Task, TaskExit,
+    AccountExport, AppState, CancellationToken, ContentCases, LookupFuture, MatchedImage,
+    Migration, Module, PublishedComments, PublishedPages, ShowsImage, Subscription, Task, TaskExit,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 pub use routes::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
@@ -125,14 +127,14 @@ pub use routes::{
     CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
     CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
     ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView,
-    EXPLANATION_MAX_CHARS, NamedContent, NewAppeal, NewComplaint, NewComplaintDecision,
-    NewDecision, NewOpenComplaint, NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order,
-    OrderAnswer, OrderList, OrderView, OrderedContent, OtherRead, OwnOrganisationReport,
-    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    ReporterRecord, ReviewStatement, Statement, StatementList, StatementOrganisation,
-    StatementProject, StatementReview, SuspensionEnd, TransparencyDraft, TransparencyYear,
-    TransparencyYears, Unfounded,
+    EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView, NamedContent, NewAppeal,
+    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewOrder, NewRemoval,
+    NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
+    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
+    OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport, ReplacingRemoval,
+    ReportCode, ReportReceived, ReportView, ReporterRecord, ReviewStatement, Statement,
+    StatementList, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
+    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -346,6 +348,9 @@ closed_set! {
         Appeal = "appeal",
         /// An order of an authority.
         Order = "order",
+        /// A list of known pictures of child abuse that knows a picture of the
+        /// content.
+        Scan = "scan",
     }
 }
 
@@ -508,6 +513,26 @@ impl ContentCases for Cases {
     ) -> LookupFuture<'a, Vec<ContentId>> {
         Box::pin(store::needed_pictures(conn, pictures))
     }
+
+    fn hold<'a>(
+        &'a self,
+        state: &'a AppState,
+        tx: &'a mut Transaction<'static, Postgres>,
+        content: ShowsImage,
+        account: &'a AccountId,
+        matched: &'a [MatchedImage],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            let with = routes::restrictions(state).map_err(error::lookup)?;
+            store::hold(tx, &with, content, account, matched)
+                .await
+                .map_err(error::lookup)
+        })
+    }
+
+    fn told<'a>(&'a self, conn: &'a mut PgConnection, case_id: [u8; 16]) -> LookupFuture<'a, bool> {
+        Box::pin(async move { Ok(store::told(conn, case_id).await?) })
+    }
 }
 
 /// How long the hub keeps the name and email address of a report of illegal
@@ -541,10 +566,15 @@ impl Default for ContactRetention {
     }
 }
 
+/// How long at most the author of a removal reads nothing of it whose pictures
+/// are those that a list of known pictures knows, so that the police can act.
+pub const NOTICE_WAITS_SECS: i64 = 28 * 86_400;
+
 /// One round of the task: clears the name and email address of the reports
 /// whose [`ContactRetention`] is over, and returns how many. Also forgets who
 /// owned an organisation at a removal that can no longer be contested, and lets
-/// what a removal of terrorist content kept go once its time is over. The worker
+/// what a removal of terrorist content kept go once its time is over. Lets the
+/// authors read the removals that waited for [`NOTICE_WAITS_SECS`]. The worker
 /// runs it every hour.
 ///
 /// # Errors
@@ -556,6 +586,10 @@ pub async fn clear_contacts_now(state: &AppState) -> Result<u64, String> {
         .copied()
         .unwrap_or_default();
     store::clear_owners(state.pool())
+        .await
+        .map_err(|failure| error::loggable(&failure))?;
+    let with = routes::restrictions(state).map_err(|failure| error::loggable(&failure))?;
+    store::tell_due(state.pool(), &with)
         .await
         .map_err(|failure| error::loggable(&failure))?;
     let delisting = state.media_delisting().ok_or("no delist list is wired")?;
@@ -797,6 +831,16 @@ impl Module for Moderation {
                 39,
                 "the picture of a page",
                 include_str!("../migrations/0039_picture.sql"),
+            ),
+            Migration::new(
+                40,
+                "cases of known pictures",
+                include_str!("../migrations/0040_known_images.sql"),
+            ),
+            Migration::new(
+                41,
+                "decisions of known pictures",
+                include_str!("../migrations/0041_known_images_decided.sql"),
             ),
         ]
     }

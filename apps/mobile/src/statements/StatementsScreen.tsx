@@ -22,6 +22,7 @@ import {
   type StatementEntry,
 } from "./read";
 import { inVoice, removedContent, reviewText, statementText } from "./sentences";
+import { useHeld } from "./useHeld";
 
 function languageOf(language: string | null): Record<string, unknown> {
   return language === null ? UNKNOWN_LANGUAGE : { lang: language };
@@ -65,6 +66,7 @@ export function StatementsScreen({
     <DecisionsPage
       list={list}
       words={organisation === undefined ? WORDS : VOICE_WORDS}
+      action={<Waiting api={api} organisation={organisation} />}
       testID="statements"
     >
       {(entry) =>
@@ -81,6 +83,37 @@ export function StatementsScreen({
         )
       }
     </DecisionsPage>
+  );
+}
+
+/**
+ * What nobody else sees until a person checked it. Nothing when the hub does
+ * not say: the list below tells of a hub that does not answer.
+ */
+function Waiting({ api, organisation }: { api: AccountApi; organisation: string | undefined }) {
+  const intl = useIntl();
+  const held = useHeld(api, organisation);
+  if (held.length === 0) return null;
+  const voice = organisation === undefined ? "own" : "organisation";
+  return (
+    <Panel gap="md" testID="held">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "statements.held" })}
+      </Text>
+      {held.map(({ post_id, story_id, picture, since }) => (
+        <Text key={post_id ?? story_id ?? picture}>
+          {intl.formatMessage(
+            { id: "statements.heldSince" },
+            {
+              voice,
+              content: post_id != null ? "post" : story_id != null ? "story" : "picture",
+              date: new Date(since * 1000),
+            },
+          )}
+        </Text>
+      ))}
+      <Text>{intl.formatMessage({ id: "statements.heldMeans" })}</Text>
+    </Panel>
   );
 }
 

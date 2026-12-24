@@ -143,7 +143,8 @@ pub(crate) async fn export_removed_profiles(
                 c.legal_notice, c.picture,
                 d.withheld_fields, d.decided_at
          FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
-         WHERE c.author = $1 AND c.kind = 'profile' AND d.fields <> '{}' AND c.case_id > $2
+         WHERE c.author = $1 AND c.kind = 'profile' AND d.fields <> '{}'
+           AND NOT d.untold AND c.case_id > $2
          ORDER BY c.case_id LIMIT $3",
     )
     .bind(&account.as_bytes()[..])
@@ -167,7 +168,7 @@ pub(crate) async fn export_owned_removals(
     Ok(sqlx::query_as(
         "SELECT c.case_id, c.kind, coalesce(c.author, c.organisation), d.decided_at
          FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
-         WHERE d.owners <> '{}' AND $1 = ANY(d.owners) AND c.case_id > $2
+         WHERE d.owners <> '{}' AND $1 = ANY(d.owners) AND NOT d.untold AND c.case_id > $2
          ORDER BY c.case_id LIMIT $3",
     )
     .bind(&account.as_bytes()[..])

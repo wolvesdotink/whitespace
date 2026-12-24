@@ -13,9 +13,10 @@
 #                                     needs <folder>/backup.known_hosts and
 #                                     the texts in <folder>/legal-texts, and
 #                                     takes apple.p8, google.json,
-#                                     reviewer.token, orders.password and
-#                                     franking.retired, a key on each line,
-#                                     from <folder>/secrets
+#                                     reviewer.token, shield.password,
+#                                     orders.password and franking.retired,
+#                                     a key on each line, from
+#                                     <folder>/secrets
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -63,7 +64,7 @@ pack)
   for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}" "${!ORDERS_@}"; do
     case $name in
     # Both servers get the site file.
-    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | ORDERS_PASSWORD)
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | ORDERS_PASSWORD)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
   done
@@ -113,6 +114,16 @@ pack)
   else
     echo "off: the comment reviewer. Comments wait until the site file has WS_REVIEWER_URL"
   fi
+  shield=
+  if has shield.password; then
+    : "${WS_SHIELD_USER:?is not in the site file}"
+    # In quotes, as systemd reads it: a password can hold any character.
+    shield="WS_SHIELD_PASSWORD=\"$(secret shield.password | sed 's/[\\"]/\\&/g')\""
+  elif [ -n "${WS_SHIELD_USER:-}" ]; then
+    stop "the site file has WS_SHIELD_USER, and $dir/secrets/shield.password is missing or empty"
+  else
+    echo "off: the list of known pictures of child abuse. $dir/secrets/shield.password is missing or empty"
+  fi
   # A file for curl, so that the password is in no list of processes. Empty, it
   # switches off what an earlier one switched on.
   orders=
@@ -158,6 +169,7 @@ WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || grep . "$dir/secrets/fr
 $(settings ^WS_ | grep -vE '^WS_(REVIEWER|WEB_PUSH)_' || true)
 $push
 $pay
+$shield
 EOF
   printf '{"providers": [{"identity_key": "%s", "addresses": ["https://%s/hosted-storage"]}]}\n' \
     "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"

@@ -65,6 +65,10 @@ pub(crate) async fn numbers(
              SELECT 'decisions', concat_ws('_', outcome, ground, rule), took
              FROM decided WHERE reported
              UNION ALL
+             SELECT 'known_images', CASE WHEN matched THEN 'confirmed' ELSE 'refuted' END, took
+             FROM decided d
+             WHERE EXISTS (SELECT FROM moderation.known_images k WHERE k.case_id = d.case_id)
+             UNION ALL
              SELECT 'measures', coalesce('closed_' || closed, 'suspended_' || ground), NULL
              FROM decided WHERE closed IS NOT NULL OR suspended_until IS NOT NULL
              UNION ALL
@@ -116,6 +120,7 @@ pub(crate) async fn numbers(
     Ok(TransparencyNumbers {
         reports: take("reports"),
         decisions: take("decisions"),
+        known_images: take("known_images"),
         measures: take("measures"),
         complaints: take("complaints"),
         complaint_decisions: take("complaint_decisions"),

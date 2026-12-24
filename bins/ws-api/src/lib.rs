@@ -1094,7 +1094,14 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         directory,
     );
     if let Some(hosted) = &hosted {
-        state = with_hosted_media(state, hosted.media.clone());
+        let mut media = hosted.media.clone();
+        if let Some(shield) = config.shield {
+            info!("Shield is asked about each new picture, by its fingerprints");
+            media = media.with_known_images(Arc::new(shield));
+        } else {
+            info!("no list of known pictures of child abuse is asked: WS_SHIELD_USER is not set");
+        }
+        state = with_hosted_media(state, media);
     }
     state = with_nodes(state, &config.root_key, config.egress, config.media_relay);
     state = config
@@ -1144,6 +1151,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let renewal = tokio::spawn(renew_leases(state.clone()));
     let node_renewal = tokio::spawn(renew_node_leases(state.clone()));
     let checks = tokio::spawn(check_nodes(state.clone()));
+    let questions = tokio::spawn(ask_about_waiting_pictures(state.clone()));
     let looks = tokio::spawn(look_at_websites(state.clone()));
     let closing = tokio::spawn(close_cost_months(state.clone()));
     let served = CancellationToken::new();
@@ -1173,6 +1181,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     renewal.abort();
     node_renewal.abort();
     checks.abort();
+    questions.abort();
     looks.abort();
     closing.abort();
     let tasks = scans.iter().chain(&conversions).chain(&photos);
@@ -1266,6 +1275,20 @@ async fn check_nodes(state: AppState) {
         interval.tick().await;
         if let Err(error) = ws_media::check_nodes(&state).await {
             warn!(%error, "checking storage nodes failed");
+        }
+    }
+}
+
+/// Asks the list of known pictures again about the pictures that wait for its
+/// answer, every [`ws_media::ASK_AGAIN_SECS`], the first time at once. Runs
+/// until aborted; a question that the abort cuts off comes again.
+async fn ask_about_waiting_pictures(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(ws_media::ASK_AGAIN_SECS));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(error) = ws_media::ask_about_waiting_pictures(&state).await {
+            warn!(%error, "asking about waiting pictures failed");
         }
     }
 }

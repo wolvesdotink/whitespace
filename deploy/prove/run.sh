@@ -140,6 +140,16 @@ printf '%s\n' 'pass "\word' >"$keys/secrets/orders.password"
 ../keys.sh pack "$keys" "$work/site.env"
 fails grep WS_REVIEWER "$keys/hub/api.env"
 grep -qx WS_REPORTER_CONTACT_DAYS=200 "$keys/hub/worker.env"
+# The servers of this run never get this access: the hub would ask Shield.
+printf '%s\n' 'pass "\word' >"$keys/secrets/shield.password"
+fails ../keys.sh pack "$keys" "$work/site.env"
+(cat "$work/site.env" && echo WS_SHIELD_USER=x) >"$work/leak.env"
+../keys.sh pack "$keys" "$work/leak.env"
+grep -qxF 'WS_SHIELD_PASSWORD="pass \"\\word"' "$keys/hub/api.env"
+fails grep -r WS_SHIELD_PASSWORD "$keys/hub/worker.env" "$keys/database" "$keys/transcoder"
+rm "$keys/secrets/shield.password"
+fails ../keys.sh pack "$keys" "$work/leak.env"
+../keys.sh pack "$keys" "$work/site.env"
 (cat "$work/site.env" && echo ' export WS_HUB_FRANKING_KEY=x') >"$work/leak.env"
 fails ../keys.sh pack "$keys" "$work/leak.env"
 sed s/imaps:/imap:/ "$work/site.env" >"$work/leak.env"
@@ -291,6 +301,16 @@ seen database 'a comment waits for its review for more than an hour' 1
 waiting "state = 'unreviewable'"
 seen database 'over: a comment waits for its review for more than an hour' 1
 say "a comment that waits too long reaches the operator, and that it is over"
+known() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"$1"; }
+known "INSERT INTO media.known_images (content_id, state, since, fingerprints)
+  VALUES (decode(repeat('00', 33), 'hex'), 'waiting', now() - interval '2 hours', decode(repeat('00', 32), 'hex'))"
+seen database 'a picture waits for the list of known pictures for more than an hour' 0
+on database sh -c 'echo WS_SHIELD_USER=x >>/etc/whitespace/site.env'
+seen database 'a picture waits for the list of known pictures for more than an hour' 1
+known "DELETE FROM media.known_images"
+seen database 'over: a picture waits for the list of known pictures for more than an hour' 1
+on database sed -i /^WS_SHIELD_USER=/d /etc/whitespace/site.env
+say "a picture that waits too long for the list of known pictures does too, where a list is asked"
 node browser.mjs
 say "both web apps work under their security headers, and the app posts a photo"
 # The client offers a key for the classical group only and names ML-KEM second.

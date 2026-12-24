@@ -26,6 +26,8 @@ import { environmentFor, newDevice, startedController } from "../testing/session
 import { HUB_ROOT_KEY } from "../testing/signedPosts";
 
 const en = MESSAGES.en;
+/** What the page asks beside its list, for what waits. */
+const HELD = "GET /moderation/held";
 const POST = `01${"1".repeat(64)}`;
 const DECIDED = 1_800_000_000;
 
@@ -352,6 +354,12 @@ describe("the sentences of a statement", () => {
     expect(text.complete).toBe(false);
   });
 
+  it("name a list of known pictures as what started the case", () => {
+    const text = statementText(statement({ started_by: "scan" }));
+    expect(allIds(text)).toContain("statements.startedByScan");
+    expect(text.complete).toBe(true);
+  });
+
   it.each([
     ["appeal_upheld", "statements.appealUpheld"],
     ["appeal_rejected", "statements.appealRejected"],
@@ -506,7 +514,7 @@ describe("the page", () => {
     expect(says(en["statements.organisationWayBack"])).toEqual([1, 0]);
     expect(says(/^The reversal showed the page again/)).toEqual([0, 1]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0]);
-    expect(memory.requests).toEqual(["GET /moderation/statements"]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
   });
 
   it("says that the picture alone went from a page it names, and what the page can do", async () => {
@@ -577,7 +585,31 @@ describe("the page", () => {
     expect(says(en["statements.requestWayBack"])).toEqual([1, 0]);
     expect(says(/^The reversal brought back what was removed of the request/)).toEqual([0, 1]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0]);
-    expect(memory.requests).toEqual(["GET /moderation/statements"]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
+  });
+
+  it("says since when a post, a story or a picture waits for a person's check, also with no decision", async () => {
+    const memory = memoryApi();
+    memory.queue("readHeld", {
+      ok: true,
+      value: [
+        { story_id: POST, since: DECIDED },
+        { post_id: POST, since: DECIDED - 172_800 },
+        { picture: POST, since: DECIDED - 172_800 },
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const held = within(await screen.findByTestId("held"));
+    expect(
+      held.getByText(/^One of your stories has waited since January 15, 2027/),
+    ).toBeOnTheScreen();
+    expect(
+      held.getByText(/^One of your posts has waited since January 13, 2027/),
+    ).toBeOnTheScreen();
+    expect(
+      held.getByText(/^Your profile picture has waited since January 13, 2027/),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(en["statements.empty"])).toBeOnTheScreen();
   });
 
   it.each<[string, WithheldComment | null, Problem | null, string]>([
@@ -599,6 +631,7 @@ describe("the page", () => {
       expect(within(panel).getByText(shown)).toBeOnTheScreen();
       expect(memory.requests).toEqual([
         "GET /moderation/statements",
+        HELD,
         `GET /comments/withheld/${COMMENT}`,
       ]);
     },
@@ -1025,6 +1058,7 @@ describe("the decisions about an organisation", () => {
     expect(await screen.findByText(/received the organisation's complaint/)).toBeOnTheScreen();
     expect(memory.requests).toEqual([
       `GET /moderation/statements?organisation=${NORTH}`,
+      `${HELD}?organisation=${NORTH}`,
       `GET /posts/withheld/${POST}?organisation=${NORTH}`,
       `POST /moderation/complaints?organisation=${NORTH}`,
     ]);

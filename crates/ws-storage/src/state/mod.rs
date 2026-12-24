@@ -39,8 +39,8 @@ use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTim
 
 pub use postgres::{
     AccountEnded, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS, PgStateStore,
-    RenewedFuture, RenewedObjects, SCHEMA, StateClaim, delist_content, end_account, has_state,
-    limit_hold, object_file,
+    RenewedFuture, RenewedObjects, SCHEMA, StateClaim, WithheldFuture, WithheldObject,
+    delist_content, end_account, has_state, limit_hold, object_file,
 };
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
@@ -839,6 +839,13 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(
+        &self,
+        content_id: ContentId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Whether the hub lets nobody download the object for now
+    /// ([`PgStateStore::withheld_by`]).
+    fn is_withheld(
         &self,
         content_id: ContentId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;

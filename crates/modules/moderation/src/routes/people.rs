@@ -4,23 +4,25 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use ws_core::{
-    ActingRole, AppState, Problem, ReviewDecision, ReviewVerdict, SignedRequest, acting_account_on,
-    begin_write, contesting_account, parse_hex, reading_account, reading_member,
+    ActingRole, AppState, Problem, ReviewDecision, ReviewVerdict, ShowsImage, SignedRequest,
+    acting_account_on, begin_write, contesting_account, parse_hex, reading_account, reading_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{
-    AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnOrganisationReport,
-    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportReceived, ReviewStatement, Statement,
-    StatementList, StatementOrganisation, StatementProject, StatementReview,
+    AppealReceived, ComplaintReceived, HeldEntry, HeldList, NewAppeal, NewComplaint, NewReport,
+    OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportReceived,
+    ReviewStatement, Statement, StatementList, StatementOrganisation, StatementProject,
+    StatementReview,
 };
 use super::parse::{
     malformed, next_cursor, organisation_query, parse_complaint, parse_report, read_time_cursor,
     time_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, pages, posts, reporting, standing, stories, words_view,
+    PROBLEM, answer, comments, content_ref, pages, posts, reporting, standing, stories, wired,
+    words_view,
 };
 use crate::error::Failure;
 use crate::store::{self, Named, OwnDecision, PageOf, Person, Reported, Verdict};
@@ -343,6 +345,67 @@ pub(super) async fn list_statements(
         .push(statement_view(statement));
     }
     Ok(Json(list))
+}
+
+/// The caller's posts, stories and picture that wait for a person's check.
+///
+/// The hub shows such a post, story or picture to nobody until a person looked
+/// at it.
+/// The list says since when, and not why. It also holds one whose removal the
+/// caller cannot read yet. It leaves out what the caller deleted
+/// or replaced and a story that ended. What a person then removed has a statement at
+/// `GET /moderation/statements`. Reading writes nothing.
+///
+/// With `organisation` its owners and admins read what waits of the
+/// organisation, and every other member what they published themselves.
+#[utoipa::path(
+    get,
+    path = "/held",
+    tag = "moderation",
+    params(("organisation" = Option<String>, Query, description = "The id of the organisation whose posts and stories to read, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "What waits, the last one first.", body = HeldList),
+        (status = 400, description = "`malformed`: more than one `organisation`, or one that is no id. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn list_held(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<HeldList>, Failure> {
+    let (account, member) = reading_member(&state, &signed, ActingRole::Admin).await?;
+    let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
+    let sources = (posts(&state)?, stories(&state)?);
+    let (pool, pictures) = (state.pool(), state.page_pictures());
+    let held = store::held(
+        pool,
+        sources,
+        pictures,
+        manifests,
+        &account,
+        member.as_ref(),
+    )
+    .await?;
+    let held = held.into_iter().map(|(content, since)| {
+        let mut entry = HeldEntry {
+            post_id: None,
+            story_id: None,
+            picture: None,
+            since,
+        };
+        let (named, id) = match content {
+            ShowsImage::Post(id) => (&mut entry.post_id, id),
+            ShowsImage::Story(id) => (&mut entry.story_id, id),
+            ShowsImage::Picture(id) => (&mut entry.picture, id),
+        };
+        *named = Some(id.to_text());
+        entry
+    });
+    Ok(Json(HeldList {
+        held: held.collect(),
+    }))
 }
 
 fn own_decision_view(decision: OwnDecision) -> OwnReportDecision {
