@@ -866,6 +866,7 @@ export const HOSTILE_CRATES = [
   "bins/ws-node",
   "crates/ws-fetch",
   "crates/ws-web-push",
+  "crates/ws-stripe",
   "crates/ws-phone-push",
   "crates/ws-s3",
 ];

@@ -38,6 +38,7 @@ crates/       Rust library crates
   ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the process that confines it, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
   ws-phone-push Wakes the phone app through the push services of Apple and Google
+  ws-stripe   Asks Stripe for what the payments module needs
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests

@@ -110,7 +110,26 @@ impl HubClient {
         max_body: usize,
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
-        let request = service_request(Method::POST, format!("{}{path}", self.path), headers)?
+        self.send(Method::POST, path, headers, body, max_body, deadline)
+            .await
+    }
+
+    /// Sends a request of any method with `headers`, as [`get`](Self::get)
+    /// sends its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`get`](Self::get).
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Bytes,
+        max_body: usize,
+        deadline: Instant,
+    ) -> Result<Answer, FetchError> {
+        let request = service_request(method, format!("{}{path}", self.path), headers)?
             .header(header::HOST, &self.authority)
             .header(header::CONNECTION, "close")
             .body(Full::new(body))
