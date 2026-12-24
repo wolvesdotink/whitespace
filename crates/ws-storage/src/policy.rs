@@ -80,7 +80,18 @@ pub struct ProviderOptions {
     /// runs longer fails the step with
     /// [`MeteringPart::Read`](crate::MeteringPart::Read).
     pub meter_read_timeout: Duration,
+    /// How long a check may take whether the backend has the bytes of the
+    /// objects of a lease, an upload or a download,
+    /// [`DEFAULT_CHECK_TIMEOUT`] by default. The check of a lease or an
+    /// upload runs under database locks. One that takes longer fails the
+    /// request with [`StorageError::Unavailable`] and changes nothing.
+    pub check_timeout: Duration,
 }
+
+/// The default of [`ProviderOptions::check_timeout`]: 10 seconds. A lease
+/// checks up to 2048 objects. A backend that asks 32 at a time over a
+/// network, at 100 ms for an answer, needs 6.4 seconds for them.
+pub const DEFAULT_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The default of [`ProviderOptions::meter_read_timeout`]: 30 seconds.
 pub const DEFAULT_METER_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,6 +102,7 @@ impl Default for ProviderOptions {
             uploads: UploadPolicy::default(),
             watch: WatchTimings::default(),
             meter_read_timeout: DEFAULT_METER_READ_TIMEOUT,
+            check_timeout: DEFAULT_CHECK_TIMEOUT,
         }
     }
 }

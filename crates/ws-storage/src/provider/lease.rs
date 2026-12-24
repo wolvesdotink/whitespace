@@ -183,11 +183,12 @@ where
                     // and reports the object absent. Reconciliation
                     // detaches the generation only if it is still attached
                     // and the file still fails the check.
-                    for (i, generation) in attached.iter().enumerate() {
-                        let Some((generation, size)) = *generation else {
-                            continue;
-                        };
-                        if self.bytes_missing(generation, size).await? {
+                    let files: Vec<_> = attached.iter().copied().flatten().collect();
+                    let missing = self.bytes_missing(&files).await?;
+                    let decided = attached.iter().enumerate();
+                    let decided = decided.filter_map(|(i, file)| file.map(|(id, _)| (i, id)));
+                    for ((i, generation), missing) in decided.zip(missing) {
+                        if missing {
                             self.reconcile_missing(contents.objects()[i], generation)
                                 .await?;
                             states[i] = ObjectState::Absent;
