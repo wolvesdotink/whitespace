@@ -4,8 +4,13 @@
 import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import { type CollaborationRequest, collaborationsApi } from "../collaborations/api";
+import {
+  type CollaborationRequest,
+  collaborationsApi,
+  type EndedRequest,
+} from "../collaborations/api";
 import { RequestsScreen } from "../collaborations/RequestsScreen";
+import { ReportScreen } from "../report/ReportScreen";
 import { problem } from "../testing/fakeHub";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
@@ -33,6 +38,7 @@ function request(id: string, account: string | null, title: string): Collaborati
 function hub(
   received: CollaborationRequest[] = [request("1", MIRA, "Night Shift")],
   sent: CollaborationRequest[] = [request("2", NOA, "Slow Radio")],
+  ended: EndedRequest[] = [],
 ) {
   return memoryApi({
     profiles: new Map([
@@ -40,12 +46,17 @@ function hub(
       [MIRA, profileOf(MIRA, "mira", "Mira")],
       [NOA, profileOf(NOA, "noa", "Noa")],
     ]),
-    collaborations: { received, sent },
+    collaborations: { received, sent, ended },
   });
 }
 
 async function open(memory: ReturnType<typeof hub>) {
-  await renderScreens(memory.api, { index: () => <RequestsScreen api={memory.api} /> });
+  await renderScreens(memory.api, {
+    index: () => <RequestsScreen api={memory.api} />,
+    "report/request/[request]": () => (
+      <ReportScreen api={memory.api} subject={{ kind: "request", request: "4".repeat(32) }} />
+    ),
+  });
   await screen.findByText(en["collaborations.sent.title"]);
 }
 
@@ -134,6 +145,51 @@ it("keeps a request whose other account is deleted, without its words", async ()
   );
 });
 
+it("says that a request was removed, not by whom, and still leads to its terms", async () => {
+  const of = (id: string, account: string) => ({
+    ...request(id, account, ""),
+    brief: "",
+    state: "accepted" as const,
+    removed: true,
+  });
+  await open(hub([of("1", MIRA)], [of("2", NOA)]));
+  const panels = await screen.findAllByTestId("request");
+  expect(panels).toHaveLength(2);
+  for (const panel of panels) {
+    expect(panel).toHaveTextContent(new RegExp(`^${en["collaborations.removedTitle"]}`));
+    expect(panel).toHaveTextContent(new RegExp(en["collaborations.removed"]));
+    const links = within(panel).getAllByRole("link");
+    expect(links.map((link) => link.props["accessibilityLabel"])).toEqual([
+      expect.anything(),
+      `Read the terms: ${inSentence(en["collaborations.removedTitle"])}`,
+    ]);
+  }
+});
+
+const report = (title: string) => `Report the request ${inSentence(title)}`;
+
+it("reads what ended once somebody opens that, and offers only to report it", async () => {
+  const ended = { id: "4".repeat(32), account: MIRA, title: "Old Mill", brief: "The wheel." };
+  const memory = hub(undefined, undefined, [{ ...ended, sent_at: SENT }]);
+  await open(memory);
+  expect(memory.count("GET /collaborations/requests/ended")).toBe(0);
+  await press(en["collaborations.ended.open"]);
+  const panel = await screen.findByTestId("ended-request");
+  expect(panel).toHaveTextContent(/^Old Mill.*January 15, 2027 by.*Mira.*The wheel\.Report$/);
+  expect(within(panel).queryByRole("button")).toBeNull();
+  await fireEvent.press(within(panel).getByRole("link", { name: report("Old Mill") }));
+  // What the person has to know before they send it.
+  expect(await screen.findByText(en["report.requestIntro"])).toBeOnTheScreen();
+  expect(screen.getByText(en["report.requestNotice"])).toBeOnTheScreen();
+  expect(memory.count("POST")).toBe(0);
+});
+
+it("offers to report a request from somebody else, not one of the own", async () => {
+  await open(hub());
+  expect(await screen.findByRole("link", { name: report("Night Shift") })).toBeOnTheScreen();
+  expect(screen.queryByRole("link", { name: report("Slow Radio") })).toBeNull();
+});
+
 it("reads who may ask once somebody opens that, and saves a choice at once", async () => {
   const memory = hub();
   await open(memory);
@@ -203,6 +259,7 @@ it("asks the hub for each list and change by its own route", async () => {
   const first = await api.readRequests("received", null);
   expect(first).toMatchObject({ ok: true, value: { nextCursor: "older" } });
   await api.readRequests("sent", "older");
+  expect(await api.readEndedRequests("older")).toMatchObject({ value: { nextCursor: "older" } });
   expect(await api.readRequestsFrom()).toEqual({ ok: true, value: "following" });
   expect(await api.setRequestsFrom("nobody")).toEqual({ ok: true, value: "nobody" });
   expect(await api.readMayAsk(MIRA)).toEqual({ ok: true, value: true });
@@ -224,6 +281,7 @@ it("asks the hub for each list and change by its own route", async () => {
   expect(asked).toEqual([
     "GET /collaborations/requests/received",
     "GET /collaborations/requests/sent?cursor=older",
+    "GET /collaborations/requests/ended?cursor=older",
     "GET /collaborations/requests-from",
     "PUT /collaborations/requests-from",
     `GET /collaborations/reach/${MIRA}`,

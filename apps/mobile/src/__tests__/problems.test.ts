@@ -277,6 +277,7 @@ describe("reporting", () => {
     [404, "story_not_found", undefined, { kind: "story_gone" }],
     [404, "organisation_not_found", undefined, { kind: "organisation_gone" }],
     [404, "project_not_found", undefined, { kind: "project_gone" }],
+    [404, "request_not_found", undefined, { kind: "request_gone" }],
     [410, "account_deleted", undefined, { kind: "account_deleted" }],
     [403, "reports_set_aside", undefined, { kind: "reports_set_aside" }],
     [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],
@@ -323,6 +324,8 @@ it("says why a request to work together was not answered", async () => {
   expect(sentence(gone)).toBe(MESSAGES.en["collaborations.error.gone"]);
   const answered = await refusal(409, "request_answered", "collaboration");
   expect(sentence(answered)).toBe(MESSAGES.en["collaborations.error.answered"]);
+  const removed = await refusal(409, "request_removed", "collaboration");
+  expect(sentence(removed)).toBe(MESSAGES.en["collaborations.error.removed"]);
   const other = await refusal(401, "wrong_signer", "collaboration");
   expect(other).toEqual({ kind: "device_not_accepted" });
 });

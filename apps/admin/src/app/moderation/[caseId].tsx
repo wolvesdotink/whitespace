@@ -1,5 +1,5 @@
-// One case: its reports, its decision, the post, comment, story, profile or
-// organisation it names, and the complaints against the decision. Every
+// One case: its reports, its decision, the post, comment, story, profile,
+// page or request it names, and the complaints against the decision. Every
 // string of the hub's answers is other people's words and, for an illegal
 // report, a name and an email address: this screen shows them as plain text
 // and keeps them in its own state only, which goes with the screen.
@@ -29,12 +29,14 @@ import {
   ReportedPage,
   ReportedPost,
   ReportedProfile,
+  ReportedRequest,
   ReportedStory,
   useComment,
   usePage,
   usePost,
   usePostUnder,
   useProfile,
+  useRequest,
   useStory,
 } from "../../moderation/content";
 import { DecisionForm } from "../../moderation/DecisionForm";
@@ -299,6 +301,7 @@ function CaseBody({
   const profile = useProfile(client, hub, kind === "profile" ? view : null, reversed);
   const paged = kind === "organisation" || kind === "project" ? kind : null;
   const page = usePage(client, hub, paged !== null ? view : null, reversed);
+  const request = useRequest(client, hub, kind === "request" ? view : null, reversed);
   // A case shows the images of a post or of a story, never of both.
   const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
   const pictured = kind === "story" ? story.shown : read;
@@ -329,6 +332,8 @@ function CaseBody({
       case "organisation":
       case "project":
         return { kind, shown: page.shown };
+      case "request":
+        return { kind, shown: request.shown };
     }
   })();
   return (
@@ -454,6 +459,7 @@ function CaseBody({
       )}
       {kind === "profile" && <ReportedProfile view={view} profile={profile} />}
       {paged !== null && <ReportedPage kind={paged} view={view} page={page} />}
+      {kind === "request" && <ReportedRequest view={view} request={request} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}

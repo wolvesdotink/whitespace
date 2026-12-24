@@ -691,7 +691,7 @@ describe("searchProfiles", () => {
   });
 });
 
-it("reads the statements and the reports about projects", async () => {
+it("reads the statements and the reports about projects and requests to work together", async () => {
   const { hub, api } = await signedIn();
   const lists = ["", "comment_", "story_", "profile_", "organisation_"];
   for (const [route, of] of [
@@ -699,14 +699,25 @@ it("reads the statements and the reports about projects", async () => {
     ["GET /moderation/reports", "reports"],
   ] as const) {
     const none = Object.fromEntries(lists.map((list) => [`${list}${of}`, []]));
-    const body = { ...none, [`project_${of}`]: [{ project_id: B }], next_cursor: null };
+    const body = {
+      ...none,
+      [`project_${of}`]: [{ project_id: B }],
+      [`request_${of}`]: [{ collaboration_request_id: B }],
+      next_cursor: null,
+    };
     hub.queue(route, { status: 200, body });
   }
   expect(await api.readStatements(null)).toMatchObject({
-    value: { projectStatements: [{ project_id: B }] },
+    value: {
+      projectStatements: [{ project_id: B }],
+      requestStatements: [{ collaboration_request_id: B }],
+    },
   });
   expect(await api.readReports(null)).toMatchObject({
-    value: { projectReports: [{ project_id: B }] },
+    value: {
+      projectReports: [{ project_id: B }],
+      requestReports: [{ collaboration_request_id: B }],
+    },
   });
 });
 
@@ -724,6 +735,7 @@ it.each([
   ["a profile", "account", "profile_gone"],
   ["an organisation", "organisation_id", "organisation_gone"],
   ["a project", "project_id", "project_gone"],
+  ["a request to work together", "collaboration_request_id", "request_gone"],
 ])(
   "sends a report of %s by its id alone, and none for an id that is not one",
   async (_, member, kind) => {

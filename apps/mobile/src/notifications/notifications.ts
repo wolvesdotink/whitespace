@@ -236,6 +236,15 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       links: [{ label: "statements.link", href: "/decisions" }],
     },
   ],
+  // Also in a build without the requests: a decision reaches the person it is about.
+  [
+    "request_removed",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.requestRemoved",
+      links: [{ label: "statements.link", href: "/decisions" }],
+    },
+  ],
   [
     "account_suspended",
     {

@@ -205,6 +205,7 @@ export function ReportScreen({
           </Text>
         </View>
         <Text>{intl.formatMessage({ id: words.intro })}</Text>
+        {words.notice !== undefined && <Text>{intl.formatMessage({ id: words.notice })}</Text>}
         <Choices
           testID="report-category"
           question={intl.formatMessage({ id: "report.categoryQuestion" })}

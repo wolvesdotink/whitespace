@@ -233,6 +233,7 @@ const PAYMENT_MESSAGES = {
 const COLLABORATION_MESSAGES = {
   request_not_found: "collaborations.error.gone",
   request_answered: "collaborations.error.answered",
+  request_removed: "collaborations.error.removed",
   terms_changed: "collaborations.error.termsChanged",
   last_day_passed: "collaborations.error.lastDay",
   version_limit_reached: "collaborations.error.versionLimit",
@@ -392,6 +393,11 @@ export type Problem =
   | { readonly kind: "organisation_gone" }
   /** The project a report named has no public page (404 `project_not_found`). */
   | { readonly kind: "project_gone" }
+  /**
+   * The request to work together that a report named is no more, or the
+   * other side wrote nothing in it (404 `request_not_found`).
+   */
+  | { readonly kind: "request_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -763,6 +769,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "project_not_found") {
         return { kind: "project_gone" };
       }
+      if (context === "report" && error.status === 404 && code === "request_not_found") {
+        return { kind: "request_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -958,6 +967,8 @@ export function messageOf(problem: Problem): {
     case "organisation_gone":
     case "project_gone":
       return { id: "report.organisationGone" };
+    case "request_gone":
+      return { id: "report.requestGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":

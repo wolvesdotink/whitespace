@@ -57,6 +57,7 @@ async function read(
   versions: readonly object[],
   other: Record<string, (cache?: RequestCache) => Response> = {},
   standIn?: { readonly forItself: boolean },
+  removed = false,
 ) {
   const directory = `/directory/accounts/${FIRST}`;
   const answers: Record<string, object> = {
@@ -64,6 +65,7 @@ async function read(
       side: "first",
       holds: 9,
       project: null,
+      ...(removed && { removed }),
       versions,
     },
     "/directory/hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
@@ -116,6 +118,11 @@ test("a signature under these terms counts, and one side alone makes nothing hol
   });
   // The hub said that version 9 holds.
   expect(holds).toBeNull();
+});
+
+test("the read says that a moderator removed the request", async () => {
+  expect((await shown([version()])).removed).toBe(false);
+  expect((await shown([], {}, undefined, true)).removed).toBe(true);
 });
 
 test("the newest version with verified signatures of both sides holds", async () => {

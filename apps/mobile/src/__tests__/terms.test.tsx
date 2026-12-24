@@ -77,7 +77,9 @@ function hub(versions: TermsVersion[], of: Partial<TermsRead> = {}) {
       ],
       sent: [],
     },
-    terms: new Map([[REQUEST, { side: "second", versions, holds: null, project: null, ...of }]]),
+    terms: new Map([
+      [REQUEST, { side: "second", versions, holds: null, project: null, removed: false, ...of }],
+    ]),
   });
 }
 
@@ -230,6 +232,34 @@ it("says that nobody has written terms yet", async () => {
   expect(screen.getByText(en["collaborations.terms.none"])).toBeOnTheScreen();
 });
 
+const report = () => screen.queryByRole("link", { name: /^Report the request/ });
+
+it("keeps what both signed after a removal, with one sentence and nothing to write or sign", async () => {
+  await open(hub([version(1, {}, { signatures: BOTH })], { holds: 1, removed: true }));
+  expect(screen.getByText(en["collaborations.removed"])).toBeOnTheScreen();
+  expect(screen.getByTestId("terms-lines")).toHaveTextContent(/Night Shift/);
+  expect(state()).toHaveTextContent(new RegExp(en["collaborations.terms.holds"]));
+  expect(screen.queryByRole("button", { name: en["collaborations.write.new"] })).toBeNull();
+  expect(report()).toBeNull();
+});
+
+it("says only that a request was removed if both signed nothing", async () => {
+  await open(hub([], { removed: true }));
+  expect(screen.getByText(en["collaborations.removed"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["collaborations.terms.none"])).toBeNull();
+  expect(screen.queryByRole("button", { name: en["collaborations.write.first"] })).toBeNull();
+});
+
+it.each([
+  ["the other side sent the request", "second", "second", true],
+  ["the other side wrote terms", "first", "second", true],
+  ["the other side wrote nothing", "first", "first", false],
+] as const)("offers a report if there is something to report: %s", async (_, side, by, offered) => {
+  const accounts = { first: side === "first" ? OWN : MIRA, second: side === "first" ? MIRA : OWN };
+  await open(hub([version(1, { accounts }, { writtenBy: by })], { side }));
+  expect(report() !== null).toBe(offered);
+});
+
 it("offers to read again after no answer, but not for a request that is gone", async () => {
   const memory = hub([version(1)]);
   memory.queue("readTerms", refused({ kind: "unreachable" }));
@@ -286,6 +316,7 @@ it("shows a newer version instead of signing it, and asks anew", async () => {
     versions: [newer, version(1)],
     holds: null,
     project: null,
+    removed: false,
   });
   await confirm();
   expect(await screen.findByText(en["collaborations.error.termsChanged"])).toBeOnTheScreen();

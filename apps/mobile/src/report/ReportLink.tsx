@@ -63,14 +63,19 @@ export function ReportLink({
   );
 }
 
-/** The way to the report form at `href`. `name` says whose content or which page it reports. */
+/** The way to the report form at `href`. `name` says whose content, which page or which request it reports. */
 export function ReportPageLink({
   href,
   labels,
   name,
 }: {
   href: Href;
-  labels: "reportComment" | "reportProfile" | "reportOrganisation" | "reportProject";
+  labels:
+    | "reportComment"
+    | "reportProfile"
+    | "reportOrganisation"
+    | "reportProject"
+    | "reportRequest";
   name: string;
 }) {
   const intl = useIntl();

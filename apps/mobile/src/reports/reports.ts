@@ -43,6 +43,9 @@ export function subjectOf(report: OwnReport): Subject {
     return { kind: "organisation", organisation: report.organisation_id };
   }
   if ("project_id" in report) return { kind: "project", project: report.project_id };
+  if ("collaboration_request_id" in report) {
+    return { kind: "request", request: report.collaboration_request_id };
+  }
   // Without its account once the hub deleted it, which "" stands for.
   if (!("post_id" in report)) return { kind: "profile", account: report.account ?? "" };
   const comment = report.comment_id ?? null;
@@ -60,7 +63,8 @@ function isRemoved({ decision }: OwnReport): boolean {
 
 /**
  * The way to what `report` named, or null once Whitespace removed it. A story
- * has no address of its own, and a profile's name is its link. If its author
+ * and a request to work together have no address of their own, and a profile's
+ * name is its link. If its author
  * deleted it, the page says so: asking the hub first would take one request
  * for each report.
  */
@@ -81,14 +85,15 @@ export function linkOf(report: OwnReport): { label: MessageId; href: Href } | nu
       return { label: "reports.openProject", href: projectPageHref(subject.project) };
     case "story":
     case "profile":
+    case "request":
       return null;
   }
 }
 
 /**
  * Reads one page of the account's reports of posts, comments, stories,
- * profiles, organisations and projects, as one list in the hub's order,
- * newest first and by report id within a second, each profile with its name.
+ * profiles, organisations, projects and requests to work together, as one list
+ * in the hub's order, newest first and by report id within a second, each profile with its name.
  */
 export async function readReportsPage(
   api: AccountApi,
@@ -104,11 +109,20 @@ export async function readReportsPage(
     profileReports,
     organisationReports,
     projectReports,
+    requestReports,
     nextCursor,
   } = answer.value;
   const bylines = await bylinesOf(profileReports.flatMap((report) => profileIn(report) ?? []));
   const items = newestFirst(
-    [reports, commentReports, storyReports, profileReports, organisationReports, projectReports],
+    [
+      reports,
+      commentReports,
+      storyReports,
+      profileReports,
+      organisationReports,
+      projectReports,
+      requestReports,
+    ],
     (report) => report.received_at,
     (report) => report.report_id,
   ).map((report): ReportEntry => {

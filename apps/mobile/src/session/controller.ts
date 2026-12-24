@@ -234,6 +234,8 @@ export type StatementsPage = {
   readonly organisationStatements: readonly Statement[];
   /** The statements about the pages of this account's projects on the same page, newest first. */
   readonly projectStatements: readonly Statement[];
+  /** The statements about what this account wrote in requests to work together on the same page, newest first. */
+  readonly requestStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -247,7 +249,8 @@ export type OwnReport =
   | components["schemas"]["OwnStoryReport"]
   | components["schemas"]["OwnProfileReport"]
   | components["schemas"]["OwnOrganisationReport"]
-  | components["schemas"]["OwnProjectReport"];
+  | components["schemas"]["OwnProjectReport"]
+  | components["schemas"]["OwnRequestReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -262,6 +265,8 @@ export type ReportsPage = {
   readonly organisationReports: readonly OwnReport[];
   /** The reports of projects on the same page, newest first, each with `project_id`. */
   readonly projectReports: readonly OwnReport[];
+  /** The reports of requests to work together on the same page, newest first. */
+  readonly requestReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -2597,6 +2602,7 @@ export class SessionController {
           profile_statements,
           organisation_statements,
           project_statements,
+          request_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2604,11 +2610,12 @@ export class SessionController {
           value: {
             statements,
             commentStatements: comment_statements,
-            // A hub from before reports of stories, profiles or pages sends no such list.
+            // A hub from before reports of stories, profiles, pages or requests sends no such list.
             storyStatements: story_statements ?? [],
             profileStatements: profile_statements ?? [],
             organisationStatements: organisation_statements ?? [],
             projectStatements: project_statements ?? [],
+            requestStatements: request_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2625,6 +2632,7 @@ export class SessionController {
           profile_reports,
           organisation_reports,
           project_reports,
+          request_reports,
           next_cursor,
         } = answer.data;
         return {
@@ -2637,6 +2645,7 @@ export class SessionController {
             profileReports: profile_reports ?? [],
             organisationReports: organisation_reports ?? [],
             projectReports: project_reports ?? [],
+            requestReports: request_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2676,7 +2685,11 @@ export class SessionController {
         if (project !== null && !isPageId(project)) {
           return { ok: false, problem: { kind: "project_gone" } };
         }
-        const other = story ?? profile ?? organisation ?? project;
+        const request = report.collaboration_request_id ?? null;
+        if (request !== null && !isPageId(request)) {
+          return { ok: false, problem: { kind: "request_gone" } };
+        }
+        const other = story ?? profile ?? organisation ?? project ?? request;
         if (other === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }

@@ -77,6 +77,7 @@ function StatementPanel({
         <RemovedPage words={entry.statement.organisation} notice />
       )}
       {entry.statement.project != null && <RemovedPage words={entry.statement.project} />}
+      {entry.statement.request != null && <RemovedRequest words={entry.statement.request} />}
       {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
@@ -166,6 +167,32 @@ function RemovedPage({
       {words.website != null && <Text>{words.website}</Text>}
       {notice && (
         <Text tone="muted">{intl.formatMessage({ id: "statements.organisationNotice" })}</Text>
+      )}
+    </>
+  );
+}
+
+/** The reported words of the account in a request to work together, whatever stands there by now. */
+function RemovedRequest({ words }: { words: NonNullable<Statement["request"]> }) {
+  const intl = useIntl();
+  const terms = words.terms ?? null;
+  const said = (texts: readonly string[]) => {
+    const text = texts.filter((one) => one !== "").join("\n");
+    return text !== "" && <Text {...UNKNOWN_LANGUAGE}>{text}</Text>;
+  };
+  return (
+    <>
+      <Text variant="label" level={3}>
+        {intl.formatMessage({ id: "statements.requestTitle" })}
+      </Text>
+      {said([words.title, words.brief])}
+      {terms !== null && (
+        <>
+          <Text tone="muted">
+            {intl.formatMessage({ id: "statements.requestTerms" }, { number: terms.number })}
+          </Text>
+          {said([terms.title, terms.agreed, ...terms.parts, terms.note])}
+        </>
       )}
     </>
   );

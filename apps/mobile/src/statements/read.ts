@@ -19,8 +19,8 @@ export type ContentOfStatement =
   | { readonly kind: "failed"; readonly problem: Problem }
   /**
    * Nothing to read: the statement names a story, which the hub serves to
-   * its author no more, a profile, an organisation or a project, whose words it holds
-   * itself, content of a kind this version cannot read, or a removal that was
+   * its author no more, a profile, an organisation, a project or a request to
+   * work together, whose words it holds itself, content of a kind this version cannot read, or a removal that was
    * reversed, whose content the hub no longer serves as withheld (moderation protocol section 8.4).
    */
   | { readonly kind: "none" };
@@ -48,7 +48,7 @@ function withheldOf(statement: Statement): Withheld | null {
   if ((statement.reversed_at ?? null) !== null) return null;
   const kind = removedContent(statement);
   // The hub serves a withheld story to nobody but its case's staff, and the
-  // statement about a profile or an organisation holds its words.
+  // statement about a profile, a page or a request holds its words.
   if (kind !== "post" && kind !== "comment") return null;
   const id = kind === "post" ? statement.content.post_id : statement.content.comment_id;
   return id == null ? null : { kind, id };
@@ -67,9 +67,9 @@ async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<Co
 
 /**
  * Reads one page of statements about posts, comments, stories, the profile,
- * organisations and projects, as one list in the hub's order, newest first and by case
- * id within a second; then the content of each that is still withheld, a few
- * at once. The statement about a profile or a page holds its words,
+ * organisations, projects and requests to work together, as one list in the
+ * hub's order, newest first and by case id within a second; then the content of each that is still withheld, a few
+ * at once. The statement about a profile, a page or a request holds its words,
  * so there is nothing to read.
  */
 export async function readStatementsPage(
@@ -85,6 +85,7 @@ export async function readStatementsPage(
     profileStatements,
     organisationStatements,
     projectStatements,
+    requestStatements,
     nextCursor,
   } = answer.value;
   const merged = newestFirst(
@@ -95,6 +96,7 @@ export async function readStatementsPage(
       profileStatements,
       organisationStatements,
       projectStatements,
+      requestStatements,
     ],
     (statement) => statement.decided_at,
     (statement) => statement.case_id,

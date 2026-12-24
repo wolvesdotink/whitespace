@@ -293,6 +293,11 @@ export function outcomeHintOf(
     const state = shown?.kind === "page" ? shown.state : (shown?.kind ?? "loading");
     return t(`decide.outcome_removed_${content.kind}_hint`, { state });
   }
+  if (content.kind === "request") {
+    const { shown } = content;
+    const state = shown?.kind === "request" ? shown.state : (shown?.kind ?? "loading");
+    return t("decide.outcome_removed_request_hint", { state });
+  }
   const suspend = suspends ? "yes" : "no";
   if (content.kind === "post" && content.read?.kind === "not_found") {
     return t("decide.outcome_removed_post_gone_hint", { suspend });
@@ -320,6 +325,10 @@ function takesNothing(content: Shown): boolean {
     case "organisation":
     case "project":
       return content.shown?.kind === "page" && content.shown.state === "gone";
+    case "request": {
+      const { shown } = content;
+      return shown?.kind === "gone" || (shown?.kind === "request" && shown.state === "gone");
+    }
   }
 }
 
@@ -338,7 +347,7 @@ export function staysInternal(draft: Draft, content: Shown): boolean {
 
 /**
  * Whether the form offers to delist the media of `content`, `ordered` by an
- * authority or not. Not for a comment, a profile or a page, which have none,
+ * authority or not. Not for a comment, a profile, a page or a request, which have none,
  * nor for a post or a story the page knows to hold none, or to have ended or
  * gone: the hub then delists nothing. Not by an order against terrorist
  * content, which can turn out wrong. A part of a post this version cannot
@@ -356,6 +365,7 @@ export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null
     case "profile":
     case "organisation":
     case "project":
+    case "request":
       return false;
     case "story": {
       const { shown } = content;
@@ -620,6 +630,7 @@ export function unseenImagesOf(content: Shown): number {
     case "profile":
     case "organisation":
     case "project":
+    case "request":
       return 0;
     case "story": {
       const { shown, seen } = content;
@@ -662,6 +673,10 @@ export function unseenOf(t: Format, content: Shown): string | null {
     case "organisation":
     case "project":
       return content.shown?.kind === "failed" ? t("decide.unseen_post", { kind }) : null;
+    case "request":
+      return content.shown === null || content.shown.kind === "request"
+        ? null
+        : t("decide.unseen_post", { kind });
   }
   const images = unseenImagesOf(content);
   return images === 0 && parts === 0 ? null : t("decide.unseen_parts", { kind, images, parts });
