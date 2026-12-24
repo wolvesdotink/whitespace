@@ -19,16 +19,21 @@ const en = MESSAGES.en;
 const B = "b".repeat(32);
 const hidden = { includeHiddenElements: true };
 
-/** Five posts of one image each, c0 newest; then a set of five images. */
+const DAY = 86_400;
+
+/**
+ * Five posts of one image each, c0 newest; then a set of five images. They
+ * lie days apart, so that the feed shows each by itself and not as a run.
+ */
 function world(extra: Partial<World> = {}): Partial<World> {
   const singles = [0, 1, 2, 3, 4].map((i) =>
-    imagePost(`p${i}`, B, [`Post ${i}.`, photo(`c${i}`)], 1_800_000_900 - i),
+    imagePost(`p${i}`, B, [`Post ${i}.`, photo(`c${i}`)], 1_800_000_900 - i * DAY),
   );
   const set = imagePost(
     "set",
     B,
     ["A walk.", ...[0, 1, 2, 3, 4].map((i) => photo(`s${i}`, 1, `Step ${i + 1}.`))],
-    1_800_000_000,
+    1_800_000_000 - 30 * DAY,
   );
   return {
     profiles: new Map([[B, profileOf(B, "walker", "Walker")]]),

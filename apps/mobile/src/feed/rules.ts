@@ -8,7 +8,15 @@
 // publication time, in whole seconds, not the id of a post, which may be
 // deleted by then. The time stays on this device: no request carries it,
 // and nothing sent depends on it.
+//
+// Runs: when one account has more than `RUN_MOST` posts in a row, all
+// published within `RUN_SECS`, its newest post stands for them, and the
+// others open below it. This changes no order and works on the posts the
+// feed holds. A run ends at a post of another account, at one the app could
+// not verify, whose author it does not know, and where the new posts
+// end: so a card never holds new posts together with ones from before.
 
+import type { Post } from "../session/controller";
 import type { DeviceValue } from "../session/deviceValue";
 import { storedValue } from "../session/deviceValue";
 import type { FeedEntry } from "../state/accountStores";
@@ -29,30 +37,63 @@ export function storedFeedSeen(storage: KeyValue | undefined): DeviceValue<numbe
   );
 }
 
+/**
+ * How many posts in a row stand by themselves. Explore takes as many of one
+ * account. The feed's sentence about its order says the number in words.
+ */
+const RUN_MOST = 3;
+
+/** A run spans a day at most, so somebody who posts daily has none. */
+const RUN_SECS = 86_400;
+
+/** The runs of the feed, each as the ids of its posts, newest first. `seen` is the newest post seen. */
+export function runsOf(
+  items: readonly FeedEntry[],
+  seen: string | null,
+): readonly (readonly [string, ...string[]])[] {
+  const runs: { readonly newest: Post; readonly ids: [string, ...string[]] }[] = [];
+  for (const { id, post } of items) {
+    const run = runs.at(-1);
+    const joins =
+      id !== seen &&
+      post.kind === "text" &&
+      run?.newest.kind === "text" &&
+      run.newest.author === post.author &&
+      run.newest.publishedAt - post.publishedAt <= RUN_SECS;
+    if (joins) run.ids.push(id);
+    else runs.push({ newest: post, ids: [id] });
+  }
+  return runs.map(({ ids }) => ids).filter((ids) => ids.length > RUN_MOST);
+}
+
 const publishedAt = ({ post }: FeedEntry): SeenUntil =>
   post.kind === "text" ? post.publishedAt : null;
 
 /**
- * Where the mark stands: before the post it names, or with `before` null
- * after the last one. Null while the feed cannot say it: its last read
- * failed, or a page not read yet may hold more that is new. A post the app
- * could not verify has no time it can trust, so it neither ends what is new
- * nor counts as seen.
+ * The newest post the person had seen, by the metadata of the feed, or null
+ * if the feed holds none. A post the app could not verify has no time it
+ * can trust, so it neither ends what is new nor counts as seen.
  */
-export function endOfNew({
-  first,
-  items,
-  more,
-  meta,
-}: ListSnapshot<FeedEntry, SeenUntil>): { readonly before: string | null } | null {
-  if (first.kind !== "ready") return null;
+export function firstSeen({ items, meta }: ListSnapshot<FeedEntry, SeenUntil>): string | null {
   const until = meta ?? null;
-  const older = items.find((entry) => {
+  const seen = items.find((entry) => {
     const at = publishedAt(entry);
     return until !== null && at !== null && at <= until;
   });
-  if (older !== undefined) return { before: older.id };
-  return more.kind === "end" ? { before: null } : null;
+  return seen?.id ?? null;
+}
+
+/**
+ * Where the mark stands: before the post it names, or with `before` null
+ * after the last one. Null while the feed cannot say it: its last read
+ * failed, or a page not read yet may hold more that is new.
+ */
+export function endOfNew(
+  snapshot: ListSnapshot<FeedEntry, SeenUntil>,
+): { readonly before: string | null } | null {
+  if (snapshot.first.kind !== "ready") return null;
+  const before = firstSeen(snapshot);
+  return before !== null || snapshot.more.kind === "end" ? { before } : null;
 }
 
 /** The time to remember once the person reached the mark of a feed that holds `items`. */

@@ -227,6 +227,114 @@ describe("the mark after everything new", () => {
   });
 });
 
+describe("a run of posts by one account", () => {
+  const AT = 1_800_000_000;
+  const HOUR = 3600;
+  /** The feed of `authors`, one post an hour each, newest first, named by its place. */
+  const inOrder = (...authors: string[]) => ({
+    ...world(),
+    posts: new Map(
+      [B, C].map((author) => [
+        author,
+        authors.flatMap((by, n) =>
+          by === author ? [textPost(`p${n}`, by, `post ${n}`, AT - n * HOUR)] : [],
+        ),
+      ]),
+    ),
+  });
+  const shown = () =>
+    screen
+      .queryAllByText(/^post \d+$|seen everything/)
+      .map((node) => (node.props as { children?: unknown }).children);
+  const label = (id: "feed.openRun" | "feed.closeRun", more: number) =>
+    en[id].replace("{more, number}", String(more)).replace("{name}", inSentence(LONG_NAME));
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+  const names = (...posts: number[]) => posts.map((n) => `post ${n}`);
+
+  it("stands behind its newest post, and opens and closes in place", async () => {
+    const memory = memoryApi(inOrder(C, B, B, B, B, C, B, B, B));
+    await renderFeed(memory.api);
+    await screen.findByText("post 1");
+    // Three in a row stand by themselves, and the post of another account between two runs shows.
+    expect(shown()).toEqual([...names(0, 1, 5, 6, 7, 8), en["feed.end"]]);
+    // The hub is not asked about posts that do not show.
+    expect(memory.requests).toContain("GET /social/post-likes?post_ids=p0,p1,p5,p6,p7,p8");
+    expect(screen.getByRole("button", { name: label("feed.openRun", 3) })).toBeCollapsed();
+    await press(label("feed.openRun", 3));
+    expect(shown()).toEqual([...names(0, 1, 2, 3, 4, 5, 6, 7, 8), en["feed.end"]]);
+    expect(screen.getByRole("button", { name: label("feed.closeRun", 3) })).toBeExpanded();
+    await press(label("feed.closeRun", 3));
+    expect(shown()).toEqual([...names(0, 1, 5, 6, 7, 8), en["feed.end"]]);
+  });
+
+  it("takes in what the next page brings of it, and a newer post, and stays closed", async () => {
+    const memory = memoryApi(inOrder(B, B, B, B, B, B, C), { pageSize: 4 });
+    await renderFeed(memory.api);
+    await screen.findByText("post 0");
+    expect(shown()).toEqual(names(0));
+    expect(screen.getByRole("button", { name: label("feed.openRun", 3) })).toBeOnTheScreen();
+    await press(en["timeline.loadMore"]);
+    expect(await screen.findByText("post 6")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: label("feed.openRun", 5) })).toBeOnTheScreen();
+    expect(shown()).toEqual([...names(0, 6), en["feed.end"]]);
+    memory.world.posts.set(B, [
+      textPost("p99", B, "post 99", AT + 1),
+      ...(memory.world.posts.get(B) ?? []),
+    ]);
+    await press(en["feed.refresh"]);
+    expect(await screen.findByText("post 99")).toBeOnTheScreen();
+    expect(shown()).toEqual(names(99));
+  });
+
+  it("is open if its posts stood there by themselves before the next page made them a run", async () => {
+    const memory = memoryApi(inOrder(C, B, B, B, B), { pageSize: 3 });
+    await renderFeed(memory.api);
+    await screen.findByText("post 0");
+    await press(en["timeline.loadMore"]);
+    expect(await screen.findByText("post 4")).toBeOnTheScreen();
+    expect(shown()).toEqual([...names(0, 1, 2, 3, 4), en["feed.end"]]);
+    await press(label("feed.closeRun", 3));
+    expect(shown()).toEqual([...names(0, 1), en["feed.end"]]);
+  });
+
+  it("ends at the mark, at a post nobody could verify, and after a day", async () => {
+    const storage = memoryStorage();
+    storedFeedSeen(storage)
+      .of(OWN)
+      .write(AT - 4 * HOUR);
+    const memory = memoryApi(inOrder(...Array.from({ length: 8 }, () => B)), { storage });
+    await renderFeed(memory.api);
+    await screen.findByText("post 0");
+    expect(shown()).toEqual([...names(0), en["feed.endBefore"], ...names(4)]);
+    // Also while the mark is gone.
+    memory.queue("readFeed", refused({ kind: "server" }));
+    await press(en["feed.refresh"]);
+    await screen.findByText(en["problem.server"]);
+    expect(shown()).toEqual(names(0, 4));
+
+    const at = (n: number, ago: number) => textPost(`p${n}`, B, `post ${n}`, AT - ago);
+    const posts = [
+      at(0, 0),
+      at(1, 1),
+      at(2, 2),
+      { id: "x", kind: "unverified" as const },
+      at(3, 3),
+    ];
+    memory.queue("readFeed", { ok: true, value: { posts, nextCursor: null } });
+    await press(en["feed.refresh"]);
+    expect(await screen.findByText(en["timeline.unverified"])).toBeOnTheScreen();
+    expect(screen.getByText("post 3")).toBeOnTheScreen();
+
+    // All of them new, and the last a second more than a day older than the first.
+    const day = 24 * HOUR;
+    const daily = [at(10, -2 * day), at(11, 1 - 2 * day), at(12, 2 - 2 * day), at(13, 1 - day)];
+    memory.queue("readFeed", { ok: true, value: { posts: daily, nextCursor: null } });
+    await press(en["feed.refresh"]);
+    expect(await screen.findByText("post 13")).toBeOnTheScreen();
+    expect(screen.getByText("post 11")).toBeOnTheScreen();
+  });
+});
+
 it.each([
   ["Show older posts", false],
   ["Try again after a failed next page", true],
