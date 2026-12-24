@@ -10,6 +10,7 @@ use ws_crypto::{
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, ProviderId, SignedDelistPage, SignedDerivation,
     SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
+    backup::SignedBackupIndex,
     identity::{
         AccountDeletion, Audience, BackupKey, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         DeviceState, HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT,
@@ -60,7 +61,7 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 13] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 14] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
@@ -74,6 +75,7 @@ const ENVELOPE_TYPES: [(StructureType, &str); 13] = [
     (StructureType::MlsKeyCertificate, "device"),
     (StructureType::ReceivingKey, "device"),
     (StructureType::BackupKey, "root"),
+    (StructureType::BackupIndex, "device"),
 ];
 
 fn mls_key() -> ws_crypto::SigningKey {
@@ -128,7 +130,12 @@ fn payload(structure: StructureType) -> Vec<u8> {
                 .to_payload_bytes()
                 .unwrap()
         }
-        _ => unreachable!("thirteen structure types"),
+        StructureType::BackupIndex => {
+            let head = [&[1][..], &[0xac; 16], &NOW.to_be_bytes()].concat();
+            // No conversation, no part, no extension.
+            [&head[..], &[0; 5]].concat()
+        }
+        _ => unreachable!("fourteen structure types"),
     }
 }
 
@@ -183,7 +190,10 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::BackupKey => SignedBackupKey::from_bytes(bytes)?
             .verify(key, &account(), None, now())
             .map(|_| ()),
-        _ => unreachable!("thirteen structure types"),
+        StructureType::BackupIndex => SignedBackupIndex::from_bytes(bytes)?
+            .verify(key, &account(), now())
+            .map(|_| ()),
+        _ => unreachable!("fourteen structure types"),
     }
 }
 
@@ -277,6 +287,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             MlDsa87,
             "whitespace/identity/v1/backup-key",
         ),
+        (
+            StructureType::BackupIndex,
+            26,
+            MlDsa65,
+            "whitespace/identity/v1/backup-index",
+        ),
     ];
     for (structure, code, algorithm, context) in table {
         assert_eq!(structure.code(), code);
@@ -293,7 +309,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 17);
+    assert_eq!(contexts.len(), 18);
 }
 
 #[test]

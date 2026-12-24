@@ -291,3 +291,11 @@ pub const MAX_PROVIDER_ADDRESSES: usize = 4;
 
 /// Longest address in a provider entry, in bytes.
 pub const MAX_PROVIDER_ADDRESS_LEN: usize = 2048;
+
+/// Largest part of a message backup, sealed, in bytes: 1 MiB (messaging
+/// section 13.2).
+pub const MAX_BACKUP_PART_SIZE: usize = 1024 * 1024;
+
+/// Largest index of a message backup, sealed, in bytes: the largest envelope,
+/// and 1646 bytes that the seal adds to it (messaging section 11.3).
+pub const MAX_SEALED_BACKUP_INDEX_LEN: usize = 1646 + MAX_ENVELOPE_LEN;
