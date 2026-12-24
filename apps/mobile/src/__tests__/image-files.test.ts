@@ -1,0 +1,27 @@
+// Which file of a photo a frame gets: the smallest that fills it.
+
+import { filesFor } from "../images/versions";
+import { photo } from "../testing/memoryApi";
+
+const version = (width: number, height: number) =>
+  ({
+    original: "c",
+    contentId: `${width}`,
+    size: 9,
+    mediaType: 1,
+    width,
+    height,
+    locations: [],
+  }) as const;
+
+it.each([
+  ["a twentieth short", 756, "720"],
+  ["more than that", 757, "1440"],
+  ["none large enough", 1513, "c"],
+])("takes the smallest version for a frame: %s", (_, width, expected) => {
+  const image = { ...photo("c", 1), versions: [version(1440, 1440), version(720, 720)] };
+  expect(filesFor(image, width)[0]?.original).toBe(expected);
+  // The frame shows a panorama whole in width and cut in height.
+  const flat = { ...photo("c", 1), versions: [version(1440, 480)] };
+  expect(filesFor(flat, 720)[0]?.original).toBe("c");
+});

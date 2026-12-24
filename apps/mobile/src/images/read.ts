@@ -3,7 +3,7 @@
 // manifest, the header check, and the platform's decoder. Every road ends in
 // one `ImageRead`, so a screen never meets an error it has no words for.
 
-import type { DownloadResult, HubHints, ProviderAddresses } from "@whitespace/crypto";
+import type { DownloadResult, HubHints, ImageVersion, ProviderAddresses } from "@whitespace/crypto";
 import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 
@@ -31,6 +31,10 @@ export type PostImage = {
    * verify a provider entry.
    */
   readonly addresses: ProviderAddresses;
+  /** Smaller JPEGs of it that the hub made and signed, kept where the original is. */
+  readonly versions?: readonly ImageVersion[];
+  /** For a smaller version: the image it stands for, which is read if the version cannot be had. */
+  readonly whole?: PostImage;
 };
 
 /** Why an image is not shown. Only `unreachable` can change on another try by the person. */
@@ -88,9 +92,20 @@ export function canRetry(failure: ImageFailure): boolean {
  * Downloads and decodes `image`. Nothing is fetched for a type the hub does
  * not scan or a platform without a decoder. The decoder sees only bytes
  * whose size and content id match the manifest, whose own header states the
- * signed type, and whose pixel count the hub's scan accepts.
+ * signed type, and whose pixel count the hub's scan accepts. A smaller version
+ * that fails says nothing about the photo, so the original is read in its place.
  */
 export async function readImage(
+  deps: ReadImageDeps,
+  image: PostImage,
+  signal: AbortSignal,
+): Promise<ImageRead> {
+  const read = await readFile(deps, image, signal);
+  if (read.kind !== "failed" || image.whole === undefined) return read;
+  return readFile(deps, image.whole, signal);
+}
+
+async function readFile(
   deps: ReadImageDeps,
   image: PostImage,
   signal: AbortSignal,
@@ -122,12 +137,19 @@ export async function readImage(
     decoded.release();
     return { kind: "aborted" };
   }
-  const { hints } = image;
+  const { hints, whole } = image;
+  const fits = whole === undefined ? deps.hintsFit : sameShape;
   return {
     kind: "shown",
     image: decoded,
-    hintsFit: hints !== null && deps.hintsFit(hints, decoded.width, decoded.height),
+    hintsFit: hints !== null && fits(hints, decoded.width, decoded.height),
   };
+}
+
+/** Whether a smaller version has the shape that `hints` state for the original, to a pixel. */
+function sameShape(hints: HubHints, width: number, height: number): boolean {
+  const off = Math.abs(width * hints.height - height * hints.width);
+  return off <= Math.max(hints.width, hints.height);
 }
 
 function failed(failure: ImageFailure): ImageRead {

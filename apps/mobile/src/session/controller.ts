@@ -27,6 +27,7 @@ import type {
   DraftImage,
   ExportRequest,
   ImageStoryOptions,
+  ImageVersion,
   MediaStoryResult,
   MediaStoryResumable,
   MemoryPendingStore,
@@ -3636,6 +3637,7 @@ export class SessionController {
             const recording = recordingOf(
               content,
               picture && { ...picture, hub: hints },
+              () => [],
               [],
               addresses,
               {
@@ -4070,13 +4072,17 @@ function verifyPage(
       // Decoded inside the check: standings that do not decode make the
       // posts unverified, not the page fail.
       standings ??= page.directory.key_standings.map((standing) => core.fromBase64(standing));
-      const post = viewer.verifyPost({
+      const input = {
         record: core.fromBase64(view.publication),
         post: core.fromBase64(view.post),
         ...(view.manifest != null && { manifest: core.fromBase64(view.manifest) }),
         standings,
+      };
+      const post = viewer.verifyPost({
+        ...input,
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
       });
+      const versionsOf = versionsIn(core, viewer, input, view);
       const images = core.imagesOf(post, view.display_hints);
       const parts = post.blocks.map((block, index): PostPart => {
         if (block.kind === "text" && block.text !== null) return { kind: "text", text: block.text };
@@ -4086,6 +4092,7 @@ function verifyPage(
             recording: recordingOf(
               block,
               core.pictureOf(block, view.display_hints),
+              versionsOf,
               view.delisted,
               media.addresses,
               {
@@ -4114,6 +4121,7 @@ function verifyPage(
             altText: image.altText ?? "",
             hints: image.hub,
             addresses: media.addresses,
+            versions: versionsOf(image.original),
           },
         };
       });
@@ -4141,6 +4149,31 @@ function verifyPage(
       return { id: view.post_id, kind: "unverified" };
     }
   });
+}
+
+/**
+ * The smaller versions of an image of the post `view`, which verified from
+ * `input`, by its original. None of them verifies in a post without media, and
+ * an answer that does not decode names none: the originals show then.
+ */
+function versionsIn(
+  core: CryptoCore,
+  viewer: ViewerState,
+  input: Omit<Parameters<ViewerState["verifyPost"]>[0], "requestedPost" | "requestedAccount">,
+  view: PostsToVerify["posts"][number],
+): (original: string) => readonly ImageVersion[] {
+  const { manifest } = input;
+  const { image_versions: envelopes = [], post_id: id } = view;
+  if (manifest === undefined || envelopes.length === 0) return () => [];
+  try {
+    const requested = { ...input, manifest, requestedPost: core.fromHex(id) };
+    const verified = viewer.verifyImageVersions(requested, envelopes.map(core.fromBase64));
+    // JPEG, all that the hub makes now. Another type waits for an app that knows it.
+    const drawn = verified.filter(({ mediaType }) => mediaType === 1);
+    return (original) => drawn.filter((version) => version.original === original);
+  } catch {
+    return () => [];
+  }
 }
 
 /** Reads what to play of `playback`, which verified, and says how to load it. */
@@ -4176,6 +4209,7 @@ async function readRecording(
 function recordingOf(
   block: PostBlock,
   picture: ReturnType<CryptoCore["pictureOf"]>,
+  versionsOf: ReturnType<typeof versionsIn>,
   delisted: readonly string[],
   addresses: ProviderAddresses,
   open: Exclude<PostRecording["open"], string>,
@@ -4193,7 +4227,15 @@ function recordingOf(
     picture:
       picture === null || delisted.includes(picture.original)
         ? null
-        : { ...picture, account: open.account, ratio, altText, hints: picture.hub, addresses },
+        : {
+            ...picture,
+            account: open.account,
+            ratio,
+            altText,
+            hints: picture.hub,
+            addresses,
+            versions: versionsOf(picture.original),
+          },
     ratio,
     seconds: durationMs / 1000,
     removed: delisted.includes(original),

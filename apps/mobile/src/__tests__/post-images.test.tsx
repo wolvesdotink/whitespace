@@ -5,7 +5,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
-import { I18nManager } from "react-native";
+import { Dimensions, I18nManager, PixelRatio } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageFailure, ImageRead } from "../images/read";
 import { swipeStep } from "../page/PostImages";
@@ -214,6 +214,44 @@ it("opens an image alone with its description, turns to the others there, and le
   await fireEvent.press(viewer.getByRole("button", { name: en["image.close"] }));
   expect(screen.queryByTestId("photo-viewer")).toBeNull();
   expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();
+});
+
+it("loads the smaller version that fills the frame, and the original once the photo is opened alone", async () => {
+  // The frame is 576 points wide, 720 by the signed ratio of 4:5.
+  const version = (contentId: string, width: number, height: number) =>
+    ({ original: "c", contentId, size: 9, mediaType: 1, width, height, locations: [] }) as const;
+  const versions = [version("large", 1152, 1440), version("small", 576, 720)];
+  const original = deferred<ImageRead>();
+  const memory = memoryApi({
+    ...world(),
+    posts: new Map([[B, [imagePost("p", B, ["Post 0.", { ...photo("c"), versions }], 1)]]]),
+    images: new Map([["c", () => original.promise]]),
+  });
+  const density = jest.spyOn(PixelRatio, "get").mockReturnValue(1);
+  const window = Dimensions.get("window");
+  try {
+    await renderFeed(memory.api);
+    await onScreen(0, 0);
+    expect(fetched(memory)).toEqual(["GET /v1/objects/small"]);
+    expect(drawn("images-p-1")).toBe("memory:small");
+    await fireEvent.press(screen.getByRole("button", { name: en["image.enlarge"] }));
+    expect(fetched(memory)).toEqual(["GET /v1/objects/small", "GET /v1/objects/c"]);
+    expect(drawn("photo-viewer-photo")).toBe("memory:small");
+    await act(async () => {
+      const image = { uri: "memory:c", width: 1728, height: 2160, bytes: 9, release: () => {} };
+      original.resolve({ kind: "shown", image, hintsFit: true });
+    });
+    expect(drawn("photo-viewer-photo")).toBe("memory:c");
+    // A sharper screen would take the large version, but the original is there.
+    await fireEvent.press(screen.getByRole("button", { name: en["image.close"] }));
+    density.mockReturnValue(2);
+    await act(async () => Dimensions.set({ window: { ...window, width: 1000 } }));
+    expect(drawn("images-p-1")).toBe("memory:c");
+    expect(fetched(memory)).toHaveLength(2);
+  } finally {
+    density.mockRestore();
+    await act(async () => Dimensions.set({ window }));
+  }
 });
 
 it("draws a set that names one image twice at both places, from one download", async () => {
