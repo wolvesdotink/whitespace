@@ -4239,6 +4239,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search public projects by name.
+         * @description Finds the projects whose page everyone who is signed in can read and whose
+         *     name has every word of the query as the start of a word, without regard to
+         *     case. The project that went public last comes first, or with `sort=oldest`
+         *     the one that did so first.
+         *
+         *     The route is unsigned, so the hub does not learn who searched, and needs a
+         *     reading pass, as the page of a project needs an account. The request log
+         *     records only the route, not the query.
+         */
+        get: operations["search_projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}": {
         parameters: {
             query?: never;
@@ -7240,6 +7267,22 @@ export interface components {
              *     organisations of a person, by id.
              */
             organisations: components["schemas"]["FoundOrganisation"][];
+        };
+        /** @description One match of `GET /projects/search`. */
+        FoundProject: {
+            /** @description Its description, which may be empty. */
+            description: string;
+            /** @description The project, 32 lowercase hex digits. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+        };
+        /** @description One page of the matches of a search. */
+        FoundProjectPage: {
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+            /** @description The matches, by when each project went public. */
+            projects: components["schemas"]["FoundProject"][];
         };
         GoalInput: {
             /**
@@ -22803,6 +22846,50 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_projects: {
+        parameters: {
+            query: {
+                /** @description The search query. Any text is one: the first 8 words of its first 100 characters count, and one without a word finds nothing. */
+                q: string;
+                /** @description `newest` (default) or `oldest`. */
+                sort?: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the matches. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FoundProjectPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit` or `malformed`: `q` is missing or not UTF-8, or another parameter breaks its rule. The cursor of one order is none of the other. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

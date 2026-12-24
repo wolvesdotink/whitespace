@@ -1,11 +1,12 @@
 //! The HTTP routes of the projects module, mounted under `/projects`.
 //!
-//! Every route is signed. Someone who may not know that a project exists
+//! Every route but the search is signed. Someone who may not know that a project exists
 //! gets the answer for an id that does not exist.
 
 mod bodies;
 mod invitations;
 mod members;
+mod search;
 
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, State};
@@ -86,6 +87,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::AccountRead,
             routes!(members::list_project_members),
+        ))
+        .routes(limited(
+            LimitClass::ProfileSearch,
+            routes!(search::search_projects),
         ))
         .layer(DefaultBodyLimit::max(0));
     with_body.merge(without_body).layer(map_response(no_store))

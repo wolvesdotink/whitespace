@@ -15,7 +15,7 @@
 //!
 //! # Routes
 //!
-//! Every route is signed, and every answer carries `Cache-Control: no-store`.
+//! Every route but the search is signed, and every answer carries `Cache-Control: no-store`.
 //! The account that acts is the one that signed, or the organisation that the
 //! parameter `organisation` names and that the signer is an owner or admin of.
 //! "The caller" is that account.
@@ -26,6 +26,7 @@
 //! | `GET /projects/{id}` | One project the caller is a member of, or one that is public |
 //! | `PUT /projects/{id}` | The owner or an admin changes the name, the description and the links |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
+//! | `GET /projects/search` | The public projects whose name matches, for whoever has a reading pass, in pages |
 //! | `GET /projects/{id}/members` | The members, for every member, and for everyone while the page is public, in pages |
 //! | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a role, a member steps down, or the owner hands the project over |
 //! | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member |
@@ -124,6 +125,7 @@ mod members;
 mod money;
 mod pages;
 mod routes;
+mod search;
 mod store;
 mod text;
 
@@ -137,9 +139,10 @@ pub use invitations::PlaceRecords;
 pub use money::MemberRecords;
 pub use pages::ProjectPages;
 pub use routes::{
-    CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
-    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectOwner, ProjectPage,
-    ProjectReplacedWords, ProjectSetRoleInput, ProjectViewResponse, ProjectWordsInput,
+    CreateProjectInput, FoundProject, FoundProjectPage, ProjectAcceptView, ProjectEntry,
+    ProjectInvitation, ProjectInvitationPage, ProjectInviteInput, ProjectMemberEntry,
+    ProjectMemberPage, ProjectOwner, ProjectPage, ProjectReplacedWords, ProjectSetRoleInput,
+    ProjectViewResponse, ProjectWordsInput,
 };
 
 /// The projects module.
@@ -199,6 +202,11 @@ impl Module for Projects {
                 8,
                 "the links of a page",
                 include_str!("../migrations/0008_links.sql"),
+            ),
+            Migration::new(
+                9,
+                "the search by name",
+                include_str!("../migrations/0009_search.sql"),
             ),
         ]
     }

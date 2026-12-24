@@ -1,5 +1,5 @@
 //! What the searches of the modules share: the text a person looks for, and
-//! how it matches a name.
+//! how it matches a name or other words.
 
 use sqlx::PgConnection;
 use unicode_normalization::UnicodeNormalization;
@@ -13,6 +13,9 @@ const MAX_TEXT: usize = 100;
 /// The most lexemes a search accepts. One word without spaces, such as a
 /// URL, can give many, so the length alone does not bound the tsquery.
 const MAX_LEXEMES: i64 = 8;
+
+/// How many words a search that refuses no text looks for.
+const MAX_WORDS: i64 = 8;
 
 /// Why a search refuses its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,4 +70,39 @@ pub async fn name_tsquery(
     } else {
         Ok(tsquery.unwrap_or_default())
     })
+}
+
+/// `text` as a search that refuses none reads it: NFC-normalised, and with a
+/// space for each control character and each mark of ASCII. Without them the
+/// parser of Postgres finds words alone: it would keep `moss.north` as the
+/// name of a host, and drop `<fern>` as a tag.
+pub fn plain_text(text: &str) -> String {
+    text.nfc()
+        .map(|c| {
+            if c.is_control() || c.is_ascii_punctuation() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// The tsquery that matches a [`plain_text`] with every word of `text` as the
+/// start of a word, one of a single character as a whole word. Empty if
+/// `text` has no word. Refuses nothing: of a longer text it takes the first
+/// 100 characters, and of those the first 8 different words.
+pub async fn words_tsquery(conn: &mut PgConnection, text: &str) -> Result<String, sqlx::Error> {
+    let text: String = plain_text(text).chars().take(MAX_TEXT).collect();
+    sqlx::query_scalar(
+        "SELECT coalesce(string_agg(
+                    quote_literal(lexeme) || CASE WHEN length(lexeme) > 1 THEN ':*' ELSE '' END,
+                    ' & '), '')
+         FROM (SELECT lexeme FROM unnest(to_tsvector('simple', $1))
+               ORDER BY positions[1] LIMIT $2) AS words",
+    )
+    .bind(text)
+    .bind(MAX_WORDS)
+    .fetch_one(conn)
+    .await
 }

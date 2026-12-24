@@ -1480,6 +1480,15 @@ export const operationTable = {
       }
     }
   },
+  "/projects/search": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/projects/{id}": {
     "get": {
       "signed": true,

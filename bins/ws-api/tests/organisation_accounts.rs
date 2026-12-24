@@ -3353,6 +3353,10 @@ async fn only_owners_and_admins_act_for_an_organisation_in_a_project(pool: PgPoo
             .replace("{account}", &theirs)
             .replace("{invitation_id}", &ours);
         for (method, operation) in operations.as_object().unwrap() {
+            // An unsigned read acts for nobody.
+            if operation["security"] != json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]) {
+                continue;
+            }
             let body = operation.get("requestBody").map(|_| words.to_string());
             let method = method.to_uppercase();
             for by in [&editor, stranger] {

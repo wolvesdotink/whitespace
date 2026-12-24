@@ -89,6 +89,52 @@ pub fn search_page_query<C: RefusalCode>(
     Ok((text, after, limit))
 }
 
+/// The order of a search that a person chooses, by the time of each match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchOrder {
+    /// The newest first, which is the default.
+    Newest,
+    /// The oldest first.
+    Oldest,
+}
+
+impl SearchOrder {
+    /// The order that the parameter `sort` names.
+    pub fn parse<C: RefusalCode>(sort: Option<&[u8]>) -> Result<Self, Failure<C>> {
+        match sort {
+            None | Some(b"newest") => Ok(Self::Newest),
+            Some(b"oldest") => Ok(Self::Oldest),
+            Some(_) => Err(Failure::refuse(C::MALFORMED, "sort is newest or oldest.")),
+        }
+    }
+
+    /// The `list` of [`Page::new`] for matches in this order.
+    pub fn list(self) -> char {
+        match self {
+            Self::Newest => 'n',
+            Self::Oldest => 'o',
+        }
+    }
+}
+
+/// The text `q`, the order, the position and the page size of an unsigned
+/// request for a page of a search that refuses no text. Refuses any parameter
+/// but one of each, and a `q` that is missing or not UTF-8.
+pub fn ordered_search_query<C: RefusalCode>(
+    raw_query: Option<&str>,
+) -> Result<(String, SearchOrder, Option<Position>, usize), Failure<C>> {
+    let parsed = CanonicalQuery::parse(raw_query.unwrap_or_default())
+        .map_err(|_| Failure::refuse(C::MALFORMED, "The query does not parse."))?;
+    let allowed = [&b"q"[..], b"sort", b"cursor", b"limit"];
+    let [q, sort, cursor, limit] = query(parsed.pairs(), allowed)?;
+    let text = q
+        .and_then(|q| std::str::from_utf8(q).ok())
+        .ok_or(Failure::refuse(C::MALFORMED, "q is a text."))?;
+    let order = SearchOrder::parse(sort)?;
+    let (after, limit) = position_and_limit(order.list(), cursor, limit)?;
+    Ok((text.to_owned(), order, after, limit))
+}
+
 fn position_and_limit<C: RefusalCode>(
     list: char,
     cursor: Option<&[u8]>,
