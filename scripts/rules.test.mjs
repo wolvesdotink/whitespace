@@ -16,6 +16,7 @@ import {
   hostileLints,
   jsTestClock,
   listedRoutes,
+  migrationListed,
   operations,
   ratchet,
   routeTables,
@@ -705,6 +706,29 @@ test("a hostile crate may not turn its panic lints off, except one statement wit
       path === lib ? HOSTILE_LINTS : path.endsWith("tests.rs") ? "#![allow(warnings)]" : "",
     ).findings,
     [],
+  );
+});
+
+test("a migration that the code of its own crate does not list is caught", () => {
+  const crate = "crates/modules/posts";
+  const source = {
+    [`${crate}/src/lib.rs`]: [
+      'Migration::new(1, "posts", include_str!("../migrations/0001_posts.sql")),',
+      '// Migration::new(2, "likes", include_str!("../migrations/0002_likes.sql")),',
+    ].join("\n"),
+    [`${crate}/src/store/list.rs`]:
+      'Migration::new(\n    3,\n    "pins",\n    include_str!(\n        "../../migrations/0003_pins.sql"\n    ),\n)',
+    // Neither a test nor another crate makes the hub run it.
+    [`${crate}/tests/old.rs`]: 'include_str!("../migrations/0002_likes.sql")',
+    "crates/modules/media/src/lib.rs": 'include_str!("../../posts/migrations/0002_likes.sql")',
+  };
+  const migrations = ["0001_posts", "0002_likes", "0003_pins"].map(
+    (name) => `${crate}/migrations/${name}.sql`,
+  );
+  const files = new Set([...Object.keys(source), ...migrations]);
+  assert.deepEqual(
+    migrationListed(files, (path) => source[path]).map(({ rule, path }) => `${rule}:${path}`),
+    [`migration-listed:${migrations[1]}`],
   );
 });
 

@@ -57,6 +57,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | `@ts-expect-error` states its reason | `scripts/rules.mjs`: `ts-suppression` |
 | Type assertions only go down | `scripts/check.mjs`: `type-assertion`, baseline `scripts/baseline/type-assertions.json` |
 | Tests read no wall clock and do not sleep and then assert | `scripts/rules.mjs`: `test-clock` |
+| Every migration file is in the list of migrations of its own crate, or it never runs | `scripts/rules.mjs`: `migration-listed` |
 | README route tables match the routes | `scripts/rules.mjs`: `route-table` |
 | The README settings table matches what `ws-api` reads, with its defaults | tests `the_readme_lists_every_setting_the_api_reads_and_no_other`, `the_defaults_in_the_readme_are_the_defaults`, `the_readme_rate_limit_table_holds_the_default_budgets` in `bins/ws-api/src/config.rs` |
 | No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
@@ -80,4 +81,4 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |
 | A new crate that reads bytes from strangers is in `HOSTILE_CRATES` | review, see "New crates" in `docs/engineering.md` |
 
-A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion` and `hostile-lints` take no marker: see docs/engineering.md. Add a row here when you add a check.
+A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion`, `hostile-lints` and `migration-listed` take no marker: see docs/engineering.md. Add a row here when you add a check.

@@ -8,6 +8,8 @@
 
 /** @typedef {{ rule: string, path: string, line: number, message: string }} Finding */
 
+import { posix } from "node:path";
+
 const MARKER = /check-allow\(([a-z-]+)\):\s*(\S.*)?$/;
 // What may stand before a marker that is alone on its line: a comment opener.
 const ALONE = /^\s*(?:\/\/[/!]?|#|<!--|\/\*+|\*|--)?\s*$/;
@@ -957,6 +959,35 @@ export function hostileLints(files, read) {
     }
   }
   return { findings, exceptions };
+}
+
+/**
+ * Every migration file is in an `include_str!` of the code of its own crate.
+ * A file that no list holds never runs, and the program starts without it.
+ */
+export function migrationListed(files, read) {
+  const included = new Set();
+  for (const path of files) {
+    const [crate] = path.split("/src/", 1);
+    if (!path.endsWith(".rs") || crate === path) continue;
+    const text = read(path);
+    if (!text.includes("migrations/")) continue;
+    const code = rustCode(text);
+    for (const { index, 1: file } of text.matchAll(/include_str!\(\s*"([^"]+\.sql)"/g)) {
+      const target = posix.join(posix.dirname(path), file);
+      if (code.startsWith("include_str!", index) && target.startsWith(`${crate}/migrations/`))
+        included.add(target);
+    }
+  }
+  return [...files]
+    .filter((path) => /\/migrations\/[^/]+\.sql$/.test(path) && !included.has(path))
+    .map((path) => ({
+      rule: "migration-listed",
+      path,
+      line: 1,
+      message:
+        "no list of migrations in the code of this crate holds this file, so it never runs: add a Migration::new with its include_str! to the list",
+    }));
 }
 
 /** The rules that look at one file at a time. */
