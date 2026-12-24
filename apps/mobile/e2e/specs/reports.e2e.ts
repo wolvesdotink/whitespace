@@ -88,6 +88,8 @@ test("a reporter reads what became of their report, with the redress, complains 
   const reportId = sent.data.report_id;
 
   await openProfile(page);
+  // The profile has read its posts, so no request of its own follows.
+  await expect(page.getByText(text("timeline.emptyTitle"))).toBeVisible();
   await openAccount(page);
   const opened = recordHubRequests(page);
   await page.getByRole("button", { name: text("reports.link") }).click();
@@ -197,6 +199,8 @@ test("a reporter reads what became of their report, with the redress, complains 
     removal: { ground: "guideline", rule: "harassment", explanation: "A threat by name." },
   });
   await openApp(page, "/profile");
+  // The profile has read its posts, so no request of its own follows.
+  await expect(page.getByText(text("timeline.emptyTitle"))).toBeVisible();
   await openAccount(page);
   const reread = recordHubRequests(page);
   await page.getByRole("button", { name: text("reports.link") }).click();
