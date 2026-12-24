@@ -401,6 +401,11 @@ export function fakeHub(
           next_cursor: null,
           changed_terms: [],
         });
+      // No key of an organisation is shared with a device.
+      case "GET /identity/key-shares":
+        return answer(200, { shares: [] });
+      case "PUT /identity/receiving-key":
+        return new Response(null, { status: 204 });
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });
     }

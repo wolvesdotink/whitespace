@@ -12,8 +12,10 @@ import { Choice } from "../components/Choice";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { formatBytes } from "../footprint/format";
+import { isolate } from "../i18n/isolate";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
+import { organisationPageHref } from "../organisations/routes";
 import { usePhotoMaxHeight } from "../page/PostImages";
 import { PUBLISH_SHORT_SIDE } from "../photos/plan";
 import { PageChoice } from "../places/PageChoice";
@@ -36,6 +38,7 @@ import { RecordingDraft, recordingRefusalText, wordsProblem } from "./RecordingD
 import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 import { useStanding } from "./standing";
+import { VoiceChoice } from "./VoiceChoice";
 
 const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
   {
@@ -161,8 +164,8 @@ function heldMessage(publishing: Draft["publishing"], pending: PendingKind): Mes
  * sits at the bottom, above the tab bar, with the sentence of what is
  * happening (progress, a pause, a kept post, a problem) right above it,
  * so both stay in view however many photos the post has. After the hub
- * took the post, the profile tab opens, where it is the newest post, if
- * the person is still here; if they went elsewhere meanwhile, they stay
+ * took the post, the profile tab opens, or the page of the organisation it
+ * is by, where it is the newest post, if the person is still here; if they went elsewhere meanwhile, they stay
  * there, and the app says that the post is published.
  */
 export function ComposeScreen({ api }: { api: AccountApi }) {
@@ -195,8 +198,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
-  // "advertising", "organisation", "project" and "comments" for the blocks of
-  // those choices,
+  // "voice", "advertising", "organisation", "project" and "comments" for the
+  // blocks of those choices,
   // "add", "addRecording", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
   // sentence above its buttons, and "<photo key>:<control>", with
@@ -269,11 +272,18 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     [locales],
   );
   // Until the person chooses, the post carries the device's first language.
-  const language = state.language === undefined ? (offered[0] ?? null) : state.language;
+  // One by an organisation carries the language of its posts: the device's
+  // could tell who of its members wrote it.
+  const { voice, unreadVoice } = state;
+  const usual = voice === null ? (offered[0] ?? null) : voice.language;
+  const language = state.language === undefined ? usual : state.language;
+  const languages =
+    voice === null || usual === null || offered.includes(usual) ? offered : [usual, ...offered];
   const room = roomOf(state.text);
   const { publishing, photos, recording, pages, unread } = state;
   // Which picks of a page are open.
   const [pickingPage, setPickingPage] = useState({ organisation: false, project: false });
+  const [pickingVoice, setPickingVoice] = useState(false);
   const hidden = hidesElsewhere(pages.project);
   const editable = publishing.kind === "open" || publishing.kind === "published";
   const making = photos.some((photo) => photo.copy.kind === "making");
@@ -304,7 +314,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                   ? "compose.blocked.title"
                   : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
                     ? "compose.blocked.pages"
-                    : null;
+                    : pickingVoice || unreadVoice !== null
+                      ? "compose.blocked.voice"
+                      : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -405,13 +417,14 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
       : undefined;
 
+  const shown = voice === null ? "/profile" : organisationPageHref(voice.id);
   const publish = async () => {
     const sent = await draft.publish(language);
-    if (sent && here.current) router.navigate("/profile");
+    if (sent && here.current) router.navigate(shown);
   };
   const tryNow = async () => {
     const sent = await draft.tryNow();
-    if (sent && here.current) router.navigate("/profile");
+    if (sent && here.current) router.navigate(shown);
   };
   const pick = async (kit: NonNullable<AccountApi["photos"]>) => {
     if (picking.current) return;
@@ -473,7 +486,11 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <PillButton
           ref={focusRef("bar:post")}
           variant="primary"
-          label={intl.formatMessage({ id: "compose.post" })}
+          label={
+            voice === null
+              ? intl.formatMessage({ id: "compose.post" })
+              : intl.formatMessage({ id: "compose.postAs" }, { name: isolate(voice.name) })
+          }
           disabled={blocked !== null}
           onPress={() => void publish()}
         />
@@ -616,6 +633,20 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {intl.formatMessage({ id: "compose.title" })}
         </Text>
         {standing !== null && <ProblemNotice testID="compose-standing" problem={standing} />}
+        <VoiceChoice
+          api={api}
+          voice={voice}
+          unread={unreadVoice}
+          photos={photos}
+          editable={editable}
+          onOpen={setPickingVoice}
+          onChoose={(chosen) => {
+            draft.setVoice(chosen);
+            // The picks of a page leave with their blocks.
+            if (chosen !== null) setPickingPage({ organisation: false, project: false });
+          }}
+          blockRef={focusRef("voice")}
+        />
         <TextField
           ref={focusRef("text")}
           testID="compose-text"
@@ -629,7 +660,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         />
         <LanguageChoice
           language={language}
-          offered={offered}
+          offered={languages}
           editable={editable}
           why={intl.formatMessage({ id: "compose.languageWhy" })}
           onChoose={(choice) => draft.setLanguage(choice)}
@@ -643,7 +674,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
-        {PAGE_KINDS.map((kind) => (
+        {(voice === null ? PAGE_KINDS : []).map((kind) => (
           <PageChoice
             key={kind}
             api={api}
