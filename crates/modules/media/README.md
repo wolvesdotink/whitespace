@@ -153,7 +153,7 @@ Decisions:
 
 After a post is out, the hub makes two smaller JPEGs of each of its JPEG photos, posters and covers ([ws-imaging](../../ws-imaging/README.md), "Smaller versions"), so that a feed does not load the original for a small frame. `src/store/photos.rs` keeps the queue and `src/photos.rs` runs the jobs. The binary calls `make_next_photo_versions` in one task.
 
-**A job.** The hub fetches the original, checks its content id, and scales and encodes in one of the two scan slots. It stores the versions for the account that posts, and signs a derivation that states their pixels (storage protocol section 9.4). A photo that is small, or whose versions would not be smaller, gets none. Until the job is done, and whenever a photo gets no version, viewers show the original.
+**A job.** The hub fetches the original, checks its content id, and scales and encodes in one of the two scan slots. It stores the versions for the account that posts, and signs a derivation that states their pixels (storage protocol section 9.4). A photo that is small, or whose versions would not be smaller, gets none. The posts module serves the derivation with every post, through `ManifestRecords::image_versions`. Until the job is done, and whenever a photo gets no version, viewers show the original.
 
 **The queue.** The registration of a post's manifest writes a row for each photo into `media.photo_jobs`, and the end of the job removes it. The photo that became free last goes first, so a new photo waits neither for old ones nor for an account that posts hundreds. A deletion, a removal or a delisting tells the queue nothing: the job asks before it begins, and the signature asks again. A photo whose post is not out yet waits as a video does.
 

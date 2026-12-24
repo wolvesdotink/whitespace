@@ -369,7 +369,7 @@ pub struct CasePost {
     /// The content ids of the manifest's objects the hub delisted, whose
     /// bytes its provider no longer serves.
     pub delisted: Vec<String>,
-    /// What the hub derived from each photo, video and file of sound of the
+    /// What the hub derived from each video and each file of sound of the
     /// post, as `GET /posts/{post_id}` answers it. `GET
     /// /moderation/cases/{case_id}/images/{content_id}` serves the derived
     /// objects, also when nobody else gets them. Absent if there is none.

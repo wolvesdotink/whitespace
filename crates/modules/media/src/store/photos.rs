@@ -136,3 +136,29 @@ pub(super) async fn queue(conn: &mut PgConnection, manifest_id: &ContentId) -> R
     .await?;
     Ok(())
 }
+
+/// For [`ws_core::ManifestRecords::image_versions`].
+pub(crate) async fn served(
+    conn: &mut PgConnection,
+    manifest_ids: &[ContentId],
+) -> Result<Vec<(ContentId, Vec<u8>)>, Failure> {
+    let ids: Vec<Vec<u8>> = manifest_ids
+        .iter()
+        .map(|id| id.to_bytes().to_vec())
+        .collect();
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT o.manifest_id, o.derivation FROM media.manifest_objects o
+         WHERE o.manifest_id = ANY($1) AND o.source IS NULL AND o.media_type = 1
+           AND o.derivation IS NOT NULL AND NOT EXISTS (
+               SELECT 1 FROM media.manifest_objects v LEFT JOIN media.delisted d USING (content_id)
+               WHERE v.manifest_id = o.manifest_id AND COALESCE(v.source, content_id) = o.content_id
+                 AND (v.lost_at IS NOT NULL OR d.content_id IS NOT NULL))
+         ORDER BY o.manifest_id, o.position",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(manifest, envelope)| Ok((text::content_id_from_db(&manifest)?, envelope)))
+        .collect()
+}

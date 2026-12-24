@@ -17424,7 +17424,7 @@
           "posts"
         ],
         "summary": "Read a post.",
-        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key. A post with\nmedia also carries what the hub derived from it, as soon as there is any: no\nlist of posts has that.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, one whose\nsigning key was revoked at or before its receipt time, and one whose\nsigning key a hub key certificate also names all get the same 404.",
+        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key. A post with a\nvideo or a recording also carries the derivations a player reads: no list\nof posts has them.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, one whose\nsigning key was revoked at or before its receipt time, and one whose\nsigning key a hub key certificate also names all get the same 404.",
         "operationId": "get_post",
         "parameters": [
           {
@@ -25066,7 +25066,7 @@
             "items": {
               "$ref": "#/components/schemas/DerivationView"
             },
-            "description": "What the hub derived from each photo, video and file of sound of the\npost, as `GET /posts/{post_id}` answers it. `GET\n/moderation/cases/{case_id}/images/{content_id}` serves the derived\nobjects, also when nobody else gets them. Absent if there is none."
+            "description": "What the hub derived from each video and each file of sound of the\npost, as `GET /posts/{post_id}` answers it. `GET\n/moderation/cases/{case_id}/images/{content_id}` serves the derived\nobjects, also when nobody else gets them. Absent if there is none."
           },
           "directory": {
             "$ref": "#/components/schemas/CaseDirectory",
@@ -27202,7 +27202,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The hub key certificate envelopes (structure type 48), signed by the\nhub root key, of each hub media key that signed one of the records\nand, when `key_standings` is not empty, of the hub directory key,\neach in base64url without padding."
+            "description": "The hub key certificate envelopes (structure type 48), signed by the\nhub root key, of each hub media key that signed one of the records or\nof the `image_versions` and, when `key_standings` is not empty, of\nthe hub directory key, each in base64url without padding."
           },
           "key_standings": {
             "type": "array",
@@ -31227,7 +31227,7 @@
                 "items": {
                   "$ref": "#/components/schemas/DerivationView"
                 },
-                "description": "What the hub derived from each original of the manifest, in the\nmanifest's order: what a video or a file of sound plays from, and the\nsmaller versions of a photo once it made them. The member is absent if\nthere is none. No list of posts carries it."
+                "description": "What the hub derived from each video and each file of sound of the\nmanifest, in the manifest's order. The member is absent if there is\nnone. No list of posts carries it."
               },
               "directory": {
                 "$ref": "#/components/schemas/DirectoryAnswers",
@@ -31332,6 +31332,13 @@
               "$ref": "#/components/schemas/DisplayHints"
             },
             "description": "Hub data, outside every signature (section 10.4): the display hints\nof each image of the manifest, posters and covers included, in the\nmanifest's order. A viewer finds a block's hints by its original,\nuses them only to draw a placeholder until it has verified the\nimage, and never for what the post says or shows. Empty for a post\nwithout media."
+          },
+          "image_versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The derivation envelopes that list the smaller versions of the post's\nimages, posters and covers included (section 9.4 of\ndocs/protocol/storage.md), signed by the hub media key, each in\nbase64url without padding. The versions are where the manifest says\nthe original is. Absent if there is none: the hub makes them after the\npost is out. An image that no envelope names shows as its original."
           },
           "manifest": {
             "type": [

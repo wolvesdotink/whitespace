@@ -776,7 +776,7 @@ For each post it publishes, the hub records, outside the creator's signature:
 - the derivations and display hints of section 10.4;
 - for a collaboration deliverable, the record that names the post id (section 13).
 
-The hub serves the publication record with every post, and MAY serve the rest with it. The answer to a read of one post holds the derivations of its videos and recordings, and those of its photos once the hub made smaller versions, for whoever may read the post; a list of posts leaves them out, and a viewer reads the post before it plays one. A viewer MUST NOT read any of them as part of what the creator signed. It takes the times only from the publication record, and relies on the hub for the order of feeds and for delisting, because nothing else can provide them. It MUST NOT rely on hub data for what the post says or shows.
+The hub serves the publication record with every post, and MAY serve the rest with it. The answer to a read of one post holds the derivations of its videos and recordings, for whoever may read the post; a list of posts leaves them out, and a viewer reads the post before it plays one. The derivations of its images, which list their smaller versions (storage section 9.4), come with the post wherever it is served, because a viewer needs them to choose before it loads anything. A viewer MUST NOT read any of them as part of what the creator signed. It takes the times only from the publication record, and relies on the hub for the order of feeds and for delisting, because nothing else can provide them. It MUST NOT rely on hub data for what the post says or shows.
 
 ### 12.3 Decision: feeds order by the hub's publication time
 

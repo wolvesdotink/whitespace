@@ -312,6 +312,10 @@ const TEST_SCHEMA: &str = "
         luminance smallint NOT NULL,
         PRIMARY KEY (manifest_id, position)
     );
+    CREATE TABLE IF NOT EXISTS test_media.versions (
+        manifest_id bytea NOT NULL,
+        derivation bytea NOT NULL
+    );
 ";
 
 /// The first key of the advisory lock of a manifest in [`TestManifests`].
@@ -447,6 +451,30 @@ impl ManifestRecords for TestManifests {
                         }
                     },
                 )
+                .collect())
+        })
+    }
+
+    fn image_versions<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, Vec<u8>)>> {
+        Box::pin(async move {
+            let ids: Vec<_> = manifest_ids
+                .iter()
+                .map(|id| id.to_bytes().to_vec())
+                .collect();
+            let sql = "SELECT manifest_id, derivation FROM test_media.versions
+                       WHERE manifest_id = ANY($1)";
+            let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(sql)
+                .bind(ids)
+                .fetch_all(conn)
+                .await
+                .map_err(lookup)?;
+            let rows = rows.into_iter();
+            Ok(rows
+                .map(|(id, row)| (ContentId::from_bytes(&id).unwrap(), row))
                 .collect())
         })
     }
@@ -656,6 +684,8 @@ pub type HubCall = (Vec<KeyId>, Vec<KeyId>);
 #[derive(Clone, Default)]
 pub struct TestHubDirectory {
     calls: Arc<Mutex<Vec<HubCall>>>,
+    /// The hub keys no verifier uses any more.
+    pub ended: Arc<Mutex<Vec<KeyId>>>,
 }
 
 impl TestHubDirectory {
@@ -721,8 +751,14 @@ impl HubDirectory for TestHubDirectory {
         Box::pin(async { Ok(()) })
     }
 
-    fn check_hub_keys(&self, _hub_keys: &[KeyId], _now: UnixTime) -> Result<(), LookupError> {
-        Ok(())
+    fn check_hub_keys(&self, hub_keys: &[KeyId], _now: UnixTime) -> Result<(), LookupError> {
+        let ended = self.ended.lock().unwrap();
+        match hub_keys.iter().any(|key| ended.contains(key)) {
+            true => Err(LookupError::HubKeyUnusable(
+                "a key of the test ended".into(),
+            )),
+            false => Ok(()),
+        }
     }
 
     fn certified_hub_keys(&self, _ids: &[KeyId]) -> Vec<KeyId> {

@@ -190,6 +190,14 @@ pub struct PostView {
     /// viewer does not show them and deletes its cached copies. Empty for
     /// a post without media.
     pub delisted: Vec<String>,
+    /// The derivation envelopes that list the smaller versions of the post's
+    /// images, posters and covers included (section 9.4 of
+    /// docs/protocol/storage.md), signed by the hub media key, each in
+    /// base64url without padding. The versions are where the manifest says
+    /// the original is. Absent if there is none: the hub makes them after the
+    /// post is out. An image that no envelope names shows as its original.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_versions: Vec<String>,
     /// Hub data, outside every signature: the id of the organisation whose
     /// page the post shows on because its author attached it, 32 lowercase
     /// hex digits. Absent if there is none.
@@ -258,9 +266,9 @@ pub struct DirectoryAnswers {
     /// seconds old when the hub sends it.
     pub key_standings: Vec<String>,
     /// The hub key certificate envelopes (structure type 48), signed by the
-    /// hub root key, of each hub media key that signed one of the records
-    /// and, when `key_standings` is not empty, of the hub directory key,
-    /// each in base64url without padding.
+    /// hub root key, of each hub media key that signed one of the records or
+    /// of the `image_versions` and, when `key_standings` is not empty, of
+    /// the hub directory key, each in base64url without padding.
     pub hub_key_certificates: Vec<String>,
 }
 
@@ -271,10 +279,9 @@ pub struct PostAnswer {
     /// The post, as every route serves posts.
     #[serde(flatten)]
     pub view: PostView,
-    /// What the hub derived from each original of the manifest, in the
-    /// manifest's order: what a video or a file of sound plays from, and the
-    /// smaller versions of a photo once it made them. The member is absent if
-    /// there is none. No list of posts carries it.
+    /// What the hub derived from each video and each file of sound of the
+    /// manifest, in the manifest's order. The member is absent if there is
+    /// none. No list of posts carries it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derivations: Vec<DerivationView>,
     /// The directory answers for the post's and its manifest's signing
@@ -568,6 +575,11 @@ fn post_views(served: &Served) -> Vec<PostView> {
                 .map(|(original, hints)| hints_view(original, hints))
                 .collect(),
             delisted: post.delisted.iter().map(ContentId::to_text).collect(),
+            image_versions: post
+                .versions
+                .iter()
+                .map(|(_, envelope)| text::base64(envelope))
+                .collect(),
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
             on_timeline: post.readers.map(|_| post.places.on_timeline),
@@ -635,7 +647,14 @@ async fn directory_answers(
     let mut signers: Vec<KeyId> = posts.iter().chain(extra).flat_map(signers_of).collect();
     signers.sort_unstable();
     signers.dedup();
-    let mut media: Vec<KeyId> = served.posts.iter().map(|p| p.media_key_id).collect();
+    let mut media: Vec<KeyId> = (served.posts.iter())
+        .flat_map(|p| {
+            p.versions
+                .iter()
+                .map(|(key, _)| *key)
+                .chain([p.media_key_id])
+        })
+        .collect();
     media.sort_unstable();
     media.dedup();
     let answers = hub.answers(state, &signers, &media).await?;
@@ -951,9 +970,9 @@ async fn put_post(
 /// directory's answers a viewer needs to verify them (section 11 of
 /// docs/protocol/posts.md): the key standing of the post's device key,
 /// signed by the hub directory key, and the hub key certificates of the
-/// media key that signed the record and of the directory key. A post with
-/// media also carries what the hub derived from it, as soon as there is any: no
-/// list of posts has that.
+/// media key that signed the record and of the directory key. A post with a
+/// video or a recording also carries the derivations a player reads: no list
+/// of posts has them.
 /// A viewer can verify the post from this response after it authenticates and pins the account's root key.
 /// The directory answers are read after the post: a revocation recorded in
 /// between shows in them. A post id the hub never published, one that was deleted, one whose
@@ -2174,6 +2193,7 @@ mod tests {
                                 manifest: None,
                                 hints: Vec::new(),
                                 delisted: Vec::new(),
+                                versions: Vec::new(),
                                 places: Places {
                                     organisation: None,
                                     project: None,

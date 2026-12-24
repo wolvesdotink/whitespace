@@ -4,7 +4,6 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createApiClient } from "@whitespace/api-client";
 import {
   type DerivedObject,
   type DownloadResult,
@@ -12,9 +11,7 @@ import {
   loadCrypto,
   peaksOf,
   readPlayback,
-  StaffClient,
   toBase64Url,
-  toHex,
 } from "../src/index.ts";
 import { loadFixture } from "./helpers.ts";
 
@@ -97,43 +94,6 @@ test("the poster has the smaller versions of its derivation", async () => {
     { ...version, contentId: expect.any(String), size: 5, width: 120, height: 90 },
   ]);
   expect(versions(recordings.derivations[0])).toEqual([]);
-});
-
-test("a moderator gets what the video of a case plays, and no word on its poster", async () => {
-  const { blocks, objectsOf } = await opened();
-  const crypto = await loadCrypto();
-  const { post, post_id, record, standing, manifest } = recordings.post;
-  const [encoded, baseUrl] = [(hex: string) => toBase64Url(fromHex(hex)), "https://hub.example"];
-  const derivation = encoded(recordings.derivations[0]);
-  const [video, poster] = [blocks[0]?.recordingOriginal ?? "", blocks[0]?.imageOriginal ?? ""];
-  const answer = {
-    state: "published",
-    post: encoded(post),
-    record: encoded(record),
-    manifest: encoded(manifest),
-    delisted: [],
-    derivations: [video, poster].map((source) => ({ source, derivation, delisted: [] })),
-    directory: {
-      key_standings: [encoded(standing)],
-      hub_key_certificates: f.hubKeyCertificates.map(toBase64Url),
-    },
-  };
-  const rootKey = { statement: toBase64Url(f.rootKeyStatement), changes: [] };
-  const staff = new StaffClient({
-    baseUrl,
-    signer: crypto
-      .generateStaffKey()
-      .staffSigner({ hubRootKey: f.hubRootKey, staffId: "00".repeat(16) }),
-    fetch: async () => Response.json(answer),
-  });
-  const read = await staff.casePost({
-    caseId: "a-case",
-    postId: post_id,
-    author: toHex(f.account),
-    viewer: crypto.createViewerState(f.hubRootKey, () => f.now),
-    directory: createApiClient({ baseUrl, fetch: async () => Response.json(rootKey) }),
-  });
-  expect(read.recordings).toEqual(new Map([[video, objectsOf(0)]]));
 });
 
 test.each<[string, "media" | "variants", (text: string, other: string) => string]>([

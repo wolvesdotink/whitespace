@@ -649,6 +649,17 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ObjectHints>>;
 
+    /// The signed derivations of the images of the manifests of
+    /// `manifest_ids`, which list their smaller versions (section 9.4 of
+    /// `docs/protocol/storage.md`), each with its manifest, without locking
+    /// anything. An image without versions is left out, and so is one that is
+    /// lost or delisted itself or by one of its versions.
+    fn image_versions<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, Vec<u8>)>>;
+
     /// Every original of `manifest_id` that is a video or a file of sound, by
     /// content id, in no particular order, without locking anything.
     fn recordings<'a>(
@@ -657,8 +668,9 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, Vec<(ContentId, Recording)>>;
 
-    /// What the hub derived from the originals of `manifest_id`, in their
-    /// order: what a viewer plays a video or a file of sound from. Empty for
+    /// What the hub derived from the videos and the files of sound of
+    /// `manifest_id`, in their order: what a viewer plays them from. Those of
+    /// images are in [`image_versions`](Self::image_versions). Empty for
     /// a manifest without such a file, and for a deleted one unless
     /// [`ManifestUse::Kept`] holds. The caller decides first who may read
     /// it. Uses connections of its own.

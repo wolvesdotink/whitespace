@@ -14,10 +14,10 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_crypto::VerifyingKey;
+use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::post::{AspectRatio, Block};
-use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole};
+use ws_protocol::{AccountId, ContentId, Derivation, KeyId, MediaType, ObjectEntry, ObjectRole};
 
 /// The verifying key of the hub media key the sites sign with.
 fn media_key() -> VerifyingKey {
@@ -121,6 +121,64 @@ async fn an_image_post_is_published_and_served_with_its_manifest_on_every_route(
     let body = body.assert_status(StatusCode::OK);
     assert_eq!(body["manifest"], Value::Null);
     assert_eq!(body["display_hints"], json!([]));
+}
+
+/// The derivation of a photo comes with its post on every route, and with the
+/// certificate of the key that signed it, which is not the one of the record
+/// after a rotation. Once no viewer accepts that key, the post is served
+/// without it.
+#[sqlx::test(migrations = false)]
+async fn a_photo_comes_with_its_smaller_versions_while_their_key_holds(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    site.follow(account(2), quill.account).await;
+    let images = [photo(1)];
+    let manifest = quill.manifest(&images);
+    let manifest_id = site.accept_manifest(&quill, &manifest, &images).await;
+    let block = images[0].block(AspectRatio::Portrait4x5, "");
+    let envelope = quill.image_post(&manifest, vec![block]);
+    let published = site.publish(&quill, &envelope).await;
+    published.assert_status(StatusCode::CREATED);
+
+    let next = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x6e; 32]);
+    let next_id = KeyId::of(next.verifying_key());
+    let version = ContentId::of(b"smaller");
+    let version = ObjectEntry::new(version, 7, MediaType::Jpeg, ObjectRole::Rendition, vec![]);
+    let at = ws_protocol::UnixTime::from_secs(START);
+    let derivation = Derivation::new(manifest_id, images[0].id, at, vec![version.unwrap()]);
+    let derivation = derivation.unwrap().sign(&next).unwrap();
+    sqlx::query("INSERT INTO test_media.versions VALUES ($1, $2)")
+        .bind(manifest_id.to_bytes().to_vec())
+        .bind(derivation.as_bytes())
+        .execute(&site.pool)
+        .await
+        .unwrap();
+
+    let certificate = json!(b64(&TestHubDirectory::certificate(&next_id)));
+    let versions = json!([b64(derivation.as_bytes())]);
+    for ended in [false, true] {
+        if ended {
+            site.hub.ended.lock().unwrap().push(next_id);
+        }
+        let read = site.read(&post_id(&envelope)).await;
+        let read = read.assert_status(StatusCode::OK);
+        let list = site.account_page(quill.account, "").await;
+        let list = list.assert_status(StatusCode::OK);
+        let feed = site.feed(account(2), "").await;
+        let feed = feed.assert_status(StatusCode::OK);
+        for (post, answer) in [
+            (read, read),
+            (&list["posts"][0], list),
+            (&feed["posts"][0], feed),
+        ] {
+            let expected = if ended { &Value::Null } else { &versions };
+            assert_eq!(&post["image_versions"], expected);
+            let certificates = answer["directory"]["hub_key_certificates"]
+                .as_array()
+                .unwrap();
+            assert_eq!(certificates.contains(&certificate), !ended);
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]
