@@ -31,10 +31,6 @@ const INSTANCE: &str = "instance";
 /// picked, written before the provider state records it.
 const INTENT: &str = "instance.binding";
 
-/// How many uploads may run at once. Each holds one part in memory, so
-/// together they take 320 MiB.
-const MAX_WRITERS: usize = 64;
-
 /// How many sizes the backend asks the bucket for at once.
 const SIZES_AT_ONCE: usize = 32;
 
@@ -59,7 +55,7 @@ const ABORT_ROUNDS: usize = 5;
 /// reports unfinished uploads, and [`delete`](StorageBackend::delete) ends
 /// them.
 ///
-/// At most 64 generations are staged at once, which bounds the memory
+/// At most [`MAX_UPLOADS`](Self::MAX_UPLOADS) generations are staged at once, which bounds the memory
 /// whatever the limits of the callers are. One more is refused with
 /// [`StorageError::Unavailable`] before its first byte.
 ///
@@ -114,6 +110,10 @@ pub struct S3Claim {
 }
 
 impl S3Backend {
+    /// How many generations may be staged at once. Each holds one part in
+    /// memory, so together they take 320 MiB.
+    pub const MAX_UPLOADS: usize = 64;
+
     /// Opens a backend on `bucket`, whose service must know conditional
     /// writes, and which must never have kept old versions of its objects.
     ///
@@ -154,7 +154,7 @@ impl S3Backend {
                 claim,
                 fences: Fences::new(),
                 claims: Claims::default(),
-                writers: Arc::new(Semaphore::new(MAX_WRITERS)),
+                writers: Arc::new(Semaphore::new(Self::MAX_UPLOADS)),
                 staged: Mutex::default(),
             }),
         })
@@ -470,7 +470,7 @@ pub struct S3Writer {
     buffer: Vec<u8>,
     /// The length of the generation so far.
     written: u64,
-    /// The writer's place among [`MAX_WRITERS`].
+    /// The writer's place among [`S3Backend::MAX_UPLOADS`].
     _permit: OwnedSemaphorePermit,
 }
 

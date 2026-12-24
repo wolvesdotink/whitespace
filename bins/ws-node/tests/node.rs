@@ -18,11 +18,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_node::config::Config;
+use ws_node::config::{BucketConfig, Config, Place};
 use ws_node::connect::{connect, statement};
 use ws_node::hub_keys::{HubKeysError, NodeHubKeys};
 use ws_node::{NodeError, hex, identity};
-use ws_process::config::{CommonConfig, Vars};
+use ws_process::config::{CommonConfig, ConfigError, Vars};
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState};
 use ws_protocol::http::{
     LeaseBatch, LeaseBatchAnswer, LeaseResult, ProviderDescription, encode_grant_header,
@@ -31,7 +31,11 @@ use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, StructureType, UnixTime,
     UploadGrant, UploadGrantFields, decode_connect_code,
 };
-use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, KeySource, PgStateStore};
+use ws_s3::Credentials;
+use ws_s3::testing::{ACCESS_KEY_ID, Double, REGION, SECRET_ACCESS_KEY};
+use ws_storage::{
+    ClaimTimings, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, KeySource, PgStateStore,
+};
 use ws_storage_http::{HubConfig, Limits};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -151,12 +155,33 @@ fn test_config(dir: &Path, hub: &Hub) -> Config {
     Config {
         common: CommonConfig::from_vars(&Vars::from_process()).unwrap(),
         addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-        dir: dir.to_owned(),
+        place: Place::Directory(dir.to_owned()),
         hub: HubConfig::new(&hub.base),
         sweep_interval: Duration::from_secs(300),
         max_account_bytes: DEFAULT_MAX_STORED_BYTES,
         max_uploads: DEFAULT_MAX_UPLOADS,
         limits: Limits::default(),
+    }
+}
+
+/// A node on the bucket of `double`. Only a release lets another process in
+/// during a test.
+fn bucket_config(double: &Double, hub: &Hub) -> Config {
+    let hour = Duration::from_secs(3600);
+    let keys = Credentials::new(ACCESS_KEY_ID.to_owned(), SECRET_ACCESS_KEY.to_owned());
+    let bucket = BucketConfig {
+        url: double.url().to_owned(),
+        region: REGION.to_owned(),
+        credentials: keys.unwrap(),
+        timings: ClaimTimings {
+            renew: Duration::from_millis(200),
+            hold: hour,
+            take_over: hour,
+        },
+    };
+    Config {
+        place: Place::Bucket(bucket),
+        ..test_config(Path::new(""), hub)
     }
 }
 
@@ -625,6 +650,17 @@ async fn a_rotated_key_ends_at_its_cut_offs_and_a_revoked_one_at_once(pool: PgPo
 
 #[sqlx::test(migrations = false)]
 async fn a_node_connected_to_the_hub_of_the_conformance_suite_passes_it(pool: PgPool) {
+    let dir = TempDir::new();
+    passes_the_suite(pool, |hub| test_config(&dir.0, hub)).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_node_on_a_bucket_passes_the_conformance_suite(pool: PgPool) {
+    let double = Double::start().await.unwrap();
+    passes_the_suite(pool, |hub| bucket_config(&double, hub)).await;
+}
+
+async fn passes_the_suite(pool: PgPool, config: impl FnOnce(&Hub) -> Config) {
     let grant = key(SignatureAlgorithm::MlDsa65);
     let root = key(SignatureAlgorithm::MlDsa87);
     let suite = ws_conformance::hub::Hub::new(&root, &grant, now()).unwrap();
@@ -632,11 +668,11 @@ async fn a_node_connected_to_the_hub_of_the_conformance_suite_passes_it(pool: Pg
     let asked = statement(&suite.root_key_id(), &account, BASE_URL, now()).unwrap();
     connect(&pool, &asked).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let (dir, mut hub) = (TempDir::new(), Hub::start().await);
+    let mut hub = Hub::start().await;
     hub.base = format!("http://{}", listener.local_addr().unwrap());
     hub.grant = grant;
     let serving = tokio::spawn(suite.serve(listener));
-    let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
+    let node = Node::start(&config(&hub), &pool).await;
     node.learned(&hub).await;
     let base = format!("http://{}", node.addr);
     let mut results = ws_conformance::run(&base, &hub.grant, now()).await.unwrap();
@@ -675,6 +711,31 @@ async fn a_node_that_loses_its_claim_ends(pool: PgPool) {
     .unwrap();
     assert_eq!(ended, [true], "the claim holds the only advisory lock");
     assert!(matches!(node.ended().await, Err(NodeError::ClaimLost)));
+}
+
+/// The restart does not wait an hour, so the first node gave the bucket up.
+#[sqlx::test(migrations = false)]
+async fn a_node_gives_its_bucket_up_when_it_stops_and_ends_when_it_is_taken(pool: PgPool) {
+    let (double, hub) = (Double::start().await.unwrap(), Hub::start().await);
+    let config = bucket_config(&double, &hub);
+    let node = Node::start(&config, &pool).await;
+    let provider = node.provider().await;
+    node.stop().await;
+    let node = Node::start(&config, &pool).await;
+    assert_eq!(node.provider().await, provider);
+    double.insert("claims/00000000000000000009", "held by another".into());
+    assert!(matches!(node.ended().await, Err(NodeError::ClaimLost)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_node_that_waits_for_its_bucket_stops_when_told(pool: PgPool) {
+    let (double, hub) = (Double::start().await.unwrap(), Hub::start().await);
+    double.insert(
+        "claims/00000000000000000001",
+        "held by a crashed one".into(),
+    );
+    let node = Node::start(&bucket_config(&double, &hub), &pool).await;
+    node.stop().await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -763,6 +824,56 @@ fn required_settings() -> BTreeMap<&'static str, String> {
     ])
 }
 
+/// The settings of a bucket in place of the directory, all valid.
+fn bucket_settings() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("WS_NODE_DIR", ""),
+        ("WS_NODE_S3_BUCKET_URL", "https://bucket.example.org"),
+        ("WS_NODE_S3_REGION", "here-1"),
+        ("WS_NODE_S3_ACCESS_KEY_ID", "id"),
+        ("WS_NODE_S3_SECRET_ACCESS_KEY", "kept-quiet"),
+    ]
+}
+
+/// Reads the required settings with `changes`: what to set, empty to unset.
+fn read_changed(changes: &[(&'static str, &str)]) -> Result<Config, ConfigError> {
+    let mut settings = required_settings();
+    for &(name, value) in changes {
+        settings.remove(name);
+        if !value.is_empty() {
+            settings.insert(name, value.to_owned());
+        }
+    }
+    Config::from_vars(&Vars::new(|name| settings.get(name).cloned()))
+}
+
+#[test]
+fn a_bucket_takes_the_place_of_the_directory() {
+    let config = read_changed(&bucket_settings()).unwrap();
+    assert!(matches!(config.place, Place::Bucket(_)));
+    // Each download holds four times as much as from a directory.
+    let of_directory = read_changed(&[]).unwrap().limits.max_concurrent_downloads;
+    assert_eq!(config.limits.max_concurrent_downloads, of_directory / 4);
+    assert!(!format!("{config:?}").contains("kept-quiet"));
+    // One of the two, and a bucket with all its settings.
+    let beside = read_changed(&bucket_settings()[1..2]).unwrap_err();
+    assert_eq!(beside.var, "WS_NODE_S3_BUCKET_URL");
+    for (name, wrong) in [
+        ("WS_NODE_S3_BUCKET_URL", "http://bucket.example.org"),
+        ("WS_NODE_S3_REGION", "here 1"),
+        ("WS_NODE_S3_ACCESS_KEY_ID", "i d"),
+        ("WS_NODE_S3_SECRET_ACCESS_KEY", "kept-quiet\n"),
+    ] {
+        for value in ["", wrong] {
+            let mut settings = bucket_settings();
+            settings.push((name, value));
+            let refused = read_changed(&settings).unwrap_err();
+            assert_eq!(refused.var, name);
+            assert!(!refused.to_string().contains("kept-quiet"), "{refused}");
+        }
+    }
+}
+
 #[test]
 fn a_missing_or_wrong_setting_stops_the_start() {
     // What to set, empty to unset, and the setting the error names.
@@ -789,19 +900,8 @@ fn a_missing_or_wrong_setting_stops_the_start() {
             "WS_NODE_GRANT_KEY_ROTATED_AT",
         ),
     ] {
-        let mut settings = required_settings();
-        for &(name, value) in &changes {
-            settings.remove(name);
-            if !value.is_empty() {
-                settings.insert(name, value.to_owned());
-            }
-        }
-        let vars = Vars::new(|name| settings.get(name).cloned());
-        assert_eq!(
-            Config::from_vars(&vars).unwrap_err().var,
-            named,
-            "{changes:?}"
-        );
+        let refused = read_changed(&changes).unwrap_err();
+        assert_eq!(refused.var, named, "{changes:?}");
     }
 }
 

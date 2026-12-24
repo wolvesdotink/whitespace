@@ -135,7 +135,7 @@ Two constraints we accept:
 
 A story's manifest carries an expiry time. Expiry ends that reference, not the bytes behind it: the same content hash can also belong to a post, a highlight or another story. A storage provider deletes an object once no live reference to it remains, and the conformance suite checks that it does. See "Stories" for what expiry can and cannot promise.
 
-S3-compatible buckets as a third option come after `ws-node` works.
+S3-compatible buckets are a third option, for now only in `ws-node`: its operator names a bucket in place of a directory. The hub's own storage can follow once this ran against a real service.
 
 ## Hosting
 

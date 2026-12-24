@@ -906,7 +906,7 @@ The tool never uses a network or a database, never replaces an existing path, an
 
 ## Storage provider
 
-The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. `ws-storage-http` serves it, in `ws-api` for the hosted provider and in the self-hostable `ws-node`.
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory or, in `ws-node` only, in an S3-compatible bucket. `ws-storage-http` serves it, in `ws-api` for the hosted provider and in the self-hostable `ws-node`.
 
 Per-account holds and admission keep these invariants:
 
@@ -916,7 +916,7 @@ Per-account holds and admission keep these invariants:
 - A hold is sized only on a file the provider holds. A lease checks the file of each attached object under the object's lock before it admits any charge, and treats an object whose file is gone or of another length as absent: the account's live hold with a size keeps it, and a new hold gets none. An accepted ordinary lease detaches the generation in the same step. A lease refused for a charge on another object rolls back and leaves the generation attached. Step 2 of an upload checks an attached generation's file the same way before it discards the upload as a copy, and, if admission succeeds, attaches the upload in place of a generation whose file is gone.
 - An upload over the byte limit is refused with `rate_limited` at the grant's reservation, after the grant's signer and deadline checks at the same clock reading, or, if attaching it would put an account over its limit, with `rate_limited` when it attaches. A quota refusal at reservation leaves the grant usable. A quota refusal after the upload verifies completes the grant record without attaching the object. Both return `429 rate_limited` with `Retry-After`. A lease over it is refused per lease with `storage_full` inside a 200 batch answer. The provider never uses an absent acknowledgement to enforce a limit.
 
-One directory belongs to one provider process, and opening a directory that another process holds fails. A provider runs restart recovery once at start and refuses uploads, leases and downloads until it succeeded. The crate docs (`cargo doc -p ws-storage --open`) list the operations, the locks and the invariants the code keeps when a request is dropped half way.
+One directory or bucket belongs to one provider process, and opening one that another process holds fails. A provider runs restart recovery once at start and refuses uploads, leases and downloads until it succeeded. The crate docs (`cargo doc -p ws-storage --open`) list the operations, the locks and the invariants the code keeps when a request is dropped half way.
 
 ## Licence
 

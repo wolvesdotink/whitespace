@@ -25,6 +25,7 @@ ws-fetch.workspace = true
 ws-process.workspace = true
 ws-protocol.workspace = true
 ws-core.workspace = true
+ws-s3.workspace = true
 ws-storage.workspace = true
 ws-storage-http.workspace = true
 zeroize.workspace = true
@@ -35,6 +36,8 @@ sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 # The suite and its hub, for a run against a node.
 ws-conformance = { path = "../ws-conformance" }
+# The bucket in memory for a node on a bucket.
+ws-s3 = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

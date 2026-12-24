@@ -14,7 +14,8 @@
 //! - [`StorageBackend`]: where the bytes live, by [`GenerationId`].
 //!   [`FsBackend`] stores them in a local directory. It exists on Unix
 //!   only: it needs directory-relative file operations and hard links to
-//!   be safe against links planted in its directories.
+//!   be safe against links planted in its directories. [`S3Backend`]
+//!   stores them in an S3-compatible bucket.
 //! - [`StateStore`]: grant records, retain untils, attached generations,
 //!   the list of generations to delete, the delist list, the delist
 //!   cursor and the provider clock. Each method is one atomic step of the specification.
