@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use ws_core::{
     AccountStatus, BalanceTransaction, BalanceTransactionId, BalanceTransactionKind, Charge,
-    ChargeId, ConnectedAccount, ConnectedAccountId, Currency, Dispute, DisputeId, DisputeStatus,
-    Money, ProviderError, Refund, RefundId, RefundStatus, SettledCharge, Transfer, TransferId,
-    TransferReversal, TransferReversalId,
+    ChargeId, Checkout, CheckoutId, CheckoutState, ConnectedAccount, ConnectedAccountId, Currency,
+    Dispute, DisputeId, DisputeStatus, Money, ProviderError, Refund, RefundId, RefundStatus,
+    SettledCharge, Transfer, TransferId, TransferReversal, TransferReversalId,
 };
 
 use crate::{is_word, malformed};
@@ -34,6 +34,12 @@ fn unknown(word: String) -> String {
     } else {
         "unreadable".to_owned()
     }
+}
+
+/// An address to send a browser to.
+pub(crate) fn web(url: String) -> Result<String, ProviderError> {
+    let is_web = url.starts_with("https://");
+    is_web.then_some(url).ok_or_else(malformed)
 }
 
 #[derive(Deserialize)]
@@ -99,6 +105,59 @@ impl SentAccount {
             reference: self.metadata.remove(REFERENCE),
             bank: banks.into_iter().next().map(|bank| bank.id),
         }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SentCheckout {
+    id: String,
+    status: Option<String>,
+    payment_status: String,
+    amount_total: Option<u64>,
+    currency: Option<String>,
+    url: Option<String>,
+    payment_intent: Option<PaymentIntent>,
+    #[serde(default)]
+    payment_method_types: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PaymentIntent {
+    latest_charge: Option<String>,
+}
+
+impl SentCheckout {
+    /// What the supporter is asked for.
+    pub(crate) fn total(&self) -> Read<Money> {
+        let total = self.amount_total.zip(self.currency.as_deref());
+        let (amount, code) = total.ok_or_else(malformed)?;
+        money(amount, code)
+    }
+
+    pub(crate) fn takes_cards_alone(&self) -> bool {
+        self.payment_method_types == ["card"]
+    }
+
+    pub(crate) fn read(self) -> Read<Checkout> {
+        let state = match (self.status.as_deref(), self.payment_status.as_str()) {
+            (Some("open"), _) => CheckoutState::Open {
+                url: web(self.url.unwrap_or_default())?,
+            },
+            (Some("complete"), "paid") => {
+                let charge = self.payment_intent.and_then(|intent| intent.latest_charge);
+                CheckoutState::Paid {
+                    charge_id: ChargeId::new(charge.ok_or_else(malformed)?),
+                    subscription: None,
+                }
+            }
+            (Some("expired"), _) => CheckoutState::Expired,
+            // It is read again until it is one of the others.
+            _ => CheckoutState::Unpaid,
+        };
+        Ok(Checkout {
+            id: CheckoutId::new(self.id),
+            state,
+        })
     }
 }
 

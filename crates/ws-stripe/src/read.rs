@@ -1,12 +1,14 @@
 //! The calls that read. Each names its page under `docs.stripe.com/api/`.
 
 use ws_core::{
-    BalanceTransaction, Charge, ChargeId, ConnectedAccount, ConnectedAccountId, Dispute, DisputeId,
-    ProviderError, Refund, RefundId, Transfer,
+    BalanceTransaction, Charge, ChargeId, Checkout, CheckoutId, ConnectedAccount,
+    ConnectedAccountId, Dispute, DisputeId, ProviderError, Refund, RefundId, Transfer,
 };
 
+use crate::act::SESSIONS;
 use crate::model::{
-    SentAccount, SentCharge, SentDispute, SentMovement, SentRefund, SentReversal, SentTransfer,
+    SentAccount, SentCharge, SentCheckout, SentDispute, SentMovement, SentRefund, SentReversal,
+    SentTransfer,
 };
 use crate::{Stripe, in_time, same, word};
 
@@ -33,6 +35,14 @@ impl Stripe {
         let path = format!("/v1/accounts?created[gt]={created_after}&limit=100");
         let accounts: Vec<SentAccount> = self.list(&path, in_time()).await?;
         Ok(accounts.into_iter().map(SentAccount::read).collect())
+    }
+
+    /// Reads a Checkout session (`checkout/sessions/retrieve`).
+    pub async fn read_checkout(&self, id: &CheckoutId) -> Result<Checkout, ProviderError> {
+        let path = format!("{SESSIONS}/{}?expand[]=payment_intent", word(id.as_str())?);
+        let session: SentCheckout = self.get(&path, in_time()).await?;
+        let checkout = session.read()?;
+        same(checkout.id == *id, checkout)
     }
 
     /// Reads a charge (`charges/retrieve`).

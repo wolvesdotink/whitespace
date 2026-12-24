@@ -2,10 +2,19 @@
 //! `docs.stripe.com/api/`.
 
 use serde::Deserialize;
-use ws_core::{AccountHolder, ConnectedAccountId, ProviderError};
+use ws_core::{
+    AccountHolder, ChargeId, Checkout, CheckoutId, ConnectedAccountId, CreateCheckout,
+    ProviderError, Refund,
+};
 
-use crate::model::REFERENCE;
-use crate::{Form, Stripe, malformed, word};
+use crate::model::{REFERENCE, SentCheckout, SentRefund, web};
+use crate::{Form, Stripe, malformed, same, word};
+
+pub(crate) const SESSIONS: &str = "/v1/checkout/sessions";
+
+/// What the supporter reads beside the amount on Stripe's page, whose
+/// language the hub does not know. In German, "Support" alone is a help desk.
+const PRODUCT: &str = "Support / Unterstützung";
 
 /// An object of which the hub needs the id alone.
 #[derive(Deserialize)]
@@ -67,10 +76,71 @@ impl Stripe {
         let link: Link = self.post("/v1/account_links", form, None).await?;
         web(link.url)
     }
-}
 
-/// An address to send a browser to.
-fn web(url: String) -> Result<String, ProviderError> {
-    let is_web = url.starts_with("https://");
-    is_web.then_some(url).ok_or_else(malformed)
+    /// Creates a hosted Checkout session (`checkout/sessions/create`) that
+    /// takes cards alone, and wallets that hold them: other ways to pay
+    /// settle later or fail later.
+    pub async fn create_checkout(
+        &self,
+        params: &CreateCheckout,
+    ) -> Result<Checkout, ProviderError> {
+        if params.monthly {
+            let why = "this client begins no monthly payment yet".to_owned();
+            return Err(ProviderError::Refused(why));
+        }
+        let price = "line_items[0][price_data]";
+        let currency = params.amount.currency().code().to_ascii_lowercase();
+        let form = Form::default()
+            .with("mode", "payment")
+            .with("allowed_payment_method_types[0]", "card")
+            .with("line_items[0][quantity]", "1")
+            .with(&format!("{price}[currency]"), &currency)
+            .with(
+                &format!("{price}[unit_amount]"),
+                &params.amount.amount().to_string(),
+            )
+            .with(&format!("{price}[product_data][name]"), PRODUCT)
+            .with(
+                "payment_intent_data[transfer_group]",
+                &params.transfer_group,
+            )
+            .with("expires_at", &params.expires_at.to_string())
+            .with("success_url", &params.success_url)
+            .with("cancel_url", &params.cancel_url)
+            .with("expand[0]", "payment_intent");
+        let sent: SentCheckout = self.post(SESSIONS, form, None).await?;
+        // Nobody opens a session whose answer is dropped.
+        if sent.total()? != params.amount {
+            return Err(malformed());
+        }
+        // What the hub allows is a filter to Stripe, not an order.
+        if !sent.takes_cards_alone() {
+            let why = "the page does not take cards alone";
+            return Err(ProviderError::Transient(why.to_owned()));
+        }
+        sent.read()
+    }
+
+    /// Expires an open Checkout session (`checkout/sessions/expire`).
+    pub async fn expire_checkout(&self, id: &CheckoutId) -> Result<Checkout, ProviderError> {
+        let path = format!("{SESSIONS}/{}/expire", word(id.as_str())?);
+        let form = Form::default().with("expand[0]", "payment_intent");
+        let sent: SentCheckout = self.post(&path, form, None).await?;
+        let checkout = sent.read()?;
+        same(checkout.id == *id, checkout)
+    }
+
+    /// Refunds the full charge (`refunds/create`).
+    pub async fn create_refund(
+        &self,
+        charge_id: &ChargeId,
+        idempotency_key: &str,
+    ) -> Result<Refund, ProviderError> {
+        let form = Form::default().with("charge", word(charge_id.as_str())?);
+        let sent: SentRefund = self
+            .post("/v1/refunds", form, Some(idempotency_key))
+            .await?;
+        let refund = sent.read()?;
+        same(refund.charge_id == *charge_id, refund)
+    }
 }

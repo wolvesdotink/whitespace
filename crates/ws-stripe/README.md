@@ -16,6 +16,12 @@ An account can receive (`Enabled`) once Stripe made its `transfers` active and l
 
 What the owner of the platform sets in Stripe's dashboard, not here: the name, the colour and the icon of the form, which Stripe requires, and that the form asks for a bank account.
 
+## Payments
+
+A supporter pays on Stripe's own page, with a card or a wallet that holds one. Stripe takes the hub's list of allowed ways to pay as a filter on what the account switched on, so the hub drops a page that does not take cards alone. The hub sends the amount, its id of the payment, when the page closes and where the browser goes afterwards, and nothing about the person. It drops a page whose sum is another one than it asked for, and one whose address is not `https`. A session counts as paid only when Stripe names the charge.
+
+The client begins no monthly payment yet: it refuses to.
+
 ## What a failure means
 
 | Stripe's answer | `ProviderError` | Why |
@@ -45,3 +51,4 @@ Stripe's pages were read on 2026-12-23.
 | A transfer without a charge or a group is left out | An error: the owner can make one by hand in Stripe's dashboard, and the balance transactions show it to staff |
 | The hub asks for `transfers` alone | `card_payments` too: Stripe asks the owner for more, and no charge is ever made on their account |
 | A person is opened as `individual`; for an organisation Stripe's form asks what kind it is | The hub asks it: the kind cannot be changed after the first link, and the hub does not know the law's words for each country |
+| The page says "Support / Unterstützung" | The recipient's handle, which decision 0006 keeps from Stripe. One word in one language: the hub does not know the page's, and in German "Support" is a help desk |

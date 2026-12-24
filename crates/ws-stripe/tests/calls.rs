@@ -8,9 +8,9 @@ mod stub;
 use serde_json::{Value, json};
 use stub::{SECRET, Stub, body, cut_off, example, list};
 use ws_core::{
-    AccountHolder, AccountStatus, BalanceTransactionKind as Kind, ChargeId, ConnectedAccount,
-    ConnectedAccountId, Currency, DisputeId, DisputeStatus, Money, ProviderError, RefundId,
-    RefundStatus,
+    AccountHolder, AccountStatus, BalanceTransactionKind as Kind, ChargeId, CheckoutId,
+    CheckoutState, ConnectedAccount, ConnectedAccountId, CreateCheckout, Currency, DisputeId,
+    DisputeStatus, Money, ProviderError, RefundId, RefundStatus,
 };
 use ws_stripe::{MAX_ANSWER_LEN, Mode, SecretKey, SetupError, Stripe};
 
@@ -441,6 +441,118 @@ async fn a_link_leads_to_a_page_of_the_web_and_nowhere_else() {
         &return_url=https%3A%2F%2Fhub.example%2Fback%3Fa%3D1\
         &refresh_url=https%3A%2F%2Fhub.example%2Fagain";
     assert_eq!(stub.asked().await[0].body, sent);
+}
+
+fn session(change: impl FnOnce(&mut Value)) -> Value {
+    example("checkout_session", change)
+}
+
+fn order() -> CreateCheckout {
+    CreateCheckout {
+        amount: Money::new(2198, Currency::Usd),
+        transfer_group: "payment-1".to_owned(),
+        expires_at: 1_700_002_000,
+        success_url: "https://hub.example/done".to_owned(),
+        cancel_url: "https://hub.example/left".to_owned(),
+        monthly: false,
+    }
+}
+
+#[tokio::test]
+async fn a_payment_is_asked_for_by_card_and_for_the_amount_alone() {
+    let other_sum = session(|sent| sent["amount_total"] = json!(2199));
+    let other_page = session(|sent| sent["url"] = json!("javascript:x"));
+    // Cards are switched off at Stripe, or it added a way to pay.
+    let no_card = session(|sent| sent["payment_method_types"] = json!([]));
+    let more = session(|sent| sent["payment_method_types"] = json!(["card", "link"]));
+    let answers = [session(|_| {}), other_sum, other_page, no_card, more];
+    let stub = Stub::new(answers.iter().map(|sent| body(200, sent)).collect()).await;
+    let made = stub.stripe.create_checkout(&order()).await.unwrap();
+    let CheckoutState::Open { url } = made.state else {
+        panic!("{made:?}");
+    };
+    assert!(url.starts_with("https://checkout.stripe.com/c/pay/"));
+    for _ in 0..4 {
+        let made = stub.stripe.create_checkout(&order()).await;
+        assert!(matches!(made, Err(ProviderError::Transient(_))));
+    }
+    let monthly = CreateCheckout {
+        monthly: true,
+        ..order()
+    };
+    let made = stub.stripe.create_checkout(&monthly).await;
+    assert!(matches!(made, Err(ProviderError::Refused(_))));
+    let asked = stub.asked().await;
+    assert_eq!(asked[0].line, "POST /v1/checkout/sessions");
+    let sent = "mode=payment&allowed_payment_method_types[0]=card&line_items[0][quantity]=1\
+        &line_items[0][price_data][currency]=usd&line_items[0][price_data][unit_amount]=2198\
+        &line_items[0][price_data][product_data][name]=Support%20%2F%20Unterst%C3%BCtzung\
+        &payment_intent_data[transfer_group]=payment-1&expires_at=1700002000\
+        &success_url=https%3A%2F%2Fhub.example%2Fdone\
+        &cancel_url=https%3A%2F%2Fhub.example%2Fleft&expand[0]=payment_intent";
+    assert_eq!(asked[0].body, sent);
+}
+
+#[tokio::test]
+async fn a_session_is_paid_only_once_stripe_has_the_money() {
+    let paid = || CheckoutState::Paid {
+        charge_id: ChargeId::new("ch_1".to_owned()),
+        subscription: None,
+    };
+    for (status, payment, expected) in [
+        ("complete", "paid", paid()),
+        // A way to pay that settles later.
+        ("complete", "unpaid", CheckoutState::Unpaid),
+        ("expired", "unpaid", CheckoutState::Expired),
+        ("new_state", "paid", CheckoutState::Unpaid),
+    ] {
+        let sent = session(|sent| {
+            sent["id"] = json!("cs_test_1");
+            sent["status"] = json!(status);
+            sent["payment_status"] = json!(payment);
+            sent["url"] = Value::Null;
+            sent["payment_intent"] = json!({"id": "pi_1", "latest_charge": "ch_1"});
+        });
+        let stub = Stub::new(vec![body(200, &sent)]).await;
+        let id = CheckoutId::new("cs_test_1".to_owned());
+        let read = stub.stripe.read_checkout(&id).await.unwrap();
+        assert_eq!(read.state, expected, "{status}");
+        let path = "GET /v1/checkout/sessions/cs_test_1?expand[]=payment_intent";
+        assert_eq!(stub.asked().await[0].line, path);
+    }
+}
+
+#[tokio::test]
+async fn only_an_open_session_can_be_expired() {
+    let ended = session(|sent| {
+        sent["id"] = json!("cs_test_1");
+        sent["status"] = json!("expired");
+    });
+    let error = json!({"error": {"type": "invalid_request_error", "message": "not open"}});
+    let stub = Stub::new(vec![body(200, &ended), body(400, &error)]).await;
+    let id = CheckoutId::new("cs_test_1".to_owned());
+    let read = stub.stripe.expire_checkout(&id).await.unwrap();
+    assert_eq!(read.state, CheckoutState::Expired);
+    let refused = stub.stripe.expire_checkout(&id).await;
+    assert_eq!(refused, Err(ProviderError::Refused("400 ".to_owned())));
+    let line = "POST /v1/checkout/sessions/cs_test_1/expire";
+    assert_eq!(stub.asked().await[0].line, line);
+}
+
+#[tokio::test]
+async fn a_refund_is_of_the_whole_charge_that_was_asked_for() {
+    let charge = ChargeId::new("ch_1NirD82eZvKYlo2CIvbtLWuY".to_owned());
+    let sent = || body(200, &example("refund", |_| {}));
+    let stub = Stub::new(vec![sent(), sent()]).await;
+    let made = stub.stripe.create_refund(&charge, "key-1").await.unwrap();
+    assert_eq!((made.id, made.amount.amount()), (refund(), 1000));
+    let other = ChargeId::new("ch_other".to_owned());
+    let made = stub.stripe.create_refund(&other, "key-2").await;
+    assert!(matches!(made, Err(ProviderError::Transient(_))));
+    let asked = stub.asked().await;
+    assert_eq!(asked[0].line, "POST /v1/refunds");
+    assert_eq!(asked[0].body, format!("charge={charge}"));
+    assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
 }
 
 #[tokio::test]
