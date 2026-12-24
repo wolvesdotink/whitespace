@@ -29,6 +29,7 @@ export type Named<R extends string> = SentInvitation<R> & { readonly byline: Byl
 export const INVITATION_WORDS = {
   loading: "organisations.loadingInvitations",
   empty: "organisations.noInvitations",
+  rule: "organisations.invitationRule",
   more: "organisations.moreInvitations",
   loadingMore: "organisations.loadingInvitations",
 } as const;

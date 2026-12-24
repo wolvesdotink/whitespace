@@ -22,6 +22,7 @@ const WORDS: DecisionsWords = {
   intro: "statements.intro",
   loading: "statements.loading",
   empty: "statements.empty",
+  rule: null,
   more: "statements.more",
   loadingMore: "statements.loadingMore",
 };

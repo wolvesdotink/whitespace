@@ -4,6 +4,7 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
 import { storedDismissed } from "../devices/devices";
+import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedPushChoice } from "../push/push";
@@ -25,6 +26,7 @@ export type TestDevice = Pick<
   | "progress"
   | "opened"
   | "seen"
+  | "feedSeen"
   | "nodes"
   | "dismissed"
   | "pushChoice"
@@ -39,6 +41,7 @@ export function newDevice(): TestDevice {
     progress: memoryProgress(),
     opened: storedOpened(memoryStorage()),
     seen: storedSeen(memoryStorage()),
+    feedSeen: storedFeedSeen(memoryStorage()),
     nodes: storedNodes(memoryStorage()),
     dismissed: storedDismissed(memoryStorage()),
     pushChoice: storedPushChoice(memoryStorage()),

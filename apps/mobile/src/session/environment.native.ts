@@ -8,6 +8,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
 import { Platform } from "react-native";
 import { storedDismissed } from "../devices/devices";
+import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import {
@@ -65,6 +66,7 @@ export function defaultEnvironment(): SessionEnvironment {
     progress: localStorageProgress(values),
     opened: storedOpened(values),
     seen: storedSeen(values),
+    feedSeen: storedFeedSeen(values),
     nodes: storedNodes(values),
     dismissed: storedDismissed(values),
     pushChoice: storedPushChoice(values),

@@ -143,3 +143,10 @@ it.each([
     expect(places).toEqual([...places].sort((a, b) => a - b));
   },
 );
+
+it("reads the mark after everything new to who moves by keys from post to post, which passes it", async () => {
+  await renderFeed(textPost("a1", ADA, "Morning light.", 1_800_000_300));
+  const article = await findByLabel("Ada, Morning light.");
+  const described = article.getAttribute("aria-describedby") ?? "";
+  expect(document.getElementById(described)?.textContent).toBe(en["feed.end"]);
+});

@@ -13,6 +13,8 @@ import { ProblemNotice } from "./ProblemNotice";
 export type EntriesWords = {
   readonly loading: MessageId;
   readonly empty: MessageId;
+  /** How the list is sorted, or null where the page says it in its own words. */
+  readonly rule: MessageId | null;
   /** For a list the hub hands out in pages. */
   readonly more?: MessageId;
   readonly loadingMore?: MessageId;
@@ -59,6 +61,11 @@ export function PagedEntries<T extends { readonly id: string }>({
       )}
       {first.kind === "ready" && items.length === 0 && (
         <Text testID={`${testID}-empty`}>{intl.formatMessage({ id: words.empty })}</Text>
+      )}
+      {words.rule !== null && items.length > 0 && (
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: words.rule })}
+        </Text>
       )}
       {items.map((entry) => (
         <View key={entry.id} ref={rowRef(entry.id)} tabIndex={-1}>

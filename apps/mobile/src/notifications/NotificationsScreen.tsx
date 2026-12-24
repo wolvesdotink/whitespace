@@ -16,6 +16,7 @@ const WORDS: DecisionsWords = {
   intro: "notifications.intro",
   loading: "notifications.loading",
   empty: "notifications.empty",
+  rule: null,
   more: "notifications.more",
   loadingMore: "notifications.loadingMore",
 };

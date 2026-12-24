@@ -1,4 +1,4 @@
-import { Panel, Text } from "@whitespace/ui";
+import { Panel } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -19,6 +19,7 @@ import { organisationPageHref } from "./routes";
 const WORDS: EntriesWords = {
   loading: "organisationSearch.loading",
   empty: "organisationSearch.empty",
+  rule: "organisationSearch.rule",
   more: "organisations.more",
   loadingMore: "organisations.loadingMore",
 };
@@ -48,9 +49,6 @@ export function FoundOrganisations({ api, query }: { api: AccountApi; query: str
   }, [list, stop, announcer]);
   return (
     <Section title={intl.formatMessage({ id: "organisations.title" })}>
-      <Text variant="caption" tone="muted">
-        {intl.formatMessage({ id: "organisationSearch.rule" })}
-      </Text>
       <PagedEntries list={list} words={WORDS} testID="found-organisations">
         {(found) => <FoundPanel {...found} />}
       </PagedEntries>

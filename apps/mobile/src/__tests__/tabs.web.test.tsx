@@ -6,6 +6,7 @@ import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
 import { storedDismissed } from "../devices/devices";
+import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedPushChoice } from "../push/push";
@@ -254,6 +255,7 @@ describe("the cover while the session loads", () => {
       progress: memoryProgress(),
       opened: storedOpened(undefined),
       seen: storedSeen(undefined),
+      feedSeen: storedFeedSeen(undefined),
       nodes: storedNodes(undefined),
       dismissed: storedDismissed(undefined),
       pushChoice: storedPushChoice(undefined),

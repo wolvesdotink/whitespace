@@ -6,6 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { type RequestEntry, requestsOf } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
+import type { SeenUntil } from "../feed/rules";
 import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
@@ -40,8 +41,12 @@ export type Byline =
 export type FeedEntry = { readonly id: string; readonly post: Post; readonly byline: Byline };
 
 export type AccountStores = {
-  /** The following feed. Its owner: nothing else holds the feed's posts. */
-  readonly feed: PagedList<FeedEntry>;
+  /**
+   * The following feed. Its owner: nothing else holds the feed's posts. The
+   * metadata is up to when the person had seen it as its first page was
+   * read, so the mark stays where it is until the next first page.
+   */
+  readonly feed: PagedList<FeedEntry, SeenUntil>;
   /**
    * The account's own posts, which the profile tab shows. A post that this
    * device published, or may have published, makes it read again.
@@ -117,7 +122,8 @@ export function storesFor(api: AccountApi): AccountStores {
     },
     (accounts) => bylinesOf(api, accounts),
   );
-  const feed = entryList(api, (cursor) => {
+  const feedSeen = api.feedSeenStorage();
+  const feed = entryList<SeenUntil>(api, async (cursor) => {
     // The row is read with the feed's first page, and at no other time: a
     // read on coming back from a viewer would tell the hub how long the
     // person looked at an account's stories (principle 3). The blocked
@@ -127,7 +133,9 @@ export function storesFor(api: AccountApi): AccountStores {
       void storyRow.read();
       void blockStore.readAll();
     }
-    return api.readFeed(cursor);
+    const answer = await api.readFeed(cursor);
+    if (!answer.ok || cursor !== null) return answer;
+    return { ok: true, value: { ...answer.value, meta: feedSeen.read() } };
   });
   const ownPosts = new PagedList<Post>(async (cursor) => {
     const answer = await api.readPosts(cursor);
@@ -268,20 +276,20 @@ const LOOKUPS_AT_ONCE = 4;
  * read once per page, a few at a time. With `blocks` it leaves out the
  * posts of blocked accounts.
  */
-export function entryList(
+export function entryList<M = undefined>(
   api: AccountApi,
-  read: (cursor: string | null) => Promise<Outcome<PostsPage>>,
+  read: (cursor: string | null) => Promise<Outcome<PostsPage & { readonly meta?: M }>>,
   blocks?: BlockStore,
-): PagedList<FeedEntry> {
-  const readPosts: PageReader<Post> = async (cursor) => {
+): PagedList<FeedEntry, M> {
+  const readPosts: PageReader<Post, M> = async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
-    const { posts, nextCursor } = answer.value;
-    return { ok: true, value: { items: posts, nextCursor } };
+    const { posts, ...page } = answer.value;
+    return { ok: true, value: { ...page, items: posts } };
   };
   // Left out before their names are read, so none is read for nothing.
   const readShown = blocks?.leaveOut(authorOf, readPosts) ?? readPosts;
-  const list = new PagedList<FeedEntry>(async (cursor) => {
+  const list = new PagedList<FeedEntry, M>(async (cursor) => {
     const answer = await readShown(cursor);
     if (!answer.ok) return answer;
     const known = new Map<string, Byline>();
@@ -291,7 +299,7 @@ export function entryList(
         if (author !== null) known.set(author, byline);
       }
     }
-    const { items: posts, nextCursor } = answer.value;
+    const { items: posts, ...page } = answer.value;
     const authors = posts.map(authorOf).filter((author) => author !== null);
     const bylines = await bylinesOf(api, authors, known);
     const items = posts.map((post): FeedEntry => {
@@ -299,7 +307,7 @@ export function entryList(
       const byline = author === null ? undefined : bylines.get(author);
       return { id: post.id, post, byline: byline ?? { kind: "unknown" } };
     });
-    return { ok: true, value: { items, nextCursor } };
+    return { ok: true, value: { ...page, items } };
   });
   return list;
 }

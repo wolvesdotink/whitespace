@@ -50,6 +50,11 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
           body={intl.formatMessage({ id: "messages.emptyBody" })}
         />
       )}
+      {chats.length > 0 && (
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: "messages.rule" })}
+        </Text>
+      )}
       {chats.map((chat) => {
         const byline = people.get(chat.account);
         return byline && <ChatPanel key={chat.account} chat={chat} byline={byline} />;

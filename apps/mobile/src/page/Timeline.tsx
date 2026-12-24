@@ -128,6 +128,15 @@ export type TimelineEmpty = {
   readonly action?: Action;
 };
 
+/** A sentence between two posts, or after the last one, that is no post itself. */
+export type TimelineMark = {
+  readonly text: string;
+  /** The id of the post it stands before, or null after the last. */
+  readonly before: string | null;
+  /** Hears when the post beside it comes on screen: the one it stands before, or the last. */
+  readonly onReached: () => void;
+};
+
 export type TimelineProps = {
   /** The page header, above the list. */
   header: ReactElement;
@@ -137,6 +146,8 @@ export type TimelineProps = {
   rule: string;
   status: TimelineStatus;
   more: TimelineMore;
+  /** An empty list shows none. */
+  mark?: TimelineMark;
   /** What the list shows when the page has no posts. Without it, an empty list shows nothing. */
   empty?: TimelineEmpty;
   /**
@@ -177,8 +188,16 @@ export type TimelineProps = {
 const NEAR_BEFORE = 1;
 const NEAR_AFTER = 2;
 
-/** The rows on screen, by index, or none before the list reported them. */
-type Window = { readonly first: number; readonly last: number } | null;
+/**
+ * The rows on screen, by index, and the id of the first, or none before the
+ * list reported them. After the items change, the rows of before stay until
+ * the list reports again: the id tells whether they are still these rows.
+ */
+type Window = {
+  readonly first: number;
+  readonly last: number;
+  readonly id: string | undefined;
+} | null;
 
 /**
  * Which posts are near the screen, so their images may be fetched now. Each
@@ -278,6 +297,7 @@ export function Timeline({
   rule,
   status,
   more,
+  mark,
   empty,
   refresh,
   label,
@@ -310,13 +330,17 @@ export function Timeline({
   const [window, setWindow] = useState<Window>(null);
   // FlatList refuses a new function here after the first render.
   const onViewable = useRef(
-    ({ viewableItems }: { viewableItems: readonly { index?: number | null | undefined }[] }) => {
+    ({
+      viewableItems,
+    }: {
+      viewableItems: readonly { index?: number | null | undefined; item?: TimelineItem }[];
+    }) => {
       const indexes = viewableItems
         .map((token) => token.index)
         .filter((index): index is number => typeof index === "number");
-      setWindow(
-        indexes.length === 0 ? null : { first: Math.min(...indexes), last: Math.max(...indexes) },
-      );
+      const [first, last] = [Math.min(...indexes), Math.max(...indexes)];
+      const id = viewableItems.find((token) => token.index === first)?.item?.id;
+      setWindow(indexes.length === 0 ? null : { first, last, id });
     },
   ).current;
   const active = images?.active === true;
@@ -352,8 +376,32 @@ export function Timeline({
       },
     })),
   ]);
+  // The post beside the mark, by index, or -1 without a mark.
+  const beside =
+    mark === undefined
+      ? -1
+      : mark.before === null
+        ? items.length - 1
+        : items.findIndex((item) => item.id === mark.before);
+  const reached =
+    window !== null &&
+    items[window.first]?.id === window.id &&
+    beside >= window.first &&
+    beside <= window.last;
+  const onReached = mark?.onReached;
+  useEffect(() => {
+    if (reached) onReached?.();
+  }, [reached, onReached]);
   const web = Platform.OS === "web";
   const feedId = useId();
+  const markId = `${feedId}mark`;
+  const markText = mark !== undefined && (
+    <View id={markId} testID="timeline-mark" style={{ paddingVertical: theme.space.md }}>
+      <Text variant="label" align="center">
+        {mark.text}
+      </Text>
+    </View>
+  );
   const entryId = (index: number) => `${feedId}-${index}`;
   // Page Down on the last entry waits for the next page here, and the
   // entry at `index` takes focus when it mounts, if focus is still in `from`.
@@ -463,7 +511,11 @@ export function Timeline({
     ) : null;
 
   const footer =
-    items.length === 0 || more.kind === "end" ? null : more.kind === "idle" ? (
+    items.length === 0 ? null : more.kind === "end" ? (
+      mark?.before === null && markText ? (
+        markText
+      ) : null
+    ) : more.kind === "idle" ? (
       <View style={{ alignItems: "center", paddingTop: theme.space.sm }}>
         <PillButton {...more.load} />
       </View>
@@ -513,6 +565,8 @@ export function Timeline({
                 {...(name !== undefined && { "aria-label": name })}
                 aria-posinset={index + 1}
                 aria-setsize={more.kind === "end" ? items.length : -1}
+                // The keys of the feed move from post to post, past the mark.
+                {...(index === beside && { "aria-describedby": markId })}
                 onKeyDown={onEntryKey(index)}
                 style={{ borderRadius: theme.radius.panel }}
               >
@@ -520,7 +574,12 @@ export function Timeline({
               </View>
             );
           };
-          return inset(<EntryBoundary>{entry}</EntryBoundary>);
+          return inset(
+            <>
+              {mark?.before === item.id && markText}
+              <EntryBoundary>{entry}</EntryBoundary>
+            </>,
+          );
         }}
         viewabilityConfigCallbackPairs={viewability}
         ListHeaderComponent={listHeader}

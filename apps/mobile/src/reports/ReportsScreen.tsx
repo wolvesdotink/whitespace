@@ -20,6 +20,7 @@ const WORDS: DecisionsWords = {
   intro: "reports.intro",
   loading: "reports.loading",
   empty: "reports.empty",
+  rule: null,
   more: "reports.more",
   loadingMore: "reports.loadingMore",
 };

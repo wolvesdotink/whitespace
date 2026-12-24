@@ -8,6 +8,7 @@ import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AppState, Pressable, Text } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { FeedScreen } from "../feed/FeedScreen";
+import { storedFeedSeen } from "../feed/rules";
 import type { AccountApi, Story } from "../session/controller";
 import { ROW_STEP } from "../state/storyRow";
 import { storedOpened } from "../stories/opened";
@@ -30,7 +31,7 @@ import {
   type World,
 } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
-import { type Look, renderScreens } from "../testing/screens";
+import { type Look, renderScreens, showRows } from "../testing/screens";
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -153,8 +154,77 @@ it("says how to find someone when the feed is empty, and leads to Explore", asyn
   await renderFeed(memoryApi().api);
   expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
   expect(screen.getByText(en["feed.emptyBody"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("timeline-mark")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["feed.emptyAction"] }));
   expect(screen).toHavePathname("/explore");
+});
+
+describe("the mark after everything new", () => {
+  /** The posts and the mark, from top to bottom. */
+  const shown = () =>
+    screen
+      .getAllByText(/harbour|שלום|without a name|new one|seen everything/)
+      .map((node) => (node.props as { children?: unknown }).children);
+  const HARBOUR = "Morning light on the harbour.";
+  const UNNAMED = "A post by an account without a name.";
+  /** The rows `first` to `last` are on screen. */
+  const seeRows = (first: number, last: number) => showRows("home-feed", first, last);
+  const refresh = () => fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  const publish = (memory: ReturnType<typeof memoryApi>, id: string, at: number) =>
+    memory.world.posts.set(B, [
+      textPost(id, B, `A new one, ${id}`, at),
+      ...(memory.world.posts.get(B) ?? []),
+    ]);
+
+  it("moves up to the newest post only once the person has reached it", async () => {
+    const storage = memoryStorage();
+    const memory = memoryApi(world(), { storage });
+    await renderFeed(memory.api);
+    await screen.findByText(HARBOUR);
+    expect(shown()).toEqual([HARBOUR, RTL_TEXT, UNNAMED, en["feed.end"]]);
+    // The last post was not on screen yet, so nothing is remembered.
+    await seeRows(0, 1);
+    await refresh();
+    expect(shown()).toEqual([HARBOUR, RTL_TEXT, UNNAMED, en["feed.end"]]);
+    await seeRows(1, 2);
+    // It stays where the person reads until the feed is read again.
+    expect(shown()).toEqual([HARBOUR, RTL_TEXT, UNNAMED, en["feed.end"]]);
+    publish(memory, "b2", 1_800_000_400);
+    await refresh();
+    const once = ["A new one, b2", en["feed.endBefore"], HARBOUR, RTL_TEXT, UNNAMED];
+    expect(shown()).toEqual(once);
+    // Until the list reports again, what it reported was the list of before.
+    await refresh();
+    expect(shown()).toEqual(once);
+    await seeRows(0, 1);
+    await refresh();
+    expect(shown()).toEqual([en["feed.endBefore"], ...once.filter((_, at) => at !== 1)]);
+  });
+
+  it("comes back at the same place after the app was closed", async () => {
+    const storage = memoryStorage();
+    storedFeedSeen(storage).of(OWN).write(1_800_000_200);
+    await renderFeed(memoryApi(world(), { storage }).api);
+    await screen.findByText(HARBOUR);
+    expect(shown()).toEqual([HARBOUR, en["feed.endBefore"], RTL_TEXT, UNNAMED]);
+  });
+
+  it("claims nothing while older new posts are not loaded, or when the last read failed", async () => {
+    const storage = memoryStorage();
+    const memory = memoryApi(world(), { pageSize: 2, storage });
+    await renderFeed(memory.api);
+    await screen.findByText(HARBOUR);
+    expect(shown()).toEqual([HARBOUR, RTL_TEXT]);
+    await seeRows(0, 1);
+    expect(storedFeedSeen(storage).of(OWN).read()).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
+    await screen.findByText(UNNAMED);
+    expect(shown()).toEqual([HARBOUR, RTL_TEXT, UNNAMED, en["feed.end"]]);
+    memory.queue("readFeed", refused({ kind: "server" }));
+    await refresh();
+    await screen.findByText(en["problem.server"]);
+    expect(shown()).toEqual([HARBOUR, RTL_TEXT, UNNAMED]);
+  });
 });
 
 it.each([

@@ -26,6 +26,7 @@ import {
   type Replacements,
   storedDismissed,
 } from "../devices/devices";
+import { storedFeedSeen } from "../feed/rules";
 import type { ImageRead, PostImage } from "../images/read";
 import type { LegalText } from "../legal/useLegalText";
 import {
@@ -143,6 +144,7 @@ type Method = Exclude<
   | "pendingStore"
   | "openedStorage"
   | "seenStorage"
+  | "feedSeenStorage"
   | "nodeStorage"
   | "signComment"
   | "signStory"
@@ -370,8 +372,8 @@ export function memoryApi(
     readonly photos?: PhotoKit;
     readonly recordings?: RecordingKit;
     /**
-     * The local storage of the opened stories and the remembered
-     * notification id; a new one in memory by default.
+     * The local storage of the opened stories, the remembered notification
+     * id and the end of the feed; a new one in memory by default.
      */
     readonly storage?: KeyValue;
     /** What a phone keeps of the words not sent; nothing by default, as in a browser. */
@@ -381,6 +383,7 @@ export function memoryApi(
   const pageSize = options.pageSize ?? 20;
   const opened = storedOpened(options.storage ?? memoryStorage());
   const seen = storedSeen(options.storage ?? memoryStorage());
+  const feedSeen = storedFeedSeen(options.storage ?? memoryStorage());
   const nodes = storedNodes(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
@@ -1363,6 +1366,7 @@ export function memoryApi(
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
     seenStorage: () => seen.of(OWN),
+    feedSeenStorage: () => feedSeen.of(OWN),
     nodeStorage: () => nodes.of(OWN),
     readDevices: async () => {
       requests.push("GET /identity/accounts/{account}/keys");

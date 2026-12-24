@@ -28,6 +28,7 @@ const wordsOf = (list: RequestList) =>
   ({
     title: `collaborations.${list}.title`,
     empty: `collaborations.${list}.empty`,
+    rule: "collaborations.rule",
     loading: "collaborations.loading",
     more: "collaborations.more",
     loadingMore: "collaborations.loadingMore",
