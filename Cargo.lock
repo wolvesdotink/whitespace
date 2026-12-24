@@ -5406,6 +5406,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-stripe"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "ws-core",
+ "ws-fetch",
+ "zeroize",
+]
+
+[[package]]
 name = "ws-transcode"
 version = "0.1.0"
 dependencies = [

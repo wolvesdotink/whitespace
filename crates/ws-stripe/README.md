@@ -1,0 +1,34 @@
+# ws-stripe
+
+`Stripe` asks Stripe for what the payments module needs of a payment provider, over Stripe's HTTP interface. No binary uses it yet, and no request has ever gone to Stripe: [decision 0006](../../docs/decisions/0006-money.md) says what step 17 must show with a test account.
+
+## Use
+
+Build a `SecretKey` and a `Stripe` from it, once, before the hub takes requests: it reads the system's certificate roots from disk. The key says itself whether it moves real money (`SecretKey::mode`). Each request opens a connection of its own. A call is over after 30 seconds, every request it takes included.
+
+`ws_core::PaymentProvider` says what each call means. The methods here name the page of Stripe's reference they follow, as of `API_VERSION`.
+
+## What a failure means
+
+| Stripe's answer | `ProviderError` | Why |
+|---|---|---|
+| 400, 402 | `Refused` | Nothing happened, and the same call is refused again |
+| `idempotency_error` | `IdempotencyConflict` | The key stands for another call |
+| 404, or 403 with `account_invalid` | `NotFound` | The second is how Stripe answers for an account that left the platform |
+| 401, any other 403 | `Transient` | The hub's own key is wrong. A refusal would stop each transfer that is due until staff send it again |
+| 409, 429 | `Transient` | The same call runs, or the limit is reached |
+| 5xx, any other status, no answer, one that is not as documented, such as a proxy's page under any status, or one about another object than the hub asked for | `Transient` | Nobody can say whether it happened |
+
+The error keeps Stripe's status and its code for the error. Its sentence can name a person, so it is dropped.
+
+## Decisions
+
+Stripe's pages were read on 2026-12-23.
+
+| Chosen | Rejected, and why |
+|---|---|
+| The calls we need over `HubClient` of [`ws-fetch`](../ws-fetch/README.md) | An SDK: Stripe lists none of its own for Rust, and one of somebody else's is code we would have to read for the few calls we need. An HTTPS client of this crate: a third copy of the TLS and answer rules |
+| TLS 1.3 alone, as everywhere but for Apple. The first call of step 17 shows whether Stripe offers it | 1.2 beside it: nothing shows that it is needed |
+| One version of the interface in the code (`API_VERSION`) | The account's own, which somebody can change in Stripe's dashboard: the answers would change under a hub that runs |
+| An amount in a currency the hub does not know makes the whole answer unusable | Leaving that object out: a list that lacks a movement of money looks complete |
+| A kind of balance transaction the hub does not know goes to staff in Stripe's word | An error: one new kind would hide every other movement |

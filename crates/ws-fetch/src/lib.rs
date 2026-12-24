@@ -63,6 +63,7 @@ mod txt;
 pub use address::{AddressError, CheckedAddress, check_address};
 pub use http2::Http2Client;
 pub use hub::HubClient;
+pub use hyper::Method;
 pub use node_check::{
     NODE_CHECK_TIME, NodeCheckError, NodeObject, Step, check_node, confirm_provider, deliver_lease,
     fetch_object,
