@@ -58,7 +58,7 @@ use tokio::time::Instant;
 use tracing::warn;
 use ws_imaging::{
     DeriveError, DisplayHints, ImageType, Limits as ImageLimits, MediaProcessor, Preview, Refusal,
-    RustProcessor,
+    Rendition, RustProcessor,
 };
 use ws_protocol::{AccountId, MediaType};
 
@@ -105,6 +105,17 @@ pub trait Scanner: Send + Sync + 'static {
         bytes: &[u8],
         declared: ImageType,
     ) -> Result<(DisplayHints, Preview), DeriveError>;
+
+    /// The smaller versions of a JPEG this scanner accepted, the largest
+    /// first, see [`MediaProcessor::renditions`]. Synchronous and CPU-bound. A
+    /// scanner without an encoder makes none.
+    ///
+    /// # Errors
+    ///
+    /// [`DeriveError`] for a defect of the scanner.
+    fn renditions(&self, _jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The [`Scanner`] of the hub: [`RustProcessor::derive`] with the default
@@ -155,6 +166,10 @@ impl Scanner for ImageScanner {
     ) -> Result<(DisplayHints, Preview), DeriveError> {
         let derived = self.processor.derive(bytes, declared)?;
         Ok((derived.hints, derived.preview))
+    }
+
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {
+        self.processor.renditions(jpeg)
     }
 }
 

@@ -149,6 +149,22 @@ Decisions:
 - The peaks go with the last live manifest. Rejected: keeping them with the verdict, a trace of a voice its owner took away.
 - One `video_` code for each thing a person can do about a file. Rejected: a code for each refusal of `ws-video`, of which most end in the same advice.
 
+## Smaller versions of photos
+
+After a post is out, the hub makes two smaller JPEGs of each of its JPEG photos, posters and covers ([ws-imaging](../../ws-imaging/README.md), "Smaller versions"), so that a feed does not load the original for a small frame. `src/store/photos.rs` keeps the queue and `src/photos.rs` runs the jobs. The binary calls `make_next_photo_versions` in one task.
+
+**A job.** The hub fetches the original, checks its content id, and scales and encodes in one of the two scan slots. It stores the versions for the account that posts, and signs a derivation that states their pixels (storage protocol section 9.4). A photo that is small, or whose versions would not be smaller, gets none. Until the job is done, and whenever a photo gets no version, viewers show the original.
+
+**The queue.** The registration of a post's manifest writes a row for each photo into `media.photo_jobs`, and the end of the job removes it. The photo that became free last goes first, so a new photo waits neither for old ones nor for an account that posts hundreds. A deletion, a removal or a delisting tells the queue nothing: the job asks before it begins, and the signature asks again. A photo whose post is not out yet waits as a video does.
+
+**Failures.** When the hub cannot read or store, the photo waits ten minutes, as often as needed. A defect of the encoder ends the job with an error in the log, since the same bytes would meet it again. So does a job that took its process with it three times.
+
+Decisions:
+
+- The versions count for the account, and one that would leave less than a tenth of its room free is not made. Rejected: counting them for nobody, which hides what the hub pays; and filling the account, after which versions of old photos could refuse the person's next post.
+- A row for each photo and manifest, unlike the videos below. Rejected: asking all manifests for photos without versions, as the videos do: a hub holds many more photos, and the question would read all of them every few seconds. A photo in two posts is encoded twice, which takes a fraction of a second and stores the same bytes.
+- Stories keep the original: they fill the screen and end after a day. So do photos on a person's own computer, where the hub does not write.
+
 ## Smaller versions of videos
 
 A service converts videos after they are out, see [decision 0008](../../../docs/decisions/0008-transcoding-service.md). `src/store/renditions.rs` keeps the queue and `src/renditions.rs` runs the jobs. The binary names the servers (`Transcoders`, from `WS_TRANSCODER_URLS`) and calls `convert_next_video` in `CONVERSIONS_PER_SERVER` tasks for each. Without servers no job begins.
@@ -271,7 +287,7 @@ It stays while the photo would stay on hosted storage: while the hub renews the 
 
 ## Account deletion
 
-The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, the jobs for its videos in `media.renditions`, its grants in `media.grants`, and its row of `media.node_accounts`. The previews of its images name no account and go with the next pass of `renew_leases`, unless another account's manifest needs them. The record of a node it was connected to names no account and goes by the rule of "Storage nodes"; the node's delist list stays. The verdicts there, `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, the jobs for its videos in `media.renditions`, and with the manifests those for its photos in `media.photo_jobs`, its grants in `media.grants`, and its row of `media.node_accounts`. The previews of its images name no account and go with the next pass of `renew_leases`, unless another account's manifest needs them. The record of a node it was connected to names no account and goes by the rule of "Storage nodes"; the node's delist list stays. The verdicts there, `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
 
 Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
 

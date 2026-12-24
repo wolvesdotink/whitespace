@@ -8,6 +8,8 @@
 //! the provider's sweep.
 
 mod common;
+#[path = "provider/photos.rs"]
+mod photos;
 #[path = "provider/renditions.rs"]
 mod renditions;
 

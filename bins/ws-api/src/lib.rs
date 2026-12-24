@@ -1129,6 +1129,9 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         .filter(|_| hosted.is_some())
         .map(|_| tokio::spawn(convert_videos(state.clone())))
         .collect();
+    let photos = hosted
+        .is_some()
+        .then(|| tokio::spawn(version_photos(state.clone())));
     // In both configurations: with hosted storage off it still removes
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state.clone()));
@@ -1153,7 +1156,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     node_renewal.abort();
     checks.abort();
     closing.abort();
-    let tasks = scans.iter().chain(&conversions);
+    let tasks = scans.iter().chain(&conversions).chain(&photos);
     tasks.for_each(tokio::task::JoinHandle::abort);
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
@@ -1237,6 +1240,19 @@ async fn convert_videos(state: AppState) {
             Err(error) => warn!(%error, "having a video converted failed"),
         }
         tokio::time::sleep(Duration::from_secs(ws_media::CONVERSION_POLL_SECS)).await;
+    }
+}
+
+/// Makes the smaller versions of photos, one photo after the other. Runs until
+/// aborted; the photo under way waits for a later process then.
+async fn version_photos(state: AppState) {
+    loop {
+        match ws_media::make_next_photo_versions(&state).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => warn!(%error, "making the smaller versions of a photo failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(ws_media::PHOTO_POLL_SECS)).await;
     }
 }
 
