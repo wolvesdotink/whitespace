@@ -32,7 +32,7 @@ Rate limit classes of `ws-api`: the publication, the deletion and the placing of
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
-- `PUT /posts/{post_id}` takes `{"post": "<envelope>", "pages": {…}}`, where `pages` is the body of `PUT /posts/{post_id}/pages` or left out for a post on its author's timeline alone, and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`.
+- `PUT /posts/{post_id}` takes `{"post": "<envelope>", "pages": {…}, "comments": "followers"|"nobody"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`. `pages` is the body of `PUT /posts/{post_id}/pages`, or left out for a post on its author's timeline alone. `comments` says whose comments the post takes, and is left out for everyone's; the comments module stores it in the same transaction, so nobody finds the post without it. A retry changes neither.
 - `GET /posts/{post_id}`: `{"post_id", "post", "publication", "manifest", "display_hints", "delisted", "directory"}`.
 - A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints", "delisted"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".

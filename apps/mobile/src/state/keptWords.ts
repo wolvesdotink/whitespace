@@ -3,6 +3,7 @@
 // back at the next start, which also tells what that end cut off.
 
 import { AppState } from "react-native";
+import type { CommentsFrom } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import type { PageKind } from "../session/problems";
 import type { KeyValue } from "../stories/opened";
@@ -13,6 +14,8 @@ export type Words = {
   readonly paidPartnership: boolean;
   /** The ids of the pages chosen for a post, without which it would come back for everyone. */
   readonly pages?: PageIds;
+  /** Whose comments a post takes, for the same reason. */
+  readonly commentsFrom?: CommentsFrom;
   /** How many photos were with the text. They are not kept. */
   readonly photos: number;
   /** While a send is not settled: whether the hub may have it. */
@@ -35,6 +38,7 @@ function wordsIn(value: unknown): Words {
     language,
     paidPartnership,
     pages,
+    commentsFrom,
     photos,
     sent,
   }: Partial<Record<keyof Words, unknown>> = Object(value);
@@ -47,6 +51,8 @@ function wordsIn(value: unknown): Words {
       organisation: typeof organisation === "string" ? organisation : null,
       project: typeof project === "string" ? project : null,
     },
+    commentsFrom:
+      commentsFrom === "followers" || commentsFrom === "nobody" ? commentsFrom : "everyone",
     photos: typeof photos === "number" ? photos : 0,
     sent: sent === "no" || sent === "maybe" ? sent : null,
   };

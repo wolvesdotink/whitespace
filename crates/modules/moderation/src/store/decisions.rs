@@ -3,7 +3,7 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, AccountSuspended, AccountSuspension, BlockCheck, CommentRemoved,
+    AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck, CommentRemoved,
     ManifestRecords, MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField,
     ProfileRemoved, ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts,
     PublishedProfiles, PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId,
@@ -306,6 +306,8 @@ pub(super) fn account_ids(accounts: &[AccountId]) -> Vec<&[u8]> {
 /// media, suspends an author or closes their account and publishes a comment
 /// on an upheld appeal, in the decision's transaction.
 pub(crate) struct Restrictions<'a> {
+    /// For the publication of a comment on an upheld appeal, and nothing else.
+    pub(crate) state: &'a AppState,
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) comments: &'a dyn PublishedComments,
     pub(crate) stories: &'a dyn PublishedStories,
@@ -769,13 +771,13 @@ async fn publish_appealed(
     }
     let published = with
         .comments
-        .publish_on_appeal(conn, comment_id, post_id, with.directory)
+        .publish_on_appeal(conn, comment_id, post_id, with.state)
         .await?;
     if !published {
         return Err(Failure::refuse(
             Code::CannotPublish,
             "The comment can no longer be published: it was deleted, \
-             replaced, or comments are closed for the post. \
+             replaced, or the post takes no comments of its writer now. \
              Reject the appeal instead.",
         ));
     }

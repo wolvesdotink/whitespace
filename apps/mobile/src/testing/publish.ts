@@ -45,6 +45,7 @@ export async function publishText(api: AccountApi, text: string, language = "en"
     photos: [],
     recording: null,
     places: ON_PROFILE,
+    commentsFrom: "everyone",
   });
   if (result.kind !== "published") throw new Error(`not published: ${result.kind}`);
   return result.postId;

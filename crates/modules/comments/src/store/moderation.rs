@@ -1,13 +1,11 @@
 //! The calls of the moderation module, behind [`ws_core::PublishedComments`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{
-    CommentOf, CommentStanding, ContentCases, DecidedComment, HeldComment, KeyDirectory,
-};
+use ws_core::{AppState, CommentOf, CommentStanding, ContentCases, DecidedComment, HeldComment};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::write::tombstone;
-use super::{State, begin, is_closed, lock_switch_shared, publish_comment, publish_decided};
+use super::{State, begin, lock_switch_shared, not_taken, publish_comment, publish_decided};
 use crate::error::Failure;
 use crate::text;
 
@@ -281,33 +279,41 @@ pub(crate) async fn appealable(
 }
 
 /// Publishes the comment `id` on a moderator's upheld appeal, exactly as
-/// a pass of the review would: takes the switch lock shared, checks that
-/// comments are not closed, locks the comment row, then calls
-/// [`publish_comment`]. The caller checked the post and standings.
+/// a pass of the review would: takes the switch lock shared, locks the
+/// comment row, checks that the post takes a comment of its writer
+/// ([`not_taken`]), then calls [`publish_comment`]. The caller checked the post and standings.
 /// Publishes `comments.comment_decided`.
 /// See [`ws_core::PublishedComments::publish_on_appeal`].
 pub(crate) async fn publish_appealed(
     conn: &mut Transaction<'static, Postgres>,
-    directory: &dyn KeyDirectory,
+    state: &AppState,
     id: &ContentId,
     post_id: &ContentId,
 ) -> Result<bool, Failure> {
+    let directory = state
+        .key_directory()
+        .ok_or(Failure::Internal("the app has no key directory"))?;
     lock_switch_shared(&mut *conn, post_id).await?;
-    if is_closed(&mut *conn, post_id).await? {
-        return Ok(false);
-    }
-    let row: Option<(String, i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT state, received_at, account FROM comments.comments
+    let row: Option<(String, i64, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT state, received_at, account, post_account FROM comments.comments
          WHERE comment_id = $1 FOR UPDATE",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(&mut **conn)
     .await?;
-    let Some((state, received_at, writer)) = row else {
+    let Some((held, received_at, writer, author)) = row else {
         return Ok(false);
     };
-    let state = State::from_db(&state)?;
-    if state != State::Held && state != State::Rephrase {
+    let held = State::from_db(&held)?;
+    if held != State::Held && held != State::Rephrase {
+        return Ok(false);
+    }
+    let (author, by) = (
+        text::account_from_db(&author)?,
+        text::account_from_db(&writer)?,
+    );
+    let refused = not_taken(&mut *conn, state, post_id, &author, &by).await?;
+    if refused.is_some() {
         return Ok(false);
     }
     let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);

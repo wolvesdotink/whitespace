@@ -17,7 +17,7 @@ import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusa
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
 import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
-import type { AccountApi, ComposedPhoto } from "../session/controller";
+import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/controller";
 import { type PageKind, type Problem, problemOf } from "../session/problems";
 import { KeptWords, type PageIds } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
@@ -154,6 +154,8 @@ export type Draft = {
    * again, nothing says who would see the post, and it is not published.
    */
   readonly unread: PageIds;
+  /** Whose comments the post takes. The person chooses it anew for each post. */
+  readonly commentsFrom: CommentsFrom;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
   /** At most one: an upload has to end within the time of a grant, and each fills up to 1 GiB. */
@@ -227,6 +229,7 @@ const EMPTY: Omit<Draft, "pending"> = {
   paidPartnership: false,
   pages: NO_PAGES,
   unread: { organisation: null, project: null },
+  commentsFrom: "everyone",
   photos: [],
   recording: null,
   refused: [],
@@ -278,8 +281,10 @@ export class DraftStore {
     this.#pending = pending;
     this.#clock = clock;
     this.#kept = kept;
-    const { text, language, paidPartnership, pages: unread = EMPTY.unread } = kept.read("post");
-    this.#draft = { ...this.#draft, text, language, paidPartnership, unread };
+    const words = kept.read("post");
+    const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
+    const { commentsFrom = EMPTY.commentsFrom } = words;
+    this.#draft = { ...this.#draft, text, language, paidPartnership, unread, commentsFrom };
     this.#recording = new RecordingFiles({
       kit: api.recordings,
       get: () => (this.#open() ? this.#draft.recording : null),
@@ -309,7 +314,7 @@ export class DraftStore {
             ? "signed"
             : "unsigned";
     this.#draft = { ...next, pending };
-    const { text, language, paidPartnership, photos, publishing } = next;
+    const { text, language, paidPartnership, commentsFrom, photos, publishing } = next;
     const pages = {
       organisation: next.pages.organisation?.id ?? next.unread.organisation,
       project: next.pages.project?.id ?? next.unread.project,
@@ -317,7 +322,7 @@ export class DraftStore {
     const signed = pending === "signed" || pending === "abandoning_signed";
     const settled = publishing.kind === "open" || publishing.kind === "published";
     const sent = settled ? null : signed ? "maybe" : "no";
-    const words = { text, language, paidPartnership, pages };
+    const words = { text, language, paidPartnership, pages, commentsFrom };
     this.#kept.keep("post", { ...words, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
@@ -347,6 +352,10 @@ export class DraftStore {
 
   setPaidPartnership(paidPartnership: boolean): void {
     if (this.#open()) this.#edit({ paidPartnership });
+  }
+
+  setCommentsFrom(commentsFrom: CommentsFrom): void {
+    if (this.#open()) this.#edit({ commentsFrom });
   }
 
   setPage(kind: PageKind, page: PlacePage | null): void {
@@ -607,7 +616,7 @@ export class DraftStore {
         if (recording !== null && !recordingReady(recording)) return false;
         const held = this.#pending.value;
         const from = held !== null && !held.abandoned ? held : null;
-        const { text, paidPartnership } = this.#draft;
+        const { text, paidPartnership, commentsFrom } = this.#draft;
         const prepared = this.#api.preparePost(
           {
             text,
@@ -616,6 +625,7 @@ export class DraftStore {
             photos: this.#composed(),
             recording: recording && this.#recording.composed(recording.words),
             places: placesOfNew(pages),
+            commentsFrom,
           },
           from,
         );

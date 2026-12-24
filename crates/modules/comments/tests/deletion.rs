@@ -268,6 +268,18 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
     assert_eq!(records[5]["data"]["state"], "waiting");
     assert_eq!(records[5]["data"]["replaces"], id(&sent[1]));
     assert_eq!(records[5]["data"]["record"], Value::Null);
+    // For whom each of ada's own posts takes comments, where not from all.
+    let (closed, limited) = (theirs, self::post("another"));
+    site.publish_post(limited, ada.account).await;
+    site.close(ada.account, closed).await;
+    site.limit(ada.account, limited).await;
+    let mut limits = [(closed, "nobody"), (limited, "followers")];
+    limits.sort_by_key(|(id, _)| id.to_bytes());
+    let limits = limits.map(|(id, from)| {
+        let data = json!({"post_id": id.to_text(), "comments_from": from});
+        record("comment_limit", data)
+    });
+    assert_eq!(site.export(ada.account).await[6..], limits);
     // Bob's export holds only bob's.
     assert_eq!(site.export(bob.account).await.len(), 2);
 }

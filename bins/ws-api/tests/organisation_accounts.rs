@@ -1841,11 +1841,56 @@ async fn editors_keep_the_comments_under_a_post_of_the_organisation(pool: PgPool
     let sent = send(setup, stranger, &refused).await;
     assert_eq!(sent.status, StatusCode::ACCEPTED, "{:?}", sent.body);
 
+    // For followers of its page, and for its members without a follow.
+    let follower = setup.device().await;
+    let limited = format!("{closed}?except=followers&organisation={}", id(&org));
+    let limit = setup.call(&editor, "PUT", &limited).await;
+    assert_eq!(limit.status, StatusCode::NO_CONTENT, "{:?}", limit.body);
+    assert_eq!(follow(setup, &follower, &org).await.0, StatusCode::CREATED);
+    for by in [&follower, &member] {
+        let sent = send(setup, by, &comment(by, &post, "Soft green.")).await;
+        assert_eq!(sent.status, StatusCode::ACCEPTED, "{:?}", sent.body);
+    }
+    let sent = send(setup, stranger, &comment(stranger, &post, "Third.")).await;
+    let problem = sent.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "followers_only");
+
     let left = setup.call(owner, "DELETE", &membership).await;
     assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
     for (method, path) in &all {
         not_acting(&setup.call(&editor, method, &of_org(path)).await);
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_takes_the_comments_its_publication_says(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let org = with_account(&site).await;
+    let (path, body) = post_by(setup, &org, &org, "Moss.");
+    let with = |limit: &str| {
+        let mut body: Value = serde_json::from_str(&body).unwrap();
+        body["comments"] = json!(limit);
+        (path.clone(), body.to_string())
+    };
+    let created = put(setup, owner, &with("followers")).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    // A retry changes nothing.
+    let again = put(setup, owner, &with("nobody")).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+
+    let post = path.replace("/posts/", "");
+    let written = comment(stranger, &post, "Soft green.");
+    refused(
+        &send(setup, stranger, &written).await,
+        409,
+        "followers_only",
+    );
+    let closed = format!("/comments/by-post/{post}/closed");
+    let open = setup.call(owner, "DELETE", &as_org(&closed, &org)).await;
+    assert_eq!(open.status, StatusCode::NO_CONTENT, "{:?}", open.body);
+    let sent = send(setup, stranger, &written).await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED, "{:?}", sent.body);
 }
 
 #[sqlx::test(migrations = false)]

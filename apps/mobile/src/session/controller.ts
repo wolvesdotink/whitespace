@@ -20,6 +20,7 @@ import type {
   CommentPage,
   CommentReason,
   CommentState,
+  CommentsFrom,
   CreateAccountResult,
   OwnComment as CryptoOwnComment,
   DownloadOptions,
@@ -351,11 +352,10 @@ export type CommentsPage = {
    */
   readonly pinned?: PostComment;
   /**
-   * Whether the post's author turned comments off. `true` on every page of
-   * the public list while comments are off; left out otherwise and on the
-   * hidden list.
+   * Whose new comments the post takes, on every page of the public list alike.
+   * Left out for everyone's and on the hidden list.
    */
-  readonly closed?: boolean;
+  readonly commentsFrom?: CommentsFrom;
 };
 
 /**
@@ -479,6 +479,8 @@ export type ComposedPost = {
   readonly recording: ComposedRecording | null;
   /** Where it shows from its publication on. */
   readonly places: PostPlaces;
+  /** Whose comments it takes from its publication on. */
+  readonly commentsFrom: CommentsFrom;
 };
 
 /** A video or a sound of a post as the composer holds it: its clean copy, described. */
@@ -736,11 +738,11 @@ export interface AccountApi {
    */
   setCommentPinned(commentId: string, pinned: boolean): Promise<Outcome<"done" | "gone">>;
   /**
-   * Turns comments off for one of this account's posts, or on again.
+   * Sets whose new comments one of this account's posts takes.
    * Doing it twice is safe. A post the hub no longer holds as this
    * account's answers `"gone"`.
    */
-  setCommentsClosed(postId: string, closed: boolean): Promise<Outcome<"done" | "gone">>;
+  setCommentsFrom(postId: string, from: CommentsFrom): Promise<Outcome<"done" | "gone">>;
   /**
    * Signs a comment on the post `postId` with this device's key. The text
    * goes through the text construction of the posts protocol first, and
@@ -3010,8 +3012,8 @@ export class SessionController {
         onOwnPost(await env.core.setCommentHidden({ client: hub, commentId, hidden })),
       setCommentPinned: async (commentId, pinned) =>
         onOwnPost(await env.core.setCommentPinned({ client: hub, commentId, pinned })),
-      setCommentsClosed: async (postId, closed) => {
-        const answer = await env.core.setCommentsClosed({ client: hub, postId, closed });
+      setCommentsFrom: async (postId, from) => {
+        const answer = await env.core.setCommentsFrom({ client: hub, postId, from });
         if (answer.ok) return { ok: true, value: "done" };
         if (answer.error.kind === "problem" && answer.error.is("post_not_found")) {
           return { ok: true, value: "gone" };
@@ -3233,6 +3235,7 @@ export class SessionController {
           paidPartnership: post.paidPartnership,
           ...(post.language !== null && { language: post.language }),
           pages: pagesOf(post.places),
+          comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
         };
         try {
           const prepared =
@@ -3624,7 +3627,7 @@ export class SessionController {
           failed: page.failed > 0 || comments.length < page.comments.length,
           nextCursor: page.nextCursor,
           ...(pinned !== undefined && { pinned }),
-          ...(page.closed === true && { closed: true }),
+          ...(page.commentsFrom !== undefined && { commentsFrom: page.commentsFrom }),
         },
       };
     } catch {
@@ -4510,7 +4513,7 @@ export function constructText(text: string): string {
     .replace(/\n{3,}/g, "\n\n");
 }
 
-export type { HubConfig };
+export type { CommentsFrom, HubConfig };
 
 /** `read` for a visitor: what they cannot read, they can once they have an account. */
 function forVisitor<A extends readonly unknown[], T>(

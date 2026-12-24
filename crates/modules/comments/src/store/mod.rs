@@ -49,7 +49,7 @@
 //! |---|---|
 //! | [`send`] | 1; 2 writer and post's account; 2b; 3 shared; 4; 5; 6 the comment it replaces, then its own row by inserting it; 7; 9 |
 //! | [`apply`] of a verdict | 1; 2 writer and post's account; 2b; 3 shared; 6; 8 for a pass; 9 for a pass |
-//! | [`set_closed`] | 1; 2 the author, and for an organisation also the caller and then its row, shared; 3 exclusive |
+//! | [`set_commenters`] | 1; 2 the author, and for an organisation also the caller and then its row, shared; 3 exclusive |
 //! | [`claim`], [`fail`], [`defer`] in the review | 6, with `SKIP LOCKED` for a claim |
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
@@ -116,14 +116,15 @@ mod write;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, CommentDecided, CommentPublished, KeyDirectory, ReviewReason, Standing,
+    AccountStanding, ActingRole, AppState, CommentDecided, CommentPublished, KeyDirectory,
+    ReviewReason, Standing,
 };
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::text;
 
-pub(crate) use accounts::{Exported, erase, export_page, remove_post};
+pub(crate) use accounts::{Exported, erase, export_page, limits_page, remove_post};
 pub(crate) use moderation::{
     appealable, decided, held, lift, publish_appealed, published, recent_writers, release,
     set_appeal, withhold,
@@ -136,7 +137,8 @@ pub(crate) use read::{
     Listed, MinePlace, Page, Readers, Shown, may_serve, mine, page, read_own, read_withheld,
 };
 pub(crate) use write::{
-    Collaborators, Sent, delete, hide_blocked, send, set_closed, set_hidden, set_pinned,
+    Collaborators, Sent, delete, hide_blocked, send, set_commenters, set_hidden, set_pinned,
+    write_commenters,
 };
 
 /// The state of a comment. Section 11 of `docs/protocol/comments.md`.
@@ -373,17 +375,68 @@ async fn lock_switch_shared(conn: &mut PgConnection, post_id: &ContentId) -> Res
     Ok(())
 }
 
-/// Whether comments are closed for `post_id`, from one read with no lock.
-pub(crate) async fn is_closed(
+/// Whose new comments a post takes, as its author set it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Commenters {
+    #[default]
+    Everyone,
+    /// The followers of the post's account, its members if it is an
+    /// organisation, and the account itself.
+    Followers,
+    Nobody,
+}
+
+/// Whose new comments `post_id` takes, from one read with no lock.
+pub(crate) async fn commenters(
     conn: &mut PgConnection,
     post_id: &ContentId,
-) -> Result<bool, Failure> {
-    let found: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM comments.closed_posts WHERE post_id = $1)")
-            .bind(&post_id.to_bytes()[..])
-            .fetch_one(&mut *conn)
-            .await?;
-    Ok(found)
+) -> Result<Commenters, Failure> {
+    let row: Option<bool> = sqlx::query_scalar(
+        "SELECT open_to_followers FROM comments.closed_posts WHERE post_id = $1",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(match row {
+        None => Commenters::Everyone,
+        Some(true) => Commenters::Followers,
+        Some(false) => Commenters::Nobody,
+    })
+}
+
+/// The code that refuses a comment of `writer` under `post_id` of `author`
+/// for what the author set, or `None` if the post takes it. Whether they
+/// follow or belong to the organisation is read with no lock, so an unfollow
+/// at the same moment counts as one after the comment.
+pub(crate) async fn not_taken(
+    conn: &mut PgConnection,
+    state: &AppState,
+    post_id: &ContentId,
+    author: &AccountId,
+    writer: &AccountId,
+) -> Result<Option<Code>, Failure> {
+    match commenters(conn, post_id).await? {
+        Commenters::Everyone => return Ok(None),
+        Commenters::Nobody => return Ok(Some(Code::CommentsClosed)),
+        Commenters::Followers if writer == author => return Ok(None),
+        Commenters::Followers => {}
+    }
+    let follows = state
+        .follow_graph()
+        .ok_or(Failure::Internal("the app has no follow graph"))?
+        .followers_among(conn, author, std::slice::from_ref(writer))
+        .await?;
+    if !follows.is_empty() {
+        return Ok(None);
+    }
+    let member = match state.acts_for() {
+        Some(members) => {
+            let role = ActingRole::Member;
+            members.holds_role(conn, writer, author, role).await?
+        }
+        None => false,
+    };
+    Ok((!member).then_some(Code::FollowersOnly))
 }
 
 /// Takes the next position of the comment's post, reads the hub clock,

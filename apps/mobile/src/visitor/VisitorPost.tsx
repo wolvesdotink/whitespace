@@ -54,7 +54,13 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
             <Text variant="title" role="heading">
               {title}
             </Text>
-            {meta?.closed === true && <Text>{intl.formatMessage({ id: "comments.closed" })}</Text>}
+            {meta !== undefined && meta.from !== "everyone" && (
+              <Text>
+                {intl.formatMessage({
+                  id: meta.from === "nobody" ? "comments.closed" : "comments.followersOnly",
+                })}
+              </Text>
+            )}
           </View>
         }
         items={items}

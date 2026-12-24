@@ -76,7 +76,7 @@ export type CryptoCore = Pick<
   | "deleteComment"
   | "setCommentHidden"
   | "setCommentPinned"
-  | "setCommentsClosed"
+  | "setCommentsFrom"
   | "MemoryPendingStore"
   | "Messages"
   | "OrganisationKeys"

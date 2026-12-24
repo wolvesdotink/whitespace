@@ -62,6 +62,8 @@ export class World {
   readonly posts = new Map<string, string>();
   /** The pages each post came with. Anybody reads one that came without. */
   readonly pages = new Map<string, unknown>();
+  /** Whose comments each post takes that came with a limit. */
+  readonly limits = new Map<string, unknown>();
   /** Manifests deleted, in order. A deleted id is never accepted again. */
   readonly deleted: string[] = [];
   /** Whether the provider is the account's own storage node. */
@@ -187,10 +189,11 @@ export class World {
       const id = post[1] ?? "";
       const known = this.posts.has(id);
       this.posts.set(id, id);
-      const { pages } = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
-        pages?: unknown;
-      };
+      const { pages, comments } = JSON.parse(
+        new TextDecoder().decode(request.body ?? new Uint8Array()),
+      ) as { pages?: unknown; comments?: unknown };
       if (pages !== undefined && !known) this.pages.set(id, pages);
+      if (comments !== undefined && !known) this.limits.set(id, comments);
       for (const manifest of this.manifests.keys()) this.inUse.add(manifest);
       return json(known ? 200 : 201, {
         post_id: id,

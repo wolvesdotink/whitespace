@@ -1,94 +1,115 @@
-import { Notice, PillButton, useTheme } from "@whitespace/ui";
+import { Notice, PillButton } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { Choices } from "../components/Choices";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { hiddenCommentsHref } from "../people/routes";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, CommentsFrom } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 
 /**
- * Where the switch stands. `failed` holds what the request asked
- * for, so "Try again" asks for the same.
+ * Where the last change stands, with what it asked for: "Try again" asks for
+ * the same, and focus goes back to that choice.
  */
 type Switching =
-  | { readonly kind: "idle" | "running" | "done" | "gone" }
-  | { readonly kind: "failed"; readonly problem: Problem; readonly closed: boolean };
+  | { readonly kind: "idle" }
+  | { readonly kind: "running" | "done" | "gone"; readonly asked: CommentsFrom }
+  | { readonly kind: "failed"; readonly problem: Problem; readonly asked: CommentsFrom };
+
+/** What a post can be set to, with what says so once the hub took it. */
+export const COMMENTS_FROM = [
+  { from: "everyone", label: "comments.fromEveryone", now: "comments.nowEveryone" },
+  { from: "followers", label: "comments.fromFollowers", now: "comments.nowFollowers" },
+  { from: "nobody", label: "comments.fromNobody", now: "comments.nowNobody" },
+] as const;
 
 /**
  * What the post's author has above the comments: the link to the ones they
- * hid, and the switch that turns comments off and on again. `onClosed`
- * gets the new state once the hub took it.
+ * hid, and whose comments the post takes. `onChanged` gets the new choice
+ * once the hub took it.
  */
 export function AuthorControls({
   api,
   post,
-  closed,
-  onClosed,
+  from,
+  onChanged,
   signal,
 }: {
   api: AccountApi;
   post: string;
-  closed: boolean;
-  onClosed: (closed: boolean) => void;
+  from: CommentsFrom;
+  onChanged: (from: CommentsFrom) => void;
   signal: AbortSignal;
 }) {
   const intl = useIntl();
-  const theme = useTheme();
   const linkTo = useLinkTo();
   const { announcer } = storesFor(api);
   const [switching, setSwitching] = useState<Switching>({ kind: "idle" });
-  const toggle = useRef<FocusTarget>(null);
+  const chosen = useRef<FocusTarget>(null);
   // The browser drops the focus of a disabled button, and that of "Try
-  // again" when its notice leaves: it goes back to the switch.
+  // again" when its notice leaves: it goes back to the choice.
   useEffect(() => {
-    if (switching.kind !== "idle" && switching.kind !== "running") refocus(toggle.current);
+    if (switching.kind !== "idle" && switching.kind !== "running") refocus(chosen.current);
   }, [switching]);
   // A request whose answer was lost may have reached the hub: once the
   // list says what it asked for, nothing is left to try again.
   useEffect(() => {
-    if (switching.kind === "failed" && switching.closed === closed) setSwitching({ kind: "done" });
-  }, [switching, closed]);
-  const setClosed = async (next: boolean) => {
-    setSwitching({ kind: "running" });
-    const answer = await api.setCommentsClosed(post, next);
+    if (switching.kind === "failed" && switching.asked === from) {
+      setSwitching({ kind: "done", asked: from });
+    }
+  }, [switching, from]);
+  const choose = async ({ from: asked, now }: (typeof COMMENTS_FROM)[number]) => {
+    setSwitching({ kind: "running", asked });
+    const answer = await api.setCommentsFrom(post, asked);
     if (signal.aborted) return;
     if (!answer.ok) {
-      setSwitching({ kind: "failed", problem: answer.problem, closed: next });
+      setSwitching({ kind: "failed", problem: answer.problem, asked });
       return;
     }
-    setSwitching({ kind: answer.value });
+    setSwitching({ kind: answer.value, asked });
     if (answer.value === "gone") return;
-    onClosed(next);
-    announcer.say(next ? "comments.turnedOff" : "comments.turnedOn");
+    onChanged(asked);
+    announcer.say(now);
   };
   return (
     <>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+      <View style={{ flexDirection: "row" }}>
         <PillButton
           testID="hidden-comments-link"
           label={intl.formatMessage({ id: "comments.hiddenTitle" })}
           {...linkTo(hiddenCommentsHref(post))}
         />
-        <PillButton
-          ref={toggle}
-          testID="toggle-closed"
-          label={intl.formatMessage({ id: closed ? "comments.turnOn" : "comments.turnOff" })}
-          active={closed}
-          disabled={switching.kind === "running"}
-          onPress={() => void setClosed(!closed)}
-        />
       </View>
+      <Choices testID="comments-from" question={intl.formatMessage({ id: "comments.from" })}>
+        {COMMENTS_FROM.map((choice) => (
+          <PillButton
+            key={choice.from}
+            {...(switching.kind !== "idle" && switching.asked === choice.from && { ref: chosen })}
+            testID={`comments-from-${choice.from}`}
+            label={intl.formatMessage({ id: choice.label })}
+            variant={from === choice.from ? "primary" : "outline"}
+            active={from === choice.from}
+            disabled={switching.kind === "running"}
+            onPress={() => {
+              if (from !== choice.from) void choose(choice);
+            }}
+          />
+        ))}
+      </Choices>
       {switching.kind === "failed" && (
         <ProblemNotice
           testID="toggle-problem"
           problem={switching.problem}
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void setClosed(switching.closed),
+            onPress: () => {
+              const again = COMMENTS_FROM.find((choice) => choice.from === switching.asked);
+              if (again !== undefined) void choose(again);
+            },
           }}
         />
       )}

@@ -473,6 +473,8 @@ export type Problem =
   | { readonly kind: "story_video"; readonly fault: "refused" | "too_slow" | "no_room" | "not_yet" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
+  /** The post takes comments of followers only (409 `followers_only`), and the account is none. */
+  | { readonly kind: "followers_only" }
   /**
    * The hub takes no comment or no like of this account under the post (409
    * `comment_not_allowed`, `like_not_allowed`, `follow_not_allowed`), and says no more.
@@ -698,6 +700,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "comment") {
         if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
+        if (error.status === 409 && code === "followers_only") return { kind: code };
         if (error.status === 409 && code === "comment_not_allowed") return { kind: code };
         if (error.status === 409 && code === "comment_deleted") return { kind: "comment_deleted" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
@@ -999,6 +1002,8 @@ export function messageOf(problem: Problem): {
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "comments_closed":
       return { id: "comments.closed" };
+    case "followers_only":
+      return { id: "comments.followersOnly" };
     case "comment_not_allowed":
       return { id: "comments.error.notAllowed" };
     case "like_not_allowed":

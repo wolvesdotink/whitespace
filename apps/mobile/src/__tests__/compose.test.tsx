@@ -114,6 +114,20 @@ it("marks the post as advertising once the person says so", async () => {
   expect(memory.world.posts.get(OWN)).toMatchObject([{ paidPartnership: true }]);
 });
 
+it("publishes the post for the comments the person chose, and starts the next for everyone's", async () => {
+  const memory = memoryApi();
+  await renderCompose(memory.api);
+  expect(screen.getByText("Who can comment: everyone")).toBeOnTheScreen();
+  await fireEvent.press(button(en["compose.changeComments"]));
+  await fireEvent.press(button(en["comments.fromFollowers"]));
+  expect(screen.getByText("Who can comment: your followers")).toBeOnTheScreen();
+  await fireEvent.changeText(field(), "Soft moss.");
+  await fireEvent.press(post());
+  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  expect([...memory.world.commentsFrom.values()]).toEqual(["followers"]);
+  expect(storesFor(memory.api).draft.getSnapshot().commentsFrom).toBe("everyone");
+});
+
 it("can leave the language out", async () => {
   const memory = memoryApi();
   await renderCompose(memory.api);

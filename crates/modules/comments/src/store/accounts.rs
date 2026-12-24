@@ -110,6 +110,26 @@ pub(crate) enum Exported {
 /// How many rows one page of the export holds.
 const EXPORT_PAGE: i64 = 100;
 
+/// The next page of the posts of `account` whose comments are limited, after
+/// the id `after`, each with whether its followers may still comment.
+pub(crate) async fn limits_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<(ContentId, bool)>, Failure> {
+    let rows: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT post_id, open_to_followers FROM comments.closed_posts
+         WHERE post_account = $1 AND post_id > $2 ORDER BY post_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(EXPORT_PAGE)
+    .fetch_all(conn)
+    .await?;
+    let read = |(id, followers): (Vec<u8>, bool)| Ok((text::id_from_db(&id)?, followers));
+    rows.into_iter().map(read).collect()
+}
+
 /// One page of the comments of `account` for the export, oldest first,
 /// after the place `after`, with the place of the last one if the list
 /// goes on.

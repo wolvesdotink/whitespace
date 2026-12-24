@@ -1110,16 +1110,21 @@ describe("abandoning", () => {
     expect(new Headers(read?.init.headers).has("whitespace-signature")).toBe(false);
   });
 
-  test("a post for members alone names its pages in every copy, and abandoning finds it in the own list", async () => {
+  test("a post for members alone names its pages and whose comments it takes, and abandoning finds it in the own list", async () => {
     const { world, drafts, run, abandon } = harness([]);
     const pages = { organisation: null, project: "b1".repeat(16), on_timeline: false };
     const words = draftWith([], "Only words.");
-    const revised = revisePost(crypto, prepared(words), { ...words, pages });
+    const revised = revisePost(crypto, prepared(words), {
+      ...words,
+      pages,
+      comments: "followers",
+    });
     if (!revised.ok) throw new Error(revised.fault.code);
     world.lose("PUT /posts/");
     expect(await run(revised.pending)).toMatchObject({ kind: "retry" });
     const postId = drafts.current().post?.id ?? "";
     expect(world.pages.get(postId)).toEqual(pages);
+    expect(world.limits.get(postId)).toBe("followers");
     expect(await abandon()).toEqual({ kind: "published", postId });
   });
 

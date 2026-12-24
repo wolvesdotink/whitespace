@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | `state = 'waiting'` | The comment is in the queue | a send inserts it; a verdict ([`store::apply`]), the last failure ([`store::fail`]), a deletion by the writer and the erasure handlers take it out |
 //! | `received_at` | When the hub received the comment; the review reads it for the hour before it gives up | a send |
-//! | `review_after` | The hub clock time before which no loop asks the reviewer: the comment is due from then on, and the queue's order is the order comments became due | a send (the receipt time); a claim ([`store::claim`], now plus [`LEASE`]); a failure (now plus the back-off); a deferral for a deleted writer, post or post's account, or a closed post (now plus an hour) |
+//! | `review_after` | The hub clock time before which no loop asks the reviewer: the comment is due from then on, and the queue's order is the order comments became due | a send (the receipt time); a claim ([`store::claim`], now plus [`LEASE`]); a failure (now plus the back-off); a deferral for a deleted writer, post or post's account, or a post that takes no comment of the writer (now plus an hour) |
 //! | `failed_reviews` | Every failed review of the comment, counted or not; it sets the back-off ([`back_off`]), and a review of a comment with none is a first review | a failure, by the loop that holds the claim |
 //! | `counted_failures` | The failures that count against the comment: those that came while the reviewer was healthy | a failure, by the loop that holds the claim |
 //! | `comments.reviewer_health`, one row per minute of the hub clock | How many first reviews gave a verdict and how many failed in that minute, over every loop | every round adds its first reviews in one statement, which deletes the rows older than [`HEALTH_WINDOW_MINUTES`] ([`store::record_health`]) |
@@ -321,7 +321,7 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
     let mut round = Round::default();
     let mut asked = Vec::new();
     for due in store::claim(pool, now, lease, round_size(reviewer), CANDIDATES).await? {
-        if store::may_publish(pool, posts, standing, blocks, &due.account, &due.post_id).await? {
+        if store::may_publish(state, posts, standing, blocks, &due.account, &due.post_id).await? {
             asked.push(due);
         } else {
             let until = UnixTime::from_secs(now.as_secs().saturating_add(MAX_REVIEW_DELAY));
@@ -340,7 +340,7 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
             failed.push(due);
             continue;
         };
-        match store::apply(pool, directory, posts, standing, blocks, due, verdict).await? {
+        match store::apply(state, directory, posts, standing, blocks, due, verdict).await? {
             Applied::Decided => round.decided = round.decided.saturating_add(1),
             Applied::Gone | Applied::Deferred => {
                 round.unchanged = round.unchanged.saturating_add(1);

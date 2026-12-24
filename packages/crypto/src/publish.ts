@@ -238,6 +238,8 @@ export interface PendingPost {
    * author's profile alone. No signature covers it.
    */
   readonly pages: PostPages | null;
+  /** Whose comments the post takes from its publication on, or null for everyone's. No signature covers it. */
+  readonly comments: CommentLimit | null;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -261,8 +263,17 @@ export interface PendingPost {
 /** The pages a post shows on, as `PUT /posts/{post_id}` takes them. */
 export type PostPages = NonNullable<NewPostBody["pages"]>;
 
-/** What a person means to publish, and where. Without `pages`, on their profile alone. */
-export type PlacedDraft = PostDraft & { readonly pages?: PostPages | null };
+/** Whose comments a new post takes, as `PUT /posts/{post_id}` takes it. */
+export type CommentLimit = NonNullable<NewPostBody["comments"]>;
+
+/**
+ * What a person means to publish, and where. Without `pages`, on their
+ * profile alone; without `comments`, for comments of everyone.
+ */
+export type PlacedDraft = PostDraft & {
+  readonly pages?: PostPages | null;
+  readonly comments?: CommentLimit | null;
+};
 
 /** What `preparePost` and `revisePost` return. */
 export type Prepared =
@@ -382,6 +393,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       language: draft.language ?? null,
       paidPartnership: draft.paidPartnership ?? false,
       pages: draft.pages ?? null,
+      comments: draft.comments ?? null,
       provider: null,
       uploads: Object.freeze(uploads),
       manifest: null,
@@ -394,8 +406,8 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
 /**
  * `pending` with `draft` as what the person means to publish now.
  *
- * Text, alt text, language, label and pages may change at any step before the
- * post is signed: the manifest stays. A change of the files keeps the uploads of
+ * Text, alt text, language, label, pages and whose comments it takes may
+ * change at any step before the post is signed: the manifest stays. A change of the files keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
  * or the next `publishPost` deletes at the hub. Once the post is signed it
  * may be published, so a revision fails with `post_signed` until an answer
@@ -423,6 +435,7 @@ export function revisePost(
         language: next.language,
         paidPartnership: next.paidPartnership,
         pages: next.pages,
+        comments: next.comments,
       }),
     };
   }
@@ -439,6 +452,7 @@ export function revisePost(
       language: next.language,
       paidPartnership: next.paidPartnership,
       pages: next.pages,
+      comments: next.comments,
       uploads: Object.freeze(uploads),
       manifest: null,
       retired: retire(pending),
@@ -1631,6 +1645,7 @@ class Run {
         body: {
           post: post.envelope,
           ...(this.pending.pages !== null && { pages: this.pending.pages }),
+          ...(this.pending.comments !== null && { comments: this.pending.comments }),
         },
         ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
       });

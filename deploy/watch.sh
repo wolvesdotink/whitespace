@@ -56,7 +56,8 @@ SQL
   # Without a reviewer every comment waits, and ws-worker says so at its start.
   [ -n "${WS_REVIEWER_URL:-}" ] || return 0
   # The last conditions are those of the comments' queue (`may_publish`): the
-  # review puts such a comment off, however well it works.
+  # review puts such a comment off, however well it works. A post for followers
+  # counts as closed here, also for a comment of a follower.
   waits=$(cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'
 SELECT pg_is_in_recovery() OR num_nulls(to_regclass('comments.closed_posts'),
   to_regclass('posts.posts'), to_regclass('social.blocks')) > 0 AS early \gset

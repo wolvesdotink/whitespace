@@ -138,20 +138,22 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
   });
 });
 
-it("refuses a send with comments_closed after the author closes, and takes it after they open", async () => {
+it("refuses a send as the author sets who can comment, says so in the list, and takes it once everyone can", async () => {
   const { api, postId, signal } = await commented("pass");
-  // The author closes comments.
-  expect(await api.setCommentsClosed(postId, true)).toEqual({ ok: true, value: "done" });
+  const from = async () => {
+    const page = await api.readComments(postId, null, signal);
+    return page.ok ? page.value?.commentsFrom : page.problem;
+  };
+  expect(await api.setCommentsFrom(postId, "followers")).toEqual({ ok: true, value: "done" });
+  expect(await from()).toBe("followers");
+  expect(await api.setCommentsFrom(postId, "nobody")).toEqual({ ok: true, value: "done" });
   // A writer's send is refused.
   const signed = api.signComment(postId, "After closing.", "en");
   if (!signed.ok) throw new Error(signed.problem.kind);
   const refused = await api.sendComment(signed.comment, signal);
   expect(refused).toEqual({ ok: false, problem: { kind: "comments_closed" } });
-  // The list says closed.
-  const page = await api.readComments(postId, null, signal);
-  expect(page.ok && page.value?.closed).toBe(true);
-  // The author opens comments again.
-  expect(await api.setCommentsClosed(postId, false)).toEqual({ ok: true, value: "done" });
+  expect(await from()).toBe("nobody");
+  expect(await api.setCommentsFrom(postId, "everyone")).toEqual({ ok: true, value: "done" });
   // A send is taken.
   const taken = await api.sendComment(signed.comment, signal);
   expect(taken).toMatchObject({ ok: true });

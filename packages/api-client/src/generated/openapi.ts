@@ -264,11 +264,13 @@ export interface paths {
         };
         get?: never;
         /**
-         * Turn comments off for one of the caller's posts.
-         * @description The post's author stops accepting new comments under the post. Comments
+         * Turn comments off for one of the caller's posts, or limit them to followers.
+         * @description The post's author stops accepting new comments under the post, with
+         *     `except=followers` from everybody but followers of the post's account, the
+         *     members of its organisation and the account itself. Comments
          *     already published stay where they are, and a comment waiting for review
-         *     is not published until comments are on again. Idempotent: 204 also when
-         *     comments are already off. A post of another account gets the same 404 as
+         *     is not published until the post takes comments of its writer again.
+         *     Idempotent: 204 also when the post is set so already. A post of another account gets the same 404 as
          *     a post the hub does not serve.
          */
         put: operations["close_comments"];
@@ -420,7 +422,8 @@ export interface paths {
          *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
          *        grapheme clusters or 10000 bytes. Then `comments_closed` if the
-         *        post's author turned comments off, and `comment_not_allowed` if a
+         *        post's author turned comments off, `followers_only` if they limited
+         *        them to followers and the caller is none, and `comment_not_allowed` if a
          *        block stands between the caller and that author. Then
          *        `too_many_waiting` if the caller has 20 comments waiting for review;
          *        a replacement counts.
@@ -6157,6 +6160,11 @@ export interface components {
              */
             key_standings: string[];
         };
+        /**
+         * @description Whose new comments a post takes, when it does not take everyone's.
+         * @enum {string}
+         */
+        CommentLimit: "followers" | "nobody";
         /** @description One page of the published comments of a post. */
         CommentPage: {
             /** @description Whether the post's author turned comments off for this post. */
@@ -6165,6 +6173,12 @@ export interface components {
             comments: components["schemas"]["PublishedComment"][];
             /** @description The directory answers for every comment of the page. */
             directory: components["schemas"]["CommentDirectory"];
+            /**
+             * @description Whether the post takes new comments only from followers of its
+             *     account, the members of its organisation and the account itself. It
+             *     says the same to every reader.
+             */
+            followers_only?: boolean;
             /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
@@ -8042,6 +8056,7 @@ export interface components {
         };
         /** @description A post to publish. */
         NewPost: {
+            comments?: components["schemas"]["CommentLimit"] | null;
             pages?: components["schemas"]["PostPlaces"] | null;
             /**
              * @description The post envelope the creator's device key signed, structure type
@@ -12139,6 +12154,8 @@ export interface operations {
             query?: {
                 /** @description The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author. */
                 organisation?: string;
+                /** @description `followers`: the post still takes comments from followers. Left out, from nobody. */
+                except?: string;
             };
             header?: never;
             path: {
@@ -12149,7 +12166,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Comments are off for the post. */
+            /** @description Comments are off for the post, but for those of `except`. */
             204: {
                 content?: never;
             };
@@ -12656,7 +12673,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. `comment_not_allowed`: a block between the caller and the post's author prevents the comment; nothing is stored. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. `followers_only`: the same, for a post that takes comments only from followers of its account, which the caller does not follow. `comment_not_allowed`: a block between the caller and the post's author prevents the comment; nothing is stored. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21443,7 +21460,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. */
+            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. */
             200: {
                 content: {
                     "application/json": components["schemas"]["PublishedView"];

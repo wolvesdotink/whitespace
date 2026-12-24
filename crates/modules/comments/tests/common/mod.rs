@@ -17,7 +17,7 @@
 //! - The account standing is two tables of `test_identity`. A deletion
 //!   locks the account row, deletes its device keys and publishes
 //!   `identity.account_deleted`.
-//! - The blocks are a table of `test_social`.
+//! - The blocks and the follows are tables of `test_social`.
 //! - The signing directory signs nothing: it answers each key with bytes
 //!   that name it, and records every call.
 //! - The reviewer answers by the text: a text that starts with
@@ -53,9 +53,9 @@ use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_comments::{Comments, Round};
 use ws_core::{
-    AnsweredStanding, AppState, Caller, CommentReviewer, DeviceKeyRecord, HubDirectory,
-    HubRecordSigner, KeyDirectory, LookupError, LookupFuture, ModuleRegistry, Problem,
-    RequestVerifier, ReviewError, ReviewFuture, ReviewInput, ReviewReason, SignedAnswers,
+    AnsweredStanding, AppState, Caller, CommentReviewer, DeviceKeyRecord, FollowGraph,
+    HubDirectory, HubRecordSigner, KeyDirectory, LookupError, LookupFuture, ModuleRegistry,
+    Problem, RequestVerifier, ReviewError, ReviewFuture, ReviewInput, ReviewReason, SignedAnswers,
     UnverifiedRequest, Verdict, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
@@ -68,6 +68,60 @@ pub const START: u64 = 1_800_000_000;
 
 /// The key id the stand-in verifier gives every caller.
 pub const REQUEST_KEY_ID: [u8; 32] = [0x5a; 32];
+
+/// The stand-in for the follow graph.
+pub struct TestGraph;
+
+impl TestGraph {
+    async fn install(pool: &PgPool) {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS test_social.follows (follower bytea, followee bytea)",
+        )
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    pub async fn follow(pool: &PgPool, follower: AccountId, followee: AccountId) {
+        sqlx::query("INSERT INTO test_social.follows VALUES ($1, $2)")
+            .bind(&follower.as_bytes()[..])
+            .bind(&followee.as_bytes()[..])
+            .execute(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl FollowGraph for TestGraph {
+    /// Empty: the module asks only about followers.
+    fn following<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn followers_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let others: Vec<&[u8]> = others.iter().map(|a| &a.as_bytes()[..]).collect();
+            let rows: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT follower FROM test_social.follows
+                 WHERE followee = $1 AND follower = ANY($2)",
+            )
+            .bind(&account.as_bytes()[..])
+            .bind(&others)
+            .fetch_all(conn)
+            .await?;
+            Ok(rows.into_iter().map(AccountId::from_bytes).collect())
+        })
+    }
+}
 
 /// The seed of the hub media key of every site.
 pub const MEDIA_SEED: [u8; 32] = [0x6d; 32];
@@ -946,6 +1000,7 @@ impl Site {
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         TestBlockCheck::install(&pool).await;
+        TestGraph::install(&pool).await;
         let hub = TestHubDirectory::default();
         let reviewer = TestReviewer::default();
         let mut state = AppState::new(pool.clone())
@@ -953,6 +1008,7 @@ impl Site {
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
             .with_block_check(TestBlockCheck)
+            .with_follow_graph(TestGraph)
             .with_reading_access(ws_core::ReadableByAll)
             .with_published_posts(TestPosts)
             .with_content_cases(NoCases)
@@ -1349,6 +1405,13 @@ impl Site {
     /// `PUT /comments/by-post/{post}/closed` as `caller`.
     pub async fn close(&self, caller: AccountId, post: ContentId) -> Reply {
         let path = format!("/comments/by-post/{}/closed", post.to_text());
+        self.call("PUT", &path, Some(caller)).await
+    }
+
+    /// `PUT /comments/by-post/{post}/closed?except=followers` as `caller`.
+    pub async fn limit(&self, caller: AccountId, post: ContentId) -> Reply {
+        let path = format!("/comments/by-post/{}/closed", post.to_text());
+        let path = with_query(&path, "except=followers");
         self.call("PUT", &path, Some(caller)).await
     }
 

@@ -206,6 +206,11 @@ pub struct CommentPage {
     /// Whether the post's author turned comments off for this post.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
+    /// Whether the post takes new comments only from followers of its
+    /// account, the members of its organisation and the account itself. It
+    /// says the same to every reader.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub followers_only: bool,
 }
 
 pub(super) fn own_view(own: &Own) -> Result<OwnComment, Failure> {

@@ -6,7 +6,9 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, View } from "react-native";
+import { COMMENTS_FROM } from "../comments/AuthorControls";
 import { ActionScreen } from "../components/ActionScreen";
+import { Choice } from "../components/Choice";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { formatBytes } from "../footprint/format";
@@ -193,7 +195,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
-  // "advertising", "organisation" and "project" for the blocks of those choices,
+  // "advertising", "organisation", "project" and "comments" for the blocks of
+  // those choices,
   // "add", "addRecording", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
   // sentence above its buttons, and "<photo key>:<control>", with
@@ -659,6 +662,18 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             {intl.formatMessage({ id: "compose.alsoProfile" })}
           </Text>
         )}
+        <Choice
+          testID="compose-comments"
+          chosen={intl.formatMessage({ id: "compose.comments" }, { from: state.commentsFrom })}
+          change={intl.formatMessage({ id: "compose.changeComments" })}
+          choices={COMMENTS_FROM.map(({ from, label }) => ({
+            key: from,
+            label: intl.formatMessage({ id: label }),
+          }))}
+          editable={editable}
+          onChoose={(from) => draft.setCommentsFrom(from)}
+          blockRef={focusRef("comments")}
+        />
         {(state.refused.length > 0 || state.leftOut > 0) && (
           // Above what the post holds, where a person looks after a pick,
           // however many photos there are. One calm alert for the whole pick,

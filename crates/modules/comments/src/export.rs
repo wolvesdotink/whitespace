@@ -29,7 +29,8 @@ fn export_error(failure: Failure) -> ExportError {
 /// `comment` record with the envelope, the state, the reason, the times
 /// and the state of an appeal, and a `deleted_comment` record with what the row of one the
 /// writer deleted or replaced keeps about it: its id, its post and its
-/// receipt time, also while a case needs the rest. The row also keeps the post's account, which describes
+/// receipt time, also while a case needs the rest. Then a `comment_limit`
+/// record for each of its posts that does not take everyone's comments. The row also keeps the post's account, which describes
 /// the post, not the comment, and which an export names only as the other
 /// end of a follow or a like. The format is in the crate README.
 pub(crate) struct CommentsExport;
@@ -81,6 +82,21 @@ async fn write(
         }
         match next {
             Some(place) => after = Some(place),
+            None => break,
+        }
+    }
+    let mut after = Vec::new();
+    loop {
+        let limits = store::limits_page(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (post_id, followers) in &limits {
+            let from = if *followers { "followers" } else { "nobody" };
+            let data = json!({"post_id": post_id.to_text(), "comments_from": from});
+            sink.record("comment_limit", &data).await?;
+        }
+        match limits.last() {
+            Some((post_id, _)) => after = post_id.to_bytes().to_vec(),
             None => return Ok(()),
         }
     }
