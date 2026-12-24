@@ -230,8 +230,8 @@ pub use organisations::{
     acting_account_on, contesting_account, may_act, reading_account, reading_member,
 };
 pub use page::{
-    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, organisation_page_query,
-    page_query, search_page_query,
+    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, SearchOrder, one_more,
+    ordered_search_query, organisation_page_query, page_query, search_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded};
@@ -262,7 +262,7 @@ pub use review::{
     Verdict,
 };
 pub use revocation::{AccountKeysChanged, DeviceRevoked};
-pub use search::{SearchTextError, name_tsquery, search_text};
+pub use search::{SearchTextError, name_tsquery, plain_text, search_text, words_tsquery};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,

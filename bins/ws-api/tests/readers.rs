@@ -59,7 +59,7 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
 ];
 
 /// The unsigned operations that nobody reads without a pass.
-const ONLY_WITH_A_PASS: &[&str] = &["GET /organisations/search"];
+const ONLY_WITH_A_PASS: &[&str] = &["GET /organisations/search", "GET /projects/search"];
 
 /// Turns payments on.
 fn take_payments(setup: &mut Setup) {

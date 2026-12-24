@@ -209,3 +209,23 @@ pub struct ProjectMemberPage {
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }
+
+/// One match of `GET /projects/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundProject {
+    /// The project, 32 lowercase hex digits.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its description, which may be empty.
+    pub description: String,
+}
+
+/// One page of the matches of a search.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundProjectPage {
+    /// The matches, by when each project went public.
+    pub projects: Vec<FoundProject>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}

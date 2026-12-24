@@ -19878,6 +19878,106 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/projects/search": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Search public projects by name.",
+        "description": "Finds the projects whose page everyone who is signed in can read and whose\nname has every word of the query as the start of a word, without regard to\ncase. The project that went public last comes first, or with `sort=oldest`\nthe one that did so first.\n\nThe route is unsigned, so the hub does not learn who searched, and needs a\nreading pass, as the page of a project needs an account. The request log\nrecords only the route, not the query.",
+        "operationId": "search_projects",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The search query. Any text is one: the first 8 words of its first 100 characters count, and one without a word finds nothing.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`newest` (default) or `oldest`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the matches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundProjectPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`: `q` is missing or not UTF-8, or another parameter breaks its rule. The cursor of one order is none of the other.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_search"
+      }
+    },
     "/projects/{id}": {
       "get": {
         "tags": [
@@ -29341,6 +29441,52 @@
               "$ref": "#/components/schemas/FoundOrganisation"
             },
             "description": "The matches of a search, the newest verification first, or the\norganisations of a person, by id."
+          }
+        }
+      },
+      "FoundProject": {
+        "type": "object",
+        "description": "One match of `GET /projects/search`.",
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Its description, which may be empty."
+          },
+          "id": {
+            "type": "string",
+            "description": "The project, 32 lowercase hex digits."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          }
+        }
+      },
+      "FoundProjectPage": {
+        "type": "object",
+        "description": "One page of the matches of a search.",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundProject"
+            },
+            "description": "The matches, by when each project went public."
           }
         }
       },

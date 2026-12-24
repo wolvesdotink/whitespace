@@ -6,7 +6,7 @@ The crate docs (`cargo doc -p ws-projects --open`) hold the full rules. This fil
 
 ## Routes
 
-Every route is signed, and every answer carries `Cache-Control: no-store`. The account that acts or reads is the signer, or the organisation that the parameter `organisation` names, see "Organisations". "The caller" below is that account.
+Every route but the search is signed, and every answer carries `Cache-Control: no-store`. The account that acts or reads is the signer, or the organisation that the parameter `organisation` names, see "Organisations". "The caller" below is that account.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -14,6 +14,7 @@ Every route is signed, and every answer carries `Cache-Control: no-store`. The a
 | `GET /projects/{id}` | One project the caller is a member of, or one that is public | 200, 400, 401, 404, 410, 413 |
 | `PUT /projects/{id}` | The owner or an admin changes the name, the description and the links | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `GET /projects` | The projects the caller is a member of, newest membership first, in pages | 200, 400, 401, 404, 410, 413 |
+| `GET /projects/search` | The public projects whose name matches, in pages, for anyone with a reading pass, see "Search" | 200, 400, 401 |
 | `GET /projects/{id}/members` | The members of the project with their roles, for any member, and for everyone once it is public and no moderator removed its page, newest first, in pages. Who is no member is not shown an account that is deleted or closed, so a page can be short before the last one | 200, 400, 401, 404, 410, 413 |
 | `POST /projects/{id}/invitations` | The owner or an admin invites a person or an organisation as contributor or admin. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `GET /projects/{id}/invitations` | The open invitations of the project (admin or owner), newest first, in pages | 200, 400, 401, 403, 404, 410, 413 |
@@ -27,7 +28,7 @@ Every route is signed, and every answer carries `Cache-Control: no-store`. The a
 | `PUT /projects/{id}/publication` | The owner announces that the project goes public in 7 days. A repeat changes nothing, and once the project is archived it is 409 `project_archived` | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `DELETE /projects/{id}/publication` | The owner calls that off. A repeat changes nothing, and once the project is public it is 409 `project_public` | 200, 400, 401, 403, 404, 409, 410, 413 |
 
-Rate limit classes of `ws-api`: `POST /projects` is `project_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating projects does not stop the person from creating organisations or editing their profile), and so are `PUT /projects/{id}`, `POST /projects/{id}/archive` and both routes of `/projects/{id}/publication`. Inviting, accepting, declining or withdrawing, setting a role, removing a member and leaving are `invitation_write` (60 per account per 10 minutes). The reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /projects` is `project_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating projects does not stop the person from creating organisations or editing their profile), and so are `PUT /projects/{id}`, `POST /projects/{id}/archive` and both routes of `/projects/{id}/publication`. Inviting, accepting, declining or withdrawing, setting a role, removing a member and leaving are `invitation_write` (60 per account per 10 minutes). The search is `profile_search`, one budget with the searches for people and organisations, since the app asks all of them at once. The other reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
@@ -35,6 +36,7 @@ Bodies:
 - `GET /projects/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "links": ["https://example.org/"], "created_at": <epoch>, "is_private": true, "public_at": <epoch>|null, "archived_at": <epoch>|null, "role": "owner", "owner": {"account": "<32 hex digits>", "kind": "person"|"organisation"}|null}`. `public_at` is when the project went or goes public. Without `role` for a caller who is not a member. `owner` is null for an archived project whose owner left, and for a caller who is not a member while the owner's account is deleted or closed. Both routes of `/projects/{id}/publication` take no body and answer the same. `links` is absent when there are none.
 - `PUT /projects/{id}`: `{"name": "...", "description": "...", "links": ["https://example.org/"], "replaces": {"name": "...", "description": "...", "links": []}}`, the new words by the rules of a new project, and those the caller read. If neither stand, 409 `words_changed`. The links follow the [rule of a profile](../profiles/README.md#fields), or 400 `invalid_links`. Without `links` they stay as they are, and in `replaces` they are then not compared, so a client that knows none removes none. Answers as `GET /projects/{id}`.
 - `GET /projects`: `{"projects": [{"id": "...", "name": "...", "archived_at": <epoch>|null, "role": "..."}], "next_cursor": "..."|null}`.
+- `GET /projects/search?q=<query>`: `{"projects": [{"id": "...", "name": "...", "description": "..."}], "next_cursor": "..."|null}`, with `sort=newest` (the default) or `sort=oldest`, and `cursor` and `limit` as below.
 - `POST /projects/{id}/invitations`: `{"account": "<32 hex digits>", "role": "contributor"|"admin"}`. Answers an invitation: `{"id", "project", "name", "account", "kind", "role", "invited_by"|null, "invited_at", "public_at"|null}`, where `kind` says whether the account is a `person` or an `organisation`. A 201 also has its path in `Location`.
 - `GET /projects/{id}/invitations` and `GET /projects/invitations`: `{"invitations": [<an invitation>], "next_cursor": "..."|null}`.
 - `POST /projects/{id}/invitations/{invitation_id}/accept`: no body. Answers `{"project", "name", "role", "joined_at"}`.
@@ -44,7 +46,7 @@ Bodies:
 
 Every list takes a `cursor` and a `limit` of 1 to 100, 50 by default.
 
-A `GET` with a body is refused (413). A deleted account gets 410 `account_deleted` on every route.
+A `GET` with a body is refused (413). A deleted account gets 410 `account_deleted` on every signed route.
 
 The codes of these routes: `forbidden` (403, the caller's role does not allow this), `device_too_new` and `projects_closed` (403, see "Going public"), `invitation_not_found` and `organisation_not_found` (404), `already_a_member`, `invitation_limit_reached`, `last_owner`, `project_archived`, `project_public` and `page_not_public` (409), `invalid_role` and `cannot_invite_account` (422). `src/error.rs` lists every code.
 
@@ -60,7 +62,7 @@ Stored as an integer: 0 = contributor, 1 = admin, 2 = owner. Each includes the r
 
 ## Organisations
 
-An organisation owns and joins projects as a person does. It has no key that signs requests, so a person acts for it: a request of an owner or admin of the organisation names it in the signed parameter `organisation`, on every route. The hub asks for that role in the transaction of the act, under the lock of the organisation's row. To everyone else, its editors and members included, the parameter answers 404 `organisation_not_found`. A suspended person acts for no organisation.
+An organisation owns and joins projects as a person does. It has no key that signs requests, so a person acts for it: a request of an owner or admin of the organisation names it in the parameter `organisation`, which every signed route takes. The hub asks for that role in the transaction of the act, under the lock of the organisation's row. To everyone else, its editors and members included, the parameter answers 404 `organisation_not_found`. A suspended person acts for no organisation.
 
 - It creates and joins a project, and gets one handed over, while its page is public (409 `page_not_public`, and 422 `cannot_invite_account` for who invites it). One whose page goes down later stays, and keeps its role.
 - A block between the organisation and the other account counts, and not one of the person who acts.
@@ -82,9 +84,15 @@ A device that signed in less than 14 days ago announces nothing, archives no pro
 
 The owner archives a project, and so does the deletion of the owner's account when no admin is there to follow. Whoever could read the project still can. It takes no invitation, no removal and no change of roles or of its name, description and links: these answer 409 `project_archived` to a member. Its open invitations go. Every member may leave, the owner too, and the last one takes the project with them. No route brings an archived project back. A project that is not archived always has an owner.
 
+## Search
+
+A project that everyone who is signed in can read is found by its name: every word of the query starts a word of the name, without regard to case. A mark such as a full stop or a hyphen separates words, and a word of one character matches only a whole word. The person chooses the order: by when the project went public, the newest first, or the oldest first. No answer says how many match.
+
+No text is refused. The first 8 words of the first 100 characters count, and a text without a word finds nothing. The words of each name are a column that Postgres makes from the name, with an index. The search reads every project whose name matches and sorts them, so its work grows with those and not with all projects.
+
 ## Storage
 
-Four tables in the `projects` schema: `projects` with the id, name, description, links, creation time, when it goes or went public and when it was archived (both nullable), and the cases whose decisions remove its page; `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account and its kind, role, inviter (nullable) and creation time, unique on `(project, account)`. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project.
+Four tables in the `projects` schema: `projects` with the id, name, description, links, creation time, when it goes or went public and when it was archived (both nullable), the words of the name for the search, and the cases whose decisions remove its page; `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account and its kind, role, inviter (nullable) and creation time, unique on `(project, account)`. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project.
 
 Locks are taken in this order: account standings (shared), the row of the organisation that acts (shared), project rows (`FOR UPDATE` to set the name, the description and the links, to invite, to change or end a membership, to announce, to call off, to archive and to erase, `FOR SHARE` to accept, and for a caller of `may_post` or `lock_public`), invitation rows. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
 
@@ -107,6 +115,8 @@ The `projects` section of the account export lists the account's memberships: th
 - **The creation key is the caller and 16 client bytes.** Same as the organisations module, for the same reasons. Rejected: a server-drawn key in a reservation step, which adds a round trip.
 - **A repeat with the same key and another body answers 200 with the stored project and compares nothing.** The answer shows the stored name, so it claims nothing false. Rejected: a 409 for a body that differs, which needs the body's digest stored for a case only a broken client reaches.
 - **An account creates no project while it owns 25 or more.** A person may run more projects than organisations (which allows 10): a photographer, a musician or a studio may have many at once. 25 is generous without being unbounded. Rejected: 10, which is too low for a person with many small projects; no limit, which lets one account fill the database. The limit does not count for a project made by a collaboration, which is made whatever its owner owns already. When that account next creates one itself, it is among the 25. Rejected: refusing it, so that the second signature under terms would fail because of what the other side owns elsewhere.
+- **The search is unsigned and needs a reading pass.** The hub does not learn who searched, and a visitor finds no more than they can open. Rejected: signing it, which would link a person to what they look for; answering without a pass, which would list pages to people who may not read them.
+- **A search does not look into the description.** The answer shows it, so a person can tell two projects of one name apart. Rejected: matching it, with which a project is found by the name of somebody it only mentions.
 - **Roles are integers.** 0 = contributor, 1 = admin, 2 = owner. Three roles, not four: a project has no editor role because the plan names only contributor, admin and owner. Each includes the rights below. Rejected: the organisations module's four roles, which include editor; a text column, same reasons as the organisations module.
 - **One owner enforced by a partial unique index.** `CREATE UNIQUE INDEX ... ON members (project) WHERE role = 2` lets the database refuse a second owner, cheaply and without application code. Rejected: a check constraint, which cannot express "at most one row with this value"; application-only enforcement, which a concurrent insert can defeat.
 - **One time says whether a project is public, another whether it is archived.** `public_at` lies ahead while a project is announced, and nothing has to run when it comes. An archived project keeps who could read it before. Rejected: a flag that a worker sets, which is late whenever the worker is; and one state for private, public and archived, which would lose whether an archived project was public.
