@@ -193,6 +193,23 @@ export class ExportRequest {
 }
 
 /**
+ * The backup key of an account.
+ */
+export class HeldBackupKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The encoded key.
+     */
+    readonly key: Uint8Array;
+    /**
+     * The number of its statement.
+     */
+    readonly number: number;
+}
+
+/**
  * A smaller version of an image.
  */
 export class ImageVersion {
@@ -429,6 +446,10 @@ export class RootKey {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * The public half of the backup key pair.
+     */
+    backupKey(): Uint8Array;
+    /**
      * Signs a device certificate.
      */
     certifyDevice(account: Uint8Array | number[], device_key: Uint8Array | number[], issued_at: number): Uint8Array;
@@ -458,6 +479,10 @@ export class RootKey {
      */
     keyId(): Uint8Array;
     /**
+     * Opens the index of a backup.
+     */
+    openBackup(sealed: Uint8Array | number[], device_key: Uint8Array | number[], account: Uint8Array | number[], now: number): Uint8Array;
+    /**
      * The recovery phrase, in ASCII. Bytes, because the glue would free a
      * returned string without wiping it.
      */
@@ -478,6 +503,10 @@ export class RootKey {
      * Signs a device revocation.
      */
     revokeDevice(account: Uint8Array | number[], device_key_id: Uint8Array | number[], signed_at: number): SignedStatement;
+    /**
+     * Signs the backup key statement.
+     */
+    signBackupKey(account: Uint8Array | number[], number: number, signed_at: number): SignedStatement;
     /**
      * The encoded verifying key.
      */
@@ -552,6 +581,10 @@ export class Session {
      * the last argument it copies.
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[]): Session;
+    /**
+     * Signs the index of a backup and seals it.
+     */
+    sealBackup(payload: Uint8Array | number[], backup_key: Uint8Array | number[]): Uint8Array;
     /**
      * Signs a comment on a post.
      */
@@ -983,6 +1016,10 @@ export class ViewerState {
      */
     addHubKeyCertificate(envelope: Uint8Array | number[], system_time: number): void;
     /**
+     * Verifies a backup key statement.
+     */
+    backupKey(account: Uint8Array | number[], statement: Uint8Array | number[], held: Uint8Array | number[] | null | undefined, system_time: number): HeldBackupKey;
+    /**
      * The directory time floor.
      */
     clockFloor(): number;
@@ -1175,6 +1212,7 @@ export interface InitOutput {
     readonly __wbg_derivedobject_free: (a: number, b: number) => void;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
+    readonly __wbg_heldbackupkey_free: (a: number, b: number) => void;
     readonly __wbg_imageversion_free: (a: number, b: number) => void;
     readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
@@ -1232,6 +1270,8 @@ export interface InitOutput {
     readonly exportrequest_body: (a: number) => [number, number];
     readonly exportrequest_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly exportrequest_open: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly heldbackupkey_key: (a: number) => [number, number];
+    readonly heldbackupkey_number: (a: number) => number;
     readonly hubAudience: (a: number, b: number) => [number, number, number, number];
     readonly hubImageMaxBytes: () => number;
     readonly hubImageTypes: () => [number, number];
@@ -1280,6 +1320,7 @@ export interface InitOutput {
     readonly postdraft_addVideo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_new: (a: number, b: number, c: number) => number;
     readonly readTerms: (a: number, b: number) => [number, number, number];
+    readonly rootkey_backupKey: (a: number) => [number, number, number, number];
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rootkey_change: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1287,11 +1328,13 @@ export interface InitOutput {
     readonly rootkey_fromPhrase: (a: number, b: number) => [number, number, number];
     readonly rootkey_generate: () => [number, number, number];
     readonly rootkey_keyId: (a: number) => [number, number];
+    readonly rootkey_openBackup: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly rootkey_phrase: (a: number) => any;
     readonly rootkey_replaceLost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly rootkey_reservationBody: (a: number) => [number, number];
     readonly rootkey_restore: (a: number, b: number) => [number, number, number];
     readonly rootkey_revokeDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly rootkey_signBackupKey: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly rootkey_verifyingKey: (a: number) => [number, number];
     readonly session_account: (a: number) => [number, number];
     readonly session_accountText: (a: number) => [number, number];
@@ -1307,6 +1350,7 @@ export interface InitOutput {
     readonly session_openShare: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly session_receivingKey: (a: number, b: number) => [number, number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly session_sealBackup: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly session_signManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
@@ -1388,6 +1432,7 @@ export interface InitOutput {
     readonly verifiedtermssignature_forItself: (a: number) => number;
     readonly verifiedtermssignature_signedAt: (a: number) => number;
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly viewerstate_backupKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_clockFloor: (a: number) => [number, number, number];
     readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
     readonly viewerstate_keyStandings: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];

@@ -19,8 +19,8 @@ use crate::{SignedStatement, identity_device_key};
 /// An account's root key: ML-DSA-87 (identity section 6).
 ///
 /// The root key is the account. It signs device certificates, device
-/// revocations, the change to another root key and the deletion of the
-/// account, and nothing else: it has no method that signs a request, a post
+/// revocations, the change to another root key, the deletion of the account
+/// and the key that its devices seal backups to, and nothing else: it has no method that signs a request, a post
 /// or a sign-out, so it cannot be used for one by mistake.
 ///
 /// The secret stays inside this handle. Two methods give it out:
@@ -105,6 +105,10 @@ impl RootKey {
     /// The returned buffer is the caller's to wipe.
     pub fn export_for_device_storage(&self) -> Vec<u8> {
         stored::write(Kind::Root, &[], self.key.export_seed()).to_vec()
+    }
+
+    pub(crate) fn signing_key(&self) -> &SigningKey {
+        &self.key
     }
 }
 

@@ -29,7 +29,8 @@ use crate::{SignedComment, SignedManifest, SignedPost, SignedStatement};
 /// exists only inside a session: [`generate`](Self::generate) makes it
 /// together with the session, after the account id is known.
 ///
-/// The session signs requests, posts and its own sign-out. It cannot sign
+/// The session signs requests, posts, the index of its backup and its own
+/// sign-out. It cannot sign
 /// a certificate or a revocation: that needs the [`RootKey`](crate::RootKey).
 ///
 /// The secret stays inside the handle. Only

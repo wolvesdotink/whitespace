@@ -225,6 +225,17 @@ impl ViewerState {
         Ok((answer.device_key().clone(), now))
     }
 
+    /// The pinned root key of `account`, and the time by the floor.
+    pub(crate) fn pinned(
+        &self,
+        account: &AccountId,
+        system_time: u64,
+    ) -> (Option<VerifyingKey>, UnixTime) {
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        (inner.state.pins().root_key(account).cloned(), now)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         // Every method leaves the state consistent before it can fail, so
         // a poisoned lock still holds a consistent value.

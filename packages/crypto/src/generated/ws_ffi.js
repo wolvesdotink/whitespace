@@ -504,6 +504,47 @@ export class ExportRequest {
 if (Symbol.dispose) ExportRequest.prototype[Symbol.dispose] = ExportRequest.prototype.free;
 
 /**
+ * The backup key of an account.
+ */
+export class HeldBackupKey {
+    static __wrap(ptr) {
+        const obj = Object.create(HeldBackupKey.prototype);
+        obj.__wbg_ptr = ptr;
+        HeldBackupKeyFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        HeldBackupKeyFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_heldbackupkey_free(ptr, 0);
+    }
+    /**
+     * The encoded key.
+     * @returns {Uint8Array}
+     */
+    get key() {
+        const ret = wasm.heldbackupkey_key(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The number of its statement.
+     * @returns {number}
+     */
+    get number() {
+        const ret = wasm.heldbackupkey_number(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) HeldBackupKey.prototype[Symbol.dispose] = HeldBackupKey.prototype.free;
+
+/**
  * A smaller version of an image.
  */
 export class ImageVersion {
@@ -1214,6 +1255,19 @@ export class RootKey {
         wasm.__wbg_rootkey_free(ptr, 0);
     }
     /**
+     * The public half of the backup key pair.
+     * @returns {Uint8Array}
+     */
+    backupKey() {
+        const ret = wasm.rootkey_backupKey(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * Signs a device certificate.
      * @param {Uint8Array | number[]} account
      * @param {Uint8Array | number[]} device_key
@@ -1354,6 +1408,38 @@ export class RootKey {
         return v1;
     }
     /**
+     * Opens the index of a backup.
+     * @param {Uint8Array | number[]} sealed
+     * @param {Uint8Array | number[]} device_key
+     * @param {Uint8Array | number[]} account
+     * @param {number} now
+     * @returns {Uint8Array}
+     */
+    openBackup(sealed, device_key, account, now) {
+        const val4 = +now;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(device_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rootkey_openBackup(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v5 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v5;
+    }
+    /**
      * The recovery phrase, in ASCII. Bytes, because the glue would free a
      * returned string without wiping it.
      * @returns {Uint8Array}
@@ -1457,6 +1543,24 @@ export class RootKey {
             throw e;
         }
         const ret = wasm.rootkey_revokeDevice(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedStatement.__wrap(ret[0]);
+    }
+    /**
+     * Signs the backup key statement.
+     * @param {Uint8Array | number[]} account
+     * @param {number} number
+     * @param {number} signed_at
+     * @returns {SignedStatement}
+     */
+    signBackupKey(account, number, signed_at) {
+        const val2 = +number;
+        const val3 = +signed_at;
+        const ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.rootkey_signBackupKey(this.__wbg_ptr, ptr0, len0, val2, val3);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -1751,6 +1855,32 @@ export class Session {
             throw takeFromExternrefTable0(ret[1]);
         }
         return Session.__wrap(ret[0]);
+    }
+    /**
+     * Signs the index of a backup and seals it.
+     * @param {Uint8Array | number[]} payload
+     * @param {Uint8Array | number[]} backup_key
+     * @returns {Uint8Array}
+     */
+    sealBackup(payload, backup_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(payload, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(backup_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.session_sealBackup(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
     }
     /**
      * Signs a comment on a post.
@@ -3172,6 +3302,36 @@ export class ViewerState {
         }
     }
     /**
+     * Verifies a backup key statement.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} statement
+     * @param {Uint8Array | number[] | null | undefined} held
+     * @param {number} system_time
+     * @returns {HeldBackupKey}
+     */
+    backupKey(account, statement, held, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(statement, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(held) ? 0 : passArray8ToWasm0(held, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_backupKey(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return HeldBackupKey.__wrap(ret[0]);
+    }
+    /**
      * The directory time floor.
      * @returns {number}
      */
@@ -4257,6 +4417,9 @@ const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
 const ExportRequestFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_exportrequest_free(ptr, 1));
+const HeldBackupKeyFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_heldbackupkey_free(ptr, 1));
 const ImageVersionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_imageversion_free(ptr, 1));

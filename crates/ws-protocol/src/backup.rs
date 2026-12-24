@@ -107,6 +107,26 @@ impl BackupIndex {
         })
     }
 
+    /// Reads the bytes that [`to_payload_bytes`](Self::to_payload_bytes)
+    /// gave, for the side that signs them. They prove nothing.
+    ///
+    /// # Errors
+    ///
+    /// The payload errors, as [`verify`](SignedBackupIndex::verify) has them.
+    pub fn from_payload_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::read_payload(bytes)
+    }
+
+    /// The unsigned payload bytes, as they appear inside the envelope.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OverLimit`] for more conversations and parts than one index
+    /// holds.
+    pub fn to_payload_bytes(&self) -> Result<Vec<u8>, Error> {
+        envelope::payload_bytes(self)
+    }
+
     /// The account whose messages these are.
     pub fn account(&self) -> AccountId {
         self.account

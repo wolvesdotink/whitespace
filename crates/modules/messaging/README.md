@@ -182,6 +182,6 @@ The `messaging` section of the account export lists each group that has a device
 - The same package again for the same account and group (section 6.2). Until then an answer that got lost uses up one of the two packages of the day.
 - The exception to the limit of a fetch for a device that joins or returns to a conversation (section 17, question 13).
 - The setting of who may start a conversation (section 7.2).
-- The report of a message (step 12 of the protocol). The hub can check a tag, and no route asks it to.
+- The report of a group's name. Its founder can put anything into it, and a person who objects can only report the messages of the group or leave it (section 12.3 of the protocol).
 - A way to leave for an account whose only device in the group fell behind: its proposals name an epoch that has passed. It leaves after somebody added it again (section 7.7).
 - The exception to the block check for an account whose last device was removed after its revocation (section 7.7).
