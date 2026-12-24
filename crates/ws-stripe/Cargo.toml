@@ -15,12 +15,14 @@ bytes = "1.12.2"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["time"] }
 ws-core.workspace = true
 ws-fetch.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
 [lints]

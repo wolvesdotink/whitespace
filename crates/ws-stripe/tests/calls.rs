@@ -1,6 +1,6 @@
 //! The client against a server on 127.0.0.1 that answers with the bodies of
 //! `tests/bodies`, which are copies of the examples in Stripe's reference,
-//! the longest one shortened:
+//! the longest ones shortened:
 //! what the hub reads out of them, what each failure means, and what leaves.
 
 mod stub;
@@ -11,7 +11,7 @@ use ws_core::{
     AccountHolder, AccountStatus, BalanceOwner, BalanceTransactionKind as Kind, ChargeId,
     CheckoutId, CheckoutState, ConnectedAccount, ConnectedAccountId, CreateCheckout,
     CreateTransfer, Currency, DisputeId, DisputeStatus, Money, PayoutId, PayoutStatus,
-    ProviderError, RefundId, RefundStatus, TransferId,
+    ProviderError, RefundId, RefundStatus, SubscriptionId, SubscriptionState, TransferId,
 };
 use ws_stripe::{MAX_ANSWER_LEN, Mode, SecretKey, SetupError, Stripe};
 
@@ -479,20 +479,15 @@ async fn a_payment_is_asked_for_by_card_and_for_the_amount_alone() {
         let made = stub.stripe.create_checkout(&order()).await;
         assert!(matches!(made, Err(ProviderError::Transient(_))));
     }
-    let monthly = CreateCheckout {
-        monthly: true,
-        ..order()
-    };
-    let made = stub.stripe.create_checkout(&monthly).await;
-    assert!(matches!(made, Err(ProviderError::Refused(_))));
     let asked = stub.asked().await;
     assert_eq!(asked[0].line, "POST /v1/checkout/sessions");
-    let sent = "mode=payment&allowed_payment_method_types[0]=card&line_items[0][quantity]=1\
+    let sent = "allowed_payment_method_types[0]=card&line_items[0][quantity]=1\
         &line_items[0][price_data][currency]=usd&line_items[0][price_data][unit_amount]=2198\
         &line_items[0][price_data][product_data][name]=Support%20%2F%20Unterst%C3%BCtzung\
-        &payment_intent_data[transfer_group]=payment-1&expires_at=1700002000\
+        &expires_at=1700002000\
         &success_url=https%3A%2F%2Fhub.example%2Fdone\
-        &cancel_url=https%3A%2F%2Fhub.example%2Fleft&expand[0]=payment_intent";
+        &cancel_url=https%3A%2F%2Fhub.example%2Fleft&expand[0]=payment_intent\
+        &mode=payment&payment_intent_data[transfer_group]=payment-1";
     assert_eq!(asked[0].body, sent);
 }
 
@@ -685,6 +680,266 @@ async fn a_balance_is_that_of_its_owner_and_only_what_is_available() {
     let asked = stub.asked().await;
     assert!(asked[0].head.contains("\r\nstripe-account: acct_1\r\n"));
     assert!(!asked[1].head.contains("stripe-account"));
+}
+
+fn subscription(change: impl FnOnce(&mut Value)) -> Value {
+    example("subscription", |sent| {
+        sent["cancel_at"] = json!(MONTH_ENDS);
+        change(sent);
+    })
+}
+
+/// The answers that name the newest paid month: its invoice and its charge.
+fn paid_month() -> [Vec<u8>; 2] {
+    let invoice = example("invoice", |sent| {
+        sent["lines"]["data"] =
+            json!([{"id": "il_1", "period": {"start": 1_679_609_767, "end": MONTH_ENDS}}]);
+    });
+    [
+        body(200, &list(vec![invoice], true)),
+        charge_of_an_invoice(),
+    ]
+}
+
+fn charge_of_an_invoice() -> Vec<u8> {
+    let paid = example("invoice_payment", |sent| {
+        sent["payment"]["payment_intent"] = json!({"id": "pi_1", "latest_charge": "ch_1"});
+    });
+    body(200, &list(vec![paid], false))
+}
+
+/// When the first month of the example ends, and the second.
+const MONTH_ENDS: i64 = 1_682_288_167;
+const NEXT_ENDS: i64 = 1_684_880_167;
+
+fn subscribed() -> SubscriptionId {
+    SubscriptionId::new("sub_1MowQVLkdIwHu7ixeRlqHVzs".to_owned())
+}
+
+#[tokio::test]
+async fn a_monthly_payment_is_the_first_month_of_a_subscription() {
+    let paid = session(|sent| {
+        sent["status"] = json!("complete");
+        sent["payment_status"] = json!("paid");
+        sent["subscription"] = json!(subscribed().as_str());
+        sent["invoice"] = json!("in_1");
+    });
+    let endless = subscription(|sent| sent["cancel_at"] = Value::Null);
+    let answers = vec![
+        body(200, &session(|_| {})),
+        body(200, &paid),
+        body(200, &endless),
+        body(200, &subscription(|_| {})),
+        charge_of_an_invoice(),
+    ];
+    let stub = Stub::new(answers).await;
+    let monthly = CreateCheckout {
+        monthly: true,
+        ..order()
+    };
+    let made = stub.stripe.create_checkout(&monthly).await.unwrap();
+    let read = stub.stripe.read_checkout(&made.id).await.unwrap();
+    let expected = CheckoutState::Paid {
+        charge_id: ChargeId::new("ch_1".to_owned()),
+        subscription: Some(subscribed()),
+    };
+    assert_eq!(read.state, expected);
+    let asked = stub.asked().await;
+    assert!(asked[0].body.contains("&mode=subscription&"));
+    assert!(
+        asked[0]
+            .body
+            .contains("&line_items[0][price_data][recurring][interval]=month&")
+    );
+    assert!(
+        asked[0]
+            .body
+            .ends_with("&subscription_data[metadata][transfer_group]=payment-1")
+    );
+    assert!(!asked[0].body.contains("payment_intent_data"));
+    // Its end is set before the hub hears that it is paid.
+    let line = format!("POST /v1/subscriptions/{}", subscribed());
+    let end = format!("cancel_at={MONTH_ENDS}&proration_behavior=none");
+    assert_eq!((&asked[3].line, &asked[3].body), (&line, &end));
+}
+
+#[tokio::test]
+async fn a_subscription_without_an_end_gets_one_when_it_is_read() {
+    let [invoice, charge] = paid_month();
+    let endless = subscription(|sent| sent["cancel_at"] = Value::Null);
+    let stub = Stub::new(vec![
+        body(200, &endless),
+        body(200, &subscription(|_| {})),
+        invoice,
+        charge,
+    ])
+    .await;
+    let read = stub.stripe.read_subscription(&subscribed()).await.unwrap();
+    assert_eq!((read.id, read.paid_until), (subscribed(), MONTH_ENDS));
+    assert_eq!(read.charge_id.as_str(), "ch_1");
+    let asked = stub.asked().await;
+    assert_eq!(
+        asked[1].line,
+        format!("POST /v1/subscriptions/{}", subscribed())
+    );
+    assert_eq!(
+        asked[1].body,
+        format!("cancel_at={MONTH_ENDS}&proration_behavior=none")
+    );
+}
+
+#[tokio::test]
+async fn a_subscription_charges_on_only_while_stripe_calls_it_active() {
+    for (status, expected) in [
+        ("active", SubscriptionState::Active),
+        ("past_due", SubscriptionState::Failing),
+        ("new_state", SubscriptionState::Failing),
+        ("canceled", SubscriptionState::Ended),
+        ("unpaid", SubscriptionState::Ended),
+    ] {
+        let [invoice, charge] = paid_month();
+        let sent = subscription(|sent| {
+            sent["status"] = json!(status);
+            // One that is over is asked for no end.
+            if expected == SubscriptionState::Ended {
+                sent["cancel_at"] = Value::Null;
+            }
+        });
+        let stub = Stub::new(vec![body(200, &sent), invoice, charge]).await;
+        let read = stub.stripe.read_subscription(&subscribed()).await.unwrap();
+        assert_eq!(read.state, expected, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn one_more_month_is_asked_for_once() {
+    let renewed = |group: &str| {
+        let group = group.to_owned();
+        subscription(|sent| {
+            sent["cancel_at"] = json!(NEXT_ENDS);
+            sent["metadata"] = json!({"transfer_group": group, "after": MONTH_ENDS.to_string()});
+        })
+    };
+    let answers = [
+        subscription(|_| {}),
+        renewed("month-2"),
+        renewed("month-2"),
+        renewed("other"),
+        subscription(|_| {}),
+        subscription(|_| {}),
+    ];
+    let stub = Stub::new(answers.iter().map(|sent| body(200, sent)).collect()).await;
+    let id = subscribed();
+    let renew = || stub.stripe.renew_subscription(&id, MONTH_ENDS, "month-2");
+    assert_eq!(renew().await, Ok(()));
+    // The repeat finds it done, and another group has the month.
+    assert_eq!(renew().await, Ok(()));
+    assert!(matches!(renew().await, Err(ProviderError::Refused(_))));
+    // Stripe answers with the end it had before.
+    assert!(matches!(renew().await, Err(ProviderError::Transient(_))));
+    let asked = stub.asked().await;
+    let sent = format!(
+        "cancel_at={NEXT_ENDS}&proration_behavior=none\
+         &metadata[transfer_group]=month-2&metadata[after]={MONTH_ENDS}"
+    );
+    assert_eq!(asked[1].body, sent);
+    let methods = asked.iter().map(|asked| &asked.line[..4]);
+    assert_eq!(
+        methods.collect::<Vec<_>>(),
+        ["GET ", "POST", "GET ", "GET ", "GET ", "POST"]
+    );
+}
+
+#[tokio::test]
+async fn a_month_that_cannot_follow_is_refused() {
+    for (status, paid_until) in [
+        ("past_due", MONTH_ENDS),
+        ("canceled", MONTH_ENDS),
+        ("active", NEXT_ENDS),
+    ] {
+        let sent = subscription(|sent| sent["status"] = json!(status));
+        let stub = Stub::new(vec![body(200, &sent)]).await;
+        let renewed = stub
+            .stripe
+            .renew_subscription(&subscribed(), paid_until, "month-2")
+            .await;
+        assert!(
+            matches!(renewed, Err(ProviderError::Refused(_))),
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_end_is_one_only_when_stripe_says_so() {
+    let gone = json!({"error": {"type": "invalid_request_error", "code": "resource_missing"}});
+    for (deleted, status, is_ended) in [
+        (200, "canceled", true),
+        // It had ended before.
+        (404, "canceled", true),
+        (200, "active", false),
+    ] {
+        let [invoice, charge] = paid_month();
+        let sent = subscription(|sent| sent["status"] = json!(status));
+        let first = if deleted == 200 { &sent } else { &gone };
+        let stub = Stub::new(vec![
+            body(deleted, first),
+            body(200, &sent),
+            invoice,
+            charge,
+        ])
+        .await;
+        let ended = stub.stripe.cancel_subscription(&subscribed()).await;
+        let state = ended.map(|read| read.state).ok();
+        assert_eq!(
+            state,
+            is_ended.then_some(SubscriptionState::Ended),
+            "{status}"
+        );
+        if is_ended {
+            let line = format!("DELETE /v1/subscriptions/{}", subscribed());
+            assert_eq!(stub.asked().await[0].line, line);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_charge_of_a_month_gets_the_group_of_its_invoice() {
+    let bare = charge(|sent| {
+        sent["transfer_group"] = Value::Null;
+        sent["payment_intent"] = json!("pi_1");
+    });
+    let paid = example("invoice_payment", |sent| sent["invoice"] = json!("in_1"));
+    let invoice = example("invoice", |sent| {
+        sent["parent"] = json!({"type": "subscription_details", "subscription_details":
+            {"subscription": "sub_1", "metadata": {"transfer_group": "month-2"}}});
+    });
+    let grouped = charge(|sent| sent["transfer_group"] = json!("month-2"));
+    let of_nothing = list(vec![], false);
+    let id = ChargeId::new("ch_3MmlLrLkdIwHu7ix0snN0B15".to_owned());
+    let answers = [
+        &bare,
+        &list(vec![paid], false),
+        &invoice,
+        &grouped,
+        &bare,
+        &of_nothing,
+    ];
+    let stub = Stub::new(answers.iter().map(|sent| body(200, sent)).collect()).await;
+    let read = stub.stripe.read_charge(&id).await.unwrap();
+    assert_eq!(read.transfer_group.as_deref(), Some("month-2"));
+    // One that no invoice names, which the hub did not ask for.
+    let read = stub.stripe.read_charge(&id).await.unwrap();
+    assert_eq!(read.transfer_group, None);
+    let asked = stub.asked().await;
+    assert_eq!(
+        asked[3].line,
+        "POST /v1/charges/ch_3MmlLrLkdIwHu7ix0snN0B15"
+    );
+    assert_eq!(
+        asked[3].body,
+        "transfer_group=month-2&expand[0]=balance_transaction"
+    );
 }
 
 #[tokio::test]

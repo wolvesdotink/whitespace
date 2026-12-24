@@ -39,6 +39,7 @@
 
 mod act;
 mod model;
+mod monthly;
 mod read;
 mod webhook;
 
@@ -194,6 +195,7 @@ impl Stripe {
         owner: Option<&ConnectedAccountId>,
         form: Form,
         idempotency_key: Option<&str>,
+        deadline: Instant,
     ) -> Result<T, ProviderError> {
         let mut headers = vec![("content-type", "application/x-www-form-urlencoded")];
         if let Some(key) = idempotency_key {
@@ -205,7 +207,23 @@ impl Stripe {
             owner,
             headers,
             Bytes::from(form.0),
-            in_time(),
+            deadline,
+        )
+        .await
+    }
+
+    async fn delete<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<T, ProviderError> {
+        self.ask(
+            Method::DELETE,
+            path,
+            None,
+            Vec::new(),
+            Bytes::new(),
+            deadline,
         )
         .await
     }

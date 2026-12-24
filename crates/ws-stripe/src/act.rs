@@ -11,7 +11,8 @@ use ws_core::{
 use crate::model::{
     REFERENCE, SentCheckout, SentPayout, SentRefund, SentReversal, SentTransfer, web,
 };
-use crate::{Form, Stripe, malformed, on, same, word};
+use crate::monthly::GROUP;
+use crate::{Form, Stripe, in_time, malformed, on, same, word};
 
 pub(crate) const SESSIONS: &str = "/v1/checkout/sessions";
 
@@ -59,7 +60,7 @@ impl Stripe {
             form = form.with("business_type", "individual");
         }
         let made: Made = self
-            .post("/v1/accounts", None, form, Some(idempotency_key))
+            .post("/v1/accounts", None, form, Some(idempotency_key), in_time())
             .await?;
         Ok(ConnectedAccountId::new(made.id))
     }
@@ -76,7 +77,9 @@ impl Stripe {
             .with("type", "account_onboarding")
             .with("return_url", return_url)
             .with("refresh_url", refresh_url);
-        let link: Link = self.post("/v1/account_links", None, form, None).await?;
+        let link: Link = self
+            .post("/v1/account_links", None, form, None, in_time())
+            .await?;
         web(link.url)
     }
 
@@ -87,14 +90,9 @@ impl Stripe {
         &self,
         params: &CreateCheckout,
     ) -> Result<Checkout, ProviderError> {
-        if params.monthly {
-            let why = "this client begins no monthly payment yet".to_owned();
-            return Err(ProviderError::Refused(why));
-        }
         let price = "line_items[0][price_data]";
         let currency = params.amount.currency().code().to_ascii_lowercase();
         let form = Form::default()
-            .with("mode", "payment")
             .with("allowed_payment_method_types[0]", "card")
             .with("line_items[0][quantity]", "1")
             .with(&format!("{price}[currency]"), &currency)
@@ -103,15 +101,22 @@ impl Stripe {
                 &params.amount.amount().to_string(),
             )
             .with(&format!("{price}[product_data][name]"), PRODUCT)
-            .with(
-                "payment_intent_data[transfer_group]",
-                &params.transfer_group,
-            )
             .with("expires_at", &params.expires_at.to_string())
             .with("success_url", &params.success_url)
             .with("cancel_url", &params.cancel_url)
             .with("expand[0]", "payment_intent");
-        let sent: SentCheckout = self.post(SESSIONS, None, form, None).await?;
+        let form = if params.monthly {
+            // The charges of a subscription take no group here.
+            let group = format!("subscription_data[metadata][{GROUP}]");
+            form.with("mode", "subscription")
+                .with(&format!("{price}[recurring][interval]"), "month")
+                .with(&group, &params.transfer_group)
+        } else {
+            let group = "payment_intent_data[transfer_group]";
+            form.with("mode", "payment")
+                .with(group, &params.transfer_group)
+        };
+        let sent: SentCheckout = self.post(SESSIONS, None, form, None, in_time()).await?;
         // Nobody opens a session whose answer is dropped.
         if sent.total()? != params.amount {
             return Err(malformed());
@@ -121,15 +126,15 @@ impl Stripe {
             let why = "the page does not take cards alone";
             return Err(ProviderError::Transient(why.to_owned()));
         }
-        sent.read()
+        sent.read(None)
     }
 
     /// Expires an open Checkout session (`checkout/sessions/expire`).
     pub async fn expire_checkout(&self, id: &CheckoutId) -> Result<Checkout, ProviderError> {
         let path = format!("{SESSIONS}/{}/expire", word(id.as_str())?);
         let form = Form::default().with("expand[0]", "payment_intent");
-        let sent: SentCheckout = self.post(&path, None, form, None).await?;
-        let checkout = sent.read()?;
+        let sent: SentCheckout = self.post(&path, None, form, None, in_time()).await?;
+        let checkout = sent.read(None)?;
         same(checkout.id == *id, checkout)
     }
 
@@ -141,7 +146,7 @@ impl Stripe {
     ) -> Result<Refund, ProviderError> {
         let form = Form::default().with("charge", word(charge_id.as_str())?);
         let sent: SentRefund = self
-            .post("/v1/refunds", None, form, Some(idempotency_key))
+            .post("/v1/refunds", None, form, Some(idempotency_key), in_time())
             .await?;
         let refund = sent.read()?;
         same(refund.charge_id == *charge_id, refund)
@@ -160,7 +165,9 @@ impl Stripe {
             form = form.with(&format!("metadata[{}]", word(name)?), value);
         }
         let key = Some(params.idempotency_key.as_str());
-        let sent: SentTransfer = self.post("/v1/transfers", None, form, key).await?;
+        let sent: SentTransfer = self
+            .post("/v1/transfers", None, form, key, in_time())
+            .await?;
         let transfer = sent.read()?.ok_or_else(malformed)?;
         let is_same = transfer.amount == params.amount
             && transfer.destination == params.destination
@@ -178,7 +185,9 @@ impl Stripe {
         let path = format!("/v1/transfers/{}/reversals", word(transfer_id.as_str())?);
         // The transfer has the currency.
         let form = Form::default().with("amount", &amount.amount().to_string());
-        let sent: SentReversal = self.post(&path, None, form, Some(idempotency_key)).await?;
+        let sent: SentReversal = self
+            .post(&path, None, form, Some(idempotency_key), in_time())
+            .await?;
         let reversal = sent.read()?;
         let is_same = reversal.amount == amount && reversal.transfer_id == *transfer_id;
         same(is_same, reversal)
@@ -194,7 +203,9 @@ impl Stripe {
     ) -> Result<Payout, ProviderError> {
         let form = self::amount(*amount);
         let key = Some(idempotency_key);
-        let sent: SentPayout = self.post("/v1/payouts", on(owner), form, key).await?;
+        let sent: SentPayout = self
+            .post("/v1/payouts", on(owner), form, key, in_time())
+            .await?;
         let payout = sent.read()?;
         same(payout.amount == *amount, payout)
     }
