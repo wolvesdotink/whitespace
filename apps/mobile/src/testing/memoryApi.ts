@@ -293,6 +293,8 @@ export function profileOf(
   return { account, handle, display_name, bio, created_at: 1_800_000_000 };
 }
 
+type StoryToSign = Pick<Story, "account" | "content" | "language" | "paidPartnership">;
+
 type VerifiedPost = Extract<Post, { kind: "text" }>;
 
 export function textPost(
@@ -435,7 +437,7 @@ export function memoryApi(
   /** The signal of each read of comments and of the post above them, in order. */
   const commentSignals: AbortSignal[] = [];
   /** What each signed story says, by its id. */
-  const signedStories = new Map<string, Pick<Story, "content" | "language" | "paidPartnership">>();
+  const signedStories = new Map<string, StoryToSign>();
   /** Every run of `publishImageStory`, as the app asked for it, in order. */
   const imageStoryRuns: ImageStoryRun[] = [];
   /** The same of `publishVideoStory`. */
@@ -500,9 +502,7 @@ export function memoryApi(
       .sort((a, b) => publishedOf(b) - publishedOf(a));
 
   /** The id stands for the signed bytes: a text signed twice is two stories, as with a real signature. */
-  const signStory = (
-    story: Pick<Story, "content" | "language" | "paidPartnership">,
-  ): SignedStory => {
+  const signStory = (story: StoryToSign): SignedStory => {
     const id = `story-${signedStories.size + 1}`;
     signedStories.set(id, story);
     return {
@@ -514,14 +514,13 @@ export function memoryApi(
   };
   /** As the hub publishes a signed story: once, also when it comes again. */
   const storeStory = (id: string) => {
-    const own = state.stories.get(OWN) ?? [];
     const story = signedStories.get(id);
-    if (story === undefined || own.some((held) => held.id === id)) return;
+    if (story === undefined) return;
+    const { account } = story;
+    const held = state.stories.get(account) ?? [];
+    if (held.some((other) => other.id === id)) return;
     const at = state.time;
-    state.stories.set(OWN, [
-      ...own,
-      { ...story, id, account: OWN, publishedAt: at, expiresAt: at + 86400 },
-    ]);
+    state.stories.set(account, [...held, { ...story, id, publishedAt: at, expiresAt: at + 86400 }]);
   };
 
   /** A run of a story with media: it ends as the next step says. */
@@ -531,7 +530,8 @@ export function memoryApi(
     content: Story["content"],
   ): Promise<MediaStoryOutcome> => {
     const step = await imageStorySteps.shift();
-    const { language, paidPartnership, resumable: before } = run;
+    const { language, paidPartnership, organisation, resumable: before } = run;
+    const account = organisation ?? OWN;
     const held: MediaStoryResumable = {
       contentId,
       signer: "",
@@ -544,7 +544,7 @@ export function memoryApi(
     if (step !== undefined && !step.signed) return { ...step, resumable: held };
     // As the core: a story signed before goes out as it was signed.
     const story = before?.story ?? {
-      signed: signStory({ content, language, paidPartnership }),
+      signed: signStory({ account, content, language, paidPartnership }),
       createdAt: unixSecondsFromMillis(state.time * 1000),
     };
     if (run.signal.aborted) return { kind: "aborted", resumable: { ...held, story } };
@@ -1002,9 +1002,10 @@ export function memoryApi(
       };
     },
     storyTime: () => state.time,
-    signStory: (text, language, paidPartnership) => ({
+    signStory: async (text, language, paidPartnership, organisation) => ({
       ok: true,
       value: signStory({
+        account: organisation ?? OWN,
         content: { kind: "text", text: constructText(text) },
         language,
         paidPartnership,

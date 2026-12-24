@@ -39,6 +39,7 @@ import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 import { useStanding } from "./standing";
 import { VoiceChoice } from "./VoiceChoice";
+import { languagesOf } from "./voices";
 
 const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
   {
@@ -271,19 +272,13 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
     [locales],
   );
-  // Until the person chooses, the post carries the device's first language.
-  // One by an organisation carries the language of its posts: the device's
-  // could tell who of its members wrote it.
   const { voice, unreadVoice } = state;
-  const usual = voice === null ? (offered[0] ?? null) : voice.language;
-  const language = state.language === undefined ? usual : state.language;
-  const languages =
-    voice === null || usual === null || offered.includes(usual) ? offered : [usual, ...offered];
+  const languages = languagesOf(voice, offered);
+  const language = state.language === undefined ? languages.usual : state.language;
   const room = roomOf(state.text);
   const { publishing, photos, recording, pages, unread } = state;
   // Which picks of a page are open.
   const [pickingPage, setPickingPage] = useState({ organisation: false, project: false });
-  const [pickingVoice, setPickingVoice] = useState(false);
   const hidden = hidesElsewhere(pages.project);
   const editable = publishing.kind === "open" || publishing.kind === "published";
   const making = photos.some((photo) => photo.copy.kind === "making");
@@ -314,7 +309,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                   ? "compose.blocked.title"
                   : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
                     ? "compose.blocked.pages"
-                    : pickingVoice || unreadVoice !== null
+                    : unreadVoice !== null
                       ? "compose.blocked.voice"
                       : null;
 
@@ -637,9 +632,10 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           api={api}
           voice={voice}
           unread={unreadVoice}
+          means="compose.voiceMeans"
           photos={photos}
           editable={editable}
-          onOpen={setPickingVoice}
+          onPick={(id) => draft.pickVoice(id)}
           onChoose={(chosen) => {
             draft.setVoice(chosen);
             // The picks of a page leave with their blocks.
@@ -660,7 +656,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         />
         <LanguageChoice
           language={language}
-          offered={languages}
+          offered={languages.offered}
           editable={editable}
           why={intl.formatMessage({ id: "compose.languageWhy" })}
           onChoose={(choice) => draft.setLanguage(choice)}

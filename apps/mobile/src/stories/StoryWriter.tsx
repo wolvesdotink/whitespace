@@ -13,6 +13,9 @@ import { recordingUpload, refusalText, WaitingStatus } from "../compose/ComposeS
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf } from "../compose/rules";
+import { VoiceChoice } from "../compose/VoiceChoice";
+import { languagesOf } from "../compose/voices";
+import { isolate } from "../i18n/isolate";
 import { storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import type { PreparedPhoto } from "../photos/prepare";
@@ -46,7 +49,7 @@ import { StoryFrame } from "./StoryFrame";
  * lost answer the screen says above "Try again" that the story may already
  * be published, and after a change of the story that the next press may
  * make a second one. After the hub took the story from a press on this
- * screen, the own stories open in the viewer, in place of this screen.
+ * screen, the stories of its author open in the viewer, in place of this screen.
  */
 export function StoryWriter({
   api,
@@ -113,8 +116,9 @@ export function StoryWriter({
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
     [locales],
   );
-  // Until the person chooses, the story carries the device's first language.
-  const language = draft.language === undefined ? (offered[0] ?? null) : draft.language;
+  const { voice, unreadVoice } = draft;
+  const languages = languagesOf(voice, offered);
+  const language = draft.language === undefined ? languages.usual : draft.language;
   const sending = status.kind === "sending";
   const making = makingOf(draft);
   const room =
@@ -129,7 +133,7 @@ export function StoryWriter({
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {
-      if (shown.current) router.replace(storiesHref(api.account));
+      if (shown.current) router.replace(storiesHref(voice?.id ?? api.account));
     }
   };
 
@@ -275,16 +279,21 @@ export function StoryWriter({
             <PillButton
               ref={button}
               variant="primary"
-              label={intl.formatMessage({
-                id: sending
-                  ? "storyWriter.publishing"
-                  : status.kind === "waiting" && status.dueAt !== null
-                    ? "compose.tryNow"
-                    : kept || status.kind === "waiting"
-                      ? "common.tryAgain"
-                      : "storyWriter.publish",
-              })}
-              disabled={sending || making || (!kept && !fits)}
+              label={intl.formatMessage(
+                {
+                  id: sending
+                    ? "storyWriter.publishing"
+                    : status.kind === "waiting" && status.dueAt !== null
+                      ? "compose.tryNow"
+                      : kept || status.kind === "waiting"
+                        ? "common.tryAgain"
+                        : voice === null
+                          ? "storyWriter.publish"
+                          : "storyWriter.publishAs",
+                },
+                voice === null ? undefined : { name: isolate(voice.name) },
+              )}
+              disabled={sending || making || unreadVoice !== null || (!kept && !fits)}
               onPress={() => void publish()}
             />
           </View>
@@ -297,6 +306,15 @@ export function StoryWriter({
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "storyWriter.title" })}
         </Text>
+        <VoiceChoice
+          api={api}
+          voice={voice}
+          unread={unreadVoice}
+          means="storyWriter.voiceMeans"
+          editable={!sending}
+          onPick={(id) => storyDraft.pickVoice(id)}
+          onChoose={(chosen) => storyDraft.setVoice(chosen)}
+        />
         {promises}
         {draft.kind === "video" ? (
           <RecordingDraft
@@ -331,7 +349,7 @@ export function StoryWriter({
         )}
         <LanguageChoice
           language={language}
-          offered={offered}
+          offered={languages.offered}
           editable={!sending}
           why={intl.formatMessage({ id: "storyWriter.languageWhy" })}
           onChoose={(choice) => storyDraft.setLanguage(choice)}

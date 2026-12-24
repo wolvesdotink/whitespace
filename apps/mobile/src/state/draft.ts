@@ -162,7 +162,7 @@ export type Draft = {
    * anew for each post. Such a post stands on its page, so `pages` are none.
    */
   readonly voice: Speaker | null;
-  /** The id of the one chosen before the app ended. Until it is set again, nothing is published. */
+  /** The id of the one picked, now or before the app ended. Until it is read and set, nothing is published. */
   readonly unreadVoice: string | null;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
@@ -248,6 +248,21 @@ const EMPTY: Omit<Draft, "pending"> = {
 };
 
 const OPEN: Publishing = { kind: "open", problem: null };
+
+/** Who a draft is by, and in which language. */
+type Spoken = Pick<Draft, "voice" | "unreadVoice" | "language">;
+
+/** `draft` once the organisation `id` is picked. The language chosen for another author does not count for it. */
+export function picking({ voice, unreadVoice, language }: Spoken, id: string): Spoken {
+  const same = id === (voice?.id ?? unreadVoice);
+  return { voice: null, unreadVoice: id, language: same ? language : undefined };
+}
+
+/** `draft` by `voice`, in the language chosen for it, also before the app ended. */
+export function speaking({ unreadVoice, language }: Spoken, voice: Speaker | null): Spoken {
+  const same = voice !== null && voice.id === unreadVoice;
+  return { voice, unreadVoice: null, language: same ? language : undefined };
+}
 
 /** What a sign-out learns from giving up the pending post first. */
 export type SignOutGate = { readonly ok: true } | { readonly ok: false; readonly problem: Problem };
@@ -383,11 +398,16 @@ export class DraftStore {
     this.#edit({ pages: { ...pages, [kind]: page }, unread: { ...unread, [kind]: null } });
   }
 
-  /** Whom the post is by. The language chosen for another author does not count for this one. */
+  /** Whom the post is to be by, once that organisation is read. Until then it goes out for nobody. */
+  pickVoice(id: string): void {
+    if (this.#open()) this.#edit(picking(this.#draft, id));
+  }
+
+  /** Whom the post is by. */
   setVoice(voice: Speaker | null): void {
     if (!this.#open()) return;
     const placed = voice === null ? {} : { pages: NO_PAGES, unread: EMPTY.unread };
-    this.#edit({ ...placed, voice, unreadVoice: null, language: undefined });
+    this.#edit({ ...placed, ...speaking(this.#draft, voice) });
   }
 
   setAltText(key: string, altText: string): void {

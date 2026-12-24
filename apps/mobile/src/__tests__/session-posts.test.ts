@@ -442,7 +442,7 @@ describe("where an own post shows", () => {
 
 describe("a post by an organisation", () => {
   it("goes out only with the key that the hub shares with this device", async () => {
-    const { api } = await signedIn();
+    const { hub, api } = await signedIn();
     const at = { organisation: null, project: null, onTimeline: true };
     const prepared = api.preparePost({ ...none, text: "Dusk", places: at, organisation: B }, null);
     if (!prepared.ok) throw new Error(prepared.fault.code);
@@ -453,6 +453,22 @@ describe("a post by an organisation", () => {
       kind: "refused",
       refusal: { code: "voice_key_ended" },
       pending: { organisation: B, post: null },
+    });
+    expect(hub.count("GET /identity/key-shares")).toBe(1);
+    expect(await api.signStory("Dusk", null, false, B)).toEqual({
+      ok: false,
+      problem: { kind: "voice", why: "key" },
+    });
+  });
+
+  it("goes nowhere as a story whose key ended after this device signed it", async () => {
+    const { hub, api } = await signedIn();
+    const signed = await api.signStory("Dusk", null, false, null);
+    if (!signed.ok) throw new Error(signed.problem.kind);
+    hub.queue("PUT /stories/{post_id}", problem(403, "wrong_signer"));
+    expect(await api.publishStory(signed.value, B, new AbortController().signal)).toEqual({
+      ok: false,
+      problem: { kind: "voice", why: "key" },
     });
   });
 });

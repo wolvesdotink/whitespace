@@ -119,6 +119,7 @@ export class KeptWords {
   /**
    * Takes the place of what is kept under `name`. A write waits for the disk,
    * too long for each letter: a change of the text alone waits for the front.
+   * Who the words are by does not, or a crash would make them the person's own.
    */
   keep(name: string, words: Words): void {
     const { [name]: before, ...others } = this.#all;
@@ -128,7 +129,8 @@ export class KeptWords {
     this.#all = empty ? others : { ...others, [name]: words };
     // The person sent it again.
     if (sent !== null) this.#settle(name);
-    if (this.#stale || empty || before?.sent !== sent || before?.photos !== photos) this.#write();
+    const same = before?.sent === sent && before.photos === photos && before.voice === words.voice;
+    if (this.#stale || empty || !same) this.#write();
   }
 
   /** The person read the notice about `name`. */

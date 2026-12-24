@@ -8,6 +8,7 @@ import {
   type components,
   createApiClient,
   type FetchFunction,
+  isApiError,
   ReadingPasses,
 } from "@whitespace/api-client";
 import type {
@@ -49,6 +50,7 @@ import type {
   SignInResult,
   TermsRead,
   ViewerState,
+  Voice,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
 import {
@@ -526,6 +528,8 @@ export type AbandonRun = Pick<AbandonOptions, "pending" | "save" | "signal">;
 type MediaStoryRun = {
   readonly language: string | null;
   readonly paidPartnership: boolean;
+  /** The organisation it is by, or `null` for the person. */
+  readonly organisation: string | null;
   /** What the run before of the same story returned, or null for a new story. */
   readonly resumable: MediaStoryResumable | null;
   readonly signal: AbortSignal;
@@ -831,17 +835,28 @@ export interface AccountApi {
   storyTime(): number;
   /**
    * Signs a text story of this account with this device's key, by the
-   * device clock. The text goes through the text construction of the posts
+   * device clock, or one of `organisation` with its voice key, as a post by
+   * it is signed. The text goes through the text construction of the posts
    * protocol first, and the client core runs the hub's publish rule before
    * it signs.
    */
-  signStory(text: string, language: string | null, paidPartnership: boolean): Outcome<SignedStory>;
+  signStory(
+    text: string,
+    language: string | null,
+    paidPartnership: boolean,
+    organisation: string | null,
+  ): Promise<Outcome<SignedStory>>;
   /**
    * Sends a signed story. Sending the same signed story again converges at
    * the hub, so a retry after a lost answer makes no second story. A story
-   * the hub refused as `story_stale` is never published: sign anew.
+   * the hub refused as `story_stale` is never published: sign anew. So is
+   * one of `organisation` whose key it refused.
    */
-  publishStory(story: SignedStory, signal: AbortSignal): Promise<Outcome<null>>;
+  publishStory(
+    story: SignedStory,
+    organisation: string | null,
+    signal: AbortSignal,
+  ): Promise<Outcome<null>>;
   /**
    * Advances a photo story with this device's key (`publishImageStory` of
    * `@whitespace/crypto`): upload, registration, publication. It never
@@ -2480,7 +2495,7 @@ export class SessionController {
     };
     /** Runs `send`, or refuses words over the byte limit, for which it is `null`. */
     const publishMediaStory = async (
-      { language, paidPartnership, resumable, signal, onProgress }: MediaStoryRun,
+      { language, paidPartnership, organisation, resumable, signal, onProgress }: MediaStoryRun,
       medium: "photo" | "video",
       send:
         | ((options: Omit<ImageStoryOptions, "image" | "bytes">) => Promise<MediaStoryResult>)
@@ -2500,6 +2515,8 @@ export class SessionController {
           client: hub,
           fetch: env.fetch,
           clock: this.#clock(env),
+          voice,
+          organisation,
           ...(language !== null && { language }),
           paidPartnership,
           ...(resumable !== null && { resumable }),
@@ -2523,6 +2540,9 @@ export class SessionController {
       const clientOf = (by: Session) => (by === session ? hub : this.#signing(env, by));
       return new env.core.OrganisationKeys({ crypto, store, clientOf, session, viewer, clock });
     };
+    /** The voice of an organisation, for one post or story. */
+    const voice = async (organisation: string) =>
+      (await organisationKeys())?.voice(organisation) ?? null;
     const organisations = organisationsApi(hub);
     const api: AccountApi = {
       organisations,
@@ -2978,7 +2998,7 @@ export class SessionController {
         const floor = (live() ? this.#othersPins?.clockFloor : undefined) ?? time;
         return Math.max(time, floor);
       },
-      signStory: (text, language, paidPartnership) => {
+      signStory: async (text, language, paidPartnership, organisation) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
           return { ok: false, problem: { kind: "unexpected" } };
@@ -2988,26 +3008,43 @@ export class SessionController {
         if (new TextEncoder().encode(constructed).length > MAX_TEXT_BYTES) {
           return { ok: false, problem: { kind: "story_text", code: "too_long" } };
         }
+        let spoken: Voice | null = null;
         try {
-          const story = session.signStory(constructed, {
+          if (organisation !== null) {
+            spoken = await voice(organisation);
+            if (spoken === null) return { ok: false, problem: { kind: "voice", why: "key" } };
+          }
+          const by = spoken ?? { session, createdAt: this.#clock(env)() };
+          const story = by.session.signStory(constructed, {
             ...(language !== null && { language }),
             paidPartnership,
-            createdAt: this.#clock(env)(),
+            createdAt: by.createdAt,
           });
           return { ok: true, value: story };
         } catch (error: unknown) {
+          if (isApiError(error)) return { ok: false, problem: problemOf(error, "story") };
           const code = error instanceof Error && "code" in error ? String(error.code) : "";
           return {
             ok: false,
             problem: isPostTextCode(code) ? { kind: "story_text", code } : { kind: "unexpected" },
           };
+        } finally {
+          spoken?.session.dispose();
         }
       },
-      publishStory: async (story, signal) => {
+      publishStory: async (story, organisation, signal) => {
         const answer = await env.core.publishStory({ client: hub, story, signal });
-        return answer.ok
-          ? { ok: true, value: null }
-          : { ok: false, problem: problemOf(answer.error, "story") };
+        if (answer.ok) return { ok: true, value: null };
+        const { error } = answer;
+        // The request is signed by the device, so its key is refused with a 401.
+        const key = error.kind === "problem" && error.status === 403 && error.is("wrong_signer");
+        return {
+          ok: false,
+          problem:
+            key && organisation !== null
+              ? { kind: "voice", why: "key" }
+              : problemOf(error, "story"),
+        };
       },
       publishImageStory: (run) => {
         const { photo, altText } = run;
@@ -3320,7 +3357,7 @@ export class SessionController {
           client: hub,
           fetch: env.fetch,
           clock: this.#clock(env),
-          voice: async (organisation) => (await organisationKeys())?.voice(organisation) ?? null,
+          voice,
         });
       },
       abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),

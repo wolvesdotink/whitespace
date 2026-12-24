@@ -10,6 +10,14 @@ export type Speaker = {
   readonly language: string | null;
 };
 
+/** The language a post or a story by `voice` carries until the person chooses one, and those to choose from. */
+export function languagesOf(voice: Speaker | null, device: readonly string[]) {
+  // By an organisation it is that of its posts: the device's could tell who of
+  // its members wrote it.
+  const usual = voice === null ? (device[0] ?? null) : voice.language;
+  return { usual, offered: usual === null || device.includes(usual) ? device : [usual, ...device] };
+}
+
 const cannot = (why: Extract<Problem, { kind: "voice" }>["why"]) =>
   ({ ok: false, problem: { kind: "voice", why } }) as const;
 
