@@ -593,6 +593,65 @@ const FfiConverterTypeDerivedObject = (() => {
 })();
 
 /**
+ * The cover of a file of sound: a JPEG of any shape.
+ */
+export type DraftCover = {
+    /**
+     * The content id of the JPEG, 33 bytes.
+     */
+    contentId: Uint8Array,
+    /**
+     * Its size in bytes.
+     */
+    size: bigint,
+    /**
+     * The alt text, empty for none.
+     */
+    altText: string
+}
+
+/**
+ * Generated factory for {@link DraftCover} record objects.
+ */
+export const DraftCover = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<DraftCover, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<DraftCover>,
+    });
+})();
+
+const FfiConverterTypeDraftCover = (() => {
+    type TypeName = DraftCover;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentId: FfiConverterUint8Array.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                altText: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterString.writeIntoCursor(value.altText, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterString.allocationSize(value.altText);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * What went wrong, as one code out of a closed set.
  *
  * The codes of the protocol documents keep their names: a code that
@@ -1112,7 +1171,11 @@ export type DraftSound = {
     /**
      * The title, never empty.
      */
-    title: string
+    title: string,
+    /**
+     * The picture beside it, if it has one.
+     */
+    cover?: DraftCover
 }
 
 /**
@@ -1139,7 +1202,8 @@ const FfiConverterTypeDraftSound = (() => {
                 contentId: FfiConverterUint8Array.readFromCursor(c), 
                 size: FfiConverterUInt64.readFromCursor(c), 
                 durationMillis: FfiConverterUInt32.readFromCursor(c), 
-                title: FfiConverterString.readFromCursor(c)
+                title: FfiConverterString.readFromCursor(c), 
+                cover: FfiConverterOptionalTypeDraftCover.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -1147,12 +1211,14 @@ const FfiConverterTypeDraftSound = (() => {
             FfiConverterUInt64.writeIntoCursor(value.size, c);
             FfiConverterUInt32.writeIntoCursor(value.durationMillis, c);
             FfiConverterString.writeIntoCursor(value.title, c);
+            FfiConverterOptionalTypeDraftCover.writeIntoCursor(value.cover, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterUint8Array.allocationSize(value.contentId) +
              FfiConverterUInt64.allocationSize(value.size) +
              FfiConverterUInt32.allocationSize(value.durationMillis) +
-             FfiConverterString.allocationSize(value.title);
+             FfiConverterString.allocationSize(value.title) +
+             FfiConverterOptionalTypeDraftCover.allocationSize(value.cover);
             
         }
     };
@@ -1720,7 +1786,7 @@ inner: {video: DraftVideo }): Video_ {
 Readonly<{sound: DraftSound}>
     };
     /**
-     * An audio block, without a cover.
+     * An audio block, with its cover if it has one.
      */
     class Sound_ extends UniffiEnum implements Sound__interface {
         /**
@@ -3522,7 +3588,10 @@ export type MessengerLike = Messenger;
  * - `{"ask": account}`: ask the directory for the account, hand what
  * [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
  * the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ * the same for a group that would hold too many devices, `group_full`, or
+ * get too many at once, `too_many_added`, and for an account that nobody can
+ * take out before it is back with a device, `no_device`.
  * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
  * [`change`](Self::change) of it, all or none, and call
  * [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -3573,6 +3642,28 @@ private constructor(pointer: UniffiHandle) {
 
     
 /**
+ * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+ * says it.
+ */
+    accounts(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_accounts(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Takes the hub's answer to the [`request`](Self::request): the code of
  * its refusal, or `None`.
  */
@@ -3584,6 +3675,32 @@ private constructor(pointer: UniffiHandle) {
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
         FfiConverterOptionalString.lower(refusal, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts the reference to a photo that is at a provider, as
+ * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+ */
+    attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_attach(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(caption, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -3655,15 +3772,34 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Starts a conversation with `account`. Outcome: its id.
+ * Whether a group can have this name.
+ *
+ * # Errors
+ *
+ * The code of the first rule that it breaks.
  */
-    create(account: string, packages: Array<string>, now: bigint): string /*throws*/ {
+    checkName(name: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check_name(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Starts a direct chat with the one of `accounts`, or a group with
+ * several. Outcome: its id.
+ */
+    create(accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
@@ -3699,8 +3835,38 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Encrypts a text under the id `message` of 32 hex digits. Result: the
- * message for the hub.
+ * Seals a photo for one conversation: the key, 32 bytes, and then what to
+ * upload. The photo was prepared as one of a post is.
+ *
+ * # Errors
+ *
+ * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+ * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+ * every receiver loads and shows it.
+ */
+    enclose(mediaType: string, photo: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_enclose(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(mediaType, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(photo, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+ * names what it answers: a message that `reply_account` sent, or without
+ * an account a story by its content id. Result: the message for the hub.
  */
     encrypt(conversation: string, message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -3713,6 +3879,54 @@ private constructor(pointer: UniffiHandle) {
         FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
         FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
         FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts the name of a group under the id `message`, as
+ * [`encrypt`](Self::encrypt) does a text.
+ */
+    encryptName(conversation: string, message: string, name: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt_name(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that takes `account` out of a group.
+ */
+    expel(conversation: string, account: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_expel(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
@@ -3749,6 +3963,31 @@ private constructor(pointer: UniffiHandle) {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_hide(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that brings `accounts` into a group, with `packages` of
+ * their devices.
+ */
+    invite(conversation: string, accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_invite(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -3823,6 +4062,66 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * The lines in the sealed bytes of `part`, one of the parts of
+ * [`read_index`](Self::read_index), in the form of
+ * [`seal_lines`](Self::seal_lines). A message that this version cannot
+ * show has no text, and no id either if it cannot read it at all.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+ * index names, and the errors of messaging section 11.4.
+ */
+    openLines(part: string, sealed: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_open_lines(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(part, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The plaintext, in base64url, of a text message whose `evidence` came
+ * from [`process`](Self::process) with `plaintext` `null`: what a report of
+ * it shows the hub.
+ *
+ * # Errors
+ *
+ * The code of the first rule that the text breaks, which no such message does.
+ */
+    plaintext(message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_plaintext(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Makes a key package. Result: the package. It refuses for a device that
  * holds the keys of `ws_mls::MOST_PACKAGES`.
  */
@@ -3848,7 +4147,11 @@ private constructor(pointer: UniffiHandle) {
 /**
  * Processes an entry of the queue as the hub served it, with the tree of
  * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
- * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+ * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+ * `stuck`. The `evidence` of a message is what a report of it needs beside
+ * the text, the group, the sender and the time, or `null` for one that
+ * nobody can report: one that this version cannot show, or that came
+ * without a tag.
  * An entry that this version cannot read is refused.
  */
     process(entry: string, tree: string | undefined, now: bigint): string /*throws*/ {
@@ -3860,6 +4163,33 @@ private constructor(pointer: UniffiHandle) {
         FfiConverterString.lower(entry, nativeModule().rustbuffer_alloc),
         FfiConverterOptionalString.lower(tree, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * What [`write_index`](Self::write_index) made the payload of, for one
+ * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
+ * this does not check it again.
+ *
+ * # Errors
+ *
+ * The payload errors of messaging section 11.3.
+ */
+    readIndex(payload: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_read_index(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(payload, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -3941,6 +4271,36 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * The photo in `sealed`, as a provider served it for the reference `photo`
+ * of a message.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+ * message names. [`Malformed`](ErrorCode::Malformed) and
+ * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+ * key or size.
+ */
+    reveal(photo: string, sealed: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_reveal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Says that the changes are on disk, and gives the result of the operation
  * in JSON.
  */
@@ -3984,6 +4344,36 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Seals as many of `lines`, from the first on, as one part of a backup
+ * holds: a JSON list of `MessageLine` with its `conversation` and its
+ * `place` in it. Returns how many it took, 4 bytes with the high one
+ * first, then the key of the part, 32 bytes, and then what to upload.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
+ * holds (messaging section 11.1) and for an empty list, and
+ * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
+ */
+    sealLines(lines: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_seal_lines(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(lines, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Opens what [`seal`](Self::seal) made under this name.
  *
  * # Errors
@@ -4004,6 +4394,38 @@ private constructor(pointer: UniffiHandle) {
     );
     try {
         return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The payload of the index of a backup, for
+ * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
+ * `account`, `written_at`, `conversations` and `parts`. A conversation is
+ * its `id` and either the account it is `with` or a `group` with a `name`
+ * and the `others`. A part is a `content_id`, a `key` and a `size`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput),
+ * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
+ * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
+ * for more than one index holds.
+ */
+    writeIndex(index: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_write_index(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(index, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -4557,6 +4979,38 @@ private constructor(pointer: UniffiHandle) {
         FfiConverterSequenceBytes.lower(keep, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceBytes.lower(end, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals an index that [`open_backup`](Self::open_backup) opens, with the
+ * same arguments, to `backup_key`: that of the phrase that takes the
+ * place of this one. The signature of the device stays as it is.
+ *
+ * # Errors
+ *
+ * Those of [`open_backup`](Self::open_backup), and
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a key that does not decode.
+ */
+    resealBackup(sealed: Uint8Array, deviceKey: Uint8Array, account: Uint8Array, now: bigint, backupKey: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_reseal_backup(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(backupKey, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -6180,6 +6634,44 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the draft `requested_post`, 33 bytes, of `account`, 16 bytes,
+ * the side that delivers the part. `received_at` and `manifest_received_at`
+ * are the hub's unsigned word: no record stands beside a post that nobody
+ * published, and the returned post says it was published when the hub
+ * received it. Pin the root key of `account` first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+ * or a manifest without its time or a time without its manifest, then the
+ * errors of collaborations section 10.
+ */
+    verifyDraft(post: Uint8Array, manifest: Uint8Array | undefined, manifestReceivedAt: bigint | undefined, standings: Array<Uint8Array>, requestedPost: Uint8Array, account: Uint8Array, receivedAt: bigint, systemTime: bigint): VerifiedPost /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_draft(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(post, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedPost, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedPost.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies the derivations the hub signed for the images of the post
  * `requested_post`, and returns the smaller versions they list (storage
  * section 9.4), those of one derivation in its order. A derivation that
@@ -6938,6 +7430,9 @@ const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 // FfiConverter for number | undefined
 const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
 
+// FfiConverter for DraftCover | undefined
+const FfiConverterOptionalTypeDraftCover = new FfiConverterOptional(FfiConverterTypeDraftCover);
+
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
@@ -7041,8 +7536,14 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_messenger_open() !== 23327) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_messenger_open");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_accounts() !== 14349) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_accounts");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_answered() !== 1104) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_answered");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_attach() !== 38064) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_attach");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_change() !== 35340) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_change");
@@ -7053,20 +7554,35 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check() !== 52780) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 24392) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check_name() !== 2005) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check_name");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 12962) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_create");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_devices");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 480) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_enclose() !== 39564) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_enclose");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 60168) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt_name() !== 6381) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt_name");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_expel() !== 61292) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_expel");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_forget() !== 17171) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_forget");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_hide() !== 19486) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_hide");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_invite() !== 41752) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_invite");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_learn() !== 17204) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_learn");
@@ -7077,11 +7593,20 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_listed() !== 1229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_listed");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_open_lines() !== 12640) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_open_lines");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_plaintext() !== 36243) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_plaintext");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_prepare() !== 31813) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_prepare");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 22868) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 27148) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_process");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_read_index() !== 25147) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_read_index");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 64433) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_refresh");
@@ -7092,14 +7617,23 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 45149) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_request");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_reveal() !== 33765) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_reveal");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_saved() !== 58752) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_saved");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_seal() !== 46245) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_seal");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_seal_lines() !== 52645) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_seal_lines");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_unseal() !== 41762) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_unseal");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_write_index() !== 25948) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_write_index");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_objectcheck_new() !== 1239) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_objectcheck_new");
@@ -7160,6 +7694,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_replace_lost() !== 45374) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_replace_lost");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_reseal_backup() !== 60547) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_reseal_backup");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_reservation_body() !== 3667) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_reservation_body");
@@ -7296,6 +7833,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation() !== 64398) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft() !== 10076) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");
     }
@@ -7335,6 +7875,7 @@ export default Object.freeze({
     FfiConverterTypeCollaborationTerms,
     FfiConverterTypeDerivedObject,
     FfiConverterTypeDraftBlock,
+    FfiConverterTypeDraftCover,
     FfiConverterTypeDraftFault,
     FfiConverterTypeDraftImage,
     FfiConverterTypeDraftSound,

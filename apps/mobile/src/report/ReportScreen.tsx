@@ -16,7 +16,7 @@ import { mayHaveArrived, messageOf, type ReportField } from "../session/problems
 import {
   asksIdentity,
   CATEGORIES,
-  CATEGORY_ORDER,
+  categoriesFor,
   changed,
   EMPTY_DRAFT,
   formAfter,
@@ -51,6 +51,8 @@ export function ReportScreen({
   begins,
   onLeave,
   actsFor,
+  choose,
+  after,
 }: {
   api: Pick<AccountApi, "reportPost">;
   subject: Subject;
@@ -62,6 +64,10 @@ export function ReportScreen({
   onLeave?: () => void;
   /** Says for which organisation the person reports, if they do; the words then are about that. */
   actsFor?: ReactNode;
+  /** What the person chooses of `subject`, above the reasons. They call `changed` with each choice, which takes the tick of good faith away. */
+  choose?: (form: { readonly sending: boolean; readonly changed: () => void }) => ReactNode;
+  /** What to do next, under the confirmation. */
+  after?: ReactNode;
 }) {
   const intl = useIntl();
   const words = actsFor === undefined ? SUBJECT_WORDS[subject.kind] : VOICE_WORDS;
@@ -161,6 +167,7 @@ export function ReportScreen({
                   { reportId: form.receipt.report_id },
                 )}
               </Text>
+              {after}
             </>
           )}
         </Panel>
@@ -169,7 +176,7 @@ export function ReportScreen({
   }
 
   const sending = form.kind === "sending";
-  const missing = missingIn(draft);
+  const missing = missingIn(subject, draft);
   const problem = form.kind === "open" ? form.problem : null;
   const refused = (field: ReportField) =>
     problem?.kind === "report_field" && problem.field === field
@@ -181,6 +188,7 @@ export function ReportScreen({
     (room.kind === "over"
       ? intl.formatMessage({ id: "report.over" }, { over: room.over })
       : undefined);
+  const messagesError = refused("messages");
   const goodFaithError = refused("good_faith");
   const nameError = refused("name");
   const emailError = refused("email");
@@ -220,11 +228,17 @@ export function ReportScreen({
         {actsFor}
         <Text>{intl.formatMessage({ id: words.intro })}</Text>
         {words.notice !== undefined && <Text>{intl.formatMessage({ id: words.notice })}</Text>}
+        {choose?.({ sending, changed: () => change({ goodFaith: false }) })}
+        {messagesError !== undefined && (
+          <View ref={keep("messages")} tabIndex={-1}>
+            <Text>{messagesError}</Text>
+          </View>
+        )}
         <Choices
           testID="report-category"
           question={intl.formatMessage({ id: "report.categoryQuestion" })}
         >
-          {CATEGORY_ORDER.map((category) => (
+          {categoriesFor(subject).map((category) => (
             <PillButton
               key={category}
               variant={draft.category === category ? "primary" : "outline"}

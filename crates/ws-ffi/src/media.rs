@@ -122,6 +122,20 @@ pub struct DraftSound {
     pub duration_millis: u32,
     /// The title, never empty.
     pub title: String,
+    /// The picture beside it, if it has one.
+    pub cover: Option<DraftCover>,
+}
+
+/// The cover of a file of sound: a JPEG of any shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct DraftCover {
+    /// The content id of the JPEG, 33 bytes.
+    pub content_id: Vec<u8>,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The alt text, empty for none.
+    pub alt_text: String,
 }
 
 /// One block of a draft.
@@ -144,7 +158,7 @@ pub enum DraftBlock {
         /// The video.
         video: DraftVideo,
     },
-    /// An audio block, without a cover.
+    /// An audio block, with its cover if it has one.
     Sound {
         /// The file of sound.
         sound: DraftSound,
@@ -302,8 +316,10 @@ pub(crate) fn build(
                 Block::Video(block)
             }
             DraftBlock::Sound { sound } => {
-                let (entry, block) = sound_entry(sound).map_err(DraftFault::at(i))?;
-                add(&mut originals, entry).map_err(DraftFault::at(i))?;
+                let (entries, block) = sound_entries(sound).map_err(DraftFault::at(i))?;
+                for entry in entries {
+                    add(&mut originals, entry).map_err(DraftFault::at(i))?;
+                }
                 Block::Audio(block)
             }
         };
@@ -386,6 +402,15 @@ fn original(content_id: &[u8], size: u64, media_type: MediaType) -> Result<Objec
     )?)
 }
 
+/// The manifest entry of a poster or a cover.
+fn picture(content_id: &[u8], size: u64) -> Result<ObjectEntry> {
+    let entry = original(content_id, size, MediaType::Jpeg)?;
+    if size > HUB_IMAGE_MAX_BYTES {
+        return Err(ErrorCode::OverLimit.into());
+    }
+    Ok(entry)
+}
+
 /// The two originals of `video`, the file and the poster, and the block.
 pub(crate) fn video_entries(video: &DraftVideo) -> Result<([ObjectEntry; 2], VideoBlock)> {
     let side = |pixels: u32| {
@@ -393,10 +418,7 @@ pub(crate) fn video_entries(video: &DraftVideo) -> Result<([ObjectEntry; 2], Vid
         pixels.ok_or(ErrorCode::InvalidInput)
     };
     let file = original(&video.content_id, video.size, MediaType::Mp4)?;
-    let poster = original(&video.poster, video.poster_size, MediaType::Jpeg)?;
-    if video.poster_size > HUB_IMAGE_MAX_BYTES {
-        return Err(ErrorCode::OverLimit.into());
-    }
+    let poster = picture(&video.poster, video.poster_size)?;
     let block = VideoBlock::new(
         file.id(),
         [side(video.width)?, side(video.height)?],
@@ -410,12 +432,17 @@ pub(crate) fn video_entries(video: &DraftVideo) -> Result<([ObjectEntry; 2], Vid
     Ok(([file, poster], block))
 }
 
-/// The original of `sound` and the block.
-fn sound_entry(sound: &DraftSound) -> Result<(ObjectEntry, AudioBlock)> {
+/// The originals of `sound`, the file and its cover, and the block.
+fn sound_entries(sound: &DraftSound) -> Result<(Vec<ObjectEntry>, AudioBlock)> {
     let entry = original(&sound.content_id, sound.size, MediaType::AudioMp4)?;
     let duration = NonZeroU32::new(sound.duration_millis).ok_or(ErrorCode::InvalidInput)?;
     let block = AudioBlock::new(entry.id(), duration, &sound.title)?;
-    Ok((entry, block))
+    let Some(cover) = &sound.cover else {
+        return Ok((vec![entry], block));
+    };
+    let shown = picture(&cover.content_id, cover.size)?;
+    let block = block.with_cover(shown.id(), &cover.alt_text)?;
+    Ok((vec![entry, shown], block))
 }
 
 /// The originals of `built` with `provider` as their one location, for a

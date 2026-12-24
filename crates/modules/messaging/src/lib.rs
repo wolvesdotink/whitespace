@@ -52,6 +52,7 @@ use ws_core::{
 
 pub use error::Code;
 pub use group_routes::GROUP_BODY_LIMIT;
+pub use groups::ConversationRecords;
 pub use store::{
     MAX_DEVICES_PER_ACCOUNT, MAX_KEY_PACKAGE_SIZE, MAX_PACKAGES_PER_DEVICE,
     MAX_PACKAGES_PER_REQUEST,
@@ -104,6 +105,16 @@ impl Module for Messaging {
             ),
             Migration::new(8, "fetches", include_str!("../migrations/0008_fetches.sql")),
             Migration::new(9, "founder", include_str!("../migrations/0009_founder.sql")),
+            Migration::new(
+                10,
+                "invited",
+                include_str!("../migrations/0010_invited.sql"),
+            ),
+            Migration::new(
+                11,
+                "group room",
+                include_str!("../migrations/0011_group_room.sql"),
+            ),
         ]
     }
 

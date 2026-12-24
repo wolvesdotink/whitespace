@@ -123,18 +123,19 @@ use ws_protocol::{AccountId, ContentId};
 
 pub use routes::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
-    CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
-    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView,
-    EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView, NamedContent, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewOrder, NewRemoval,
-    NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
-    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport, ReplacingRemoval,
-    ReportCode, ReportReceived, ReportView, ReporterRecord, ReviewStatement, Statement,
-    StatementList, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
-    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
+    CaseMessage, CaseMessages, CaseOrganisation, CaseOrganisationState, CasePictures, CasePost,
+    CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseProject, CaseRequest,
+    CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
+    CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView,
+    NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
+    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView,
+    OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport,
+    OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage,
+    ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
+    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, TransparencyDraft,
+    TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -221,6 +222,9 @@ closed_set! {
         Privacy = "privacy",
         /// Spam.
         Spam = "spam",
+        /// An advertisement without the label that its author owes it. Meant
+        /// for a post or a story.
+        UnlabelledAd = "unlabelled_ad",
         /// Anything else.
         Other = "other",
     }
@@ -242,6 +246,7 @@ impl Category {
             | Category::IntellectualProperty
             | Category::Privacy
             | Category::Spam
+            | Category::UnlabelledAd
             | Category::Other => false,
         }
     }
@@ -278,6 +283,12 @@ closed_set! {
         Removed = "removed",
         /// The post stays, without the topic its author gave it.
         TopicRemoved = "topic_removed",
+        /// The post or story stays, with the hub's mark that it is an
+        /// advertisement without its author's label.
+        MarkedAsAd = "marked_as_ad",
+        /// A case of messages: the hub cannot take them back, and tells their
+        /// author that they broke the law or a rule.
+        Warned = "warned",
         /// An appeal case: the reviewer was wrong and the comment is
         /// published.
         AppealUpheld = "appeal_upheld",
@@ -486,6 +497,9 @@ closed_set! {
         /// What one side wrote in a request to work together, by the words it
         /// had when the case opened.
         Request = "request",
+        /// Messages that its author sent to a conversation, as a member of it
+        /// handed them over.
+        Messages = "messages",
     }
 }
 
@@ -537,6 +551,20 @@ impl ContentCases for Cases {
     }
 }
 
+/// Those of `ids` that a case still needs as the sealed photo of a reported
+/// message. The hub's own storage keeps them, for nobody but the moderators,
+/// also when the lease of their sender ended. A plain read on `conn`.
+///
+/// # Errors
+///
+/// The error of the database.
+pub async fn photos_needed(
+    conn: &mut PgConnection,
+    ids: &[ContentId],
+) -> Result<Vec<ContentId>, sqlx::Error> {
+    store::photos_needed(conn, ids).await
+}
+
 /// How long the hub keeps the name and email address of a report of illegal
 /// content after the last decision about it. The worker sets it in the app's
 /// state, and without one the default holds.
@@ -574,9 +602,9 @@ pub const NOTICE_WAITS_SECS: i64 = 28 * 86_400;
 
 /// One round of the task: clears the name and email address of the reports
 /// whose [`ContactRetention`] is over, and returns how many. Also forgets who
-/// owned an organisation at a removal that can no longer be contested, and lets
-/// what a removal of terrorist content kept go once its time is over. Lets the
-/// authors read the removals that waited for [`NOTICE_WAITS_SECS`]. The worker
+/// owned an organisation at a removal that can no longer be contested, and drops
+/// reported messages that no decision needs any more. Lets what a removal of
+/// terrorist content kept go once its time is over, and lets the authors read the removals that waited for [`NOTICE_WAITS_SECS`]. The worker
 /// runs it every hour.
 ///
 /// # Errors
@@ -596,6 +624,9 @@ pub async fn clear_contacts_now(state: &AppState) -> Result<u64, String> {
         .map_err(|failure| error::loggable(&failure))?;
     let delisting = state.media_delisting().ok_or("no delist list is wired")?;
     store::clear_preserved(state.pool(), delisting)
+        .await
+        .map_err(|failure| error::loggable(&failure))?;
+    store::drop_unneeded(state.pool())
         .await
         .map_err(|failure| error::loggable(&failure))?;
     store::clear_contacts(state.pool(), i64::from(keep.days).saturating_mul(86_400))
@@ -848,6 +879,31 @@ impl Module for Moderation {
                 42,
                 "the topic a decision takes off a post",
                 include_str!("../migrations/0042_topic_removed.sql"),
+            ),
+            Migration::new(
+                43,
+                "cases of messages",
+                include_str!("../migrations/0043_message_cases.sql"),
+            ),
+            Migration::new(
+                44,
+                "warnings",
+                include_str!("../migrations/0044_warnings.sql"),
+            ),
+            Migration::new(
+                45,
+                "message answers story",
+                include_str!("../migrations/0045_message_answers_story.sql"),
+            ),
+            Migration::new(
+                46,
+                "photos of reported messages",
+                include_str!("../migrations/0046_message_photos.sql"),
+            ),
+            Migration::new(
+                47,
+                "the mark of an undisclosed advertisement",
+                include_str!("../migrations/0047_marked_as_ad.sql"),
             ),
         ]
     }

@@ -321,10 +321,10 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
-use crate::ordering::{OrderingInput, PostAttributes, Rule, Topic};
+use crate::ordering::{OrderingInput, PostAttributes, Rule};
 use crate::routes::{MAX_HIGHLIGHTS, PostReaders};
 use crate::text;
-use ws_core::HubRecordSigner;
+use ws_core::{HubRecordSigner, Topic};
 
 mod explore;
 mod places;
@@ -354,6 +354,8 @@ pub(crate) enum Outcome {
     /// The hub had published the post before. This is the record it
     /// signed then.
     Existing(Vec<u8>),
+    /// The hub may publish the draft now. It did not.
+    Draft,
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
@@ -386,6 +388,7 @@ pub(crate) struct ServedPost {
     /// Where it shows, for anybody but its author the public places alone.
     pub(crate) places: Places,
     pub(crate) topic: Option<Topic>,
+    pub(crate) marked_as_ad: bool,
     /// Who reads it, in the author's own list alone.
     pub(crate) readers: Option<PostReaders>,
 }
@@ -635,6 +638,10 @@ async fn told(state: &AppState, conn: &mut PgConnection, case: &[u8]) -> Result<
 /// request's signature again. A retry returns before anything is written,
 /// so it never replaces the stored request.
 ///
+/// Without `media_key` the post is a draft: it passes the same checks, with
+/// one reading of the clock as both times and without the counter, and nothing
+/// is published.
+///
 /// The caller compared the post id in the request with the envelope's
 /// content id and parsed the envelope before.
 #[expect(
@@ -646,7 +653,7 @@ pub(crate) async fn publish(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    media_key: &dyn HubRecordSigner,
+    media_key: Option<&dyn HubRecordSigner>,
     asked: &SignedRequest,
     signed: &SignedPost,
     wanted: Option<Places>,
@@ -787,6 +794,23 @@ pub(crate) async fn publish(
     let received_at = directory.peek_hub_clock(&mut tx).await?;
     hook!(env, PublishChecked);
 
+    // The checks with the time, and the first fault in the protocol's order.
+    let late = |now: UnixTime| {
+        let (standing, manifest) = (standing.as_ref(), manifest.as_ref());
+        if !check::timed(&post, manifest, standing, &media, received_at, now) {
+            return None;
+        }
+        Some(
+            match check::verify(signed, standing, &media, &account, received_at, now) {
+                Err(failure) => failure,
+                Ok(_) => Failure::Internal("a post the timed checks refused passed them all"),
+            },
+        )
+    };
+    let Some(media_key) = media_key else {
+        return late(received_at).map_or(Ok(Outcome::Draft), Err);
+    };
+
     // The serialized section: the counter row, held until the commit, and
     // the publication time read after it, stored, and never before the
     // receipt time. Nor before the manifest's (section 12.2): the media
@@ -806,26 +830,7 @@ pub(crate) async fn publish(
         Media::None | Media::Missing(_) => None,
     };
     hook!(env, PublishLocked);
-    if check::timed(
-        &post,
-        manifest.as_ref(),
-        standing.as_ref(),
-        &media,
-        received_at,
-        now,
-    ) {
-        // The full check in the protocol's order names the first fault.
-        let failure = match check::verify(
-            signed,
-            standing.as_ref(),
-            &media,
-            &account,
-            received_at,
-            now,
-        ) {
-            Err(failure) => failure,
-            Ok(_) => Failure::Internal("a post the timed checks refused passed them all"),
-        };
+    if let Some(failure) = late(now) {
         tx.commit().await?;
         return Err(failure);
     }
@@ -1255,7 +1260,7 @@ pub(crate) async fn delete_row(
              withheld_by = NULL, delete_on_lift = false, kept = false,
              organisation = NULL, project = NULL, placed_with = NULL, highlight = false,
              topic = NULL,
-             topics_removed = '{}'
+             topics_removed = '{}', marked_as_ad = false
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -1319,6 +1324,7 @@ pub(crate) struct Row {
     pub(crate) manifest: Option<ServedManifest>,
     pub(crate) places: Places,
     pub(crate) topic: Option<Topic>,
+    pub(crate) marked_as_ad: bool,
 }
 
 type DbRow = (
@@ -1337,6 +1343,7 @@ type DbRow = (
     bool,
     bool,
     Option<String>,
+    bool,
 );
 
 /// The columns of a [`DbRow`], as a literal for `concat!`.
@@ -1344,7 +1351,7 @@ macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
                 signer_key_id, record, manifest_id, organisation, project, on_timeline,
-                highlight, author_left, topic
+                highlight, author_left, topic, marked_as_ad
          FROM posts.posts"
     };
 }
@@ -1366,6 +1373,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         highlight,
         author_left,
         topic,
+        marked_as_ad,
     ) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
     Ok(Row {
@@ -1381,6 +1389,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         manifest: None,
         places: Places::from_db((organisation, project, on_timeline, highlight, author_left))?,
         topic: topic_from_db(topic),
+        marked_as_ad,
     })
 }
 
@@ -1588,6 +1597,7 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                     .collect(),
                 places: row.places,
                 topic: row.topic,
+                marked_as_ad: row.marked_as_ad,
                 readers: None,
             })
         })
@@ -1739,7 +1749,8 @@ macro_rules! page_sql {
         concat!(
             "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
-                p.organisation, p.project, p.on_timeline, p.highlight, p.author_left, p.topic
+                p.organisation, p.project, p.on_timeline, p.highlight, p.author_left, p.topic,
+                p.marked_as_ad
          FROM (SELECT r.* FROM (",
             page_sql!(@read "$1", $of_account),
             " UNION ALL ",
@@ -2246,16 +2257,18 @@ pub(crate) async fn held(
 ) -> Result<Option<HeldPost>, Failure> {
     let row: Option<HeldRow> = sqlx::query_as(
         "SELECT withheld_by IS NOT NULL, delete_on_lift, kept, envelope, record, signer_key_id,
-                media_key_id, manifest_id, CASE WHEN withheld_by IS NULL AND NOT kept THEN topic END
+                media_key_id, manifest_id, CASE WHEN withheld_by IS NULL AND NOT kept THEN topic END,
+                marked_as_ad
          FROM posts.posts WHERE post_id = $1 AND NOT deleted",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((withheld, deleted, kept, envelope, record, signer, media_key, manifest, topic)) = row
-    else {
+    let Some(row) = row else {
         return Ok(None);
     };
+    let (withheld, deleted, kept, envelope, record, signer, media_key, manifest, topic, marked) =
+        row;
     let manifest = match manifest.as_deref().map(text::post_id_from_db).transpose()? {
         Some(id) => HeldManifest::read(manifests, conn, id).await?,
         None => None,
@@ -2268,6 +2281,7 @@ pub(crate) async fn held(
             (false, _) => PostStanding::Published,
         },
         topic,
+        marked_as_ad: marked,
         envelope,
         record,
         signer_key_id: text::key_id_from_db(&signer)?,
@@ -2278,8 +2292,8 @@ pub(crate) async fn held(
 
 /// A row of a post that is not deleted: whether a decision withholds it and
 /// whether its author deleted it since, whether only a case keeps it, its
-/// envelope, record, signer, media key and manifest id, and the topic a decision
-/// can take off it.
+/// envelope, record, signer, media key and manifest id, the topic a decision
+/// can take off it, and whether it has the hub's mark.
 type HeldRow = (
     bool,
     bool,
@@ -2290,7 +2304,42 @@ type HeldRow = (
     Vec<u8>,
     Option<Vec<u8>>,
     Option<String>,
+    bool,
 );
+
+/// Marks the post as an advertisement, or takes the mark off, see
+/// [`ws_core::PublishedPosts::mark_as_ad`].
+pub(crate) async fn mark_as_ad(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    marked: bool,
+) -> Result<bool, Failure> {
+    lock_post(conn, post_id).await?;
+    let envelope: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT envelope FROM posts.posts
+         WHERE post_id = $1 AND NOT deleted AND marked_as_ad <> $2
+               AND NOT ($2 AND (kept OR withheld_by IS NOT NULL))",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(marked)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(envelope) = envelope else {
+        return Ok(false);
+    };
+    let post = SignedPost::from_bytes(&envelope)
+        .and_then(|signed| signed.read_stored())
+        .map_err(|_| Failure::Internal("a stored post does not parse"))?;
+    if marked && post.paid_partnership() {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE posts.posts SET marked_as_ad = $2 WHERE post_id = $1")
+        .bind(&post_id.to_bytes()[..])
+        .bind(marked)
+        .execute(&mut *conn)
+        .await?;
+    Ok(true)
+}
 
 /// Withholds the post `post_id` for the decision of the case `case_id`,
 /// on the caller's transaction: no route serves it and [`lock_published`]
@@ -2489,6 +2538,8 @@ pub(crate) struct ExportRow {
     pub(crate) places: Option<String>,
     /// The topic it has, `None` for a deleted post.
     pub(crate) topic: Option<Topic>,
+    /// Whether it has the hub's mark, false for a deleted post.
+    pub(crate) marked_as_ad: bool,
 }
 
 /// The columns that [`export_row`] reads, as a literal for `concat!`.
@@ -2508,7 +2559,8 @@ macro_rules! select_export {
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
                     'on_timeline', on_timeline, 'highlight', highlight, 'author_left', author_left AND project IS NOT NULL,
                     'request', placed_with::json)::text END AS places,
-                CASE WHEN NOT kept THEN topic END AS topic
+                CASE WHEN NOT kept THEN topic END AS topic,
+                marked_as_ad AND NOT kept AS marked_as_ad
          FROM posts.posts"
     };
 }
@@ -2585,6 +2637,7 @@ fn export_row(db: &PgRow) -> Result<ExportRow, Failure> {
         request,
         places: db.try_get("places")?,
         topic: topic_from_db(db.try_get("topic")?),
+        marked_as_ad: db.try_get("marked_as_ad")?,
     })
 }
 

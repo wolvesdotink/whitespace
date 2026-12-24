@@ -6,11 +6,14 @@ import { type ApiClient, type components, createApiClient } from "@whitespace/ap
 import {
   loadSession,
   MemorySecretStore,
+  StaffClient,
+  type StaffKey,
   type StaffSigner,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
 import { type Author, authorOf } from "@whitespace/crypto/test-author";
 import { hubRoutes } from "../../hubProxy";
+import type { Stack } from "../harness/stack";
 
 const routes = hubRoutes();
 
@@ -226,6 +229,15 @@ export async function ownAuthor(
   const session = await loadSession(crypto, store, Buffer.from(hub.hubRootKey, "base64url"));
   if (session === null) throw new Error("the app's account record holds no session");
   return authorOf(crypto, hub.hubUrl, session);
+}
+
+/** The hub's first owner, who moderates, and how they sign. */
+export function ownerOf(stack: Stack, ownerKey: StaffKey) {
+  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
+  const hubRootKey = Buffer.from(stack.hubRootKey, "base64url");
+  const signer = ownerKey.staffSigner({ hubRootKey, staffId: stack.firstOwner });
+  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
+  return { owner, signer };
 }
 
 /**

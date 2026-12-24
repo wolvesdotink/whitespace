@@ -219,6 +219,11 @@ const LATER = 32_000_000_000;
 it.each([
   ["account_closed", { account_closed: "grave" }, /^A moderator closed your account/],
   ["account_suspended", { suspended_until: LATER }, /^A moderator suspended your account until/],
+  [
+    "account_suspended",
+    { suspended_until: LATER, outcome: "warned", content: { kind: "messages", author: OWN } },
+    /^A moderator suspended your account until/,
+  ],
 ] as const)("says %s once, at the top, and keeps the text", async (code, more, words) => {
   const memory = memoryApi({ statements: [decision({}), decision(more)] });
   const { draft } = storesFor(memory.api);

@@ -43,19 +43,21 @@ import { useStanding } from "./standing";
 import { VoiceChoice } from "./VoiceChoice";
 import { languagesOf } from "./voices";
 
-const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
-  {
-    network: "compose.wait.network",
-    rate_limited: "compose.wait.rateLimited",
-    unavailable: "compose.wait.unavailable",
-    node_off: "compose.wait.nodeOff",
-    node_full: "compose.wait.nodeFull",
-    node_slow: "compose.wait.nodeSlow",
-    upload_running: "compose.wait.uploadRunning",
-    unexpected: "compose.wait.unexpected",
-    in_flight: "compose.wait.inFlight",
-    scan_pending: "compose.wait.scan",
-  };
+export const WAIT_REASONS: Record<
+  Extract<Draft["publishing"], { kind: "waiting" }>["reason"],
+  MessageId
+> = {
+  network: "compose.wait.network",
+  rate_limited: "compose.wait.rateLimited",
+  unavailable: "compose.wait.unavailable",
+  node_off: "compose.wait.nodeOff",
+  node_full: "compose.wait.nodeFull",
+  node_slow: "compose.wait.nodeSlow",
+  upload_running: "compose.wait.uploadRunning",
+  unexpected: "compose.wait.unexpected",
+  in_flight: "compose.wait.inFlight",
+  scan_pending: "compose.wait.scan",
+};
 
 const FAULTS: Record<PhotoFault, MessageId> = {
   metadata: "compose.photo.fault.metadata",
@@ -455,6 +457,17 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     setFocusNext("recording:card");
   };
 
+  const pickCover = async (kit: NonNullable<AccountApi["photos"]>) => {
+    if (picking.current) return;
+    picking.current = true;
+    const [picked] = await kit.pick(false).finally(() => {
+      picking.current = false;
+    });
+    if (picked === undefined) return;
+    void draft.addCover(picked);
+    setFocusNext("recording:card");
+  };
+
   // Stop is there while no signed post exists; once one may be at the hub,
   // only sending it again or giving it up ("Edit the post") goes on.
   const signed = state.pending === "signed";
@@ -763,6 +776,16 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
               draft.removeRecording();
               setFocusNext("addRecording");
             }}
+            {...(kit !== undefined && {
+              cover: {
+                onAdd: () => void pickCover(kit),
+                onAlt: (text) => draft.setCoverAlt(text),
+                onRemove: () => {
+                  draft.removeCover();
+                  setFocusNext("recording:card");
+                },
+              },
+            })}
             cardRef={focusRef("recording:card")}
           />
         )}

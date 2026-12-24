@@ -196,7 +196,11 @@ async fn register(setup: &Setup, device: &Device, bytes: &[u8]) {
 /// forwarded address and the client address of the connection.
 async fn download(setup: &Setup, reader: &Device, id: ContentId) -> Vec<u8> {
     let path = format!("{STORAGE_PATH}/v1/objects/{}", id.to_text());
-    let mut request = setup.signed(reader, "GET", &path, "");
+    download_at(setup, reader, &path).await
+}
+
+async fn download_at(setup: &Setup, reader: &Device, path: &str) -> Vec<u8> {
+    let mut request = setup.signed(reader, "GET", path, "");
     let headers = request.headers_mut();
     headers.insert("x-forwarded-for", HeaderValue::from_static(READER_ADDRESS));
     headers.insert(
@@ -279,17 +283,21 @@ async fn usage_reaches_its_owner_and_never_names_the_reader(pool: PgPool) {
     ]);
     let before = scan(&pool, &needles).await;
 
-    // The first step of the task took the start reading. Two reads, then
-    // ten minutes of the provider's clock.
+    // The first step of the task took the start reading. Two reads and one
+    // that asks to count for no account, then ten minutes of the provider's
+    // clock.
     assert_eq!(download(setup, &reader, id).await, bytes);
     assert_eq!(download(setup, &reader, id).await, bytes);
+    let object = format!("{STORAGE_PATH}/v1/objects/{}", id.to_text());
+    let unattributed = format!("{object}?attribution=none");
+    assert_eq!(download_at(setup, &reader, &unattributed).await, bytes);
     let start = clock.now();
     clock.advance(600);
     let metered = hosted
         .meter_now()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(metered.served_bytes, 600_000);
+    assert_eq!(metered.served_bytes, 900_000, "the platform counts all");
     assert_eq!(metered.interval, Some((start, clock.now())));
     run_outbox(&pool).await;
 

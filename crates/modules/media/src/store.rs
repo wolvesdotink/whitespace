@@ -74,7 +74,15 @@
 //!   provider, 4, 5. The grants the hub signs for derived objects take 2
 //!   and then 4.
 //! - A grant: the transaction-scoped advisory lock of the account's grant
-//!   issuance, which only a grant takes, then 2, then 4, then 5.
+//!   issuance, which only a grant and a backup take, then 2, then 4, then 5. For an
+//!   attachment ([`attachments`]) 1 (exclusive) of its content id comes before
+//!   them, and its lease between 2 and 4. Ending one takes 1, 2, 4, 5, and
+//!   renewing it 1, the lease, 4, 5. The messaging module's rows are read
+//!   without a lock.
+//! - A backup of messages ([`backups`]), and the deletion of all: the advisory
+//!   lock that a grant takes first, then 2, 4, 5. Under 5 a backup first takes
+//!   the rows of the parts it names, shared, in the order of the content ids.
+//!   A renewal that would end a part takes that part's row and no other.
 //! - The identity module takes reservation rows, then 3, shared or
 //!   exclusive, then 4, and nothing after 4 that another transaction holds
 //!   while it waits. A revocation takes its key's row exclusively, then
@@ -380,6 +388,8 @@
 //! keeps the account's objects until their leases end, since the hub
 //! stops renewing them; it learns nothing else of the deletion.
 
+pub(crate) mod attachments;
+pub(crate) mod backups;
 mod derivation;
 pub(crate) mod nodes;
 pub(crate) mod photos;
@@ -665,7 +675,8 @@ pub(crate) async fn grant(
     let directory = crate::routes::directory(acting.state)?;
     let media_type = MediaType::from_code(request.media_type)
         .map_err(|_| Failure::refuse(Code::Malformed, "media_type 0 is invalid."))?;
-    if !media_type.is_known() {
+    // A sealed attachment needs a conversation: `attachments::attach`.
+    if !media_type.is_known() || media_type == MediaType::Sealed {
         return Err(Failure::protocol(ws_protocol::Error::UnknownMediaType));
     }
     let role = ObjectRole::from_code(request.role)
@@ -698,44 +709,75 @@ pub(crate) async fn grant(
     };
 
     let mut tx = begin(pool).await?;
-    // Grants of one account are issued one at a time, so the count of
-    // open grants below holds across processes.
-    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
-        .bind(GRANT_LOCK_CLASS)
-        .bind(account_lock_key(&account))
-        .execute(&mut *tx)
-        .await?;
+    lock_issuance(&mut tx, &account).await?;
     // A grant of a deleted account would let an upload through at the
     // provider until it expired: the erasure revokes only the grants it
     // finds, so none may be added after it.
     acting.lock(&mut tx).await?;
     let issued_at = directory.hub_clock(&mut tx).await?;
+    if let Err(refused) = refuse_many_open(&mut tx, &account, issued_at).await {
+        // The refusal acted on the clock reading, which hub_clock stored.
+        tx.commit().await?;
+        return Err(refused);
+    }
+    let issued = issue(
+        &mut tx,
+        hosted,
+        (provider, account, acting.asking_key(hosted)),
+        (request.object, request.size, media_type),
+        issued_at,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(issued)
+}
+
+/// Makes the grants of `account` go one at a time until the end of the
+/// transaction, so that [`refuse_many_open`] holds across processes.
+async fn lock_issuance(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(GRANT_LOCK_CLASS)
+        .bind(account_lock_key(account))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Refuses an account that holds [`MAX_OPEN_GRANTS`] at `now`.
+async fn refuse_many_open(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    now: UnixTime,
+) -> Result<(), Failure> {
     let open: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM media.grants WHERE account = $1 AND expires_at > $2",
     )
     .bind(&account.as_bytes()[..])
     .bind(db_time(UnixTime::from_secs(
-        issued_at.as_secs().saturating_sub(SKEW),
+        now.as_secs().saturating_sub(SKEW),
     ))?)
-    .fetch_one(&mut *tx)
+    .fetch_one(conn)
     .await?;
     if open >= MAX_OPEN_GRANTS {
-        // The refusal acted on the clock reading, which hub_clock stored.
-        tx.commit().await?;
         return Err(Failure::refuse(
             Code::RateLimited,
             "The account holds as many unexpired upload grants as it may.",
         ));
     }
-    let asking_key = acting.asking_key(hosted);
-    let issued = sign_grant(
-        hosted,
-        provider,
-        account,
-        asking_key,
-        (request.object, request.size, media_type),
-        issued_at,
-    )?;
+    Ok(())
+}
+
+/// Signs a grant that `key` of `account` asked for and records it. The caller
+/// holds [`lock_issuance`], the standing of the account and the hub clock.
+async fn issue(
+    conn: &mut PgConnection,
+    hosted: &HostedMedia,
+    (provider, account, key): (ProviderId, AccountId, KeyId),
+    (object, size, media_type): (ContentId, u64, MediaType),
+    issued_at: UnixTime,
+) -> Result<IssuedGrant, Failure> {
+    let what = (object, size, media_type);
+    let issued = sign_grant(hosted, provider, account, key, what, issued_at)?;
     sqlx::query(
         "INSERT INTO media.grants (grant_id, account, device_key_id, provider_id, content_id,
                                    size, media_type, issued_at, expires_at)
@@ -743,17 +785,16 @@ pub(crate) async fn grant(
     )
     .bind(&issued.id.as_bytes()[..])
     .bind(&account.as_bytes()[..])
-    .bind(&asking_key.as_bytes()[..])
+    .bind(&key.as_bytes()[..])
     .bind(&provider.as_bytes()[..])
-    .bind(&request.object.to_bytes()[..])
-    .bind(text::u64_to_db(request.size)?)
+    .bind(&object.to_bytes()[..])
+    .bind(text::u64_to_db(size)?)
     .bind(i32::from(media_type.code()))
     .bind(db_time(issued_at)?)
     .bind(db_time(issued.expires_at)?)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    record_at_provider(&mut tx, &provider, &[request.object]).await?;
-    tx.commit().await?;
+    record_at_provider(conn, &provider, &[object]).await?;
     Ok(issued)
 }
 
@@ -2684,9 +2725,10 @@ fn released_before(clock: UnixTime) -> i64 {
 /// finds it no longer live end that. The objects of a story it names until
 /// the stories module released the manifest after the story's end, and at
 /// most [`STORY_RELEASE_SECS`], so that the bytes a case needs outlast the
-/// time between the two. Also the previews the hub keeps
-/// ([`previews`]), what a removal keeps ([`preserved`]) and the pictures of
-/// pages ([`pictures`]). A plain read on `conn`, the provider's own connection.
+/// time between the two. Also the previews the hub keeps ([`previews`]), what
+/// a removal keeps ([`preserved`]), the pictures of pages ([`pictures`]) and
+/// the attachments whose leases it renews ([`attachments`]). A plain read on
+/// `conn`, the provider's own connection.
 pub fn renewed_objects<'c>(
     conn: &'c mut PgConnection,
     provider: ProviderId,
@@ -2702,7 +2744,9 @@ pub fn renewed_objects<'c>(
             still_needed!(),
             " UNION SELECT content_id FROM media.previews WHERE content_id = ANY($1)
               UNION SELECT content_id FROM media.preserved WHERE content_id = ANY($1)
-              UNION SELECT content_id FROM media.pictures WHERE kept AND content_id = ANY($1)"
+              UNION SELECT content_id FROM media.pictures WHERE kept AND content_id = ANY($1)
+              UNION SELECT content_id FROM media.attachments
+              WHERE content_id = ANY($1) AND ended_at IS NULL"
         ))
         .bind(&keys)
         .bind(&provider.as_bytes()[..])
@@ -3044,8 +3088,9 @@ async fn renew_one(
 ///    the account from the provider's rows. With no provider state in the
 ///    database it does nothing.
 /// 3. The account's scans of videos that have no verdict, its grant rows,
-///    its row of `media.node_accounts`, the pictures of its page, and its id
-///    on those it set for other pages. A scan under way stores nothing
+///    its row of `media.node_accounts`, the pictures of its page, its id on
+///    those it set for other pages, its attachments, and its backups. The
+///    provider refuses a renewal of an attachment after step 2. A scan under way stores nothing
 ///    more: the standing refuses it. The record of a node the account was
 ///    connected to names no account and goes by [`nodes::drop_unused`].
 ///
@@ -3120,6 +3165,8 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         "DELETE FROM media.node_accounts WHERE account = $1",
         "DELETE FROM media.pictures WHERE page = $1",
         "UPDATE media.pictures SET set_by = NULL WHERE set_by = $1",
+        "DELETE FROM media.attachments WHERE account = $1",
+        "DELETE FROM media.backups WHERE account = $1",
     ] {
         sqlx::query(sql).bind(id).execute(pool).await?;
     }

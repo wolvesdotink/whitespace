@@ -447,6 +447,7 @@ The media type is a code, not a string, so that no protocol structure can make a
 | 18   | `video/mp2t`, MPEG-TS HLS segments |
 | 19   | `application/vnd.apple.mpegurl`, HLS playlists |
 | 20   | `audio/mp4`, a file of sound alone, also its fragmented MP4 HLS segments |
+| 32   | `application/octet-stream`, the sealed attachment of a private message ([messaging section 10](messaging.md)). Only a grant names it; a hub refuses a manifest that lists it |
 
 Code 0 is invalid. Other codes are unknown in version 1. A parser MUST accept an unknown code in a manifest or derivation and keep it. A viewer MUST NOT display an object with an unknown media type. A viewer MUST decode an object as the media type the signed entry gives, never as the type a provider claims.
 
@@ -806,7 +807,7 @@ Layout. Structure type 4, signed by the hub grant key.
 | version      | `u8`        | 1                                              |
 | account      | `bytes[16]` | the account whose objects the lease keeps, for accounting |
 | provider     | `bytes[32]` | provider id of the only provider the lease is for |
-| reference    | `bytes[33]` | the manifest id of the manifest the lease serves |
+| reference    | `bytes[33]` | the manifest id of the manifest the lease serves; for the attachment of a private message, which has no manifest, its content id |
 | issued at    | `u64`       | seconds since the Unix epoch, hub clock        |
 | retain until | `u64`       | after issued at; the largest `u64` for no end  |
 | object count | `u16`       | 1 to 2048                                      |

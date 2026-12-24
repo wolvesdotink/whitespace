@@ -38,6 +38,8 @@ export interface CasePostRead {
   readonly read: PostRead;
   /** The topic a decision can take off a verified post, the hub's word. */
   readonly topic?: string;
+  /** Set for a verified post with the hub's mark of an advertisement that lacks its author's label. */
+  readonly markedAsAd?: true;
   /**
    * What a player may load for each video and recording of a verified post,
    * by the content id of its original: `altered` for a derivation that does
@@ -73,6 +75,8 @@ export type CaseStoryRead =
       readonly ok: true;
       readonly state: components["schemas"]["CaseStoryState"];
       readonly story: VerifiedStory | null;
+      /** Whether it has the hub's mark of an advertisement that lacks its author's label. */
+      readonly markedAsAd: boolean;
       readonly delisted: readonly string[];
       /** What a player may load for a video story, as for a post. */
       readonly recordings: CasePostRead["recordings"];
@@ -80,6 +84,15 @@ export type CaseStoryRead =
   | { readonly ok: false; readonly error: ApiError };
 
 /** The answer of the generated client for one staff route. */
+/** An answer of bytes as a `fetch` gives it: a refusal with the hub's status. Throws where none came. */
+function responseOf(
+  answer: { readonly ok: true; readonly data: Response } | { ok: false; error: ApiError },
+): Response {
+  if (answer.ok) return answer.data;
+  if (answer.error.kind !== "problem") throw answer.error;
+  return new Response(null, { status: answer.error.status });
+}
+
 type Answer<M extends HttpMethod, P extends PathsWith<M>> = Promise<ApiResult<Operation<P, M>>>;
 
 /** What a staff client is made from. */
@@ -298,7 +311,7 @@ export class StaffClient {
     if (!answer.ok) {
       return { state: null, read: { kind: "failed", error: answer.error }, recordings: none };
     }
-    const { state, topic, post, record, derivations = [], ...beside } = answer.data;
+    const { state, topic, marked_as_ad, post, record, derivations = [], ...beside } = answer.data;
     if (state === "gone") return { state, read: { kind: "not_found" }, recordings: none };
     if (post == null || record == null || author === null) {
       return { state, read: { kind: "unverified" }, recordings: none };
@@ -316,7 +329,11 @@ export class StaffClient {
       };
       return options.viewer.verifyDerivation(input, source, derivation);
     });
-    return { state, read, recordings, ...(topic != null && { topic }) };
+    return {
+      ...{ state, read, recordings },
+      ...(topic != null && { topic }),
+      ...(marked_as_ad === true && { markedAsAd: true }),
+    };
   }
 
   /**
@@ -340,9 +357,7 @@ export class StaffClient {
       ...(known && { query: { known } }),
       ...withSignal(signal),
     });
-    if (answer.ok) return answer.data;
-    if (answer.error.kind !== "problem") throw answer.error;
-    return new Response(null, { status: answer.error.status });
+    return responseOf(answer);
   }
 
   /**
@@ -436,9 +451,9 @@ export class StaffClient {
     });
     if (!answer.ok) return { ok: false, error: answer.error };
     const { state, story, record, manifest, mention, directory, delisted } = answer.data;
-    const { derivations = [] } = answer.data;
+    const { derivations = [], marked_as_ad: markedAsAd = false } = answer.data;
     const recordings = recordingsOf([], () => []);
-    const unshown = { ok: true, state, story: null, delisted, recordings } as const;
+    const unshown = { ok: true, state, story: null, markedAsAd, delisted, recordings } as const;
     if (story == null || record == null || author === null) return unshown;
     addCertificates(viewer, directory.hub_key_certificates);
     const error = await pinAccounts(options.directory, viewer, [author], signal);
@@ -526,6 +541,36 @@ export class StaffClient {
       path: { case_id: caseId },
       ...withSignal(signal),
     });
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}/messages`: the messages a case of
+   * messages is about. The hub proved that the account sent them, and vouches for it: a
+   * client cannot check its tags. The staff log
+   * holds one `case_read` for each opening of the case.
+   */
+  caseMessages(
+    caseId: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/cases/{case_id}/messages"> {
+    return this.#client.get("/moderation/cases/{case_id}/messages", {
+      path: { case_id: caseId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}/messages/{message_id}/photo`: the photo
+   * of a message a case is about, which the hub opens for this answer. Nothing
+   * says that the bytes are an image: check that before a decoder gets them.
+   * It answers and rejects, and the staff log holds it, as `caseImage`.
+   */
+  async caseMessagePhoto(caseId: string, message: string, signal?: AbortSignal): Promise<Response> {
+    const answer = await this.#client.get(
+      "/moderation/cases/{case_id}/messages/{message_id}/photo",
+      { path: { case_id: caseId, message_id: message }, ...withSignal(signal) },
+    );
+    return responseOf(answer);
   }
 
   /**

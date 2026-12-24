@@ -26,6 +26,8 @@ export const NAMED_LABELS = {
   report: { label: "report.open", name: "report.openName" },
   /** The link that reports another account's comment, with its writer in its name. */
   reportComment: { label: "report.open", name: "report.openCommentName" },
+  /** The button that opens the field for an answer to another account's story, with its author in its name. */
+  answerStory: { label: "stories.answer", name: "stories.answerName" },
   /** The button that asks to report another account's story, with its author in its name. */
   reportStory: { label: "report.open", name: "report.openStoryName" },
   /** The link that reports another account's profile, with its display name in its name. */
@@ -65,6 +67,9 @@ export const NAMED_LABELS = {
   stopMonthly: { label: "money.monthly.stop", name: "money.monthly.stopName" },
   /** The button that takes the giver's name off a list, with whose list it is in its name. */
   takeNameOff: { label: "money.supporters.takeOff", name: "money.supporters.takeOffName" },
+  /** The buttons that choose somebody for a group and take them out again, with their name in the names. */
+  addToGroup: { label: "messages.group.add", name: "messages.group.addName" },
+  removeFromGroup: { label: "messages.group.remove", name: "messages.group.removeName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
   /** The same beside the decision about it, with the time of the decision in its name. */
   askPerson: { label: "comments.appeal", name: "statements.review.askName" },

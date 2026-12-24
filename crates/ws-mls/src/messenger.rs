@@ -1,8 +1,8 @@
-//! The conversations of one device: messaging sections 5.3, 5.5, 6.3, 7.3, 7.7,
+//! The conversations of one device: messaging sections 5.3, 5.5, 6.3, 7.3 to
 //! 7.8, 8.2 to 8.4, 9 and 12.2, from the side of a device.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
@@ -15,10 +15,14 @@ use openmls::prelude::{
 use openmls_traits::{OpenMlsProvider as _, signatures::Signer as _};
 use serde::{Deserialize, Serialize};
 use ws_crypto::{SymmetricKey, random_bytes};
-use ws_protocol::message::{Message, MessageId, MessageRef, encode_text, frank, open};
+use ws_protocol::message::{
+    Attachment, Evidence, Message, MessageId, ReplyTo, encode_attachment, encode_group_name,
+    encode_text, evidence, frank, open,
+};
 use ws_protocol::post::PublishCode;
 use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
 
+use crate::hub_group::{MAX_ADDS, MAX_LEAVES};
 use crate::key_package::read_key_package;
 use crate::state::Kind;
 use crate::verify::{Mark, claims, inspect_leaf, verify_parents, verify_staged_commit};
@@ -30,7 +34,8 @@ use crate::{
 /// Names a conversation: its MLS group id.
 pub type ConversationId = [u8; 32];
 
-/// The conversations of one device, each with one other account.
+/// The conversations of one device, each with one other account or a group of
+/// several. Which of the two it is stands for good (messaging section 7.1).
 ///
 /// An operation gives an [`Unsaved`]: write its changes, call
 /// [`saved`](Self::saved), and only then send, acknowledge or show. An error
@@ -126,8 +131,14 @@ pub enum Content {
     Message(Device, Vec<u8>),
     /// A commit, the own one too.
     Commit(Vec<u8>),
-    /// A welcome, and the tree fetched for it.
-    Welcome(Vec<u8>, Vec<u8>),
+    /// A welcome, the tree fetched for it, and whether the hub says that it is
+    /// for a group, and not for a direct chat.
+    ///
+    /// Decision: the hub's word. A group that shrank to two accounts looks like
+    /// a direct chat in the tree. A hub that lies here needs a member who
+    /// brings a third account in, whom the app shows. Rejected: a mark in the
+    /// group context, which may hold no extension (messaging section 8.7).
+    Welcome(Vec<u8>, Vec<u8>, bool),
     /// A proposal by which an account leaves.
     Leave(Vec<u8>),
     /// The notice of a revoked device. It proves nothing: the app forgets
@@ -139,20 +150,27 @@ pub enum Content {
 }
 
 /// What an entry of the queue led to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// A new message of the account the entry names.
-    Message(Message),
+    /// A new message of the account the entry names, and what a report of it
+    /// needs from this device, which the app stores with it.
+    Message(Message, Option<Evidence>),
     /// A message of a version this one cannot show. The app says so.
     Unsupported,
-    /// The device is in a conversation with this account, also the creator.
-    Joined(AccountId),
+    /// The device is in a conversation, also the creator: with this account, or
+    /// in a group.
+    Joined(Option<AccountId>),
     /// A commit changed the devices. The app shows who came.
     Changed {
         /// The devices that came.
         added: Vec<Device>,
         /// The devices that went.
         removed: Vec<Device>,
+        /// The accounts that had no device before.
+        came: Vec<AccountId>,
+        /// The accounts that have none any more, and did not lose the last one
+        /// to a revocation.
+        went: Vec<AccountId>,
     },
     /// Devices have to go: see [`Messenger::change`].
     DevicesGo,
@@ -199,7 +217,7 @@ pub enum Request {
 /// answers `epoch_conflict` before it looks for any of them if it knows the
 /// group of a creation or has left the epoch of a commit. So a request with
 /// such an answer was not taken before either.
-const FINAL: [&str; 11] = [
+const FINAL: [&str; 14] = [
     "malformed",
     "over_limit",
     "unsupported_algorithm",
@@ -208,6 +226,9 @@ const FINAL: [&str; 11] = [
     "wrong_account",
     "not_yet_valid",
     "not_reachable",
+    "not_founder",
+    "account_left",
+    "direct_chat_full",
     "forbidden_proposal",
     "group_full",
     "post_quantum_guard",
@@ -239,13 +260,22 @@ pub enum MessengerError {
     /// A device has to go first, see [`Messenger::change`], or the devices
     /// changed unseen.
     DevicesChange,
-    /// The own account left, or the other one has no device there any more.
+    /// The own account left, or no other one has a device there any more.
     Ended,
+    /// An earlier request waits for the hub.
+    RequestWaits,
+    /// The group would hold more devices than it can.
+    GroupFull,
+    /// They are more devices than one commit adds.
+    TooManyAdded,
+    /// The account to take out lost its last device, and can be taken out once
+    /// it is back with another.
+    NoDevice,
     /// The directory does not confirm the revocation of the notice.
     NotRevoked,
     /// The sender's device was revoked before, or has to go.
     SenderGone,
-    /// They are not the devices of the two accounts, or not this account's.
+    /// They are not the devices of the accounts named, or not this account's.
     WrongDevices,
     /// The hub names another sender than the one who signed the message.
     WrongSender,
@@ -270,17 +300,28 @@ type Result<T, E = MessengerError> = std::result::Result<T, E>;
 /// The stored part of a conversation that MLS does not keep.
 #[derive(Default, Serialize, Deserialize)]
 struct Chat {
-    with: [u8; 16],
+    /// The other account of a direct chat, `None` for a group.
+    with: Option<[u8; 16]>,
     /// The epoch this device joined at, 0 for its creator until the hub
     /// confirms. No earlier welcome may start the ratchets again.
     epoch: u64,
     stuck: bool,
     /// The devices that have to go, by the id of the key.
     marks: Vec<([u8; 32], Mark)>,
-    /// `with` lost its last device to a revocation, so a new one may come
-    /// (messaging section 7.7).
-    lost: bool,
+    /// The accounts that lost their last device to a revocation, so a new one
+    /// may come (messaging section 7.7).
+    lost: BTreeSet<[u8; 16]>,
     leave: Leave,
+}
+
+/// What [`Messenger::advance`] is to do beside removing who has to go.
+enum Wish<'a> {
+    /// Bring in devices of the accounts that are there.
+    Devices(&'a [Vec<u8>]),
+    /// Bring these accounts in.
+    Invite(&'a [AccountId], &'a [Vec<u8>]),
+    /// Remove this account.
+    Expel(AccountId),
 }
 
 /// Whether the own account leaves.
@@ -298,10 +339,6 @@ enum Leave {
 type Leaf = (LeafNodeIndex, Device, Option<Mark>);
 
 impl Chat {
-    fn is_with(&self, device: &Device) -> bool {
-        self.with == *device.account.as_bytes()
-    }
-
     fn mark_of(&self, key: &KeyId) -> Option<Mark> {
         let mut marks = self.marks.iter();
         let mark = marks.find(|(marked, _)| marked == key.as_bytes());
@@ -438,20 +475,23 @@ impl<R: Records> Messenger<R> {
         })
     }
 
-    /// Starts a conversation with the account `with`. `packages` are what the
-    /// hub handed out: one for each device of `with` and for each other one of
-    /// the own account. [`request`](Self::request) gives what to send.
+    /// Starts a conversation: a direct chat `with` one account, or a group with
+    /// several, which this account alone adds to and removes from. `packages`
+    /// are what the hub handed out: one for each device of these accounts and
+    /// for each other one of the own account. [`request`](Self::request) gives
+    /// what to send.
     pub fn create(
         &self,
-        with: AccountId,
+        with: &[AccountId],
         packages: &[Vec<u8>],
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<ConversationId>> {
         self.operate(|| {
             let (added, devices) = self.packages(packages, basis)?;
-            let accounts = devices.iter().map(|device| device.account).collect();
-            let expected = self.other(accounts)? == with;
-            expected.then_some(()).ok_or(MessengerError::WrongDevices)?;
+            let expected: BTreeSet<_> = with.iter().copied().collect();
+            if expected.is_empty() || self.others(&devices) != expected {
+                return Err(MessengerError::WrongDevices);
+            }
             let id: ConversationId = random_bytes().map_err(|_| StateError::Random)?;
             let (state, own) = (&self.state, &self.identity);
             let mut group = MlsGroup::builder()
@@ -474,9 +514,8 @@ impl<R: Records> Messenger<R> {
                 welcome: welcome.ok_or(MessengerError::Mls)?,
             };
             state.put(Kind::Request, &id, &Request::Create(creation))?;
-            let with = *with.as_bytes();
             let chat = Chat {
-                with,
+                with: direct(&expected),
                 ..Chat::default()
             };
             state.put(Kind::Conversation, &id, &chat)?;
@@ -512,6 +551,13 @@ impl<R: Records> Messenger<R> {
         added: Vec<KeyPackage>,
         removed: Vec<LeafNodeIndex>,
     ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+        let there = leaves(group).count().saturating_sub(removed.len());
+        if there.saturating_add(added.len()) > MAX_LEAVES {
+            return Err(MessengerError::GroupFull);
+        }
+        if added.len() > MAX_ADDS {
+            return Err(MessengerError::TooManyAdded);
+        }
         let (state, own) = (&self.state, &self.identity);
         let bundle = group
             .commit_builder()
@@ -577,11 +623,28 @@ impl<R: Records> Messenger<R> {
         })
     }
 
-    /// The devices in a conversation. One that the directory lists for either
-    /// account and that is missing here waits to be added.
+    /// The devices in a conversation, by which the app also knows who is in it.
+    /// One that the directory lists for one of these accounts and that is
+    /// missing here waits to be added.
     pub fn devices(&self, id: &ConversationId) -> Result<Vec<Device>> {
         let (_, group) = self.chat(id)?;
         leaves(&group).map(|(i, leaf)| named(leaf, i)).collect()
+    }
+
+    /// The other accounts in a conversation: those with a device in it that does
+    /// not leave, and those that lost the last one to a revocation and come back
+    /// with the next.
+    pub fn accounts(&self, id: &ConversationId) -> Result<BTreeSet<AccountId>> {
+        let (chat, group) = self.chat(id)?;
+        let there = leaves(&group).map(|(i, leaf)| named(leaf, i));
+        let there = there.collect::<Result<Vec<_>>>()?;
+        let stay = there
+            .iter()
+            .filter(|device| chat.mark_of(&device.key_id) != Some(Mark::Gone));
+        let mut accounts = self.others(stay);
+        accounts.extend(chat.lost.iter().copied().map(AccountId::from_bytes));
+        accounts.remove(&self.account);
+        Ok(accounts)
     }
 
     /// Makes the [`request`](Self::request) that a conversation needs: a commit
@@ -589,7 +652,7 @@ impl<R: Records> Messenger<R> {
     /// the leave that [`leave`](Self::leave) asked for. Nothing happens if
     /// nothing is needed, or while an earlier request waits.
     ///
-    /// `packages` are key packages of devices of the two accounts that are not
+    /// `packages` are key packages of devices of the accounts there that are not
     /// in the conversation, or that fell behind in it and come back (messaging
     /// section 7.7). After another member's commit won, compare them with
     /// [`devices`](Self::devices) again. An account that left, or that a member
@@ -602,7 +665,60 @@ impl<R: Records> Messenger<R> {
     ) -> Result<Unsaved<()>> {
         self.operate(|| {
             let (chat, group) = self.chat(id)?;
-            self.advance(id, chat, group, packages, basis)
+            self.advance(id, chat, group, &Wish::Devices(packages), basis)
+        })
+    }
+
+    /// Makes the [`request`](Self::request) that brings `accounts` into a
+    /// group, with `packages` of their devices. They read what is sent from
+    /// then on. The hub takes it from the group's founder alone, and refuses an
+    /// account that left by itself (messaging section 7.4).
+    ///
+    /// If another member's commit wins, the request is void: ask
+    /// [`devices`](Self::devices) and call this again.
+    pub fn invite(
+        &self,
+        id: &ConversationId,
+        accounts: &[AccountId],
+        packages: &[Vec<u8>],
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<()>> {
+        self.wish(id, &Wish::Invite(accounts, packages), basis)
+    }
+
+    /// Makes the [`request`](Self::request) that removes `account` with every
+    /// device from a group. The hub takes it from the founder alone. It is void
+    /// as [`invite`](Self::invite) says. An account whose devices are all
+    /// revoked gives [`MessengerError::NoDevice`]: the hub does not tell this
+    /// from a removal of the devices alone, after which the account comes back
+    /// with the next one (messaging section 7.7).
+    pub fn expel(
+        &self,
+        id: &ConversationId,
+        account: AccountId,
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<()>> {
+        self.wish(id, &Wish::Expel(account), basis)
+    }
+
+    fn wish(
+        &self,
+        id: &ConversationId,
+        wish: &Wish<'_>,
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<()>> {
+        self.operate(|| {
+            let (chat, group) = self.chat(id)?;
+            if chat.leave != Leave::No {
+                return Err(MessengerError::Ended);
+            }
+            if chat.with.is_some() {
+                return Err(MessengerError::WrongDevices);
+            }
+            if self.state.get::<Request>(Kind::Request, id)?.is_some() {
+                return Err(MessengerError::RequestWaits);
+            }
+            self.advance(id, chat, group, wish, basis)
         })
     }
 
@@ -617,7 +733,7 @@ impl<R: Records> Messenger<R> {
                 chat.leave = Leave::Asked;
                 self.state.put(Kind::Conversation, id, &chat)?;
             }
-            self.advance(id, chat, group, &[], basis)
+            self.advance(id, chat, group, &Wish::Devices(&[]), basis)
         })
     }
 
@@ -626,7 +742,7 @@ impl<R: Records> Messenger<R> {
         id: &ConversationId,
         chat: Chat,
         mut group: MlsGroup,
-        packages: &[Vec<u8>],
+        wish: &Wish<'_>,
         basis: Basis<'_, '_>,
     ) -> Result<()> {
         if chat.epoch == 0 {
@@ -651,20 +767,48 @@ impl<R: Records> Messenger<R> {
             }
             Request::Leave(proposals)
         } else {
+            let (packages, out) = match wish {
+                Wish::Devices(packages) | Wish::Invite(_, packages) => (*packages, None),
+                Wish::Expel(account) => (&[][..], Some(*account)),
+            };
             let (added, new) = self.packages(packages, basis)?;
-            let (go, stay): (Vec<_>, Vec<_>) = there
-                .iter()
-                .partition(|(_, device, mark)| mark.is_some() || new.contains(device));
-            // The hub's word does not bring back an account that left.
-            let mut with = there.iter().filter(|(_, device, _)| chat.is_with(device));
-            let open = chat.lost || with.any(|(.., mark)| *mark != Some(Mark::Gone));
-            let comes = |new: &Device| new.account == self.account || open && chat.is_with(new);
-            let mut after = stay.iter().map(|(_, device, _)| device).chain(&new);
+            let (go, stay): (Vec<_>, Vec<_>) = there.iter().partition(|(_, device, mark)| {
+                mark.is_some() || new.contains(device) || out == Some(device.account)
+            });
+            let comes = |new: &Device| {
+                let account = new.account;
+                // The hub's word does not bring back an account that left.
+                let mut has = there
+                    .iter()
+                    .filter(|(_, there, _)| there.account == account);
+                account == self.account
+                    || chat.lost.contains(account.as_bytes())
+                    || has.any(|(.., mark)| *mark != Some(Mark::Gone))
+            };
+            let fits = match wish {
+                Wish::Devices(_) => {
+                    let mut after = stay.iter().map(|(_, device, _)| device).chain(&new);
+                    let others = after.any(|device| device.account != self.account);
+                    new.iter().all(comes) && (new.is_empty() || others)
+                }
+                Wish::Invite(accounts, _) => {
+                    let named: BTreeSet<_> = accounts.iter().copied().collect();
+                    !named.is_empty() && self.others(&new) == named
+                }
+                Wish::Expel(out) => {
+                    let has = there.iter().filter(|leaf| leaf.1.account == *out);
+                    let marks: Vec<_> = has.map(|(.., mark)| *mark).collect();
+                    let revoked = |mark: &Option<Mark>| matches!(mark, Some(Mark::Revoked { .. }));
+                    let is_there = !marks.is_empty();
+                    if chat.lost.contains(out.as_bytes()) || (is_there && marks.iter().all(revoked))
+                    {
+                        return Err(MessengerError::NoDevice);
+                    }
+                    is_there
+                }
+            };
             let go: Vec<_> = go.iter().map(|(leaf, ..)| *leaf).collect();
-            if go.contains(&group.own_leaf_index())
-                || !new.iter().all(comes)
-                || !new.is_empty() && !after.any(|device| chat.is_with(device))
-            {
+            if go.contains(&group.own_leaf_index()) || !fits {
                 return Err(MessengerError::WrongDevices);
             }
             if go.is_empty() && added.is_empty() {
@@ -713,7 +857,9 @@ impl<R: Records> Messenger<R> {
                 return Ok(Outcome::Repeated);
             }
             let result = match content {
-                Content::Welcome(welcome, tree) => self.join(id, welcome, tree, basis),
+                Content::Welcome(welcome, tree, group) => {
+                    self.join(id, welcome, tree, *group, basis)
+                }
                 Content::Message(sender, bytes) => self.receive(id, *sender, bytes, received_at),
                 Content::Commit(bytes) => self.commit(id, bytes, received_at, basis),
                 Content::Leave(bytes) => self.take_leave(id, bytes, received_at),
@@ -785,7 +931,7 @@ impl<R: Records> Messenger<R> {
         received_at: UnixTime,
         basis: Basis<'_, '_>,
     ) -> Result<Outcome> {
-        let (added, removed);
+        let changed;
         if let Some(message) = message {
             let skip = LeafNodeLifetimePolicy::Skip;
             let message = group.process_message_with_lifetime_policy(&self.state, message, skip);
@@ -818,7 +964,7 @@ impl<R: Records> Messenger<R> {
             }
             let crypto = self.state.crypto();
             verify_staged_commit(&group, &committer, &staged, crypto, &mut inspect)?;
-            (added, removed) = self.moves(&mut chat, &group, &staged, basis)?;
+            changed = self.moves(&mut chat, &group, &staged, basis)?;
             for (key, mark) in marked {
                 chat.mark(&key, mark);
             }
@@ -826,7 +972,7 @@ impl<R: Records> Messenger<R> {
             merged.map_err(mls)?;
         } else {
             let staged = group.pending_commit().ok_or(MessengerError::Mls)?;
-            (added, removed) = self.moves(&mut chat, &group, staged, basis)?;
+            changed = self.moves(&mut chat, &group, staged, basis)?;
             group.merge_pending_commit(&self.state).map_err(mls)?;
         }
         ensure_post_quantum(&group)?;
@@ -839,45 +985,64 @@ impl<R: Records> Messenger<R> {
         }
         self.state.put(Kind::Conversation, id, &chat)?;
         Ok(match first {
-            true => Outcome::Joined(AccountId::from_bytes(chat.with)),
-            false => Outcome::Changed { added, removed },
+            true => Outcome::Joined(chat.with.map(AccountId::from_bytes)),
+            false => changed,
         })
     }
 
-    /// The devices that `commit` adds and removes. Moves the marks along, and
-    /// what is known of the other account when its last device goes.
+    /// What `commit` changes. Moves the marks along, and
+    /// what is known of an account when its last device goes.
     fn moves(
         &self,
         chat: &mut Chat,
         group: &MlsGroup,
         commit: &StagedCommit,
         basis: Basis<'_, '_>,
-    ) -> Result<(Vec<Device>, Vec<Device>)> {
+    ) -> Result<Outcome> {
         let added = commit.add_proposals().map(|add| {
             let device = named(add.add_proposal().key_package().leaf_node(), 0)?;
-            let of_two = device.account == self.account || chat.is_with(&device);
-            of_two.then_some(device).ok_or(MessengerError::WrongDevices)
+            let account = device.account;
+            let third = |with: [u8; 16]| account != self.account && *account.as_bytes() != with;
+            match chat.with.is_some_and(third) {
+                true => Err(MessengerError::WrongDevices),
+                false => Ok(device),
+            }
         });
         let added = added.collect::<Result<Vec<_>>>()?;
         let gone = commit.remove_proposals();
         let gone: Vec<_> = gone.map(|r| r.remove_proposal().removed().u32()).collect();
-        let mut stays = added.iter().any(|device| chat.is_with(device));
-        let (mut removed, mut lost) = (Vec::new(), None);
+        let mut stay: BTreeSet<_> = added.iter().map(|device| device.account).collect();
+        // Of each account that loses a device, whether each was revoked.
+        let (mut removed, mut lost) = (Vec::new(), BTreeMap::new());
+        let mut came = self.others(&added);
+        came.retain(|account| !chat.lost.contains(account.as_bytes()));
         for (index, leaf) in leaves(group) {
             let device = named(leaf, index)?;
+            came.remove(&device.account);
             if !gone.contains(&index) {
-                stays |= chat.is_with(&device);
+                stay.insert(device.account);
                 continue;
             }
-            if chat.is_with(&device) {
-                let mark = chat.standing(&device, leaf, index, basis)?;
-                lost = Some(lost != Some(false) && matches!(mark, Some(Mark::Revoked { .. })));
-            }
+            let mark = chat.standing(&device, leaf, index, basis)?;
+            *lost.entry(device.account).or_insert(true) &=
+                matches!(mark, Some(Mark::Revoked { .. }));
             chat.unmark(&device.key_id);
             removed.push(device);
         }
-        chat.lost = !stays && lost.unwrap_or(chat.lost);
-        Ok((added, removed))
+        for account in &stay {
+            chat.lost.remove(account.as_bytes());
+        }
+        lost.retain(|account, _| !stay.contains(account));
+        let revoked = lost.iter().filter(|(_, revoked)| **revoked);
+        let revoked = revoked.map(|(account, _)| *account.as_bytes());
+        chat.lost.extend(revoked);
+        lost.retain(|_, revoked| !*revoked);
+        Ok(Outcome::Changed {
+            added,
+            removed,
+            came: came.into_iter().collect(),
+            went: lost.into_keys().collect(),
+        })
     }
 
     /// Keeps a proposal by which an account leaves: the commit that removes it
@@ -996,10 +1161,12 @@ impl<R: Records> Messenger<R> {
             return refused(MessengerError::SenderGone);
         }
         let commitment = message.aad().to_vec();
+        let epoch = message.epoch().as_u64();
         let ProcessedMessageContent::ApplicationMessage(message) = message.into_content() else {
             return refused(MessengerError::Mls);
         };
-        let message = match open(&message.into_bytes(), &commitment) {
+        let data = message.into_bytes();
+        let message = match open(&data, &commitment) {
             Err(Invalid::UnknownVersion) => return Ok(Outcome::Unsupported),
             Err(error) => return refused(error.into()),
             Ok(message) => message,
@@ -1010,7 +1177,8 @@ impl<R: Records> Messenger<R> {
             return Ok(Outcome::Repeated);
         }
         self.state.put(Kind::Seen, &name, &true)?;
-        Ok(Outcome::Message(message))
+        let evidence = evidence(epoch, &data, &message);
+        Ok(Outcome::Message(message, evidence))
     }
 
     fn join(
@@ -1018,6 +1186,7 @@ impl<R: Records> Messenger<R> {
         id: &ConversationId,
         welcome: &[u8],
         tree: &[u8],
+        of_group: bool,
         basis: Basis<'_, '_>,
     ) -> Result<Outcome> {
         let MlsMessageBodyIn::Welcome(welcome) = message(welcome)?.extract() else {
@@ -1045,23 +1214,33 @@ impl<R: Records> Messenger<R> {
             .into_group(&self.state)
             .map_err(mls)?;
         let there = check(&group, &Chat::default(), basis)?;
-        let with = self.other(there.iter().map(|(_, device, _)| device.account).collect())?;
+        let others = self.others(there.iter().map(|(_, device, _)| device));
+        let with = direct(&others).filter(|_| !of_group);
+        if with.is_none() && !of_group {
+            return Err(MessengerError::WrongDevices);
+        }
         let epoch = group.epoch().as_u64();
         let old: Option<Chat> = self.state.get(Kind::Conversation, id)?;
-        let later = old.is_none_or(|old| old.epoch < epoch && old.with == *with.as_bytes());
+        // Nobody brings back an account that left (messaging section 7.4).
+        let later = old.is_none_or(|old| {
+            old.epoch < epoch && old.with == with && !matches!(old.leave, Leave::Taken(_))
+        });
         let extended = group.extensions().iter().next().is_some();
         if *group.group_id() != name || epoch == 0 || extended || !later {
             return Err(MessengerError::Mls);
         }
-        let mut chat = Chat::default();
-        (chat.with, chat.epoch) = (*with.as_bytes(), epoch);
+        let mut chat = Chat {
+            with,
+            epoch,
+            ..Chat::default()
+        };
         for (_, device, mark) in there {
             mark.into_iter()
                 .for_each(|mark| chat.mark(&device.key_id, mark));
         }
         self.state.remove(Kind::Request, id)?;
         self.state.put(Kind::Conversation, id, &chat)?;
-        Ok(Outcome::Joined(with))
+        Ok(Outcome::Joined(with.map(AccountId::from_bytes)))
     }
 
     /// Encrypts a text message for the hub. `message` is 16 fresh random
@@ -1077,7 +1256,47 @@ impl<R: Records> Messenger<R> {
         id: &ConversationId,
         message: MessageId,
         text: &str,
-        reply_to: Option<MessageRef>,
+        reply_to: Option<ReplyTo>,
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<Vec<u8>>> {
+        self.seal(id, || encode_text(message, text, reply_to), basis)
+    }
+
+    /// Encrypts the `name` of a group for the hub, as [`encrypt`](Self::encrypt)
+    /// does a text. The members take it from the founder alone. Who comes later
+    /// learns it only when the founder sends it again.
+    pub fn encrypt_name(
+        &self,
+        id: &ConversationId,
+        message: MessageId,
+        name: &str,
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<Vec<u8>>> {
+        self.seal(id, || encode_group_name(message, name), basis)
+    }
+
+    /// Encrypts the reference to a file that is at a provider, as
+    /// [`encrypt`](Self::encrypt) does a text.
+    pub fn encrypt_attachment(
+        &self,
+        id: &ConversationId,
+        message: MessageId,
+        attachment: &Attachment,
+        caption: &str,
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<Vec<u8>>> {
+        self.seal(
+            id,
+            || encode_attachment(message, attachment, caption),
+            basis,
+        )
+    }
+
+    /// What [`encrypt`](Self::encrypt) says, for the message `plaintext` gives.
+    fn seal(
+        &self,
+        id: &ConversationId,
+        plaintext: impl FnOnce() -> std::result::Result<Vec<u8>, PublishCode>,
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<Vec<u8>>> {
         self.operate(|| {
@@ -1092,10 +1311,13 @@ impl<R: Records> Messenger<R> {
             if there.iter().any(|(.., mark)| mark.is_some()) {
                 return Err(MessengerError::DevicesChange);
             }
-            if !there.iter().any(|(_, device, _)| chat.is_with(device)) {
+            if self
+                .others(there.iter().map(|(_, device, _)| device))
+                .is_empty()
+            {
                 return Err(MessengerError::Ended);
             }
-            let plaintext = encode_text(message, text, reply_to).map_err(MessengerError::Text)?;
+            let plaintext = plaintext().map_err(MessengerError::Text)?;
             let key = SymmetricKey::generate().map_err(|_| StateError::Random)?;
             let (commitment, data) = frank(&plaintext, &key);
             group.set_aad(commitment.to_vec());
@@ -1115,13 +1337,20 @@ impl<R: Records> Messenger<R> {
         }
     }
 
-    /// The one account in `accounts` beside the own one.
-    fn other(&self, mut accounts: BTreeSet<AccountId>) -> Result<AccountId> {
-        accounts.remove(&self.account);
-        match accounts.pop_first() {
-            Some(with) if accounts.is_empty() => Ok(with),
-            _ => Err(MessengerError::WrongDevices),
-        }
+    /// The accounts of `devices` beside the own one.
+    fn others<'d>(&self, devices: impl IntoIterator<Item = &'d Device>) -> BTreeSet<AccountId> {
+        let accounts = devices.into_iter().map(|device| device.account);
+        accounts
+            .filter(|account| *account != self.account)
+            .collect()
+    }
+}
+
+/// The one account in `others`, if it is one.
+fn direct(others: &BTreeSet<AccountId>) -> Option<[u8; 16]> {
+    match others.len() {
+        1 => others.first().map(|account| *account.as_bytes()),
+        _ => None,
     }
 }
 

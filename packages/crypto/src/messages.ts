@@ -10,7 +10,8 @@ import {
   knownCode,
   messagingProblemCodes,
 } from "@whitespace/api-client";
-import { fromBase64, fromHex, toHex } from "./bytes.ts";
+import { errorOf, Halt, need, problem } from "./answers.ts";
+import { toHex } from "./bytes.ts";
 import {
   type Clock,
   type Messenger,
@@ -18,10 +19,22 @@ import {
   type Session,
   systemClock,
   type ViewerState,
+  type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
+import { accountStandings } from "./directory.ts";
+import type { DownloadOptions } from "./download.ts";
 import { CryptoError, call } from "./errors.ts";
 import { loadMessenger } from "./loadMessenger.ts";
+import { type BackupChat, type BackupState, MessageBackup, NO_BACKUP } from "./messageBackup.ts";
+import {
+  downloadSealed,
+  isFinal,
+  type MessagePhoto,
+  type PhotoHalt,
+  type PhotoResult,
+  uploadSealed,
+} from "./messagePhotos.ts";
+import { mergeLines, type SavedChat } from "./messageRestore.ts";
 import { HEAD, MESSAGE, type MessageStore, sameHead } from "./messageStore.ts";
 
 type Schemas = components["schemas"];
@@ -33,6 +46,11 @@ export interface MessageRef {
   readonly account: string;
 }
 
+/** Names a story by its content id, 66 hex digits. Nothing proves whose it is, or that there is one. */
+export interface StoryRef {
+  readonly story: string;
+}
+
 /** A device in a conversation, by its device key. */
 export interface MessageDevice {
   readonly account: string;
@@ -40,6 +58,16 @@ export interface MessageDevice {
 }
 
 type Package = MessageDevice & { readonly data: string };
+
+/**
+ * What a report of a message needs beside its line (messaging protocol,
+ * section 12.2). `plaintext` is `null` if the client core can make it again
+ * from the line.
+ */
+export type Evidence = Readonly<Record<"device" | "tag" | "opening_key", string>> & {
+  readonly epoch: number;
+  readonly plaintext: string | null;
+};
 
 /** A line of a conversation. */
 export type MessageLine =
@@ -50,9 +78,13 @@ export type MessageLine =
       readonly account: string;
       /** When the hub received it, or for one of this device when it was written. */
       readonly at: number;
-      /** `null` for a message that this version cannot show. */
+      /** `null` for a message that this version cannot show. With a photo its caption, or empty. */
       readonly text: string | null;
-      readonly replyTo: MessageRef | null;
+      readonly photo?: MessagePhoto;
+      /** What it answers. */
+      readonly replyTo: MessageRef | StoryRef | null;
+      /** Without it nobody can report the message, such as one that came before devices kept it. */
+      readonly evidence?: Evidence | null;
       /**
        * `waiting` until the hub took it, for one that this device sends. `sent`
        * does not say that a device of the other account got it: the hub drops
@@ -63,22 +95,38 @@ export type MessageLine =
        */
       readonly state: "received" | "waiting" | "sent" | "refused" | "late";
     }
-  /** The devices of the conversation changed. */
+  /** The devices of the conversation changed, and with them perhaps who is in it. */
   | {
       readonly kind: "devices";
       readonly at: number;
       readonly added: readonly MessageDevice[];
       readonly removed: readonly MessageDevice[];
-    };
+      /** The accounts that came in, and those that left or were taken out. */
+      readonly came: readonly string[];
+      readonly went: readonly string[];
+    }
+  /** The founder gave the group a name. */
+  | { readonly kind: "name"; readonly at: number; readonly name: string }
+  /**
+   * An account that this one blocks wrote in the group or named it, once or
+   * more in a row. What it wrote is not kept, also for the time after an unblock.
+   */
+  | { readonly kind: "hidden"; readonly at: number; readonly account: string };
+
+type MessageOf = Extract<MessageLine, { kind: "message" }>;
 
 /**
  * - `new`: the hub has not confirmed it. Messages wait.
  * - `refused`: the hub did not take it, such as for a block.
- * - `left`: this account ended it. `gone`: the other account did, or was deleted.
+ * - `left`: this account ended it. `gone`: the other account did, or was
+ *   deleted, or nobody else is left in the group.
  * - `behind`, `ended`, `stuck`: over for this device, for `behind` because the
  *   hub dropped entries that it did not fetch for 30 days, for `stuck` because
  *   of a broken commit. The app says so and can start a new one. One that is
  *   `behind` opens again if another device adds this one again.
+ * - `restored`: its lines come from a backup, and this device is not in it.
+ *   Nothing can be sent and nothing comes until a device that is in it, of any
+ *   account, adds this one. Then it is `open`.
  */
 export type ConversationState =
   | "new"
@@ -88,29 +136,59 @@ export type ConversationState =
   | "gone"
   | "behind"
   | "ended"
-  | "stuck";
+  | "stuck"
+  | "restored";
 
-/** A conversation with one other account. */
-export interface Conversation {
+/** What a group has that a direct chat has not. `Messages.members` says who is in it. */
+export interface Group {
+  /**
+   * The account that started it, which alone brings people in, takes them out
+   * and gives it a name, or `null` if that was deleted before this device came
+   * in. The hub says who it is, and nothing here tells a later deletion.
+   */
+  readonly founder: string | null;
+  readonly name: string | null;
+  /** A device of a member did not come in, because the group holds as many as it can. */
+  readonly full: boolean;
+}
+
+/** A direct chat with one other account, or a group. */
+export type Conversation = Common &
+  (
+    | {
+        /** The other account, 32 hex digits. */
+        readonly with: string;
+        readonly group: null;
+      }
+    | { readonly with: null; readonly group: Group }
+  );
+
+interface Common {
   /** 64 hex digits. */
   readonly id: string;
-  /** The other account, 32 hex digits. */
-  readonly with: string;
   readonly state: ConversationState;
   /** How many lines it has: they are numbered from 1. */
   readonly lines: number;
   /** When its last message came or was written, or `null` for one without a message. */
   readonly at: number | null;
-  /** Whether the other account wrote since `seen`. */
+  /** Whether another account wrote since `seen`. */
   readonly unread: boolean;
 }
 
 /** A conversation as the row `index` holds it. */
-interface Entry extends Conversation {
+type Entry = Conversation & {
   /** The numbers of the lines that the hub has not taken yet. */
   readonly waiting: readonly number[];
+  /** The members have to be sent the name of the group, which this account founded. */
+  readonly nameDue?: boolean;
+  /** The account whose `hidden` line is the last one. */
+  readonly hidden?: string;
+  /** Whether this account leaves because it met one that it blocks. It keeps nothing of the group. */
+  readonly met?: boolean;
   readonly tried?: Tried;
-}
+  /** The other accounts in a group, as the backup that it came from says. */
+  readonly others?: readonly string[];
+};
 
 /**
  * For each account the devices for which the hub was last asked for key
@@ -131,19 +209,38 @@ interface Index {
   readonly packages: number;
   readonly lastResort: number;
   readonly refused: number;
+  /** How often a restore gave lines other numbers. */
+  readonly numbering?: number;
 }
 
 /** What to write beside the changes of the messenger. */
 interface Rows {
   readonly index?: Index;
   readonly lines?: readonly (readonly [name: string, line: MessageLine])[];
+  readonly backup?: BackupState;
+  /** A sealed photo that waits, or `null` once it does no more. */
+  readonly sealed?: readonly [name: string, bytes: Uint8Array | null];
 }
 
 /** What `Messenger.process` says of an entry of the queue. */
 type Outcome =
-  | { kind: "message"; id: string | null; text: string | null; reply_to: MessageRef | null }
-  | { kind: "joined"; with: string }
-  | { kind: "changed"; added: MessageDevice[]; removed: MessageDevice[] }
+  | {
+      kind: "message";
+      id: string | null;
+      text: string | null;
+      photo?: MessagePhoto;
+      reply_to: MessageRef | StoryRef | null;
+      evidence: Evidence | null;
+    }
+  | { kind: "name"; name: string }
+  | { kind: "joined"; with: string | null }
+  | {
+      kind: "changed";
+      added: MessageDevice[];
+      removed: MessageDevice[];
+      came: string[];
+      went: string[];
+    }
   | { kind: "devices_go" | "ended" | "repeated" | "refused" | "stuck" };
 
 type Request =
@@ -153,8 +250,11 @@ type Request =
   | null;
 
 export interface MessagesOptions {
+  readonly crypto: WhitespaceCrypto;
   /** Signs with `session`. */
   readonly client: ApiClient;
+  /** Uploads the photos. Defaults to `globalThis.fetch`. */
+  readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly session: Session;
   /** Verifies the directory's answers. The caller stores it afterwards. */
   readonly viewer: ViewerState;
@@ -167,6 +267,45 @@ export type StartResult =
   | { readonly ok: true; readonly id: string }
   | { readonly ok: false; readonly error: ApiError | "not_reachable" };
 
+/**
+ * Why a group was not started or changed.
+ *
+ * - `not_reachable`: the hub does not bring these accounts together, and gives
+ *   no reason.
+ * - `account_left`: somebody left the group, and nobody brings them back.
+ * - `group_full`: a group holds 100 devices. `too_many_added`: these accounts
+ *   have more devices than come in at once, which is 32.
+ * - `no_device`: the account lost its last device, and can be taken out once it
+ *   is back with another.
+ * - `over`: the conversation is over.
+ * - `busy`: other changes kept coming first.
+ */
+export type GroupRefusal =
+  | "not_reachable"
+  | "account_left"
+  | "group_full"
+  | "too_many_added"
+  | "no_device"
+  | "over"
+  | "busy";
+
+export type GroupResult =
+  | {
+      readonly ok: true;
+      readonly id: string;
+      /**
+       * The hub has not confirmed the change yet, and the next `sync` sends it
+       * again. It can still fail: a later look at `members` tells.
+       */
+      readonly waiting: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly error: ApiError | GroupRefusal;
+      /** Whom it concerns, as far as that is known. */
+      readonly accounts: readonly string[];
+    };
+
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 /** How many packages this device makes at once, and how many are few (protocol section 6.3). */
@@ -174,45 +313,41 @@ const PACKAGES = 10;
 const FEW_PACKAGES = 5;
 /** How often one call starts over because the devices of a conversation changed meanwhile. */
 const ROUNDS = 5;
+/** The key in front of a sealed photo. */
+const KEY_BYTES = 32;
 /** A conversation before its first line. */
 const EMPTY = { lines: 0, at: null, unread: false, waiting: [] } as const;
 const LIVE: readonly ConversationState[] = ["new", "open"];
+/** How many devices one commit adds (protocol section 7.5). */
+const MOST_ADDED = 32;
+const REFUSALS = ["not_reachable", "account_left", "group_full", "too_many_added"] as const;
 
-/** Ends a call because of the hub's answer. What was not done waits for the next one. */
-class Halt extends Error {
-  readonly error: ApiError;
+/** Ends a call that starts or changes a group. */
+class Refusal extends Error {
+  readonly reason: ApiError | GroupRefusal;
+  readonly accounts: readonly string[];
 
-  constructor(error: ApiError) {
-    super("the hub did not do it");
-    this.error = error;
+  constructor(reason: ApiError | GroupRefusal, accounts: readonly string[] = []) {
+    super("the group stays as it was");
+    this.reason = reason;
+    this.accounts = accounts;
   }
 }
 
-type Answer<T> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: ApiError };
-
-/** The problem that the hub answered with, or `null` if it did what it was asked. */
-function problem(answer: Answer<unknown>): ApiProblem | null {
-  if (answer.ok) return null;
-  if (answer.error instanceof ApiProblem) return answer.error;
-  throw new Halt(answer.error);
+/** What a message answers as the client core takes it: a story has no account. */
+function answered(replyTo: MessageRef | StoryRef | null): { id: string; account?: string } | null {
+  return replyTo === null || "id" in replyTo ? replyTo : { id: replyTo.story };
 }
 
 /** The codes that lead to something else than an error. */
 const codeOf = (refused: ApiProblem) =>
   knownCode(refused, [...messagingProblemCodes, "account_suspended"]);
 
-/** What the hub answered, or `null` for a problem with one of `codes`. */
-function need<T>(answer: Answer<T>): T;
-function need<T>(answer: Answer<T>, ...codes: string[]): T | null;
-function need<T>(answer: Answer<T>, ...codes: string[]): T | null {
-  if (answer.ok) return answer.data;
-  if (codes.some((code) => problem(answer)?.is(code))) return null;
-  throw new Halt(answer.error);
-}
+/** An id for a message. */
+const newMessage = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
 
 const INDEX = "index";
+const BACKUP = "backup";
 
 /**
  * The conversations of one device. Calls run one after another. Call `sync`
@@ -228,8 +363,11 @@ export class Messages {
   readonly #own: string;
   readonly #device: string;
   readonly #from: OpenMessenger;
+  /** The backup of this device's conversations. */
+  readonly backup: Pick<MessageBackup, keyof MessageBackup>;
   #open: Messenger | null = null;
   #index: Index = { conversations: [], packages: 0, lastResort: 0, refused: 0 };
+  #backup = NO_BACKUP;
   #head: Uint8Array | null = null;
   /** The store may hold something else than this object. */
   #stale = true;
@@ -237,6 +375,8 @@ export class Messages {
   /** The conversations whose devices have to be compared with the directory. */
   readonly #due = new Set<string>();
   #compareAt = 0;
+  /** For each conversation what the hub said last when it refused its request. */
+  readonly #refusals = new Map<string, ApiProblem | GroupRefusal>();
   /** What the hub first refused in this call that did not stop it. */
   #failed: ApiProblem | null = null;
 
@@ -246,6 +386,22 @@ export class Messages {
     this.#clock = options.clock ?? systemClock;
     this.#own = options.session.accountText;
     this.#device = toHex(options.session.deviceKeyId);
+    this.backup = new MessageBackup(options, {
+      step: (run) =>
+        this.#alone(async () => {
+          await this.#refresh();
+          return run();
+        }),
+      state: () => this.#backup,
+      save: (change) => this.#store(() => ({ backup: change(this.#backup) })),
+      chats: () => this.#backedUp(),
+      others: (id) => this.#others(id),
+      lines: (id, from, to) => this.lines(id, from, to),
+      messenger: () => this.#messenger,
+      standings: () => this.#standings(this.#own),
+      merge: (chat, saved) => this.#merge(chat, saved),
+      numbering: () => this.#index.numbering ?? 0,
+    });
   }
 
   /**
@@ -269,43 +425,113 @@ export class Messages {
     const names = Array.from({ length: count }, (_, i) => this.#lineName(place, from + i));
     const lines = await this.#read(names);
     const over = !LIVE.includes(entry.state);
-    return lines.map((line) =>
-      over && line.kind === "message" && line.state === "waiting"
+    return lines.map((line, i) =>
+      line.kind === "message" &&
+      line.state === "waiting" &&
+      (over || !entry.waiting.includes(from + i))
         ? { ...line, state: "late" }
         : line,
     );
   }
 
-  /** Starts a conversation with `account` (hex), or gives the newest that is not over. */
-  start(account: string): Promise<StartResult> {
-    return this.#alone<StartResult>(async () => {
-      await this.#refresh();
+  /**
+   * The other accounts in a group, or none while it is `new` and once it is
+   * over. For one that is `restored` those that its backup names.
+   */
+  members(id: string): readonly string[] {
+    const { state, others = [] } = this.#find(id).entry;
+    if (state === "restored") return others;
+    return LIVE.includes(state) ? call(() => this.#messenger.accounts(id)) : [];
+  }
+
+  /** Starts a direct chat with `account` (hex), or gives the newest that is not over. */
+  async start(account: string): Promise<StartResult> {
+    const started = await this.#answer(async () => {
       const all = this.#index.conversations;
-      let id = all.filter((c) => c.with === account && LIVE.includes(c.state)).at(-1)?.id;
-      if (id === undefined) {
-        this.#messenger.forget(false);
-        const wanted = await this.#listed([account, this.#own]);
-        const { got, tried } = await this.#packages(wanted, {});
-        const made = await this.#operate<string>(
-          (messenger, now) => {
-            const packages = got.map((g) => g.data);
-            return messenger.create(account, packages, now);
-          },
-          (created) => {
-            const entry = { ...EMPTY, id: created, with: account, state: "new", tried } as const;
-            return { index: this.#with(entry) };
-          },
+      const open = all.filter((c) => c.with === account && LIVE.includes(c.state)).at(-1);
+      return this.#started(open?.id ?? (await this.#create([account], null)));
+    });
+    if (started.ok) return started;
+    const { error } = started;
+    // Nothing else of a `GroupRefusal` happens to two accounts.
+    return { ok: false, error: typeof error === "string" ? "not_reachable" : error };
+  }
+
+  /**
+   * Starts a group with `accounts`, which this account alone changes. One that
+   * did not reach the hub is `new` and goes with the next `sync`: another call
+   * would start a second one. Fails with a `CryptoError` for fewer than two
+   * other accounts and for a name that cannot be sent.
+   */
+  startGroup(accounts: readonly string[], name: string | null): Promise<GroupResult> {
+    return this.#answer(async () => {
+      const others = [...new Set(accounts)].filter((account) => account !== this.#own);
+      // The hub and the other account would take it for their direct chat.
+      if (others.length < 2) throw new CryptoError("invalid_input");
+      if (name !== null) call(() => this.#messenger.checkName(name));
+      const group = { founder: this.#own, name, full: false };
+      const id = await this.#create(others, group);
+      // It is written down now, whatever else the hub does not answer.
+      await this.#started(id).catch((error: unknown) => {
+        if (!(error instanceof Halt)) throw error;
+      });
+      return { ok: true, id, waiting: this.#find(id).entry.state === "new" };
+    });
+  }
+
+  /** Brings `accounts` into a group that this account founded. They read nothing from before. */
+  invite(id: string, accounts: readonly string[]): Promise<GroupResult> {
+    let got: Package[] | null = null;
+    const missing = () => {
+      const there = this.members(id);
+      return accounts.filter((account) => !there.includes(account));
+    };
+    return this.#regroup(
+      id,
+      () => missing().length === 0,
+      async () => {
+        // The hub hands out few packages of a device, so another round takes the same.
+        got ??= (await this.#reachable(accounts)).got;
+        const packages = got.filter(({ account }) => missing().includes(account));
+        return this.#operate((messenger, now) =>
+          messenger.invite(
+            id,
+            missing(),
+            packages.map(({ data }) => data),
+            now,
+          ),
         );
-        if (made === null) return { ok: false, error: "not_reachable" };
-        id = made.outcome;
-      }
-      const error = await this.#deliver();
-      const { state } = this.#find(id).entry;
-      if (state === "refused") return { ok: false, error: "not_reachable" };
-      return state === "new" && error !== null ? { ok: false, error } : { ok: true, id };
-    }).catch((error: unknown) => {
-      if (error instanceof Halt) return { ok: false, error: error.error };
-      throw error;
+      },
+    );
+  }
+
+  /** Takes `account` out of a group that this account founded. */
+  expel(id: string, account: string): Promise<GroupResult> {
+    return this.#regroup(
+      id,
+      () => !this.members(id).includes(account),
+      () => this.#operate((messenger, now) => messenger.expel(id, account, now)),
+    );
+  }
+
+  /**
+   * Names a group. The next `sync` tells the members. Gives `false` if the
+   * group is over or another account founded it. Fails with a `CryptoError`
+   * for a name that cannot be sent.
+   */
+  rename(id: string, name: string): Promise<boolean> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      call(() => this.#messenger.checkName(name));
+      let takes = false;
+      await this.#update(id, (entry) => {
+        const { group } = entry;
+        takes = group?.founder === this.#own && LIVE.includes(entry.state);
+        if (!takes || group === null || group.name === name) return {};
+        const line = { kind: "name", at: this.#clock(), name } as const;
+        return this.#append({ ...entry, group: { ...group, name }, nameDue: true }, line);
+      });
+      return takes;
     });
   }
 
@@ -314,21 +540,201 @@ export class Messages {
    * its line, or `null` if the conversation is over. Fails with a
    * `CryptoError` for a text that cannot be sent, such as `too_long`.
    */
-  send(id: string, text: string, replyTo: MessageRef | null = null): Promise<number | null> {
+  send(
+    id: string,
+    text: string,
+    replyTo: MessageRef | StoryRef | null = null,
+  ): Promise<number | null> {
     return this.#alone(async () => {
       await this.#refresh();
       call(() => this.#messenger.check(text));
-      const message = toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
-      const [kind, account, at] = ["message", this.#own, this.#clock()] as const;
-      const line = { kind, id: message, account, at, text, replyTo, state: "waiting" } as const;
-      let number: number | null = null;
-      await this.#update(id, (entry) => {
-        number = LIVE.includes(entry.state) ? entry.lines + 1 : null;
-        if (number === null) return {};
-        return this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
-      });
-      return number;
+      return this.#say(id, { text, replyTo });
     });
+  }
+
+  /**
+   * Seals a photo and writes it down with its caption, which can be empty, for
+   * the next `uploadPhotos`. Answers and fails as `send` does, and with
+   * `media_type_not_supported` and `over_limit` by the limits of a post. The
+   * photo has to be prepared as one of a post is: nothing here takes the place
+   * or the camera out of it.
+   */
+  sendPhoto(
+    id: string,
+    { bytes, mediaType }: { readonly bytes: Uint8Array; readonly mediaType: string },
+    caption = "",
+  ): Promise<number | null> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      if (caption !== "") call(() => this.#messenger.check(caption));
+      const made = call(() => this.#messenger.enclose(mediaType, bytes));
+      const sealed = made.slice(KEY_BYTES);
+      const photo = {
+        content_id: this.#options.crypto.contentIdText(sealed),
+        key: toHex(made.subarray(0, KEY_BYTES)),
+        size: bytes.length,
+        media_type: mediaType,
+        locations: [],
+      };
+      return this.#say(id, { text: caption, replyTo: null, photo }, sealed);
+    });
+  }
+
+  async #say(
+    id: string,
+    said: Pick<MessageOf, "text" | "replyTo" | "photo">,
+    sealed?: Uint8Array,
+  ): Promise<number | null> {
+    const message = newMessage();
+    const [kind, account, at] = ["message", this.#own, this.#clock()] as const;
+    const line = { kind, id: message, account, at, ...said, state: "waiting" } as const;
+    let number: number | null = null;
+    await this.#update(id, (entry) => {
+      number = LIVE.includes(entry.state) ? entry.lines + 1 : null;
+      if (number === null) return {};
+      const rows = this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
+      if (said.photo === undefined || sealed === undefined) return rows;
+      return { ...rows, sealed: [this.#photoName(said.photo), sealed] };
+    });
+    return number;
+  }
+
+  /**
+   * Brings the photos that wait in open conversations to the hub's storage, one
+   * after the other, and gives the ones that did not get there. The next `sync`
+   * sends the messages. A photo that the hub or its storage refused is a
+   * `refused` line then. Any other keeps waiting, and the next call tries it
+   * again. Other calls go on meanwhile, but call it once at a time.
+   */
+  async uploadPhotos(
+    options: Pick<DownloadOptions, "signal"> & {
+      /** Called as each one starts. */
+      readonly onStart?: (id: string, line: number) => void;
+    } = {},
+  ): Promise<PhotoHalt[]> {
+    const { onStart, ...rest } = options;
+    const { crypto, client, store, fetch } = this.#options;
+    const halts: PhotoHalt[] = [];
+    for (const { id, number, photo, over } of await this.#alone(() => this.#photosWaiting())) {
+      if (over) {
+        await this.#alone(() => this.#uploaded(id, number, photo, { state: "late" }));
+        continue;
+      }
+      const row = this.#photoName(photo);
+      const [sealed] = await store.read(this.#device, [row]);
+      // Another tab was faster.
+      if (sealed == null) continue;
+      onStart?.(id, number);
+      const sends = fetch !== undefined && { fetch };
+      const access = { ...rest, ...sends, crypto, client, clock: this.#clock };
+      const there = await uploadSealed(access, id, photo.content_id, sealed);
+      if (typeof there === "string") {
+        await this.#alone(() => this.#uploaded(id, number, photo, { location: there }));
+        continue;
+      }
+      if (there.kind === "aborted") break;
+      if (isFinal(there)) {
+        await this.#alone(() => this.#uploaded(id, number, photo, { state: "refused" }));
+      }
+      const reason = there.kind === "retry" ? there.reason : there.refusal.code;
+      halts.push({ id, line: number, reason });
+    }
+    return halts;
+  }
+
+  async #photosWaiting() {
+    await this.#refresh();
+    const all: { id: string; number: number; photo: MessagePhoto; over: boolean }[] = [];
+    for (const [place, { id, state, waiting }] of this.#index.conversations.entries()) {
+      const over = !LIVE.includes(state);
+      if (state !== "open" && !over) continue;
+      const lines = await this.#read(waiting.map((number) => this.#lineName(place, number)));
+      for (const [i, number] of waiting.entries()) {
+        const line = lines[i];
+        const photo = line?.kind === "message" ? line.photo : undefined;
+        if (photo?.locations.length === 0) all.push({ id, number, photo, over });
+      }
+    }
+    return all;
+  }
+
+  /** Writes down where the photo of a line lies, or why it goes nowhere, and drops the sealed bytes. */
+  async #uploaded(
+    id: string,
+    number: number,
+    photo: MessagePhoto,
+    now: { readonly location: string } | { readonly state: "refused" | "late" },
+  ): Promise<void> {
+    await this.#refresh();
+    const name = this.#lineName(this.#find(id).place, number);
+    const [line] = await this.#read([name]);
+    // After a restore another line can have the number. The next call finds the photo again.
+    if (line?.kind !== "message" || line.photo?.content_id !== photo.content_id) return;
+    await this.#update(id, (entry) => {
+      // Another tab sent it meanwhile.
+      if (!entry.waiting.includes(number)) return {};
+      const sealed = [this.#photoName(photo), null] as const;
+      if ("location" in now) {
+        const lies = { ...photo, locations: [now.location] };
+        return { sealed, lines: [[name, { ...line, photo: lies }]] };
+      }
+      const waiting = entry.waiting.filter((n) => n !== number);
+      const index = this.#with({ ...entry, waiting });
+      return { sealed, index, lines: [[name, { ...line, ...now }]] };
+    });
+  }
+
+  /**
+   * The photo of a line, checked against what its sender signed. It is nowhere
+   * but in the answer: whoever shows it writes it to no cache. One that waits
+   * for its upload comes from the store. Any other is asked for at the
+   * providers that the sender named, which see the address of this device: ask
+   * the person first where the provider can be somebody's own computer.
+   */
+  async openPhoto(
+    photo: MessagePhoto,
+    options: Omit<DownloadOptions, "image" | "crypto">,
+  ): Promise<PhotoResult> {
+    let sealed: Uint8Array | null | undefined;
+    if (photo.locations.length === 0) {
+      [sealed] = await this.#options.store.read(this.#device, [this.#photoName(photo)]);
+      if (sealed == null) return { ok: false, reason: "not_served", attempts: [] };
+    } else {
+      const { crypto } = this.#options;
+      const got = await downloadSealed(photo, { ...options, crypto });
+      if (!got.ok) return got;
+      sealed = got.bytes;
+    }
+    try {
+      const bytes = this.#messenger.reveal(JSON.stringify(photo), sealed);
+      return { ok: true, bytes, mediaType: photo.media_type };
+    } catch {
+      return { ok: false, reason: "damaged" };
+    }
+  }
+
+  /**
+   * `lines` of a conversation as a report names them to the hub (moderation
+   * protocol, section 1.3), and nothing else of the conversation. That of a
+   * photo holds the key that opens it at its provider. `null` if
+   * nobody can report one of them, see `evidence`.
+   */
+  reported(lines: readonly MessageLine[]): Schemas["ReportedMessage"][] | null {
+    const messages = lines.flatMap((line) => {
+      if (line.kind !== "message" || line.id === null || line.text === null) return [];
+      const { id, text, replyTo, at, evidence } = line;
+      if (evidence == null) return [];
+      try {
+        const to = answered(replyTo);
+        const plaintext =
+          evidence.plaintext ?? this.#messenger.plaintext(id, text, to?.id, to?.account);
+        return [{ ...evidence, received_at: at, plaintext }];
+      } catch {
+        // The format has no such text, so nobody signed it.
+        return [];
+      }
+    });
+    return messages.length === lines.length ? messages : null;
   }
 
   /** The person saw the lines of a conversation up to number `lines`. */
@@ -363,10 +769,152 @@ export class Messages {
     return this.#alone(async () => {
       await this.#refresh();
       return this.#deliver();
+    }).catch(errorOf);
+  }
+
+  /** The conversations with a message. */
+  #backedUp(): BackupChat[] {
+    return this.#index.conversations.flatMap(({ state, waiting, lines, ...entry }) => {
+      if (entry.at === null) return [];
+      const upto = LIVE.includes(state) ? Math.min(lines, ...waiting.map((n) => n - 1)) : lines;
+      return [{ ...entry, upto }];
+    });
+  }
+
+  /** The other accounts in a group, also in one that is over, as far as this device still knows them. */
+  #others(id: string): string[] {
+    try {
+      return this.#messenger.accounts(id);
+    } catch {
+      return [...(this.#find(id).entry.others ?? [])];
+    }
+  }
+
+  /** Puts the lines of backups among those that the conversation has, in one write. */
+  async #merge(chat: SavedChat, saved: readonly MessageLine[][]): Promise<void> {
+    const { id, group } = chat;
+    for (;;) {
+      await this.#load();
+      const { conversations } = this.#index;
+      const known = conversations.findIndex((one) => one.id === id);
+      const there = conversations[known];
+      const place = there === undefined ? conversations.length : known;
+      const names = (count: number) =>
+        Array.from({ length: count }, (_, i) => this.#lineName(place, i + 1));
+      const own = await this.#read(names(there?.lines ?? 0));
+      const lines = mergeLines([own, ...saved]);
+      if (lines.length === own.length) return;
+      const common = { ...EMPTY, id, state: "restored" } as const;
+      const fresh: Entry =
+        group === null
+          ? { ...common, with: chat.with ?? "", group }
+          : {
+              ...common,
+              with: null,
+              group: { founder: null, name: group.name, full: false },
+              others: group.others,
+            };
+      // Another line can be the last one now.
+      const { hidden: _, ...before } = there ?? fresh;
+      const at = lines.filter(({ kind }) => kind === "message").at(-1)?.at ?? null;
+      const waiting = before.waiting.flatMap((number) => {
+        const line = own[number - 1];
+        return line === undefined ? [] : [lines.indexOf(line) + 1];
+      });
+      const index = this.#with({ ...before, lines: lines.length, waiting, at });
+      const rows = {
+        index: { ...index, numbering: (index.numbering ?? 0) + 1 },
+        lines: names(lines.length).flatMap((name, i) => {
+          const line = lines[i];
+          return line === undefined ? [] : [[name, line] as const];
+        }),
+        backup: { ...this.#backup, full: [], done: {}, saved: {} },
+      };
+      if (await this.#write(this.#head, new Map(), rows)) return;
+    }
+  }
+
+  /** Runs a call of the app that starts or changes a conversation. */
+  #answer(run: () => Promise<GroupResult>): Promise<GroupResult> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      return run();
     }).catch((error: unknown) => {
-      if (error instanceof Halt) return error.error;
+      if (error instanceof Refusal) {
+        return { ok: false, error: error.reason, accounts: error.accounts };
+      }
+      if (error instanceof Halt) return { ok: false, error: error.error, accounts: [] };
       throw error;
     });
+  }
+
+  /** Makes a conversation with `accounts`, and gives its id. The hub does not know it yet. */
+  async #create(accounts: readonly string[], group: Group | null): Promise<string> {
+    this.#messenger.forget(false);
+    const { got, tried } = await this.#reachable([...accounts, this.#own]);
+    const [account = ""] = accounts;
+    const made = await this.#operate<string>(
+      (messenger, now) => {
+        const packages = got.map(({ data }) => data);
+        return messenger.create([...accounts], packages, now);
+      },
+      (id) => {
+        const who = group === null ? { with: account, group } : { with: null, group };
+        const nameDue = group !== null && group.name !== null;
+        return { index: this.#with({ ...EMPTY, ...who, id, state: "new", nameDue, tried }) };
+      },
+    );
+    if (made === null) throw new Refusal("not_reachable");
+    return made.outcome;
+  }
+
+  /** Whether the hub took the conversation `id`. */
+  async #started(id: string): Promise<GroupResult> {
+    const error = await this.#deliver();
+    const { state } = this.#find(id).entry;
+    if (state === "refused") throw new Refusal(this.#refusals.get(id) ?? "not_reachable");
+    return state === "new" && error !== null
+      ? { ok: false, error, accounts: [] }
+      : { ok: true, id, waiting: state === "new" };
+  }
+
+  /**
+   * Has the hub take the commit that `make` makes, until the group is as `done`
+   * says: a commit of another member can come first and void it. One that the
+   * hub does not answer stays with the messenger and goes out later.
+   */
+  #regroup(id: string, done: () => boolean, make: () => Promise<unknown>): Promise<GroupResult> {
+    return this.#answer(async () => {
+      const request = () => call(() => this.#messenger.request(id));
+      let made: string | null = null;
+      for (let round = 0; ; round++) {
+        this.#refusals.delete(id);
+        const halted = await this.#deliver().then(() => null, errorOf);
+        if (made !== null && request() === made) return { ok: true, id, waiting: true };
+        // The commit that takes the last one out also ends the group.
+        if (made !== null && done()) return { ok: true, id, waiting: false };
+        if (this.#find(id).entry.state !== "open") throw new Refusal("over");
+        if (done()) return { ok: true, id, waiting: false };
+        const refusal = this.#refusals.get(id);
+        if (refusal !== undefined) throw new Refusal(refusal);
+        // An earlier change waits, and no other one goes out before it.
+        if (this.#request(id) !== null) throw new Refusal(halted ?? this.#failed ?? "busy");
+        if (halted !== null) throw new Halt(halted);
+        if (round === ROUNDS) throw new Refusal("busy");
+        if ((await make()) === null) throw new Refusal("not_reachable");
+        made = request();
+      }
+    });
+  }
+
+  /** Key packages of the devices of `accounts`. Refuses, and names whom the hub gives none of. */
+  async #reachable(accounts: readonly string[]): Promise<{ got: Package[]; tried: Tried }> {
+    const all = await this.#packages(await this.#listed(accounts), {});
+    const without = accounts.filter(
+      (account) => account !== this.#own && all.got.every((one) => one.account !== account),
+    );
+    if (without.length > 0) throw new Refusal("not_reachable", without);
+    return all;
   }
 
   #alone<T>(run: () => Promise<T>): Promise<T> {
@@ -401,6 +949,11 @@ export class Messages {
       again = (await step(id).catch((error: unknown) => this.#note(error))) || again;
     }
     return again;
+  }
+
+  /** Whether one of the accounts of a group is among `blocked`. */
+  #meets(id: string, blocked: readonly string[]): boolean {
+    return call(() => this.#messenger.accounts(id)).some((account) => blocked.includes(account));
   }
 
   /** Keeps a refusal of the hub for the end of the call. Any other error ends it. */
@@ -458,6 +1011,7 @@ export class Messages {
       const { entries, fell_behind } = need(await client.get("/messaging/queue"));
       if (entries.length === 0 && fell_behind.length === 0) return;
       this.#messenger.forget(false);
+      const blocked = entries.some((entry) => this.#minds(entry)) ? await this.#blocked() : [];
       for (const { id } of this.#index.conversations) {
         const behind = fell_behind.includes(id) && this.#find(id).entry.state === "open";
         if (behind) await this.#move(id, "behind");
@@ -476,7 +1030,7 @@ export class Messages {
             break;
           }
         }
-        await this.#take(entry, tree);
+        await this.#take(entry, tree, blocked);
         last = entry.number;
       }
       if (last !== null) {
@@ -485,30 +1039,90 @@ export class Messages {
     }
   }
 
+  /** Whether a block of this account changes what becomes of an entry. */
+  #minds({ kind, group, group_id: id }: Schemas["QueueEntry"]): boolean {
+    const known = this.#index.conversations.find((c) => c.id === id);
+    // The welcome of a group whose messages follow it can be on the same page.
+    return group !== undefined || (kind === "message" && known?.with === null);
+  }
+
+  /** The accounts that this one blocks. */
+  async #blocked(): Promise<string[]> {
+    const { client } = this.#options;
+    const all: string[] = [];
+    let cursor: string | null | undefined;
+    do {
+      const query = { limit: 100, ...(cursor && { cursor }) };
+      const page = need(await client.get("/social/blocks", { query }));
+      all.push(...page.accounts.map(({ account }) => account));
+      cursor = page.next_cursor;
+    } while (cursor);
+    return all;
+  }
+
   /** Processes an entry, and stores what it led to in the same write. */
-  async #take(entry: Schemas["QueueEntry"], tree: string | undefined): Promise<void> {
+  async #take(
+    entry: Schemas["QueueEntry"],
+    tree: string | undefined,
+    blocked: readonly string[],
+  ): Promise<void> {
     const { group_id: id, received_at: at, sender } = entry;
     const json = JSON.stringify(entry);
+    /** The line that `account`, which this one blocks, wrote. */
+    const hide = (there: Entry, account: string) =>
+      there.hidden === account
+        ? {}
+        : this.#append({ ...there, hidden: account }, { kind: "hidden", at, account });
     const done = await this.#operate<Outcome>(
       (messenger, now) => messenger.process(json, tree, now),
       (outcome) => {
         const there = this.#index.conversations.find((c) => c.id === id);
         if (outcome.kind === "joined") {
-          const fresh = { ...EMPTY, id, with: outcome.with };
-          return { index: this.#with({ ...(there ?? fresh), state: "open" }) };
+          const founder = entry.group?.founder ?? there?.group?.founder ?? null;
+          const who =
+            outcome.with === null
+              ? { with: null, group: { founder, name: null, full: false } }
+              : { with: outcome.with, group: null };
+          // Somebody brought it to a person it blocks (protocol section 7.2).
+          const met = entry.group?.invited === true && this.#meets(id, blocked);
+          const state = met ? "left" : "open";
+          // Of one that was over: who is in there now is not who was when the person wrote.
+          const waiting = there !== undefined && LIVE.includes(there.state) ? there.waiting : [];
+          // A backup does not say who founded a group.
+          const known = there?.group && { ...there, group: { ...there.group, founder } };
+          const before = known ?? there ?? { ...EMPTY, ...who, id };
+          return { index: this.#with({ ...before, state, met, waiting }) };
         }
         if (there === undefined) return {};
+        if (there.met && (outcome.kind === "message" || outcome.kind === "name")) return {};
         switch (outcome.kind) {
           case "message": {
-            const { kind, id: message, text, reply_to: replyTo } = outcome;
-            const account = sender?.account ?? there.with;
-            const state = "received";
-            return this.#append(there, { kind, id: message, account, at, text, replyTo, state });
+            const { id: message, reply_to: replyTo, ...said } = outcome;
+            const account = sender?.account ?? there.with ?? "";
+            if (there.group !== null && blocked.includes(account)) return hide(there, account);
+            const from = { id: message, account, at, replyTo };
+            return this.#append(there, { ...said, ...from, state: "received" });
+          }
+          case "name": {
+            const { name } = outcome;
+            const { group } = there;
+            // The messenger checked that this account signed it.
+            const founders = group !== null && sender?.account === group.founder;
+            if (!founders || group.name === name) return {};
+            if (blocked.includes(sender.account)) return hide(there, sender.account);
+            return this.#append(
+              { ...there, group: { ...group, name } },
+              { kind: "name", at, name },
+            );
           }
           case "changed": {
-            const { added, removed } = outcome;
+            const { added, removed, came, went } = outcome;
             if (there.state !== "open") return {};
-            return this.#append(there, { kind: "devices", at, added, removed });
+            const { group } = there;
+            // Who comes has no key of the message that brought the name.
+            const names = group?.founder === this.#own && group.name !== null && added.length > 0;
+            const now = names ? { ...there, nameDue: true } : there;
+            return this.#append(now, { kind: "devices", at, added, removed, came, went });
           }
           case "ended":
           case "stuck": {
@@ -517,7 +1131,7 @@ export class Messages {
           }
           case "devices_go": {
             const gone = entry.kind === "leave" || entry.kind === "account_deleted";
-            if (!gone || there.state !== "open") return {};
+            if (!gone || there.group !== null || there.state !== "open") return {};
             return { index: this.#with({ ...there, state: "gone" }) };
           }
           case "repeated":
@@ -528,7 +1142,8 @@ export class Messages {
     );
     const { kind } = done?.outcome ?? {};
     // A commit that came before a leave of this account voids it.
-    const voids = kind === "changed" && this.#find(id).entry.state === "left";
+    const now = this.#index.conversations.find((c) => c.id === id)?.state;
+    const voids = (kind === "changed" || kind === "joined") && now === "left";
     if (kind === "devices_go" || voids) this.#due.add(id);
   }
 
@@ -536,13 +1151,18 @@ export class Messages {
   async #change(id: string): Promise<boolean> {
     const { client } = this.#options;
     // The state now: another tab may have moved it on since the call began.
-    const { state } = this.#find(id).entry;
+    const { state, group } = this.#find(id).entry;
+    if (state === "open" && group !== null && this.members(id).length === 0) {
+      this.#due.add(id);
+      await this.#move(id, "gone");
+      return true;
+    }
     const ends = state === "left" || state === "gone";
     if (!ends && !LIVE.includes(state)) return false;
     let request = this.#request(id);
     if (request === null && state === "new") await this.#move(id, "refused");
     if (request === null && state !== "new" && this.#due.has(id)) {
-      if (ends) await this.#settle(id, []);
+      if (ends) await this.#settle(id, [], state === "left");
       else await this.#compare(id);
       request = this.#request(id);
     }
@@ -558,7 +1178,9 @@ export class Messages {
     const code = refused === null ? undefined : (codeOf(refused) ?? "unknown");
     await this.#operate((messenger, now) => messenger.answered(id, code, now));
     const queued = code === undefined || code === "epoch_conflict" || code === "fell_behind";
-    if (refused !== null && !queued && this.#request(id) !== null) throw new Halt(refused);
+    if (refused === null || queued) return true;
+    if (this.#request(id) !== null) throw new Halt(refused);
+    this.#refusals.set(id, REFUSALS.find((reason) => refused.is(reason)) ?? refused);
     return true;
   }
 
@@ -578,13 +1200,13 @@ export class Messages {
   async #compare(id: string): Promise<void> {
     const { entry } = this.#find(id);
     const there = call(() => this.#messenger.devices(id));
-    const listed = await this.#listed([entry.with, this.#own]);
+    const listed = await this.#listed([...call(() => this.#messenger.accounts(id)), this.#own]);
     const missing = listed.filter(({ device }) => !there.includes(device));
     const before = entry.tried ?? {};
     let packages: string[] = [];
     try {
       const { got, tried } = await this.#packages(missing, before);
-      packages = got.map(({ data }) => data);
+      packages = got.slice(0, MOST_ADDED).map(({ data }) => data);
       if (tried !== before) {
         await this.#update(id, (now) => ({ index: this.#with({ ...now, tried }) }));
       }
@@ -592,56 +1214,114 @@ export class Messages {
       // Such as `rate_limited`: the next comparison asks again.
       this.#note(error);
     }
-    // One package that fails must not hold up the devices that have to go.
-    if (!(await this.#settle(id, packages))) await this.#settle(id, []);
+    // Devices that cannot come in must not hold up those that have to go.
+    let full = false;
+    const done = await this.#settle(id, packages).catch((error: unknown) => {
+      full = error instanceof Refusal && error.reason === "group_full";
+      if (!full) throw error;
+      return false;
+    });
+    if (!done) await this.#settle(id, []);
+    // Packages that the hub did not give say nothing about the room.
+    if (packages.length === 0 && missing.length > 0) return;
+    await this.#update(id, (now) =>
+      now.group === null || now.group.full === full
+        ? {}
+        : { index: this.#with({ ...now, group: { ...now.group, full } }) },
+    );
   }
 
   /** Makes the request that a conversation needs, if any. Says whether it could. */
-  async #settle(id: string, packages: string[]): Promise<boolean> {
-    const done = await this.#operate((m, now) => m.refresh(id, packages, now));
+  async #settle(id: string, packages: string[], leaves = false): Promise<boolean> {
+    // The core does not know yet that this account leaves if it joined beside a blocked one.
+    const done = await this.#operate((m, now) =>
+      leaves ? m.leave(id, now) : m.refresh(id, packages, now),
+    );
     this.#due.delete(id);
     return done !== null;
   }
 
-  /** Sends the messages that wait. Says whether some still do and the queue has to be read again. */
+  /**
+   * Sends what waits, but for a photo that is not uploaded yet. Says whether
+   * some still does and the queue has to be read again.
+   */
   async #transmit(id: string): Promise<boolean> {
-    const {
-      place,
-      entry: { state, waiting },
-    } = this.#find(id);
-    if (state !== "open") return false;
-    for (const number of waiting) {
-      const name = this.#lineName(place, number);
-      const [line] = await this.#read([name]);
-      if (line?.kind !== "message") continue;
-      const { id: message, text, replyTo: to } = line;
-      const made = await this.#operate<null, string>((messenger, now) =>
-        messenger.encrypt(id, message ?? "", text ?? "", to?.id, to?.account, now),
+    const { place, entry } = this.#find(id);
+    if (entry.state !== "open") return false;
+    const name = entry.group?.name ?? null;
+    if (entry.nameDue === true && name !== null) {
+      const taken = await this.#hand(id, (messenger, now) =>
+        messenger.encryptName(id, newMessage(), name, now),
       );
-      if (made === null) {
-        // A device has to go first, or the other account has none left.
-        const fresh = !this.#due.has(id);
-        this.#due.add(id);
-        return fresh;
+      if (typeof taken === "boolean") return taken;
+      await this.#update(id, (now) =>
+        now.group?.name === name ? { index: this.#with({ ...now, nameDue: false }) } : {},
+      );
+    }
+    const { numbering } = this.#index;
+    for (const number of entry.waiting) {
+      const row = this.#lineName(place, number);
+      const [line] = await this.#read([row]);
+      // After a restore in another tab another line can have the number.
+      if (line?.kind !== "message" || line.state !== "waiting") continue;
+      const { id: message, text, replyTo, photo } = line;
+      if (photo?.locations.length === 0) continue;
+      const to = answered(replyTo);
+      const state = await this.#hand(id, (messenger, now) =>
+        photo === undefined
+          ? messenger.encrypt(id, message ?? "", text ?? "", to?.id, to?.account, now)
+          : messenger.attach(id, message ?? "", JSON.stringify(photo), text ?? "", now),
+      );
+      if (typeof state === "boolean") return state;
+      if (state === "refused" && photo !== undefined) {
+        // Nobody will see it, so the hub need not keep it.
+        const path = { content_id: photo.content_id };
+        const { client } = this.#options;
+        need(
+          await client.delete("/media/attachments/{content_id}", { path }),
+          "attachment_not_found",
+        );
       }
-      const path = { group: id };
-      const body = { message: made.result };
-      const answer = await this.#options.client.post("/messaging/groups/{group}/messages", {
-        path,
-        body,
+      let moved = false;
+      await this.#update(id, (now) => {
+        moved = this.#index.numbering !== numbering;
+        if (moved) return {};
+        const waiting = now.waiting.filter((n) => n !== number);
+        return { index: this.#with({ ...now, waiting }), lines: [[row, { ...line, state }]] };
       });
-      const refused = problem(answer);
-      const code = refused === null ? null : codeOf(refused);
-      if (code === "stale_epoch" || code === "future_epoch" || code === "fell_behind") return true;
-      // The queue will say that the account is no longer in there.
-      if (code === "not_a_member") return false;
-      if (refused !== null && code !== "not_reachable") throw new Halt(refused);
-      await this.#update(id, (entry) => ({
-        index: this.#with({ ...entry, waiting: entry.waiting.filter((n) => n !== number) }),
-        lines: [[name, { ...line, state: refused === null ? "sent" : "refused" }]],
-      }));
+      // It goes out once more with the same id, and nobody sees it twice.
+      if (moved) return true;
     }
     return false;
+  }
+
+  /**
+   * Encrypts a message and hands it to the hub. If it has to wait instead,
+   * says whether the queue has to be read again for it.
+   */
+  async #hand(
+    id: string,
+    encrypt: (messenger: Messenger, now: bigint) => string,
+  ): Promise<"sent" | "refused" | boolean> {
+    const made = await this.#operate<null, string>(encrypt);
+    if (made === null) {
+      // A device has to go first, or no other account has one left.
+      const fresh = !this.#due.has(id);
+      this.#due.add(id);
+      return fresh;
+    }
+    const answer = await this.#options.client.post("/messaging/groups/{group}/messages", {
+      path: { group: id },
+      body: { message: made.result },
+    });
+    const refused = problem(answer);
+    if (refused === null) return "sent";
+    const code = codeOf(refused);
+    if (code === "stale_epoch" || code === "future_epoch" || code === "fell_behind") return true;
+    // The queue will say that the account is no longer in there.
+    if (code === "not_a_member") return false;
+    if (code !== "not_reachable") throw new Halt(refused);
+    return "refused";
   }
 
   /** The other devices of `accounts` that the directory lists as active. */
@@ -687,27 +1367,12 @@ export class Messages {
 
   /** Hands the directory's answer for `account` to the messenger. */
   async #ask(account: string): Promise<void> {
+    this.#messenger.learn(account, await this.#standings(account));
+  }
+
+  #standings(account: string): Promise<string> {
     const { client, viewer } = this.#options;
-    addCertificates(viewer, need(await client.get("/directory/hub-keys")).certificates);
-    const path = { account };
-    const read = { path, cache: "reload" } as const;
-    const answer = await client.get("/directory/accounts/{account}/key-standings", read);
-    const standings = need(answer, "unknown_account")?.answers ?? [];
-    if (standings.length > 0) {
-      const error = await pinAccounts(client, viewer, [account], undefined);
-      if (error !== null) throw new Halt(error);
-    }
-    const failure = await checkWithPins(client, viewer, undefined, (failed) => {
-      try {
-        const verified = viewer.keyStandings(fromHex(account), standings.map(fromBase64));
-        this.#messenger.learn(account, verified);
-        return null;
-      } catch (error) {
-        failed(account, error);
-        return error;
-      }
-    });
-    if (failure !== null) throw failure;
+    return accountStandings(client, viewer, account);
   }
 
   get #messenger(): Messenger {
@@ -727,6 +1392,11 @@ export class Messages {
     return MESSAGE + this.#messenger.hide(`${place}-${line}`);
   }
 
+  /** Sorts among the lines, so no tab loads it with its start. */
+  #photoName(photo: MessagePhoto): string {
+    return MESSAGE + this.#messenger.hide(`photo-${photo.content_id}`);
+  }
+
   /** The index with `entry` in the place of its conversation, or as the last one. */
   #with(entry: Entry): Index {
     const all = [...this.#index.conversations];
@@ -735,12 +1405,12 @@ export class Messages {
     return { ...this.#index, conversations: all };
   }
 
-  #append(entry: Entry, line: MessageLine): Rows {
+  #append({ hidden, ...entry }: Entry, line: MessageLine): Rows {
     const lines = entry.lines + 1;
     const { place } = this.#find(entry.id);
     const last = line.kind === "message" ? { at: line.at, unread: line.account !== this.#own } : {};
     return {
-      index: this.#with({ ...entry, lines, ...last }),
+      index: this.#with({ ...entry, lines, ...last, ...(line.kind === "hidden" && { hidden }) }),
       lines: [[this.#lineName(place, lines), line]],
     };
   }
@@ -761,7 +1431,8 @@ export class Messages {
 
   /**
    * Runs an operation of the messenger, writes its changes with `rows`, and
-   * gives its outcome and its result, or `null` if the messenger refuses.
+   * gives its outcome and its result, or `null` if the messenger refuses. Fails
+   * with a `Refusal` if the messenger says why it does not change a group.
    */
   async #operate<O, R = null>(
     run: (messenger: Messenger, now: bigint) => string,
@@ -770,10 +1441,10 @@ export class Messages {
     for (;;) {
       await this.#load();
       const messenger = this.#messenger;
-      const answer: { ask: string } | { outcome: O } | null = JSON.parse(
-        call(() => run(messenger, BigInt(this.#clock()))),
-      );
+      const answer: { ask: string } | { refused: GroupRefusal } | { outcome: O } | null =
+        JSON.parse(call(() => run(messenger, BigInt(this.#clock()))));
       if (answer === null) return null;
+      if ("refused" in answer) throw new Refusal(answer.refused);
       if ("ask" in answer) {
         await this.#ask(answer.ask);
         continue;
@@ -794,7 +1465,7 @@ export class Messages {
   async #write(
     expected: Uint8Array | null,
     changes: Map<string, Uint8Array | null>,
-    { index, lines = [] }: Rows,
+    { index, lines = [], backup, sealed }: Rows,
   ): Promise<boolean> {
     const put = (name: string, value: unknown) =>
       changes.set(
@@ -802,7 +1473,9 @@ export class Messages {
         call(() => this.#messenger.seal(name, JSON.stringify(value))),
       );
     for (const [name, line] of lines) put(name, line);
+    if (sealed !== undefined) changes.set(...sealed);
     if (index !== undefined) put(INDEX, index);
+    if (backup !== undefined) put(BACKUP, backup);
     if (changes.size === 0) return true;
     const head = globalThis.crypto.getRandomValues(new Uint8Array(16));
     changes.set(HEAD, head);
@@ -812,6 +1485,7 @@ export class Messages {
     this.#stale = false;
     this.#head = head;
     if (index !== undefined) this.#index = index;
+    if (backup !== undefined) this.#backup = backup;
     return true;
   }
 
@@ -840,11 +1514,13 @@ export class Messages {
       // A sign-out erased it, perhaps in another tab.
       if (head === null && this.#head !== null) throw new CryptoError("signed_out");
       const index = rows.get(INDEX);
-      for (const name of [HEAD, INDEX]) rows.delete(name);
+      const backup = rows.get(BACKUP);
+      for (const name of [HEAD, INDEX, BACKUP]) rows.delete(name);
       const messenger = session.openMessenger(this.#from, rows, this.#clock());
       this.#open?.free();
       this.#open = messenger;
       if (index !== undefined) this.#index = this.#unseal(INDEX, index);
+      if (backup !== undefined) this.#backup = this.#unseal(BACKUP, backup);
       const changes = this.#changes(messenger);
       if (changes.size === 0) {
         this.#head = head;

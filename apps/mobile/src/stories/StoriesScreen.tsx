@@ -9,18 +9,21 @@ import {
 import { useIsFocused, useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { Platform, type Pressable, ScrollView, View } from "react-native";
+import { Platform, type Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
+import { FieldScroll, type Scroller } from "../components/keyboard";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { KeepStep } from "../highlights/KeepStep";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Role } from "../organisations/api";
 import { edits } from "../organisations/voiceMenu";
+import { advertisingOf } from "../page/advertising";
 import { LikeControl, useLatest, useShown } from "../page/LikeControl";
 import { nameOf } from "../people/PeopleList";
 import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
@@ -33,6 +36,7 @@ import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
 import { AskedStep } from "./AskedStep";
 import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./advance";
+import { StoryAnswer } from "./StoryAnswer";
 import { StoryFrame } from "./StoryFrame";
 import { StoryMention } from "./StoryMention";
 import { useShownStories } from "./useStories";
@@ -45,6 +49,8 @@ type Read =
   | {
       readonly kind: "ready";
       readonly name: string;
+      /** Whether that is a person, who can be answered, and not an organisation. */
+      readonly person: boolean;
       /** Oldest first, as they verified when the screen read them. */
       readonly stories: readonly Story[];
       readonly failed: boolean;
@@ -77,6 +83,10 @@ const web = Platform.OS === "web";
  * profile. The announcements say that the story is deleted, and the
  * profile shows it. From the organisation's, an editor also finds how often
  * the one on screen was viewed, and an admin or owner who published it.
+ *
+ * "Answer" on another person's story opens the field of `StoryAnswer`. While
+ * it is open the viewer stands still, and a story that ends gives way to a
+ * sentence and not to the next one.
  *
  * On another account's stories, "Report" asks about the one on screen and
  * then opens the form over the viewer. While a screen covers it, the viewer
@@ -123,7 +133,7 @@ export function StoriesScreen({
   const next = useRef<ComponentRef<typeof Pressable>>(null);
   const close = useRef<ComponentRef<typeof Pressable>>(null);
   const start = useRef<FocusTarget>(null);
-  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  const page = useRef<Scroller>(null);
   // How tall the room above the bar and what stands in it are.
   const [room, setRoom] = useState(0);
   const [tall, setTall] = useState(0);
@@ -145,7 +155,11 @@ export function StoriesScreen({
         if (!author.ok) setRead({ kind: "error", problem: author.problem });
         else if (!stories.ok) setRead({ kind: "error", problem: stories.problem });
         else if (author.value.kind === "none") setRead({ kind: "missing" });
-        else setRead({ kind: "ready", name: nameOf(author.value, intl), ...stories.value });
+        else {
+          const name = nameOf(author.value, intl);
+          const person = author.value.kind === "profile";
+          setRead({ kind: "ready", name, person, ...stories.value });
+        }
       },
     );
     return () => stop.abort();
@@ -166,28 +180,35 @@ export function StoriesScreen({
   const endedFor =
     read.kind === "ready" && story === undefined && chosen !== null ? read.name : null;
   const ended = endedFor !== null;
+  const answer = useConfirmation();
+  const answering = answer.confirming;
+  // The person still answers a story that is no longer on screen.
+  const over = answering && story?.id !== chosen;
 
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
   const shownId = story?.id;
-  const shownIsAd = story?.paidPartnership === true;
-  const advertising = intl.formatMessage({ id: "advertising.label" });
+  const adOf = (of: Story) => {
+    const id = advertisingOf(of);
+    return id === null ? null : intl.formatMessage({ id });
+  };
+  const advertising = story === undefined ? null : adOf(story);
   // A story counts as opened once it is on screen: after the render that
   // drew it was committed. Only this device keeps that.
   useEffect(() => {
-    if (focused && shownId !== undefined) opened.open(shownId);
-  }, [focused, shownId, opened]);
+    if (focused && !over && shownId !== undefined) opened.open(shownId);
+  }, [focused, over, shownId, opened]);
   const unsupported = read.kind === "ready" ? read.unsupported : null;
   useEffect(() => {
     if (focused) for (const id of unsupported ?? []) opened.open(id);
   }, [focused, unsupported, opened]);
   useEffect(() => {
-    if (!focused || shownId === undefined || shownId === chosen) return;
+    if (!focused || over || shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
     if (chosen === null) return;
-    if (shownIsAd) announcer.say("stories.endedNextAdvertising", { label: advertising });
+    if (advertising !== null) announcer.say("stories.endedNextAdvertising", { label: advertising });
     else announcer.say("stories.endedNext");
-  }, [focused, shownId, shownIsAd, chosen, announcer, advertising]);
+  }, [focused, over, shownId, chosen, announcer, advertising]);
   // Focus on a video's own controls goes with it when the next story comes.
   const before = useRef(shownId);
   useEffect(() => {
@@ -196,15 +217,15 @@ export function StoriesScreen({
   }, [shownId]);
   // The next story begins where it can be seen.
   useEffect(() => {
-    if (shownId !== undefined) page.current?.scrollTo({ y: 0, animated: false });
-  }, [shownId]);
+    if (!over && shownId !== undefined) page.current?.scrollTo({ y: 0, animated: false });
+  }, [over, shownId]);
   // The buttons left with the last story; its sentence and Close stay,
   // and the sentence is said.
   useEffect(() => {
-    if (!focused || endedFor === null) return;
+    if (!focused || over || endedFor === null) return;
     refocus(close.current);
     announcer.say("stories.ended", { name: isolate(endedFor) });
-  }, [focused, endedFor, announcer]);
+  }, [focused, over, endedFor, announcer]);
 
   const go = (step: 1 | -1, button = false) => {
     const target = shown[index + step];
@@ -216,8 +237,9 @@ export function StoriesScreen({
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
     const ago = agoOf(api, target, intl);
-    if (target.paidPartnership) {
-      announcer.say("stories.shownAdvertising", { ago, label: advertising });
+    const label = adOf(target);
+    if (label !== null) {
+      announcer.say("stories.shownAdvertising", { ago, label });
     } else announcer.say("stories.shown", { ago });
   };
 
@@ -248,8 +270,8 @@ export function StoriesScreen({
               : Math.max(IMAGE_STORY_MS, readingTimeMs(story.content.words?.text ?? "")),
           ready,
         };
-  useAdvance(advanceStory, paused || !focused, () => go(1));
-  useSeen(api, "stories", ready && account !== api.account ? shownId : undefined);
+  useAdvance(advanceStory, paused || answering || !focused, () => go(1));
+  useSeen(api, "stories", ready && !over && account !== api.account ? shownId : undefined);
 
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id, own ? undefined : account);
@@ -331,7 +353,7 @@ export function StoriesScreen({
       // The sentence for no story would be false beside a story that this
       // version cannot show.
       body =
-        story === undefined && !ended && read.unsupported.length > 0 ? null : story ===
+        over || (story === undefined && !ended && read.unsupported.length > 0) ? null : story ===
           undefined ? (
           // The sentence takes over the loading sentence's live region. After a
           // story ended, the frame was here, so the announcer says it.
@@ -346,8 +368,15 @@ export function StoriesScreen({
             key={`frame-${story.id}`}
             content={story.content}
             paidPartnership={story.paidPartnership}
-            onStep={go}
-            drive={{ playing: !paused, onPlaying: play, onEnd: () => go(1) }}
+            markedAsAd={story.markedAsAd}
+            {...(!answering && { onStep: go })}
+            drive={{
+              playing: !paused && !answering,
+              onPlaying: play,
+              onEnd: () => {
+                if (!answering) go(1);
+              },
+            }}
             store={images}
             wanted={focused}
             caption={intl.formatMessage(
@@ -371,7 +400,7 @@ export function StoriesScreen({
       }}
       testID="stories"
     >
-      <ScrollView
+      <FieldScroll
         ref={page}
         testID="stories-page"
         // On a phone it would take the finger also where nothing scrolls.
@@ -409,7 +438,17 @@ export function StoriesScreen({
           />
         )}
         {body}
-        {story?.mentioned != null && (
+        {answering && chosen !== null && name !== null && (
+          <StoryAnswer
+            api={api}
+            account={account}
+            name={isolate(name)}
+            story={chosen}
+            ended={over}
+            onClose={answer.cancel}
+          />
+        )}
+        {!answering && story?.mentioned != null && (
           <StoryMention
             key={`mention-${story.id}`}
             api={api}
@@ -418,7 +457,7 @@ export function StoriesScreen({
             onEnd={() => endMention(story.id)}
           />
         )}
-        {(own || edits(role)) && story !== undefined && (
+        {(own || edits(role)) && !answering && story !== undefined && (
           <View style={{ gap: theme.space.sm }}>
             {own && <OwnViews key={`views-${story.id}`} api={api} kind="stories" id={story.id} />}
             {own && (
@@ -459,7 +498,7 @@ export function StoriesScreen({
             />
           </View>
         )}
-        {!own && edits(role) && story !== undefined && (
+        {!own && edits(role) && !answering && story !== undefined && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
               {...linkTo(storyLikersHref(story.id, account))}
@@ -473,15 +512,28 @@ export function StoriesScreen({
             )}
           </View>
         )}
-        {!own && read.kind === "ready" && story !== undefined && (
-          <ReportStory
-            id={story.id}
-            author={read.name}
-            mention={story.mentioned === api.account}
-            onAsk={() => setPlaying(false)}
-          />
+        {!own && !answering && read.kind === "ready" && story !== undefined && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+            {MESSAGES_OFFERED && read.person && (
+              <PillButton
+                ref={answer.trigger}
+                label={intl.formatMessage({ id: NAMED_LABELS.answerStory.label })}
+                name={intl.formatMessage(
+                  { id: NAMED_LABELS.answerStory.name },
+                  { name: isolate(read.name) },
+                )}
+                onPress={answer.ask}
+              />
+            )}
+            <ReportStory
+              id={story.id}
+              author={read.name}
+              mention={story.mentioned === api.account}
+              onAsk={() => setPlaying(false)}
+            />
+          </View>
         )}
-      </ScrollView>
+      </FieldScroll>
       <BottomBar testID="stories-actions">
         <IconButton
           ref={close}
@@ -489,8 +541,8 @@ export function StoriesScreen({
           label={intl.formatMessage({ id: "stories.close" })}
           onPress={leave}
         />
-        {likeable !== null && <LikeControl store={storyLikes} id={likeable} />}
-        {story !== undefined && (
+        {!answering && likeable !== null && <LikeControl store={storyLikes} id={likeable} />}
+        {!answering && story !== undefined && (
           <View
             style={{
               flexDirection: "row",
@@ -548,17 +600,20 @@ function ReportStory({
   const { confirming, ask, cancel, close, trigger } = useConfirmation(id);
   const label = intl.formatMessage({ id: NAMED_LABELS.reportStory.label });
   return confirming ? (
-    <Confirm
-      question={intl.formatMessage({ id: "report.storyConfirm" })}
-      confirmLabel={label}
-      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-      onConfirm={() => {
-        // Closed first, so a second press opens no second form.
-        close();
-        router.push(reportStoryHref(id, mention));
-      }}
-      onCancel={cancel}
-    />
+    // In the row beside "Answer" the question would be as wide as its longest line.
+    <View style={{ width: "100%" }}>
+      <Confirm
+        question={intl.formatMessage({ id: "report.storyConfirm" })}
+        confirmLabel={label}
+        cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+        onConfirm={() => {
+          // Closed first, so a second press opens no second form.
+          close();
+          router.push(reportStoryHref(id, mention));
+        }}
+        onCancel={cancel}
+      />
+    </View>
   ) : (
     <View style={{ flexDirection: "row" }}>
       <PillButton

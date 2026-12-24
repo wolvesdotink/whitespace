@@ -3,7 +3,7 @@
 //! [`ws_core::BlockCheck`].
 
 use sqlx::PgConnection;
-use ws_core::{BlockCheck, FollowGraph, LookupError, LookupFuture};
+use ws_core::{BlockCheck, FollowGraph, FollowerBand, LookupError, LookupFuture};
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
@@ -58,6 +58,18 @@ impl FollowGraph for SocialGraph {
     ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async move {
             store::followers_among(conn, account, others)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn follower_bands<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<FollowerBand>> {
+        Box::pin(async move {
+            store::follower_bands(conn, accounts)
                 .await
                 .map_err(lookup_error)
         })

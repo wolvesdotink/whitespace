@@ -28,6 +28,7 @@ import type {
   AspectRatioCode,
   Clock,
   DraftBlock,
+  DraftCover,
   DraftFault,
   DraftSound,
   DraftVideo,
@@ -149,11 +150,14 @@ export interface PendingImage {
 /** What a draft states of a file, with its content ids as 66 lowercase hex digits. */
 type Stored<T> = { readonly [K in keyof T]: T[K] extends Uint8Array ? string : T[K] };
 
+/** A file of sound of a draft, with its cover if it has one. */
+type PendingSound = Stored<Omit<DraftSound, "cover">> & { readonly cover?: Stored<DraftCover> };
+
 export type PendingBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "image"; readonly image: PendingImage }
   | { readonly kind: "video"; readonly video: Stored<DraftVideo> }
-  | { readonly kind: "sound"; readonly sound: Stored<DraftSound> };
+  | { readonly kind: "sound"; readonly sound: PendingSound };
 
 /** One file to upload. */
 type Original = Pick<PendingImage, "contentId" | "size" | "mediaType">;
@@ -319,8 +323,17 @@ function draftBlock(block: PendingBlock): DraftBlock {
       const ids = { contentId: fromHex(video.contentId), poster: fromHex(video.poster) };
       return { ...block, video: { ...video, ...ids } };
     }
-    case "sound":
-      return { ...block, sound: { ...block.sound, contentId: fromHex(block.sound.contentId) } };
+    case "sound": {
+      const { cover, ...sound } = block.sound;
+      return {
+        ...block,
+        sound: {
+          ...sound,
+          contentId: fromHex(sound.contentId),
+          ...(cover && { cover: { ...cover, contentId: fromHex(cover.contentId) } }),
+        },
+      };
+    }
   }
 }
 
@@ -356,16 +369,21 @@ function pendingBlock(block: DraftBlock): PendingBlock {
       return Object.freeze({ kind: "video", video: Object.freeze({ ...video, ...ids }) });
     }
     case "sound": {
-      const contentId = toHex(block.sound.contentId);
+      const { cover, ...sound } = block.sound;
+      const ofCover = cover && Object.freeze({ ...cover, contentId: toHex(cover.contentId) });
       return Object.freeze({
         kind: "sound",
-        sound: Object.freeze({ ...block.sound, contentId }),
+        sound: Object.freeze({
+          ...sound,
+          contentId: toHex(sound.contentId),
+          ...(ofCover && { cover: ofCover }),
+        }),
       });
     }
   }
 }
 
-/** The files a block names, a poster after its video. */
+/** The files a block names, a poster after its video and a cover after its sound. */
 function originalsOf(block: PendingBlock): Original[] {
   switch (block.kind) {
     case "text":
@@ -379,8 +397,11 @@ function originalsOf(block: PendingBlock): Original[] {
         { contentId: poster, size: posterSize, mediaType: "image/jpeg" },
       ];
     }
-    case "sound":
-      return [{ ...block.sound, mediaType: SOUND }];
+    case "sound": {
+      const { contentId, size, cover } = block.sound;
+      const file = { contentId, size, mediaType: SOUND };
+      return cover === undefined ? [file] : [file, { ...cover, mediaType: "image/jpeg" }];
+    }
   }
 }
 
@@ -1251,10 +1272,15 @@ export interface OriginalUploadOptions
   /** Called with the provider of each new grant, before `setState`. */
   readonly setProvider: (provider: GrantProvider) => Promise<void>;
   readonly onProgress?: () => void;
+  /**
+   * The conversation that a sealed photo is for, or `null` for a part of a
+   * backup. Its grant is one of an attachment.
+   */
+  readonly conversation?: string | null;
 }
 
 /**
- * The upload of one original within one run, for a post and for a story:
+ * The upload of one original within one run, for a post, a story and a private message:
  * the one place that asks for a grant, sends bytes to the provider and
  * decides what each answer means. Keep it for the whole run: it bounds the
  * grants the run asks for.
@@ -1298,18 +1324,30 @@ export class OriginalUpload {
   }
 
   async #grant(altered: number): Promise<Halt<UploadRefusalCode> | null> {
-    const { contentId: id, size, mediaType, organisation, signal } = this.#o;
+    const { contentId: id, size, mediaType, organisation, conversation, signal } = this.#o;
     // One grant per original and run, and one more to replace a grant that
     // the provider refused or that expired (binding section 5.5, step 4).
     if (this.#grants === 2) return refused("unexpected", [id]);
     const code = this.#o.crypto.mediaTypeCode(mediaType);
     if (code === null) return refused("unknown_media_type", [id]);
-    const answer = await this.#o.client.post("/media/grants", {
-      query: actingFor(organisation),
-      body: { content_id: id, size, media_type: code, role: ORIGINAL },
-      ...(signal !== undefined && { signal }),
-    });
-    if (!answer.ok) return hubHalt(answer.error, mediaProblemCodes);
+    const { client } = this.#o;
+    const aborts = signal !== undefined && { signal };
+    const answer =
+      conversation === undefined
+        ? await client.post("/media/grants", {
+            query: actingFor(organisation),
+            body: { content_id: id, size, media_type: code, role: ORIGINAL },
+            ...aborts,
+          })
+        : await client.post("/media/attachments", {
+            body: { ...(conversation && { group_id: conversation }), content_id: id, size },
+            ...aborts,
+          });
+    if (!answer.ok) {
+      // The queue says next that the conversation is over for this device.
+      const over = answer.error instanceof ApiProblem && answer.error.is("not_a_member");
+      return over ? retry("unexpected") : hubHalt(answer.error, mediaProblemCodes);
+    }
     this.#grants += 1;
     const grant = answer.data;
     if (!isSafeAddress(grant.base_url)) return refused("unsafe_address");

@@ -50,6 +50,7 @@ const HEADINGS: Readonly<Record<Subject["kind"], MessageId>> = {
   organisation: "reports.organisationHeading",
   project: "reports.projectHeading",
   request: "reports.requestHeading",
+  messages: "reports.messagesHeading",
 };
 
 /**

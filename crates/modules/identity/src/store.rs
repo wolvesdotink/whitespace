@@ -1698,7 +1698,7 @@ fn signer_too_new() -> Failure {
         Place::Content,
         "The device key that signed the request is new. A new device can neither replace the root \
          key nor delete the account, nor decide about the voice keys, the owners or the end of \
-         an organisation, nor hand a project over.",
+         an organisation, nor hand a project over, nor delete the backup of another device.",
     )
 }
 

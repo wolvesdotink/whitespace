@@ -26,7 +26,7 @@ import {
 import { Explanation, RemovalFields } from "./DecisionForm";
 import { type Draft, EMPTY_DRAFT, FIELD_ERRORS, type Field } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import type { CaseView, Shown } from "./words";
+import { type CaseView, reasonsHintOf, type Shown } from "./words";
 
 export function ComplaintForm({
   client,
@@ -91,7 +91,7 @@ export function ComplaintForm({
     <View style={{ gap: theme.space.lg }}>
       <Choice
         label={t("decide.outcome")}
-        options={outcomesFor(reversal, complaint.unfounded).map((value) => ({
+        options={outcomesFor(reversal, content, complaint.unfounded).map((value) => ({
           value,
           label: t(`complaint.${value}`),
         }))}
@@ -104,7 +104,9 @@ export function ComplaintForm({
         disabled={locked}
         name={name}
       />
-      {reversal === "not_built" && <Text variant="caption">{t("complaint.reporter_only")}</Text>}
+      {reversal === "not_built" && (
+        <Text variant="caption">{t("complaint.reporter_only", { kind })}</Text>
+      )}
       {reversal === "repeat" && <Text variant="caption">{t("complaint.repeat", { kind })}</Text>}
       {outcome === "reversed" && reversal === "remove" && (
         <>
@@ -133,7 +135,7 @@ export function ComplaintForm({
       )}
       <TextField
         label={t("complaint.reasons")}
-        hint={t("decide.explanation_hint")}
+        hint={t(reasonsHintOf(kind, complaint.party))}
         {...(errors.includes("reasons") && { error: t("complaint.error.reasons") })}
         value={reasons}
         onChangeText={(text) => {

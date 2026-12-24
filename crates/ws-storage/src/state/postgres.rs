@@ -482,7 +482,12 @@ pub const MIGRATIONS: &[Migration] = &[
 pub type RenewedObjects =
     for<'c> fn(&'c mut PgConnection, ProviderId, UnixTime, &'c [ContentId]) -> RenewedFuture<'c>;
 
-/// The future of a [`RenewedObjects`].
+/// Returns those of the content ids that the hub knows as attachments of
+/// private messages, see [`PgStateStore::attached_by`]. It reads the hub's
+/// records on the store's own connection, inside a step, and takes no lock.
+pub type AttachedObjects = for<'c> fn(&'c mut PgConnection, &'c [ContentId]) -> RenewedFuture<'c>;
+
+/// The future of a [`RenewedObjects`] and of an [`AttachedObjects`].
 pub type RenewedFuture<'c> =
     Pin<Box<dyn Future<Output = Result<Vec<ContentId>, sqlx::Error>> + Send + 'c>>;
 
@@ -515,6 +520,7 @@ pub struct PgStateStore {
     claim: Option<Arc<ClaimState>>,
     renewed: Option<(ProviderId, RenewedObjects)>,
     withheld: Option<WithheldObject>,
+    attached: Option<AttachedObjects>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -528,6 +534,7 @@ impl PgStateStore {
             claim: None,
             renewed: None,
             withheld: None,
+            attached: None,
             #[cfg(test)]
             hooks: Hooks::new(),
         }
@@ -552,6 +559,15 @@ impl PgStateStore {
     #[must_use]
     pub fn withheld_by(mut self, withheld: WithheldObject) -> Self {
         self.withheld = Some(withheld);
+        self
+    }
+
+    /// Counts the bytes served of an object that `attached` names for the
+    /// platform alone, see `crate::meter`. Only for the provider in the hub's
+    /// own process: no other one knows what an attachment is.
+    #[must_use]
+    pub fn attached_by(mut self, attached: AttachedObjects) -> Self {
+        self.attached = Some(attached);
         self
     }
 

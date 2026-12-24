@@ -15,7 +15,7 @@ use ws_core::{
 use crate::activity::{self, Known};
 use crate::error::{Code, Failure};
 use crate::store::{self, Stored, Subject};
-use crate::{news, push};
+use crate::{messages, news, push};
 
 /// The reads are `account_read`, as every signed read of the caller's own
 /// records. A registration has a class of its own.
@@ -31,6 +31,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(push::register_push, push::remove_push),
         ))
         .routes(limited(LimitClass::PushTarget, routes!(news::choose_news)))
+        .routes(limited(
+            LimitClass::PushTarget,
+            routes!(messages::choose_messages),
+        ))
 }
 
 /// What a notification points to. `kind` names what happened, and the
@@ -113,6 +117,21 @@ pub enum About {
     /// which stays. Its statement of reasons is the one with this `case_id` at
     /// `GET /moderation/statements`.
     TopicRemoved {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
+    /// A moderator's decision found that one of the caller's posts or stories is
+    /// an advertisement without their label. It stays, with the platform's mark.
+    /// Its statement of reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    MarkedAsAd {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
+    /// A moderator's decision warned the caller for messages they sent. Its
+    /// statement of reasons, with the messages, is the one with this
+    /// `case_id` at `GET /moderation/statements`.
+    MessagesWarned {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
@@ -383,6 +402,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::TopicRemoved(case) => About::TopicRemoved {
             case_id: hex(&case),
         },
+        Subject::MarkedAsAd(case) => About::MarkedAsAd {
+            case_id: hex(&case),
+        },
+        Subject::MessagesWarned(case) => About::MessagesWarned {
+            case_id: hex(&case),
+        },
         Subject::AccountSuspended(case) => About::AccountSuspended {
             case_id: hex(&case),
         },
@@ -539,7 +564,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
-/// `picture_removed`, `topic_removed`, `account_suspended`, `account_closed`,
+/// `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,

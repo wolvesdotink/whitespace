@@ -91,6 +91,7 @@ function decided(outcome: string) {
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
 const TOPIC = { outcome: "topic_removed", topic: "music", media_delisted: false };
+const MARK = { outcome: "marked_as_ad", media_delisted: false };
 const GUIDELINE = { ground: "guideline", law: null, rule: "hate" };
 const COMMENT = `01${"4".repeat(64)}`;
 const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
@@ -116,6 +117,14 @@ const ABOUT_PAGE = {
     website: "https://fern.example",
   },
   media_delisted: false,
+};
+const TEXTS = [
+  { received_at: DECIDED - 60, text: "I know where you live.", photo: false },
+  { received_at: DECIDED - 30, text: "Look outside.", photo: true },
+];
+const WARNED = {
+  ...{ outcome: "warned", content: { kind: "messages", author: OWN }, media_delisted: false },
+  messages: TEXTS,
 };
 /** A statement about a removed comment. */
 const aboutComment = (change: Change = {}) =>
@@ -185,6 +194,25 @@ describe("the sentences of a statement", () => {
     ]);
   });
 
+  it("say of a marked story that it stays with the mark and can come again with the label, until it was reversed", () => {
+    const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
+    const marked = statement({ ...MARK, ...GUIDELINE, rule: "unlabelled_ad", content: STORY_REF });
+    const text = statementText(marked);
+    expect(text.decision.map((line) => intl.formatMessage({ id: line.id }, line.values))).toEqual([
+      "Whitespace marked your story as advertising on January 15, 2027, because the label was missing.",
+      expect.stringMatching(/^The story itself stays visible, .+ Published again with the label, /),
+      en["statements.topicReach"],
+      "The decision says the story breaks the platform's guidelines on labelling advertising.",
+    ]);
+    expect(text.complete).toBe(true);
+    expect(ids(inVoice(text).decision)[0]).toBe("statements.voice.markedAsAd");
+    expect(ids(statementText({ ...marked, reversed_at: DECIDED }).decision)).toEqual([
+      "statements.markReversed",
+      "statements.markedAsAd",
+      "statements.rule.unlabelled_ad",
+    ]);
+  });
+
   it("say a removed story as removed until its end, and that it is not shown", () => {
     const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
     const say = (lines: ReturnType<typeof statementText>["decision"]) =>
@@ -233,7 +261,8 @@ describe("the sentences of a statement", () => {
       "statements.mediaDelisted",
       "statements.reversedMediaStaysOff",
     ]);
-    expect(text.decision[0]?.values).toEqual({ date: new Date((DECIDED + 2 * 86_400) * 1000) });
+    const date = new Date((DECIDED + 2 * 86_400) * 1000);
+    expect(text.decision[0]?.values).toEqual({ date, content: "post" });
     expect(text.complete).toBe(true);
   });
 
@@ -483,6 +512,14 @@ describe("the page", () => {
     expect(screen.getByRole("link", { name: en["reports.openPost"] })).toBeOnTheScreen();
   });
 
+  it("leads to a marked post, which stays, and does not show it as removed", async () => {
+    const marked = statement({ ...MARK, ...GUIDELINE, rule: "unlabelled_ad" });
+    const memory = memoryApi({ statements: [marked] });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    expect(await screen.findByRole("link", { name: en["reports.openPost"] })).toBeOnTheScreen();
+    expect(screen.queryByText(en["statements.postTitle"])).toBeNull();
+  });
+
   it.each<[string, Change, boolean]>([
     ["another outcome", { outcome: "suspended" }, false],
     ["a removed profile", ABOUT_PROFILE, true],
@@ -527,6 +564,42 @@ describe("the page", () => {
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);
     expect(says(/The rest of your profile still shows/)).toEqual([1, 0, 0]);
+  });
+
+  it("shows the messages a warning is about with their times, whether they had a photo, what it means while it stands, and never that they are gone", async () => {
+    const { messages: _, ...dropped } = WARNED;
+    const memory = memoryApi({
+      statements: [
+        statement({ ...WARNED, ...GUIDELINE }),
+        statement({
+          ...{ ...WARNED, media_delisted: true, suspended_until: DECIDED + 60 },
+          case_id: "6".repeat(32),
+        }),
+        statement({
+          ...{ ...dropped, ...REVERSED, media_delisted: true, decided_at: 1 },
+          case_id: "8".repeat(32),
+        }),
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    expect(says(/, Whitespace warned you for messages you sent\.$/)).toEqual([1, 1, 1]);
+    for (const { text } of TEXTS) expect(says(text)).toEqual([1, 1, 0]);
+    expect(says(/^Sent Jan 1[45], 2027, /)).toEqual([2, 2, 0]);
+    expect(says(en["statements.messagesGone"])).toEqual([0, 0, 1]);
+    expect(says(en["statements.warningCounts"])).toEqual([1, 0, 0]);
+    expect(says(/^The decision also suspends your account/)).toEqual([0, 1, 0]);
+    expect(says(/content of the messages breaks .+ on hate\.$/)).toEqual([1, 0, 0]);
+    expect(says(/^On .+ reversed this warning\. It no longer applies\.$/)).toEqual([0, 0, 1]);
+    expect(says(en["statements.startedByReport"])).toEqual([1, 1, 1]);
+    expect(says(en["statements.messagePhoto"])).toEqual([1, 1, 0]);
+    expect(says(en["statements.messagePhotosDelisted"])).toEqual([0, 1, 1]);
+    expect(says(en["statements.messagePhotosStayOff"])).toEqual([0, 0, 1]);
+    expect(says(/removal|removed|media/i)).toEqual([0, 0, 0]);
+    expect(says(en["statements.incomplete"])).toEqual([0, 0, 0]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
   });
 
   it("shows the reported words of an organisation's page, and what brings it back until it was reversed", async () => {

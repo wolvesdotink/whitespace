@@ -11,7 +11,10 @@
  * - `{"ask": account}`: ask the directory for the account, hand what
  *   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
  *   the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ *   the same for a group that would hold too many devices, `group_full`, or
+ *   get too many at once, `too_many_added`, and for an account that nobody can
+ *   take out before it is back with a device, `no_device`.
  * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
  *   [`change`](Self::change) of it, all or none, and call
  *   [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -22,10 +25,20 @@ export class Messenger {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+     * says it.
+     */
+    accounts(conversation: string): string[];
+    /**
      * Takes the hub's answer to the [`request`](Self::request): the code of
      * its refusal, or `None`.
      */
     answered(conversation: string, refusal: string | null | undefined, now: bigint): string;
+    /**
+     * Encrypts the reference to a photo that is at a provider, as
+     * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+     */
+    attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string;
     /**
      * The new bytes of a row of [`changes`](Self::changes), or `None` to
      * delete it.
@@ -36,6 +49,14 @@ export class Messenger {
      */
     changes(): string[];
     /**
+     * Whether a group can have this name.
+     *
+     * # Errors
+     *
+     * The code of the first rule that it breaks.
+     */
+    checkName(name: string): void;
+    /**
      * Whether a text can be sent.
      *
      * # Errors
@@ -44,18 +65,40 @@ export class Messenger {
      */
     check(text: string): void;
     /**
-     * Starts a conversation with `account`. Outcome: its id.
+     * Starts a direct chat with the one of `accounts`, or a group with
+     * several. Outcome: its id.
      */
-    create(account: string, packages: string[], now: bigint): string;
+    create(accounts: string[], packages: string[], now: bigint): string;
     /**
      * The ids of the device keys in a conversation.
      */
     devices(conversation: string): string[];
     /**
-     * Encrypts a text under the id `message` of 32 hex digits. Result: the
-     * message for the hub.
+     * Seals a photo for one conversation: the key, 32 bytes, and then what to
+     * upload. The photo was prepared as one of a post is.
+     *
+     * # Errors
+     *
+     * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+     * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+     * every receiver loads and shows it.
+     */
+    enclose(media_type: string, photo: Uint8Array | number[]): Uint8Array;
+    /**
+     * Encrypts the name of a group under the id `message`, as
+     * [`encrypt`](Self::encrypt) does a text.
+     */
+    encryptName(conversation: string, message: string, name: string, now: bigint): string;
+    /**
+     * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+     * names what it answers: a message that `reply_account` sent, or without
+     * an account a story by its content id. Result: the message for the hub.
      */
     encrypt(conversation: string, message: string, text: string, reply_to: string | null | undefined, reply_account: string | null | undefined, now: bigint): string;
+    /**
+     * Makes the request that takes `account` out of a group.
+     */
+    expel(conversation: string, account: string, now: bigint): string;
     /**
      * Before the first entry of a page of the queue: from now on only a new
      * answer of the directory says that it does not list a device. With
@@ -73,6 +116,11 @@ export class Messenger {
      */
     hide(name: string): string;
     /**
+     * Makes the request that brings `accounts` into a group, with `packages` of
+     * their devices.
+     */
+    invite(conversation: string, accounts: string[], packages: string[], now: bigint): string;
+    /**
      * Takes what the directory says of `account`, as
      * [`ViewerState::key_standings`](crate::ViewerState::key_standings)
      * verified it: this does not check it again.
@@ -89,6 +137,28 @@ export class Messenger {
      */
     listed(account: string): string[] | undefined;
     /**
+     * The lines in the sealed bytes of `part`, one of the parts of
+     * [`read_index`](Self::read_index), in the form of
+     * [`seal_lines`](Self::seal_lines). A message that this version cannot
+     * show has no text, and no id either if it cannot read it at all.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * index names, and the errors of messaging section 11.4.
+     */
+    openLines(part: string, sealed: Uint8Array | number[]): string;
+    /**
+     * The plaintext, in base64url, of a text message whose `evidence` came
+     * from [`process`](Self::process) with `plaintext` `null`: what a report of
+     * it shows the hub.
+     *
+     * # Errors
+     *
+     * The code of the first rule that the text breaks, which no such message does.
+     */
+    plaintext(message: string, text: string, reply_to?: string | null, reply_account?: string | null): string;
+    /**
      * Makes a key package. Result: the package. It refuses for a device that
      * holds the keys of `ws_mls::MOST_PACKAGES`.
      */
@@ -96,10 +166,24 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+     * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+     * `stuck`. The `evidence` of a message is what a report of it needs beside
+     * the text, the group, the sender and the time, or `null` for one that
+     * nobody can report: one that this version cannot show, or that came
+     * without a tag.
      * An entry that this version cannot read is refused.
      */
     process(entry: string, tree: string | null | undefined, now: bigint): string;
+    /**
+     * What [`write_index`](Self::write_index) made the payload of, for one
+     * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
+     * this does not check it again.
+     *
+     * # Errors
+     *
+     * The payload errors of messaging section 11.3.
+     */
+    readIndex(payload: Uint8Array | number[]): string;
     /**
      * Makes the request that removes the devices that have to go and adds
      * those of `packages`, if there are any, or the leave that waits.
@@ -117,10 +201,35 @@ export class Messenger {
      */
     request(conversation: string): string;
     /**
+     * The photo in `sealed`, as a provider served it for the reference `photo`
+     * of a message.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * message names. [`Malformed`](ErrorCode::Malformed) and
+     * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+     * key or size.
+     */
+    reveal(photo: string, sealed: Uint8Array | number[]): Uint8Array;
+    /**
      * Says that the changes are on disk, and gives the result of the operation
      * in JSON.
      */
     saved(): string;
+    /**
+     * Seals as many of `lines`, from the first on, as one part of a backup
+     * holds: a JSON list of `MessageLine` with its `conversation` and its
+     * `place` in it. Returns how many it took, 4 bytes with the high one
+     * first, then the key of the part, 32 bytes, and then what to upload.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
+     * holds (messaging section 11.1) and for an empty list, and
+     * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
+     */
+    sealLines(lines: string): Uint8Array;
     /**
      * Seals a row of the app's own for the store, bound to its name.
      */
@@ -133,6 +242,21 @@ export class Messenger {
      * [`StateCorrupt`](ErrorCode::StateCorrupt).
      */
     unseal(name: string, sealed: Uint8Array | number[]): string;
+    /**
+     * The payload of the index of a backup, for
+     * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
+     * `account`, `written_at`, `conversations` and `parts`. A conversation is
+     * its `id` and either the account it is `with` or a `group` with a `name`
+     * and the `others`. A part is a `content_id`, a `key` and a `size`.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput),
+     * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
+     * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
+     * for more than one index holds.
+     */
+    writeIndex(index: string): Uint8Array;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -140,27 +264,40 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_messenger_free: (a: number, b: number) => void;
+    readonly messenger_accounts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_answered: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_attach: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: bigint) => [number, number, number, number];
     readonly messenger_change: (a: number, b: number, c: number) => [number, number];
     readonly messenger_changes: (a: number) => [number, number];
     readonly messenger_check: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_checkName: (a: number, b: number, c: number) => [number, number];
     readonly messenger_create: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_devices: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_enclose: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: bigint) => [number, number, number, number];
+    readonly messenger_encryptName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: bigint) => [number, number, number, number];
+    readonly messenger_expel: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_forget: (a: number, b: number) => void;
     readonly messenger_from_keys: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly messenger_hide: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_invite: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: bigint) => [number, number, number, number];
     readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly messenger_leave: (a: number, b: number, c: number, d: bigint) => [number, number, number, number];
     readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_openLines: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly messenger_plaintext: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly messenger_prepare: (a: number, b: number, c: bigint) => [number, number, number, number];
     readonly messenger_process: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_readIndex: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_refresh: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_replaced: (a: number, b: bigint) => [number, number, number, number];
     readonly messenger_request: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_reveal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_saved: (a: number) => [number, number, number, number];
     readonly messenger_seal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly messenger_sealLines: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_unseal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly messenger_writeIndex: (a: number, b: number, c: number) => [number, number, number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

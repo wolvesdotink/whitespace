@@ -6,11 +6,12 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
-    CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, OrganisationRemoved,
-    PagePictures, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved,
-    ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffResource, Standing, StoryRemoved,
+    CollaborationRequests, CommentRemoved, ManifestRecords, MarkedAsAd, MediaDelisting,
+    MessageAttachments, MessagesWarned, OrganisationRemoved, PagePictures, PictureRemoved,
+    PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved,
+    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
+    RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -21,7 +22,8 @@ use super::preserved::preserve;
 use super::suspension::ended;
 use super::unfounded::{Marks, lift_of_removed, mark, marks_of};
 use super::{
-    Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, started_by,
+    Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, messages,
+    started_by,
 };
 use crate::error::{Code, Failure};
 use crate::{
@@ -56,6 +58,20 @@ pub(crate) enum Basis {
     Guideline(Category),
 }
 
+impl Basis {
+    /// The columns of a decision with `outcome` that rests on this, see
+    /// [`Ruling::columns`].
+    fn columns(
+        &self,
+        outcome: Outcome,
+    ) -> (Outcome, Option<Ground>, Option<&str>, Option<Category>) {
+        match self {
+            Self::Illegal { law, .. } => (outcome, Some(Ground::Illegal), Some(law), None),
+            Self::Guideline(rule) => (outcome, Some(Ground::Guideline), None, Some(*rule)),
+        }
+    }
+}
+
 /// What a moderator decided, with what it rests on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ruling {
@@ -67,6 +83,12 @@ pub(crate) enum Ruling {
     Removed(Basis, Option<Sanction>),
     /// The post stays and loses this topic, by this rule of the guidelines.
     TopicRemoved(Category, String),
+    /// The post or story stays, with the hub's mark that it is an
+    /// advertisement, by the rule [`Category::UnlabelledAd`].
+    MarkedAsAd,
+    /// Messages broke the law or a rule. The hub cannot take them back, tells
+    /// their author, and does this to the author's account too, if anything.
+    Warned(Basis, Option<Sanction>),
     /// An appeal case: the reviewer was wrong, the comment is published.
     AppealUpheld,
     /// An appeal case: the reviewer's verdict stands.
@@ -79,28 +101,37 @@ impl Ruling {
     pub(crate) fn columns(&self) -> (Outcome, Option<Ground>, Option<&str>, Option<Category>) {
         match self {
             Self::NoAction(_) => (Outcome::NoAction, None, None, None),
-            Self::Removed(Basis::Illegal { law, .. }, _) => {
-                (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
-            }
-            Self::Removed(Basis::Guideline(rule), _) => {
-                (Outcome::Removed, Some(Ground::Guideline), None, Some(*rule))
-            }
+            Self::Removed(basis, _) => basis.columns(Outcome::Removed),
+            Self::Warned(basis, _) => basis.columns(Outcome::Warned),
             Self::TopicRemoved(rule, _) => (
                 Outcome::TopicRemoved,
                 Some(Ground::Guideline),
                 None,
                 Some(*rule),
             ),
+            Self::MarkedAsAd => (
+                Outcome::MarkedAsAd,
+                Some(Ground::Guideline),
+                None,
+                Some(Category::UnlabelledAd),
+            ),
             Self::AppealUpheld => (Outcome::AppealUpheld, None, None, None),
             Self::AppealRejected => (Outcome::AppealRejected, None, None, None),
         }
     }
 
-    /// Whether the decision delists the media of the removed post.
+    /// Whether the decision delists the media of the removed post, or the
+    /// photos of the messages it warns for.
     pub(crate) fn delists_media(&self) -> bool {
         matches!(
             self,
             Self::Removed(
+                Basis::Illegal {
+                    delist_media: true,
+                    ..
+                },
+                _
+            ) | Self::Warned(
                 Basis::Illegal {
                     delist_media: true,
                     ..
@@ -127,9 +158,10 @@ impl Ruling {
     /// What the decision does to the author's account, if anything.
     fn sanction(&self) -> Option<Sanction> {
         match self {
-            Self::Removed(_, sanction) => *sanction,
+            Self::Removed(_, sanction) | Self::Warned(_, sanction) => *sanction,
             Self::NoAction(_)
             | Self::TopicRemoved(..)
+            | Self::MarkedAsAd
             | Self::AppealUpheld
             | Self::AppealRejected => None,
         }
@@ -139,9 +171,12 @@ impl Ruling {
     pub(crate) fn topic(&self) -> Option<&str> {
         match self {
             Self::TopicRemoved(_, topic) => Some(topic),
-            Self::NoAction(_) | Self::Removed(..) | Self::AppealUpheld | Self::AppealRejected => {
-                None
-            }
+            Self::NoAction(_)
+            | Self::Removed(..)
+            | Self::MarkedAsAd
+            | Self::Warned(..)
+            | Self::AppealUpheld
+            | Self::AppealRejected => None,
         }
     }
 
@@ -161,6 +196,8 @@ impl Ruling {
             Self::NoAction(reason) => *reason,
             Self::Removed(..)
             | Self::TopicRemoved(..)
+            | Self::MarkedAsAd
+            | Self::Warned(..)
             | Self::AppealUpheld
             | Self::AppealRejected => None,
         }
@@ -183,14 +220,17 @@ pub(crate) struct Decision {
     /// Whether the known pictures of the case are those that the list knows,
     /// in a removal of such a case; `None` for every other decision.
     pub(crate) matched: Option<bool>,
+    /// The places in their case of the messages a warning is about, in order;
+    /// empty for every other decision.
+    pub(crate) messages: Vec<i16>,
 }
 
 /// What a decision withheld.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Withheld {
     /// Whether it withheld the content, or a field of the profile: false for
-    /// no action, for a removal of content that was gone before it, and for one
-    /// of a topic, which leaves the post.
+    /// no action, for a removal of content that was gone before it, for one of a
+    /// topic and for the mark of an advertisement, which leave the post.
     pub(crate) any: bool,
     /// The fields of the profile it withheld, in order, or the picture of a
     /// page that it withheld alone.
@@ -231,6 +271,15 @@ pub(crate) struct Decided {
     pub(crate) untold: bool,
 }
 
+impl Decided {
+    /// Whether it delisted media: of content it withheld, or photos of the
+    /// messages it warned for.
+    pub(crate) fn delisted(&self) -> bool {
+        let ruling = &self.decision.ruling;
+        ruling.delists_media() && (self.withheld.any || matches!(ruling, Ruling::Warned(..)))
+    }
+}
+
 /// The decision of `case_id`, if a moderator decided it.
 pub(super) async fn decision_of(
     conn: &mut PgConnection,
@@ -240,7 +289,7 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist, not_followed, matched, untold, topic
+                suspension_end_staff, terrorist, not_followed, matched, untold, topic, messages
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -285,14 +334,31 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
             };
             Ruling::Removed(basis, sanction)
         }
+        (Some(Outcome::Warned), Some(Ground::Illegal), Some(law), None) => {
+            let basis = Basis::Illegal {
+                law,
+                delist_media,
+                terrorist,
+            };
+            Ruling::Warned(basis, sanction)
+        }
         _ if delist_media || terrorist => return Err(inconsistent()),
         (Some(Outcome::Removed), Some(Ground::Guideline), None, Some(rule)) => {
             Ruling::Removed(Basis::Guideline(rule), sanction)
+        }
+        (Some(Outcome::Warned), Some(Ground::Guideline), None, Some(rule)) => {
+            Ruling::Warned(Basis::Guideline(rule), sanction)
         }
         (Some(Outcome::TopicRemoved), Some(Ground::Guideline), None, Some(rule)) => {
             let topic: Option<String> = row.try_get("topic")?;
             Ruling::TopicRemoved(rule, topic.ok_or_else(inconsistent)?)
         }
+        (
+            Some(Outcome::MarkedAsAd),
+            Some(Ground::Guideline),
+            None,
+            Some(Category::UnlabelledAd),
+        ) => Ruling::MarkedAsAd,
         (Some(Outcome::AppealUpheld), None, None, None) => Ruling::AppealUpheld,
         (Some(Outcome::AppealRejected), None, None, None) => Ruling::AppealRejected,
         _ => return Err(inconsistent()),
@@ -303,6 +369,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
             explanation: row.try_get("explanation")?,
             fields: profile_fields(row, "fields")?,
             matched: row.try_get("matched")?,
+            messages: row.try_get("messages")?,
         },
         withheld: Withheld {
             any: row.try_get("withheld")?,
@@ -360,6 +427,7 @@ pub(crate) struct Restrictions<'a> {
     /// For what a removal as terrorist content keeps, and nothing else.
     pub(crate) manifests: Option<&'a dyn ManifestRecords>,
     pub(crate) delisting: &'a dyn MediaDelisting,
+    pub(crate) attachments: Option<&'a dyn MessageAttachments>,
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) blocks: &'a dyn BlockCheck,
     pub(crate) suspension: &'a dyn AccountSuspension,
@@ -417,6 +485,8 @@ impl Restrictions<'_> {
                 }
                 (None, _) | (_, None) => Withheld::default(),
             },
+            // No device gives a message back: a warning withholds nothing.
+            Named::Messages(_) => Withheld::default(),
             Named::Page { of, id, words } => {
                 let organisation = AccountId::from_bytes(*id);
                 let voice = match of {
@@ -470,6 +540,36 @@ impl Restrictions<'_> {
             ));
         };
         if !self.posts.take_topic(conn, id, topic).await? {
+            return Ok(None);
+        }
+        let told = self.published(conn, true, content.author).await?;
+        Ok(Some(Withheld { any: false, ..told }))
+    }
+
+    /// Marks the post or story that `content` is as an advertisement, or with
+    /// `marked` false takes that mark off again. Returns whom to tell, or `None`
+    /// when that changes nothing. Locks as [`Self::withhold`].
+    pub(super) async fn mark_as_ad(
+        &self,
+        conn: &mut PgConnection,
+        content: &Content,
+        marked: bool,
+    ) -> Result<Option<Withheld>, Failure> {
+        let changed = match &content.named {
+            Named::Post(id) => self.posts.mark_as_ad(conn, id, marked).await?,
+            Named::Story(id) => self.stories.mark_as_ad(conn, id, marked).await?,
+            Named::Comment { .. }
+            | Named::Profile(_)
+            | Named::Page { .. }
+            | Named::Request { .. }
+            | Named::Messages(_) => {
+                return Err(Failure::invalid_decision(
+                    "/outcome",
+                    "Only a post or a story has a label to miss.",
+                ));
+            }
+        };
+        if !changed {
             return Ok(None);
         }
         let told = self.published(conn, true, content.author).await?;
@@ -604,6 +704,7 @@ impl Restrictions<'_> {
                     .await?;
             }
             Named::Request { id, .. } => self.requests.lift_request(tx, id, case_id).await?,
+            Named::Messages(_) => {}
         }
         Ok(())
     }
@@ -611,12 +712,14 @@ impl Restrictions<'_> {
 
 /// Decides the case `case_id` for `caller`: takes a topic off a post, see
 /// [`Restrictions::take_topic`], and refuses one that the post does not have
-/// any more, so that nobody loses a topic no moderator saw; for a removal withholds the
+/// any more, so that nobody loses a topic no moderator saw; marks a post or story as an
+/// advertisement, see [`Restrictions::mark_as_ad`], and refuses one that cannot have the mark;
+/// for a removal withholds the
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
 /// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`], [`PictureRemoved`] or
-/// [`RequestRemoved`] for a removal that withheld the content or [`PostTopicRemoved`], and
+/// [`RequestRemoved`] for a removal that withheld the content, [`PostTopicRemoved`] or [`MarkedAsAd`], and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
@@ -624,8 +727,9 @@ impl Restrictions<'_> {
 /// it withheld anything. A removal of
 /// content that is gone, of a story that ended or of fields of a profile that
 /// say other words by now stands as the case's decision and withholds and
-/// lists nothing. A comment, a profile and an organisation have no media, so
-/// `delist_media` on their cases is refused: a picture is refused for its page
+/// lists nothing. A warning that delists lists the photos of the messages it
+/// is about, and is refused when they have none. A comment, a profile, an
+/// organisation and a request have no media, so `delist_media` on their cases is refused: a picture is refused for its page
 /// alone, see [`ws_core::PagePictures::withhold`]. See [`refuse_fields`] for
 /// the fields a removal names.
 /// The reports in `unfounded` are marked, see [`mark`], and one that sets
@@ -655,6 +759,7 @@ pub(crate) async fn decide(
     refuse_outcome_family(started_by, &decision.ruling)?;
     refuse_delisting(&content, decision, "/delist_media")?;
     refuse_fields(&content, decision, "/fields")?;
+    refuse_warning(&content, decision, "/outcome")?;
     // An appeal's case row comes first, so a repeat or a closed case answers
     // before anything is published; a report's after what the removal locks.
     let of_appeal = decision.ruling.is_appeal();
@@ -663,7 +768,7 @@ pub(crate) async fn decide(
         return Ok(Written::Existing(earlier));
     }
     refuse_match(!known.is_empty(), &content, decision)?;
-    let mut topic_gone = false;
+    let mut nothing_to_do = None;
     let withheld = match (&decision.ruling, &content.named) {
         (Ruling::Removed(..), _) => {
             if !known.is_empty()
@@ -676,9 +781,28 @@ pub(crate) async fn decide(
         }
         (Ruling::TopicRemoved(_, topic), _) => {
             let taken = with.take_topic(&mut tx, &content, topic).await?;
-            topic_gone = taken.is_none();
+            if taken.is_none() {
+                nothing_to_do = Some((
+                    "/topic",
+                    "The post does not have this topic, or it is deleted or withheld. Read it \
+                     again.",
+                ));
+            }
             taken.unwrap_or_default()
         }
+        (Ruling::MarkedAsAd, _) => {
+            let marked = with.mark_as_ad(&mut tx, &content, true).await?;
+            if marked.is_none() {
+                nothing_to_do = Some((
+                    "/outcome",
+                    "The content is gone, withheld or over, or it has the mark or its author's \
+                     label. Read it again.",
+                ));
+            }
+            marked.unwrap_or_default()
+        }
+        // No device gives a message back.
+        (Ruling::Warned(..), _) => Withheld::default(),
         (Ruling::NoAction(_), _) => {
             if !known.is_empty() {
                 with.lift(&mut tx, &content, case_id).await?;
@@ -707,14 +831,21 @@ pub(crate) async fn decide(
             | Named::Story(_)
             | Named::Profile(_)
             | Named::Page { .. }
-            | Named::Request { .. },
+            | Named::Request { .. }
+            | Named::Messages(_),
         ) => return Err(Failure::Internal("an appeal case names no comment")),
     };
     // Listed with the decision, so the list holds the media if and only if
     // the decision commits.
-    let delisted = withheld.any && decision.ruling.delists_media();
-    if delisted && let Some(id) = content.content_id() {
-        with.delisting.delist_media(&mut tx, &id).await?;
+    let mut delisted = decision.ruling.delists_media();
+    if matches!(content.named, Named::Messages(_)) {
+        delisted = delisted
+            && messages::delist(&mut tx, with.attachments, case_id, &decision.messages).await?;
+    } else {
+        delisted = delisted && withheld.any;
+        if delisted && let Some(id) = content.content_id() {
+            with.delisting.delist_media(&mut tx, &id).await?;
+        }
     }
     if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
@@ -735,16 +866,17 @@ pub(crate) async fn decide(
     if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
         return Err(Failure::invalid_decision(pointer, detail));
     }
-    // Only now, since a repeat finds the topic gone too.
-    if topic_gone {
-        return Err(Failure::invalid_decision(
-            "/topic",
-            "The post does not have this topic, or it is deleted or withheld. Read it again.",
-        ));
+    // Only now, since a repeat finds the topic gone or the mark there too.
+    if let Some((pointer, detail)) = nothing_to_do {
+        return Err(Failure::invalid_decision(pointer, detail));
     }
     mark(&mut tx, case_id, unfounded).await?;
-    if let Ruling::Removed(..) = decision.ruling {
+    if let Ruling::Removed(..) | Ruling::Warned(..) = decision.ruling {
         lift_of_removed(&mut tx, &case_id).await?;
+    }
+    messages::at_fault(&mut tx, case_id, &decision.messages, "/messages").await?;
+    if matches!(content.named, Named::Messages(_)) && delisted != decision.ruling.delists_media() {
+        return Err(messages::nothing_to_delist("/delist_media"));
     }
     let decided_at = record_decision(
         &mut tx, with, caller, case_id, &content, decision, &withheld,
@@ -752,7 +884,9 @@ pub(crate) async fn decide(
     .await?;
     let sanction = decision.ruling.sanction();
     let mut counted_removals = None;
-    if let Ruling::Removed(basis, Some(sanction)) = &decision.ruling {
+    if let Ruling::Removed(basis, Some(sanction)) | Ruling::Warned(basis, Some(sanction)) =
+        &decision.ruling
+    {
         counted_removals =
             sanction_author(&mut tx, with, case_id, basis, &decision.fields, *sanction).await?;
     }
@@ -863,8 +997,8 @@ async fn sanction_author(
             return Err(Failure::refuse(
                 Code::NoPriorWarning,
                 "Neither an earlier removal of illegal content that stands nor two earlier removals \
-                 that count warned this author before they sent this content. Remove the content \
-                 without a suspension: that is the warning.",
+                 that count warned this author before they sent this content. Decide without a \
+                 suspension: that is the warning.",
             ));
         }
         (Sanction::Suspend(_), None) => {
@@ -873,7 +1007,8 @@ async fn sanction_author(
                 "A breach of the guidelines suspends only an author with two earlier removals of \
                  the last 184 days that stand and were decided before the case opened. What the \
                  second took, and what this case is about, must have been sent after the removal \
-                 before it. Remove the content without a suspension.",
+                 before it. A warning for messages counts as a removal. Decide without a \
+                 suspension.",
             ));
         }
         (Sanction::Suspend(_), Some(Footing::Repeated(count))) => {
@@ -1004,8 +1139,8 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     if !appeal_case && appeal_outcome {
         return Err(Failure::invalid_decision(
             "/outcome",
-            "A report case takes no_action, removed or topic_removed, not the \
-             outcomes of an appeal case.",
+            "A report case takes no_action, removed, topic_removed, marked_as_ad or warned, \
+             not the outcomes of an appeal case.",
         ));
     }
     Ok(())
@@ -1024,7 +1159,7 @@ pub(super) fn refuse_delisting(
         {
             Err(Failure::invalid_decision(
                 pointer,
-                "Only a post or a story has media to delist.",
+                "Only a post, a story or a message has media to delist.",
             ))
         }
         Named::Comment { .. }
@@ -1032,7 +1167,8 @@ pub(super) fn refuse_delisting(
         | Named::Story(_)
         | Named::Profile(_)
         | Named::Page { .. }
-        | Named::Request { .. } => Ok(()),
+        | Named::Request { .. }
+        | Named::Messages(_) => Ok(()),
     }
 }
 
@@ -1073,6 +1209,31 @@ pub(super) fn refuse_fields(
     Err(Failure::invalid_decision(pointer, detail))
 }
 
+/// Refuses, at `pointer`, a removal in a case of messages, of which the hub
+/// holds none that it could withhold, and a warning in any other.
+pub(super) fn refuse_warning(
+    content: &Content,
+    decision: &Decision,
+    pointer: &'static str,
+) -> Result<(), Failure> {
+    let detail = match (&content.named, &decision.ruling) {
+        (Named::Messages(_), Ruling::Removed(..)) => {
+            "The hub cannot remove a message from a conversation: warn its author."
+        }
+        (
+            Named::Post(_)
+            | Named::Comment { .. }
+            | Named::Story(_)
+            | Named::Profile(_)
+            | Named::Page { .. }
+            | Named::Request { .. },
+            Ruling::Warned(..),
+        ) => "Only a case of messages is decided with a warning.",
+        _ => return Ok(()),
+    };
+    Err(Failure::invalid_decision(pointer, detail))
+}
+
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
 /// closes the case, publishes [`PostRemoved`] for a removal that
 /// withheld a post, [`StoryRemoved`] for one that withheld a story,
@@ -1080,7 +1241,9 @@ pub(super) fn refuse_fields(
 /// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`],
 /// [`ProjectRemoved`] or, for its picture alone, [`PictureRemoved`] for each
 /// account it tells of a page it withheld,
-/// [`PostTopicRemoved`] for one that took a topic off a post,
+/// [`PostTopicRemoved`] for one that took a topic off a post, [`MarkedAsAd`] for one that marked
+/// a post or a story as an advertisement,
+/// [`MessagesWarned`] for a warning whose author the case still names,
 /// and [`ReportDecided`] for each report that still names its reporter. Keeps
 /// what a removal as terrorist content removes, see [`preserve`].
 /// Returns when the hub recorded it: the latest of the database's clock, the
@@ -1108,11 +1271,11 @@ pub(super) async fn record_decision(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed, owners, terrorist, not_followed, matched, topic)
+              withheld_fields, closed, owners, terrorist, not_followed, matched, topic, messages)
          VALUES ($1, $2, $3, $4, $5, $6,
                  (SELECT started_by FROM moderation.cases WHERE case_id = $1), false, $7, $8,
                  greatest($15, $16, floor(extract(epoch FROM now()))::bigint), $9, $10, $11,
-                 $12, $13, $14, $17, $18, $19, $20, $21)
+                 $12, $13, $14, $17, $18, $19, $20, $21, $22)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -1136,6 +1299,7 @@ pub(super) async fn record_decision(
     .bind(decision.ruling.not_followed().map(NotFollowed::as_str))
     .bind(decision.matched)
     .bind(decision.ruling.topic())
+    .bind(&decision.messages)
     .fetch_one(&mut **tx)
     .await?;
     if decision.ruling.terrorist() || decision.matched == Some(true) {
@@ -1152,7 +1316,8 @@ pub(super) async fn record_decision(
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
     let delists = decision.ruling.delists_media();
-    let published = match (withheld.any, &content.named, account) {
+    let restricts = withheld.any || matches!(decision.ruling, Ruling::Warned(..));
+    let published = match (restricts, &content.named, account) {
         (false, _, Some(account)) if decision.ruling.topic().is_some() => {
             let event = PostTopicRemoved {
                 case_id: hex(&case_id),
@@ -1160,8 +1325,27 @@ pub(super) async fn record_decision(
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
+        (false, _, Some(account)) if decision.ruling == Ruling::MarkedAsAd => {
+            let event = MarkedAsAd {
+                case_id: hex(&case_id),
+                account,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
         (false, _, _)
-        | (true, Named::Comment { .. } | Named::Profile(_) | Named::Request { .. }, None) => Ok(()),
+        | (
+            true,
+            Named::Comment { .. } | Named::Profile(_) | Named::Request { .. } | Named::Messages(_),
+            None,
+        ) => Ok(()),
+        (true, Named::Messages(_), Some(account)) => {
+            let event = MessagesWarned {
+                case_id: hex(&case_id),
+                account,
+                delist_media: decision.ruling.delists_media(),
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
         // The author reads nothing of it yet, see [`super::tell`].
         (true, Named::Page { .. } | Named::Profile(_), _) if decision.matched == Some(true) => {
             Ok(())
@@ -1304,7 +1488,8 @@ async fn tell_reporters(
 /// A decision made now, as the staff log tells of it.
 pub(super) struct Made {
     pub(super) case_id: [u8; 16],
-    /// Whether it delists the media of content it withheld.
+    /// Whether it delists the media of content it withheld, or photos of
+    /// messages.
     pub(super) delisted: bool,
     /// What it did to the author's account.
     pub(super) sanction: Option<Sanction>,

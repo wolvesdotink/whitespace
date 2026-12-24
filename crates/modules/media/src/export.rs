@@ -1,7 +1,8 @@
 //! The media section of the account export: the account's storage node, the
-//! pictures of its page and those it set for other pages, and every manifest
-//! the hub accepted for the account, by manifest id. The format is in the
-//! crate README.
+//! pictures of its page and those it set for other pages, every manifest the
+//! hub accepted for the account, by manifest id, and the attachments of its
+//! private messages and their backups that the hub keeps. The format is in
+//! the crate README.
 
 use serde_json::json;
 use sqlx::PgConnection;
@@ -9,7 +10,7 @@ use ws_core::{AccountExport, AccountStanding, BlockCheck, ExportError, ExportFut
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
-use crate::store::{self, ExportRow, nodes, pictures};
+use crate::store::{self, ExportRow, attachments, backups, nodes, pictures};
 use crate::text;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -98,11 +99,53 @@ async fn write(
             _ => break,
         }
     }
-    Ok(())
+    let mut after = Vec::new();
+    while let Some((device, written_at, sealed)) =
+        backups::export_next(conn, account, &after).await?
+    {
+        let data = json!({
+            "device_key_id": text::hex(&device),
+            "written_at": written_at,
+            "index": text::base64(&sealed),
+        });
+        sink.record("backup", &data).await?;
+        after = device;
+    }
+    let mut after = Vec::new();
+    loop {
+        let page = attachments::export_page(conn, account, &after).await?;
+        for (object, group, size, granted_at, kept_until, ended_at) in &page {
+            let id = text::content_id_from_db(object).map_err(export_error)?;
+            let mut data = json!({
+                "content_id": id.to_text(),
+                "size": size,
+                "granted_at": granted_at,
+                "kept_until": kept_until,
+                "ended_at": ended_at,
+            });
+            let kind = match group {
+                Some(group) => {
+                    data["group_id"] = text::hex(group).into();
+                    "attachment"
+                }
+                None => "backup_part",
+            };
+            sink.record(kind, &data).await?;
+        }
+        match page.last() {
+            Some((last, ..))
+                if i64::try_from(page.len()).is_ok_and(|n| n == store::EXPORT_PAGE) =>
+            {
+                after.clone_from(last);
+            }
+            _ => return Ok(()),
+        }
+    }
 }
 
 /// Writes the account's node, its pictures in the order it set them, then its
-/// manifests by manifest id.
+/// manifests by manifest id, then the backups of its messages by device, then
+/// its attachments and the parts of the backups by content id.
 pub(crate) struct MediaExport;
 
 impl AccountExport for MediaExport {

@@ -365,6 +365,11 @@ export interface DownloadOptions {
    * Without one, a provider is asked as soon as its addresses are known.
    */
   readonly gate?: ProviderGate;
+  /**
+   * Asks the provider to count the load for no account (storage binding,
+   * section 8.1), where its uploader must not learn of it.
+   */
+  readonly unattributed?: boolean;
   /** Defaults to the platform's timers. */
   readonly timers?: Timers;
 }
@@ -387,6 +392,7 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
   const { crypto, image, signal } = options;
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const timers = options.timers ?? platformTimers;
+  const path = `/v1/objects/${image.original}${options.unattributed ? "?attribution=none" : ""}`;
   const attempts: DownloadAttempt[] = [];
   const aborted = () => signal?.aborted === true;
   const end = (reason?: "unsupported_platform" | "too_large"): DownloadResult => ({
@@ -442,7 +448,7 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
           crypto,
           fetchImpl,
           timers,
-          `${address}/v1/objects/${image.original}`,
+          `${address}${path}`,
           image.size,
           image.original,
           signal,

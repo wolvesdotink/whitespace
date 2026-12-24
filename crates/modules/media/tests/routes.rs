@@ -692,6 +692,10 @@ async fn every_route_is_described(pool: PgPool) {
     assert_eq!(
         paths,
         vec![
+            "/media/attachments",
+            "/media/attachments/{content_id}",
+            "/media/backups",
+            "/media/backups/{device_key_id}",
             "/media/grants",
             "/media/manifests/{manifest_id}",
             "/media/member-pictures/{page}/{content_id}",

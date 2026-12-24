@@ -18,8 +18,10 @@
 //!    together, through [`ws_core::CollaborationRequests`]: shared for a report,
 //!    exclusive to withhold or lift;
 //! 4. the rows of the media module's delist list of the post or the story,
-//!    through [`ws_core::MediaDelisting::delist_media`];
-//! 5. the case row, and of several the one that opened first;
+//!    through [`ws_core::MediaDelisting::delist_media`], or of the photos of
+//!    messages, through [`ws_core::MessageAttachments::delist`];
+//! 5. the case row, and of several the one that opened first, then the rows
+//!    of its messages;
 //! 6. the case's report rows, by report id;
 //! 7. the complaint row, and of several by complaint id;
 //! 8. the author's account and device keys, through
@@ -30,22 +32,23 @@
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile, an organisation or a request; 5 the open case, by opening or finding it |
+//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account, or whoever sent the messages; 3, shared, for a comment, a profile, an organisation or a request; 5 the open case, by opening or finding it |
 //! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the open case that withholds it for a known picture, or the closed cases about content that nobody is shown, shared; the row of an order entered before, if it changes; 9 |
 //! | [`answer_order`] | the order's row; 9 |
 //! | [`hold`] | in the transaction of a publication, which has 1 for itself, or in one of its own: 1; 2 the author; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
-//! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
+//! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3; 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | for an organisation 2 the person who acts for it, and its row, shared; 2 the complainant and the organisations they own; 7, by inserting it |
 //! | [`complain_with_code`] | 7, by inserting it |
-//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6 its reports and those of the contested case at once; 7; of 8 the suspension alone, for the author's; without a removal, 6 the reports it lifts a mark of, which nobody holds who waits for this complaint's row; 9 |
+//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 2 alone for messages, whoever sent them, or 3 alone for an organisation, whose case names no author; for all but a post 5 the contested case; 4, 5 the removal's case, for messages with their rows, 6 its reports and those of the contested case at once; 7; of 8 the suspension alone, for the author's; without a removal, 6 the reports it lifts a mark of, which nobody holds who waits for this complaint's row; 9 |
 //! | [`tell`] | 5; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
-//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_media`], [`read_case_profile`], [`read_case_page`], [`read_case_request`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_media`], [`read_case_profile`], [`read_case_page`], [`read_case_request`], [`read_case_messages`] | 9 |
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
-//! | [`unlink`], one batch | 5, or 6, or 7, or rows of decisions, by case id |
+//! | [`unlink`], one batch | rows of messages, by case id, or 5, or 6, or 7, or rows of decisions, by case id |
 //! | [`clear_contacts`], one batch | 6 |
+//! | [`drop_unneeded`] | rows of messages of decided cases, which nothing else locks but [`unlink`] |
 //!
 //! An order alone takes locks 1, 2, 3 and 5 again for each piece it names, so
 //! it goes back in this order. A cycle is possible: an order holds the row of an
@@ -94,6 +97,7 @@ mod complaints;
 mod decisions;
 mod earlier;
 mod known;
+mod messages;
 mod orders;
 mod own;
 mod preserved;
@@ -119,8 +123,8 @@ pub(crate) use accounts::{
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
     AFTER_URGENT, COMPLAINT_DAYS, CasePictures, NO_DEADLINE, NO_ORDER, Position, needed,
-    needed_pictures, queue, read_case, read_case_comment, read_case_media, read_case_page,
-    read_case_post, read_case_profile, read_case_request, read_case_story,
+    needed_pictures, queue, read_case, read_case_comment, read_case_media, read_case_messages,
+    read_case_page, read_case_post, read_case_profile, read_case_request, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
@@ -129,6 +133,7 @@ pub(crate) use complaints::{
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
 pub(crate) use known::{expect_known, held, hold, tell, tell_due, told};
+pub(crate) use messages::{CaseMessage, ShownMessage, ShownMessages, drop_unneeded, photos_needed};
 pub(crate) use orders::{Which, answer_order, enter_order, orders};
 pub(crate) use own::{
     OwnDecision, OwnReport, Review, Statement, TimePosition, Verdict, export_statements,
@@ -329,6 +334,9 @@ pub(crate) enum Named {
         id: [u8; 16],
         words: Option<RequestWords>,
     },
+    /// Messages that the case's author sent to a conversation, by the content
+    /// id that [`ShownMessages::prove`] gives.
+    Messages(ContentId),
 }
 
 impl Named {
@@ -343,6 +351,7 @@ impl Named {
                 PageOf::Project => ContentKind::Project,
             },
             Self::Request { .. } => ContentKind::Request,
+            Self::Messages(_) => ContentKind::Messages,
         }
     }
 
@@ -354,7 +363,8 @@ impl Named {
             | Self::Story(_)
             | Self::Profile(_)
             | Self::Page { .. }
-            | Self::Request { .. } => None,
+            | Self::Request { .. }
+            | Self::Messages(_) => None,
         }
     }
 }
@@ -386,8 +396,9 @@ impl<'a> PageSources<'a> {
 /// What a case names, and whose it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Content {
-    /// The author of the post or the story, or the comment's writer, `None`
-    /// once their account was deleted, and for an organisation.
+    /// The author of the post or the story, the comment's writer, or whoever
+    /// sent the messages, `None` once their account was deleted, and for an
+    /// organisation.
     pub(crate) author: Option<AccountId>,
     pub(crate) named: Named,
     /// The picture a profile or a page showed when the case opened. `None` for
@@ -417,7 +428,7 @@ impl Content {
         // Without a picture, the id stays what it was before there were any.
         let picture = self.picture.map(|picture| picture.to_text());
         match (&self.named, &self.author) {
-            (Named::Post(id) | Named::Story(id), _) => Some(*id),
+            (Named::Post(id) | Named::Story(id) | Named::Messages(id), _) => Some(*id),
             (Named::Comment { comment_id, .. }, _) => Some(*comment_id),
             (Named::Profile(Some(words)), Some(account)) => {
                 let bio = words.bio.as_deref().unwrap_or_default();
@@ -478,7 +489,8 @@ impl Content {
             | Named::Comment { .. }
             | Named::Story(_)
             | Named::Page { .. }
-            | Named::Request { .. } => None,
+            | Named::Request { .. }
+            | Named::Messages(_) => None,
         }
     }
 }
@@ -521,7 +533,8 @@ async fn open_case(
         | Named::Comment { .. }
         | Named::Story(_)
         | Named::Profile(_)
-        | Named::Request { .. } => (None, None, None),
+        | Named::Request { .. }
+        | Named::Messages(_) => (None, None, None),
     };
     let (request, request_words) = match &content.named {
         Named::Request { id, words } => (Some(id), words.as_ref().map(Json)),
@@ -596,6 +609,7 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
     let named = match (kind, content_id, post_id) {
         (Some(ContentKind::Post), Some(id), None) => Named::Post(id),
         (Some(ContentKind::Story), Some(id), None) => Named::Story(id),
+        (Some(ContentKind::Messages), Some(id), None) => Named::Messages(id),
         (Some(ContentKind::Comment), Some(comment_id), Some(post_id)) => Named::Comment {
             comment_id,
             post_id: id(post_id)?,

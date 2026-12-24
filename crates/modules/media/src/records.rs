@@ -1,14 +1,15 @@
 //! [`ManifestRecords`] for other modules: the receipts of the manifests
 //! the hub accepted, the display hints of their images and what the scan
 //! found of their videos and sound; [`ConnectedNodes`], the addresses of the
-//! nodes people connected; [`PagePictures`], the pictures of pages; and
+//! nodes people connected; [`PagePictures`], the pictures of pages;
+//! [`MessageAttachments`], the sealed attachments of private messages; and
 //! [`MediaDelisting`], the hub's delist list.
 
 use sqlx::PgConnection;
 use ws_core::{
     AppState, ConnectedNodes, DerivationView, HeldPicture, LookupError, LookupFuture,
-    ManifestReceipt, ManifestRecords, ManifestUsers, MatchedImage, MediaDelisting, NodeAddress,
-    ObjectHints, PagePictures, Recording,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MatchedImage, MediaDelisting,
+    MessageAttachments, NodeAddress, ObjectHints, PagePictures, Recording,
 };
 use ws_protocol::{AccountId, ContentId, ProviderId};
 
@@ -16,13 +17,15 @@ use crate::error::Failure;
 use crate::hosted::HostedMedia;
 use crate::known;
 use crate::routes::{derivation_views, directory};
-use crate::store::{self, nodes, photos, pictures, preserved, previews};
+use crate::store::{self, attachments, nodes, photos, pictures, preserved, previews};
 
-/// The media module's [`ManifestRecords`], [`ConnectedNodes`] and
-/// [`PagePictures`]. The binary puts it into the [`ws_core::AppState`] with
+/// The media module's [`ManifestRecords`], [`ConnectedNodes`],
+/// [`PagePictures`] and [`MessageAttachments`]. The binary puts it into the
+/// [`ws_core::AppState`] with
 /// [`with_manifest_records`](ws_core::AppState::with_manifest_records),
-/// [`with_connected_nodes`](ws_core::AppState::with_connected_nodes) and
-/// [`with_page_pictures`](ws_core::AppState::with_page_pictures).
+/// [`with_connected_nodes`](ws_core::AppState::with_connected_nodes),
+/// [`with_page_pictures`](ws_core::AppState::with_page_pictures) and
+/// [`with_message_attachments`](ws_core::AppState::with_message_attachments).
 ///
 /// [`lock_manifest`](ManifestRecords::lock_manifest) takes the advisory
 /// lock of the manifest id shared: a registration, a deletion and a
@@ -230,6 +233,43 @@ impl PagePictures for MediaRecords {
             let bytes = pictures::for_case(state.pool(), hosted, picture).await;
             bytes.map_err(lookup)
         })
+    }
+}
+
+impl MessageAttachments for MediaRecords {
+    fn uploaded_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        objects: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async move {
+            let uploaded = attachments::uploaded_by(conn, account, objects);
+            uploaded.await.map_err(lookup)
+        })
+    }
+
+    fn sealed_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        object: ContentId,
+        size: u64,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let Some(hosted) = state.extension::<HostedMedia>() else {
+                return Ok(None);
+            };
+            let sealed = attachments::sealed_for_case(state.pool(), hosted, object, size);
+            sealed.await.map_err(lookup)
+        })
+    }
+
+    fn delist<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        objects: &'a [ContentId],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move { attachments::delist(conn, objects).await.map_err(lookup) })
     }
 }
 

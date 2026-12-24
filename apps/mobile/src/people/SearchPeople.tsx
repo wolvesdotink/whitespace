@@ -70,10 +70,16 @@ export function SearchPeople({
   api,
   onSearch,
   below,
+  act,
 }: {
   api: AccountApi;
   onSearch: (search: SearchText | null) => void;
   below: ReactElement;
+  /**
+   * What a result offers in place of the link to its page, for a page that
+   * the person must not leave. Organisations and projects are not searched then.
+   */
+  act?: (profile: PublicProfile) => ReactElement | null;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -146,7 +152,7 @@ export function SearchPeople({
     <View style={{ gap: theme.space.lg }}>
       <Panel gap="lg">
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "search.title" })}
+          {intl.formatMessage({ id: act === undefined ? "search.title" : "search.titlePeople" })}
         </Text>
         <TextField
           testID="search-field"
@@ -213,7 +219,7 @@ export function SearchPeople({
       {items.length > 0 && (
         <View style={{ gap: theme.space.md }} testID="search-results">
           {items.map(({ id, profile }) => (
-            <ResultRow key={id} ref={rowRef(id)} profile={profile} />
+            <ResultRow key={id} ref={rowRef(id)} profile={profile} act={act} />
           ))}
           {more.kind === "loading" && (
             <Text tone="muted">{intl.formatMessage({ id: "search.loadingMore" })}</Text>
@@ -235,8 +241,10 @@ export function SearchPeople({
         </View>
       )}
 
-      {text !== null && <FoundOrganisations api={api} search={text} />}
-      {text !== null && PROJECTS_OFFERED && <FoundProjects api={api} search={text} />}
+      {act === undefined && text !== null && <FoundOrganisations api={api} search={text} />}
+      {act === undefined && text !== null && PROJECTS_OFFERED && (
+        <FoundProjects api={api} search={text} />
+      )}
 
       {below}
     </View>
@@ -247,19 +255,23 @@ export function SearchPeople({
 const ResultRow = memo(function ResultRow({
   profile,
   ref,
+  act,
 }: {
   profile: PublicProfile;
   ref: Ref<FocusTarget> | undefined;
+  act: ((profile: PublicProfile) => ReactElement | null) | undefined;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const byline = bylineOf({ kind: "profile", profile }, intl, (handle) =>
+  const { open, ...line } = bylineOf({ kind: "profile", profile }, intl, (handle) =>
     linkTo(pageHref(handle, profile.account)),
   );
+  const link = act === undefined && open !== undefined ? { open } : {};
   return (
     <View ref={ref} tabIndex={-1}>
       <Panel gap="sm">
-        <BylineView byline={byline} />
+        <BylineView byline={{ ...line, ...link }} />
+        {act?.(profile)}
       </Panel>
     </View>
   );

@@ -398,9 +398,11 @@ it("does not say that an account has no story when its one story needs a newer v
   expect([...memory.api.openedStorage().read()]).toEqual(["s0"]);
 });
 
-it("says above a story, in its name and when it comes up, that it is advertising", async () => {
-  const label = en["advertising.label"];
-  const memory = memoryApi(world([FIRST, { ...SECOND, paidPartnership: true }]));
+it.each([
+  ["its author's label", { paidPartnership: true }, en["advertising.label"]],
+  ["the mark", { markedAsAd: true } as const, en["advertising.marked"]],
+])("says %s above a story, in its name and when it comes up", async (_, says, label) => {
+  const memory = memoryApi(world([FIRST, { ...SECOND, ...says }]));
   await renderStories(memory);
   expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
   expect(screen.queryByText(label)).toBeNull();

@@ -8,7 +8,9 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { shownText } from "../messages/store";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { advertisingOf } from "../page/advertising";
 import { commentsHref } from "../people/routes";
 import type { PostRecording } from "../player/read";
 import type { AccountApi, Statement } from "../session/controller";
@@ -24,7 +26,7 @@ import {
   readStatementsPage,
   type StatementEntry,
 } from "./read";
-import { inVoice, removedContent, reviewText, statementText } from "./sentences";
+import { dateOf, inVoice, removedContent, reviewText, statementText } from "./sentences";
 import { useHeld } from "./useHeld";
 
 function languageOf(language: string | null): Record<string, unknown> {
@@ -141,6 +143,7 @@ function StatementPanel({
   const page = entry.statement.organisation ?? entry.statement.project;
   const { topic, content } = entry.statement;
   const post = content.post_id;
+  const marked = entry.statement.outcome === "marked_as_ad";
   return (
     <Panel gap="md" testID="statement">
       <Text variant="title" level={2}>
@@ -183,11 +186,14 @@ function StatementPanel({
           )}
         </Text>
       )}
-      {topic != null && post != null && (
+      {(topic != null || marked) && post != null && (
         <PillButton
           label={intl.formatMessage({ id: "reports.openPost" })}
           {...linkTo(commentsHref(post))}
         />
+      )}
+      {entry.statement.content.kind === "messages" && (
+        <MessagesAtFault messages={entry.statement.messages ?? []} />
       )}
       {entry.content.kind !== "none" && (
         <>
@@ -409,6 +415,36 @@ function RemovedRequest({
 }
 
 /**
+ * The messages a warning is about, with their times and whether they had a
+ * photo, never the photo, or that the hub holds
+ * them no more. It names neither who got them nor a conversation, also where
+ * this device could find them (moderation protocol section 6).
+ */
+function MessagesAtFault({ messages }: { messages: NonNullable<Statement["messages"]> }) {
+  const intl = useIntl();
+  return (
+    <>
+      <Text variant="label" level={3}>
+        {intl.formatMessage({ id: "statements.messagesTitle" })}
+      </Text>
+      {messages.length === 0 && (
+        <Text>{intl.formatMessage({ id: "statements.messagesGone" })}</Text>
+      )}
+      {messages.map(({ received_at, text, photo }, place) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a decision never changes, so its messages keep their places.
+        <View key={place} testID="statement-message">
+          {text !== "" && <Text {...UNKNOWN_LANGUAGE}>{shownText(text)}</Text>}
+          {photo && <Text>{intl.formatMessage({ id: "statements.messagePhoto" })}</Text>}
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "statements.messageSent" }, { date: dateOf(received_at) })}
+          </Text>
+        </View>
+      ))}
+    </>
+  );
+}
+
+/**
  * The content a statement is about: a comment's text, or a post's text and
  * the alt texts of its images, never the images, with a sentence in the
  * place of each part this version cannot show, and the label of a post that
@@ -460,10 +496,11 @@ function RemovedContent({
   }
   const date = new Date(shown.publishedAt * 1000);
   const images = shown.parts.some((part) => part.kind === "image");
+  const advertising = advertisingOf(shown);
   return (
     <>
-      {shown.paidPartnership && (
-        <Text variant="label">{intl.formatMessage({ id: "advertising.label" })}</Text>
+      {advertising !== null && (
+        <Text variant="label">{intl.formatMessage({ id: advertising })}</Text>
       )}
       {shown.parts.map((part, index) =>
         part.kind === "text" ? (

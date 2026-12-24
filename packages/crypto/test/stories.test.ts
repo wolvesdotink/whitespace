@@ -154,6 +154,15 @@ test.each([
   },
 );
 
+test("readAccountStories gives the hub's mark of an advertisement, and says that a story has none", async () => {
+  const { stories, ...page } = storyResponse(f.imageStory, {});
+  for (const said of [{ marked_as_ad: true }, {}]) {
+    const client = mockClient({ ...page, stories: stories.map((one) => ({ ...one, ...said })) });
+    const list = await readAccountStories({ client, viewer: ready(), account });
+    expect(list).toMatchObject({ stories: [{ markedAsAd: "marked_as_ad" in said }] });
+  }
+});
+
 test("readAccountStories names a story this version cannot show, apart from failed ones", async () => {
   const viewer = ready();
   jest.spyOn(viewer, "verifyStory").mockImplementation(() => {
@@ -177,7 +186,7 @@ const served = (over: object = {}) => ({
   ...over,
 });
 test.each([
-  { label: "a story, after its end", shown: true },
+  { label: "a story, after its end", shown: true, answer: { marked_as_ad: true } },
   { label: "another story than the case's", storyId: "01".repeat(33) },
   { label: "a story without its manifest", answer: { manifest: null } },
   { label: "a story of a deleted account", author: null },
@@ -198,5 +207,6 @@ test.each([
   });
   if (!read.ok) throw new Error(read.error.message);
   expect([read.state, read.delisted]).toEqual(["ended", [f.imageStory.imageOriginal]]);
+  expect(read.markedAsAd).toBe(row.shown === true);
   expect(read.story?.storyIdText).toBe(row.shown ? f.imageStory.storyIdText : undefined);
 });

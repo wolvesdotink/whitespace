@@ -24,6 +24,8 @@ import {
   fieldValues,
   type Kind,
   kindOf,
+  lacksMessages,
+  numbersOf,
   removedKind,
   reversedOf,
   type Shown,
@@ -43,7 +45,8 @@ export type ComplaintField = Field | "reasons";
  * What `reversed` does on a complaint, read from the case, by the same
  * rules for every kind: `lift` serves the removed content again
  * (the complaint of its author, its writer, or an owner of the profile or the organisation), and
- * `give_topic` gives the post its topic back; `remove` removes it, with the
+ * `give_topic` gives the post its topic back, `take_mark` takes the mark of an
+ * advertisement off; `remove` removes it, with the
  * members of a removal (a reporter's complaint against no action that no
  * complaint reversed yet); `repeat` removes nothing more, since an earlier
  * complaint reversed the same decision and removed the content;
@@ -52,14 +55,24 @@ export type ComplaintField = Field | "reasons";
  * case of a kind this version cannot show, whose complaints it does not
  * decide.
  */
-export type Reversal = "lift" | "give_topic" | "remove" | "repeat" | "not_built" | "unknown";
+export type Reversal =
+  | "lift"
+  | "give_topic"
+  | "take_mark"
+  | "remove"
+  | "repeat"
+  | "not_built"
+  | "unknown";
 
 /** What `reversed` does on a complaint of `party` in the case `view`. */
 export function reversalOf(view: CaseView, party: Party): Reversal {
   if (kindOf(view.content) === null) return "unknown";
   switch (party) {
-    case "author":
-      return view.decision?.outcome === "topic_removed" ? "give_topic" : "lift";
+    case "author": {
+      const outcome = view.decision?.outcome;
+      if (outcome === "topic_removed") return "give_topic";
+      return outcome === "marked_as_ad" ? "take_mark" : "lift";
+    }
     case "reporter": {
       // Read as a string, see `wordFor` in words.ts.
       const outcome: string | undefined = view.decision?.outcome;
@@ -105,11 +118,16 @@ export function askedBefore(stage: Stage<Asked>, reversal: Reversal): boolean {
 }
 
 /**
- * The outcomes the form offers for a complaint whose reversal does `reversal`;
- * none, and no form, for `unknown`. `unfounded` says that the decision calls
+ * The outcomes the form offers for a complaint about `content` whose reversal
+ * does `reversal`; none, and no form, for `unknown`. No reversal warns for
+ * messages that the page does not have. `unfounded` says that the decision calls
  * the complainant's report so, which can be lifted while the decision stands.
  */
-export function outcomesFor(reversal: Reversal, unfounded = false): readonly ComplaintOutcome[] {
+export function outcomesFor(
+  reversal: Reversal,
+  content: Shown,
+  unfounded = false,
+): readonly ComplaintOutcome[] {
   switch (reversal) {
     case "unknown":
       return [];
@@ -117,9 +135,15 @@ export function outcomesFor(reversal: Reversal, unfounded = false): readonly Com
       return ["upheld"];
     case "lift":
     case "give_topic":
+    case "take_mark":
     case "remove":
-    case "repeat":
-      return unfounded ? ["upheld", "unfounded_lifted", "reversed"] : ["upheld", "reversed"];
+    case "repeat": {
+      const outcomes: readonly ComplaintOutcome[] = unfounded
+        ? ["upheld", "unfounded_lifted", "reversed"]
+        : ["upheld", "reversed"];
+      const warns = reversal !== "remove" || !lacksMessages(content);
+      return warns ? outcomes : outcomes.filter((outcome) => outcome !== "reversed");
+    }
   }
 }
 
@@ -139,7 +163,7 @@ export function complaintBodyOf(
   | { readonly ok: true; readonly body: NewComplaintDecision }
   | { readonly ok: false; readonly fields: ComplaintField[] } {
   const fields: ComplaintField[] = [];
-  if (outcome === null || !outcomesFor(reversal, unfounded).includes(outcome))
+  if (outcome === null || !outcomesFor(reversal, content, unfounded).includes(outcome))
     fields.push("outcome");
   const removing =
     outcome === "reversed" && reversal === "remove" ? removalOf(removal, content) : null;
@@ -215,16 +239,19 @@ function happens(
       return t("complaint.question_reversed", { kind });
     case "give_topic":
       return t("complaint.question_topic");
+    case "take_mark":
+      return t("complaint.question_mark", { kind });
     case "remove":
       return t("complaint.question_removal", {
         kind: removedKind(kind, body.removal?.fields),
         delist: body.removal?.delist_media === true ? "yes" : "no",
         ...fieldValues(t, body.removal?.fields ?? []),
+        ...numbersOf(body.removal?.messages ?? []),
       });
     case "repeat":
       return t("complaint.question_repeat", { kind });
     case "not_built":
-      return t("complaint.reporter_only");
+      return t("complaint.reporter_only", { kind });
     case "unknown":
       return t("case.about_unknown");
   }

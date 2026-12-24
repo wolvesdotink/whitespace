@@ -10,7 +10,10 @@
  * - `{"ask": account}`: ask the directory for the account, hand what
  *   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
  *   the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ *   the same for a group that would hold too many devices, `group_full`, or
+ *   get too many at once, `too_many_added`, and for an account that nobody can
+ *   take out before it is back with a device, `no_device`.
  * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
  *   [`change`](Self::change) of it, all or none, and call
  *   [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -27,6 +30,23 @@ export class Messenger {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_messenger_free(ptr, 0);
+    }
+    /**
+     * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+     * says it.
+     * @param {string} conversation
+     * @returns {string[]}
+     */
+    accounts(conversation) {
+        const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_accounts(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
     }
     /**
      * Takes the hub's answer to the [`request`](Self::request): the code of
@@ -67,6 +87,52 @@ export class Messenger {
         }
     }
     /**
+     * Encrypts the reference to a photo that is at a provider, as
+     * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+     * @param {string} conversation
+     * @param {string} message
+     * @param {string} photo
+     * @param {string} caption
+     * @param {bigint} now
+     * @returns {string}
+     */
+    attach(conversation, message, photo, caption, now) {
+        let deferred7_0;
+        let deferred7_1;
+        try {
+            const val5 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passStringToWasm0(photo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = passStringToWasm0(caption, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len3 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_attach(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5);
+            var ptr6 = ret[0];
+            var len6 = ret[1];
+            if (ret[3]) {
+                ptr6 = 0; len6 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred7_0 = ptr6;
+            deferred7_1 = len6;
+            return getStringFromWasm0(ptr6, len6);
+        } finally {
+            wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
+        }
+    }
+    /**
      * The new bytes of a row of [`changes`](Self::changes), or `None` to
      * delete it.
      * @param {string} name
@@ -94,6 +160,22 @@ export class Messenger {
         return v1;
     }
     /**
+     * Whether a group can have this name.
+     *
+     * # Errors
+     *
+     * The code of the first rule that it breaks.
+     * @param {string} name
+     */
+    checkName(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_checkName(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Whether a text can be sent.
      *
      * # Errors
@@ -110,26 +192,27 @@ export class Messenger {
         }
     }
     /**
-     * Starts a conversation with `account`. Outcome: its id.
-     * @param {string} account
+     * Starts a direct chat with the one of `accounts`, or a group with
+     * several. Outcome: its id.
+     * @param {string[]} accounts
      * @param {string[]} packages
      * @param {bigint} now
      * @returns {string}
      */
-    create(account, packages, now) {
+    create(accounts, packages, now) {
         let deferred5_0;
         let deferred5_1;
         try {
             const val3 = BigInt.asIntN(64, now);
             let ptr0, len0, ptr1, len1;
             try {
-                ptr0 = passStringToWasm0(account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                ptr0 = passArrayJsValueToWasm0(accounts, wasm.__wbindgen_malloc);
                 len0 = WASM_VECTOR_LEN;
                 ptr1 = passArrayJsValueToWasm0(packages, wasm.__wbindgen_malloc);
                 len1 = WASM_VECTOR_LEN;
             } catch (e) {
                 if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                if (ptr0) { wasm.__externref_drop_slice(ptr0, len0); wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
                 throw e;
             }
             const ret = wasm.messenger_create(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
@@ -163,8 +246,84 @@ export class Messenger {
         return v2;
     }
     /**
-     * Encrypts a text under the id `message` of 32 hex digits. Result: the
-     * message for the hub.
+     * Seals a photo for one conversation: the key, 32 bytes, and then what to
+     * upload. The photo was prepared as one of a post is.
+     *
+     * # Errors
+     *
+     * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+     * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+     * every receiver loads and shows it.
+     * @param {string} media_type
+     * @param {Uint8Array | number[]} photo
+     * @returns {Uint8Array}
+     */
+    enclose(media_type, photo) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(media_type, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(photo, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.messenger_enclose(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
+    }
+    /**
+     * Encrypts the name of a group under the id `message`, as
+     * [`encrypt`](Self::encrypt) does a text.
+     * @param {string} conversation
+     * @param {string} message
+     * @param {string} name
+     * @param {bigint} now
+     * @returns {string}
+     */
+    encryptName(conversation, message, name, now) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            const val4 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_encryptName(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+        }
+    }
+    /**
+     * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+     * names what it answers: a message that `reply_account` sent, or without
+     * an account a story by its content id. Result: the message for the hub.
      * @param {string} conversation
      * @param {string} message
      * @param {string} text
@@ -210,6 +369,43 @@ export class Messenger {
             return getStringFromWasm0(ptr7, len7);
         } finally {
             wasm.__wbindgen_free(deferred8_0, deferred8_1, 1);
+        }
+    }
+    /**
+     * Makes the request that takes `account` out of a group.
+     * @param {string} conversation
+     * @param {string} account
+     * @param {bigint} now
+     * @returns {string}
+     */
+    expel(conversation, account, now) {
+        let deferred5_0;
+        let deferred5_1;
+        try {
+            const val3 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_expel(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+            var ptr4 = ret[0];
+            var len4 = ret[1];
+            if (ret[3]) {
+                ptr4 = 0; len4 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred5_0 = ptr4;
+            deferred5_1 = len4;
+            return getStringFromWasm0(ptr4, len4);
+        } finally {
+            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
         }
     }
     /**
@@ -273,6 +469,48 @@ export class Messenger {
             return getStringFromWasm0(ret[0], ret[1]);
         } finally {
             wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * Makes the request that brings `accounts` into a group, with `packages` of
+     * their devices.
+     * @param {string} conversation
+     * @param {string[]} accounts
+     * @param {string[]} packages
+     * @param {bigint} now
+     * @returns {string}
+     */
+    invite(conversation, accounts, packages, now) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            const val4 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArrayJsValueToWasm0(accounts, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArrayJsValueToWasm0(packages, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+                if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_invite(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
         }
     }
     /**
@@ -348,6 +586,98 @@ export class Messenger {
         return v2;
     }
     /**
+     * The lines in the sealed bytes of `part`, one of the parts of
+     * [`read_index`](Self::read_index), in the form of
+     * [`seal_lines`](Self::seal_lines). A message that this version cannot
+     * show has no text, and no id either if it cannot read it at all.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * index names, and the errors of messaging section 11.4.
+     * @param {string} part
+     * @param {Uint8Array | number[]} sealed
+     * @returns {string}
+     */
+    openLines(part, sealed) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(part, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_openLines(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
+     * The plaintext, in base64url, of a text message whose `evidence` came
+     * from [`process`](Self::process) with `plaintext` `null`: what a report of
+     * it shows the hub.
+     *
+     * # Errors
+     *
+     * The code of the first rule that the text breaks, which no such message does.
+     * @param {string} message
+     * @param {string} text
+     * @param {string | null} [reply_to]
+     * @param {string | null} [reply_account]
+     * @returns {string}
+     */
+    plaintext(message, text, reply_to, reply_account) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+            try {
+                ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = isLikeNone(reply_to) ? 0 : passStringToWasm0(reply_to, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = isLikeNone(reply_account) ? 0 : passStringToWasm0(reply_account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len3 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_plaintext(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+        }
+    }
+    /**
      * Makes a key package. Result: the package. It refuses for a device that
      * holds the keys of `ws_mls::MOST_PACKAGES`.
      * @param {boolean} last_resort
@@ -375,7 +705,11 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+     * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+     * `stuck`. The `evidence` of a message is what a report of it needs beside
+     * the text, the group, the sender and the time, or `null` for one that
+     * nobody can report: one that this version cannot show, or that came
+     * without a tag.
      * An entry that this version cannot read is refused.
      * @param {string} entry
      * @param {string | null | undefined} tree
@@ -410,6 +744,37 @@ export class Messenger {
             return getStringFromWasm0(ptr4, len4);
         } finally {
             wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+        }
+    }
+    /**
+     * What [`write_index`](Self::write_index) made the payload of, for one
+     * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
+     * this does not check it again.
+     *
+     * # Errors
+     *
+     * The payload errors of messaging section 11.3.
+     * @param {Uint8Array | number[]} payload
+     * @returns {string}
+     */
+    readIndex(payload) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passArray8ToWasm0(payload, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.messenger_readIndex(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
     }
     /**
@@ -502,6 +867,40 @@ export class Messenger {
         }
     }
     /**
+     * The photo in `sealed`, as a provider served it for the reference `photo`
+     * of a message.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * message names. [`Malformed`](ErrorCode::Malformed) and
+     * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+     * key or size.
+     * @param {string} photo
+     * @param {Uint8Array | number[]} sealed
+     * @returns {Uint8Array}
+     */
+    reveal(photo, sealed) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(photo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.messenger_reveal(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
+    }
+    /**
      * Says that the changes are on disk, and gives the result of the operation
      * in JSON.
      * @returns {string}
@@ -523,6 +922,31 @@ export class Messenger {
         } finally {
             wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
         }
+    }
+    /**
+     * Seals as many of `lines`, from the first on, as one part of a backup
+     * holds: a JSON list of `MessageLine` with its `conversation` and its
+     * `place` in it. Returns how many it took, 4 bytes with the high one
+     * first, then the key of the part, 32 bytes, and then what to upload.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
+     * holds (messaging section 11.1) and for an empty list, and
+     * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
+     * @param {string} lines
+     * @returns {Uint8Array}
+     */
+    sealLines(lines) {
+        const ptr0 = passStringToWasm0(lines, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_sealLines(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
     }
     /**
      * Seals a row of the app's own for the store, bound to its name.
@@ -588,6 +1012,33 @@ export class Messenger {
         } finally {
             wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
         }
+    }
+    /**
+     * The payload of the index of a backup, for
+     * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
+     * `account`, `written_at`, `conversations` and `parts`. A conversation is
+     * its `id` and either the account it is `with` or a `group` with a `name`
+     * and the `others`. A part is a `content_id`, a `key` and a `size`.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput),
+     * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
+     * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
+     * for more than one index holds.
+     * @param {string} index
+     * @returns {Uint8Array}
+     */
+    writeIndex(index) {
+        const ptr0 = passStringToWasm0(index, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_writeIndex(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
     }
 }
 if (Symbol.dispose) Messenger.prototype[Symbol.dispose] = Messenger.prototype.free;

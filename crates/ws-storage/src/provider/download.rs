@@ -123,9 +123,17 @@ pub struct Download<B, S, K, C> {
     next: u64,
     end: u64,
     signal: Arc<EndSignal>,
-    /// Whether the bytes read count as served bytes. See
-    /// [`Download::unmetered`].
-    metered: bool,
+    count: Count,
+}
+
+/// What the bytes read count as.
+enum Count {
+    /// Served bytes of the object.
+    Object,
+    /// See [`Download::unattributed`].
+    Platform,
+    /// See [`Download::unmetered`].
+    Nothing,
 }
 
 impl<B, S, K, C> Provider<B, S, K, C>
@@ -261,7 +269,7 @@ where
             start: range.start,
             next: range.start,
             end: range.end,
-            metered: true,
+            count: Count::Object,
         })
     }
 
@@ -328,7 +336,17 @@ where
     /// of serving and no holder should be charged for them.
     #[must_use]
     pub fn unmetered(mut self) -> Self {
-        self.metered = false;
+        self.count = Count::Nothing;
+        self
+    }
+
+    /// The same download, with its bytes counted for the platform and for no
+    /// account. A reader asks for it whose load would tell the uploader
+    /// something, since the uploader sees what was served of an object that it
+    /// alone holds.
+    #[must_use]
+    pub fn unattributed(mut self) -> Self {
+        self.count = Count::Platform;
         self
     }
 
@@ -544,12 +562,12 @@ where
         self.next += len as u64;
         // Counted by content id and day only: the download knows nothing
         // of who asked for it. See `crate::meter`.
-        if self.metered {
-            self.provider.inner.served.add(
-                ws_core::day_of(self.provider.inner.clock.now()),
-                self.content_id,
-                len as u64,
-            );
+        let served = &self.provider.inner.served;
+        let day = ws_core::day_of(self.provider.inner.clock.now());
+        match self.count {
+            Count::Object => served.add(day, self.content_id, len as u64),
+            Count::Platform => served.add_unattributed(day, len as u64),
+            Count::Nothing => {}
         }
         Ok(Some(bytes))
     }

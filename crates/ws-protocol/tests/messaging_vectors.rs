@@ -21,9 +21,13 @@ use serde_json::{Value, json};
 use support::*;
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey, keyed_hash};
 use ws_protocol::{
-    AccountId, Error, Extension, KeyId, StructureType, TaggedFields, UnixTime,
+    AccountId, ContentId, Error, Extension, KeyId, MediaType, ProviderId, StructureType,
+    TaggedFields, UnixTime,
     identity::{MlsKeyCertificate, SignedMlsKeyCertificate},
-    message::{MessageContent, MessageId, MessageRef, encode_text, frank, open},
+    message::{
+        Attachment, MessageContent, MessageId, MessageRef, ReplyTo, encode_attachment,
+        encode_group_name, encode_text, evidence, frank, open, seal_attachment,
+    },
     post::KeyStatus,
     post::PublishCode,
 };
@@ -372,10 +376,63 @@ fn message_outcome(application_data: &[u8], commitment: &[u8]) -> Result<Value, 
         MessageContent::Text { text, reply_to } => json!({
             "id": id,
             "text": text,
-            "reply_to": reply_to.map(|to| hex(&[*to.id.as_bytes(), *to.sender.as_bytes()].concat())),
+            "reply_to": reply_to.map(|to| match to {
+                ReplyTo::Message(to) => hex(&[*to.id.as_bytes(), *to.sender.as_bytes()].concat()),
+                ReplyTo::Story(story) => story.to_text(),
+            }),
+        }),
+        MessageContent::GroupName(name) => json!({ "id": id, "group_name": name }),
+        MessageContent::Attachment {
+            attachment,
+            caption,
+        } => json!({
+            "id": id,
+            "content_id": attachment.object().to_text(),
+            "key": hex(attachment.key().export_bytes()),
+            "size": attachment.size(),
+            "media_type": attachment.media_type().code(),
+            "locations": attachment.locations().iter().map(|l| hex(l.as_bytes())).collect::<Vec<_>>(),
+            "caption": caption,
         }),
         MessageContent::Unsupported(kind) => json!({ "id": id, "unsupported_type": kind }),
     })
+}
+
+/// A seal of messaging section 10.1 that libsodium made from this file under
+/// the key of 32 bytes from 0x40 and the nonce of 24 bytes from 0x90.
+const SEALED: &str = "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7\
+    fdf8120e0d792aff5b4741dc9c9d932a58337f22f4032312ff76c273c7";
+const FILE: &[u8] = b"a small photo";
+
+fn attachment(key: u8, size: usize, sealed: &[u8]) -> Attachment {
+    Attachment::new(
+        ContentId::of(sealed),
+        SymmetricKey::from_random_bytes(&core::array::from_fn(|i| key + u8::try_from(i).unwrap())),
+        u64::try_from(size).unwrap(),
+        MediaType::Jpeg,
+        vec![ProviderId::from_bytes([0x70; 32])],
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_attachment_opens_as_its_sender_sealed_it_and_not_otherwise() {
+    let sealed = unhex(SEALED);
+    let named = attachment(0x40, FILE.len(), &sealed);
+    assert_eq!(named.open(&sealed).as_deref(), Ok(FILE));
+    assert_eq!(named.open(&sealed[1..]), Err(Error::HashMismatch));
+    let other_key = attachment(0x41, FILE.len(), &sealed);
+    assert_eq!(other_key.open(&sealed), Err(Error::Malformed));
+    let other_size = attachment(0x40, FILE.len() + 1, &sealed);
+    assert_eq!(other_size.open(&sealed), Err(Error::SizeMismatch));
+
+    let (key, sealed) = seal_attachment(FILE).unwrap();
+    let id = ContentId::of(&sealed);
+    let made = Attachment::new(id, key, 13, MediaType::Jpeg, Vec::new()).unwrap();
+    assert_eq!(made.open(&sealed).as_deref(), Ok(FILE));
+    // No message names what is nowhere.
+    let nowhere = encode_attachment(MessageId::from_bytes([1; 16]), &made, "");
+    assert_eq!(nowhere, Err(PublishCode::InvalidFormat));
 }
 
 /// The name, the plaintext and the outcome of each message, in which only
@@ -387,18 +444,50 @@ fn messages() -> Vec<Value> {
     let reply = [&b"\x00\x03Yes\x01"[..], &[0x2e; 16], &unhex(ACCOUNT_HEX)].concat();
     let text = plaintext(1, hello, &[0]);
     let id = MessageId::from_bytes([0x1d; 16]);
-    let target = MessageRef {
+    let target = ReplyTo::Message(MessageRef {
         id: MessageId::from_bytes([0x2e; 16]),
         sender: account(),
-    };
+    });
+    let story = ContentId::of(b"a story");
+    let to_story = [&story.to_bytes()[..], b"\x00\x03Yes"].concat();
+    let other_hash = [&[2], &to_story[1..]].concat();
     assert_eq!(encode_text(id, "Hello", None).unwrap(), text);
     let encoded = encode_text(id, "Yes", Some(target)).unwrap();
     assert_eq!(encoded, plaintext(1, &reply, &[0]));
+    let encoded = encode_text(id, "Yes", Some(ReplyTo::Story(story))).unwrap();
+    assert_eq!(encoded, plaintext(2, &to_story, &[0]));
     let long = encode_text(id, &"a".repeat(2001), None);
     assert_eq!(long, Err(PublishCode::TooLong));
+    let named = plaintext(129, b"\x00\x05Choir", &[0]);
+    assert_eq!(encode_group_name(id, "Choir").unwrap(), named);
+    let long = encode_group_name(id, &"a".repeat(51));
+    assert_eq!(long, Err(PublishCode::TooLong));
+    for name in ["", "a\nb"] {
+        let refused = encode_group_name(id, name);
+        assert_eq!(refused, Err(PublishCode::InvalidFormat), "{name:?}");
+    }
     let version_2 = [&[2], &text[1..]].concat();
 
+    let sealed = unhex(SEALED);
+    let photo = attachment(0x40, FILE.len(), &sealed);
+    let photo_body = |size: u64, locations: &[u8], caption: &[u8]| {
+        let object = ContentId::of(&sealed).to_bytes();
+        let key: [u8; 32] = core::array::from_fn(|i| 0x40 + u8::try_from(i).unwrap());
+        let count = u8::try_from(locations.len()).unwrap();
+        let locations: Vec<u8> = locations.iter().flat_map(|l| [*l; 32]).collect();
+        let head = [&object[..], &key, &size.to_be_bytes(), &[0, 1, count]].concat();
+        plaintext(3, &[&head[..], &locations, caption].concat(), &[0])
+    };
+    let garden = photo_body(13, &[0x70], b"\x00\x0aThe garden");
+    assert_eq!(encode_attachment(id, &photo, "The garden").unwrap(), garden);
+    let bare = photo_body(13, &[0x70], &[0, 0]);
+    assert_eq!(encode_attachment(id, &photo, "").unwrap(), bare);
+    let long = encode_attachment(id, &photo, &"a".repeat(2001));
+    assert_eq!(long, Err(PublishCode::TooLong));
+    let largest = 100 * 1024 * 1024 - 40;
+
     let one = |body: &[u8]| plaintext(1, body, &[0]);
+    let two = |body: &[u8]| plaintext(2, body, &[0]);
     let extended = |id| plaintext(1, hello, &[1, 0, id, 0, id & 1]);
     let critical = Some(UnknownCriticalExtension);
     let bad = Some(Malformed);
@@ -408,6 +497,67 @@ fn messages() -> Vec<Value> {
     let cases = [
         ("text", text.clone(), None),
         ("text-reply", one(&reply), None),
+        ("story-reply", two(&to_story), None),
+        (
+            "story-reply-other-hash",
+            two(&other_hash),
+            Some(UnsupportedAlgorithm),
+        ),
+        (
+            "story-reply-empty-text",
+            two(&[&to_story[..33], &[0, 0]].concat()),
+            bad,
+        ),
+        (
+            "story-reply-trailing-byte-in-body",
+            two(&[&to_story[..], &[0]].concat()),
+            bad,
+        ),
+        ("group-name", named, None),
+        ("group-name-empty", plaintext(129, &[0, 0], &[0]), bad),
+        (
+            "group-name-line-break",
+            plaintext(129, b"\x00\x03a\nb", &[0]),
+            bad,
+        ),
+        (
+            "group-name-trailing-byte-in-body",
+            plaintext(129, b"\x00\x01a\x00", &[0]),
+            bad,
+        ),
+        ("attachment", garden, None),
+        ("attachment-without-caption", bare, None),
+        (
+            "attachment-of-the-largest-size",
+            photo_body(largest, &[1, 2, 3, 4], &[0, 0]),
+            None,
+        ),
+        (
+            "attachment-too-large",
+            photo_body(largest + 1, &[1], &[0, 0]),
+            Some(OverLimit),
+        ),
+        ("attachment-empty-file", photo_body(0, &[1], &[0, 0]), bad),
+        (
+            "attachment-without-location",
+            photo_body(13, &[], &[0, 0]),
+            bad,
+        ),
+        (
+            "attachment-location-twice",
+            photo_body(13, &[1, 1], &[0, 0]),
+            bad,
+        ),
+        (
+            "attachment-five-locations",
+            photo_body(13, &[1, 2, 3, 4, 5], &[0, 0]),
+            Some(OverLimit),
+        ),
+        (
+            "attachment-trailing-byte-in-body",
+            photo_body(13, &[1], &[0, 0, 0]),
+            bad,
+        ),
         ("text-optional-extension", optional, None),
         ("text-critical-extension", extended(2), critical),
         ("unknown-type", plaintext(200, b"later", &[0]), None),
@@ -514,6 +664,53 @@ fn generate() -> String {
     let mut text = serde_json::to_string_pretty(&file).unwrap();
     text.push('\n');
     text
+}
+
+/// The hub made its tag from the commitment alone. A device that kept the
+/// evidence can show it the very bytes that the sender committed to.
+#[test]
+fn what_a_device_keeps_of_a_message_passes_the_check_of_a_report() {
+    let text = |text: &str, extensions: &[u8]| {
+        let len = u16::try_from(text.len()).unwrap().to_be_bytes();
+        plaintext(1, &[&len, text.as_bytes(), &[0]].concat(), extensions)
+    };
+    let story = ReplyTo::Story(ContentId::of(b"a story"));
+    let story = encode_text(MessageId::from_bytes([1; 16]), "Hello.", Some(story)).unwrap();
+    // One extension that is not critical, with one byte.
+    let extension = [1, 0, 7, 0, 1, b'x'];
+    let fields = TaggedFields {
+        sender: AccountId::from_bytes([1; 16]),
+        sender_device: KeyId::from_bytes([2; 32]),
+        group_id: [3; 32],
+        epoch: 4,
+        received_at: UnixTime::from_secs(5),
+    };
+    let key = SymmetricKey::from_random_bytes;
+    let (hub, opening_key) = (key(&[0xf4; 32]), key(&[0x6b; 32]));
+    for (plaintext, whole) in [
+        (text("Hello.", &[0]), false),
+        // Longer than a composer lets through.
+        (text(&"a".repeat(2001), &[0]), true),
+        (text("Hello.", &extension), true),
+        (story, false),
+    ] {
+        let (commitment, data) = frank(&plaintext, &opening_key);
+        let tag = fields.tag(&hub, &commitment);
+        let message = open(&data, &commitment).unwrap();
+        let kept = evidence(fields.epoch, &data, &message).unwrap();
+        assert_eq!(kept.plaintext.is_some(), whole);
+        let MessageContent::Text { text, reply_to } = &message.content else {
+            panic!("no text");
+        };
+        let shown = kept.plaintext.map_or_else(
+            || encode_text(message.id, text, *reply_to).unwrap(),
+            <[u8]>::into_vec,
+        );
+        assert!(fields.matches(&hub, &tag, &shown, &key(&kept.opening_key)));
+    }
+    let (commitment, data) = frank(&plaintext(128, &[0], &[0]), &opening_key);
+    let message = open(&data, &commitment).unwrap();
+    assert_eq!(evidence(4, &data, &message), None);
 }
 
 #[test]

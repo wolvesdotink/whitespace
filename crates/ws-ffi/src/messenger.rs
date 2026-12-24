@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -31,14 +31,19 @@ use ws_mls::{
     DirectoryAnswer, MessengerError, MlsIdentity, Outcome, RecordName, Records, Request,
     StateError, Unsaved,
 };
-use ws_protocol::message::{MessageContent, MessageId, MessageRef, encode_text};
+use ws_protocol::message::{
+    ATTACHMENT_SEAL_BYTES, Attachment, Evidence, MessageContent, MessageId, MessageRef, ReplyTo,
+    encode_group_name, encode_text, seal_attachment,
+};
 use ws_protocol::post::KeyStatus;
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, MediaType, ProviderId, UnixTime};
 
 use crate::Session;
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ClientError, ErrorCode, Result};
+use crate::media::{HUB_IMAGE_MAX_BYTES, hub_accepts_media_type, media_type_code, media_type_mime};
 
+mod backup;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm;
 
@@ -115,7 +120,10 @@ struct Inner {
 /// - `{"ask": account}`: ask the directory for the account, hand what
 ///   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
 ///   the answer to [`learn`](Self::learn) and repeat the operation.
-/// - `null`: the messenger refused, and nothing changed.
+/// - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+///   the same for a group that would hold too many devices, `group_full`, or
+///   get too many at once, `too_many_added`, and for an account that nobody can
+///   take out before it is back with a device, `no_device`.
 /// - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
 ///   [`change`](Self::change) of it, all or none, and call
 ///   [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -256,15 +264,16 @@ impl Messenger {
         )
     }
 
-    /// Starts a conversation with `account`. Outcome: its id.
-    pub fn create(&self, account: &str, packages: Vec<String>, now: u64) -> Result<String> {
-        let with = AccountId::from_bytes(id(account)?);
+    /// Starts a direct chat with the one of `accounts`, or a group with
+    /// several. Outcome: its id.
+    pub fn create(&self, accounts: Vec<String>, packages: Vec<String>, now: u64) -> Result<String> {
+        let with = all_accounts(&accounts)?;
         let packages = decode_all(&packages)?;
         self.operate(
             None,
             now,
             |engine, basis| {
-                let unsaved = engine.create(with, &packages, basis)?;
+                let unsaved = engine.create(&with, &packages, basis)?;
                 let id = hex(unsaved.id());
                 Ok((unsaved, Some(id.into())))
             },
@@ -332,6 +341,44 @@ impl Messenger {
             .collect())
     }
 
+    /// The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+    /// says it.
+    pub fn accounts(&self, conversation: &str) -> Result<Vec<String>> {
+        let accounts = self.lock().engine.accounts(&id(conversation)?);
+        let accounts = accounts.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(accounts.iter().map(|one| hex(one.as_bytes())).collect())
+    }
+
+    /// Makes the request that brings `accounts` into a group, with `packages` of
+    /// their devices.
+    pub fn invite(
+        &self,
+        conversation: &str,
+        accounts: Vec<String>,
+        packages: Vec<String>,
+        now: u64,
+    ) -> Result<String> {
+        let id = id(conversation)?;
+        let (accounts, packages) = (all_accounts(&accounts)?, decode_all(&packages)?);
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.invite(&id, &accounts, &packages, basis)?, None)),
+            |()| Value::Null,
+        )
+    }
+
+    /// Makes the request that takes `account` out of a group.
+    pub fn expel(&self, conversation: &str, account: &str, now: u64) -> Result<String> {
+        let (id, account) = (id(conversation)?, AccountId::from_bytes(id(account)?));
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.expel(&id, account, basis)?, None)),
+            |()| Value::Null,
+        )
+    }
+
     /// Leaves a conversation with every device of the account. If another
     /// commit comes first, [`refresh`](Self::refresh) makes the request again.
     pub fn leave(&self, conversation: &str, now: u64) -> Result<String> {
@@ -359,7 +406,11 @@ impl Messenger {
 
     /// Processes an entry of the queue as the hub served it, with the tree of
     /// a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-    /// `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+    /// `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+    /// `stuck`. The `evidence` of a message is what a report of it needs beside
+    /// the text, the group, the sender and the time, or `null` for one that
+    /// nobody can report: one that this version cannot show, or that came
+    /// without a tag.
     /// An entry that this version cannot read is refused.
     pub fn process(&self, entry: &str, tree: Option<String>, now: u64) -> Result<String> {
         let Some((entry, conversation, content)) = read_entry(entry, tree.as_deref()) else {
@@ -376,15 +427,16 @@ impl Messenger {
                 let (number, received_at) = (entry.number, at(entry.received_at));
                 let unsaved =
                     engine.process(number, received_at, &conversation, &content, basis)?;
-                let outcome = show(unsaved.outcome());
+                let outcome = show(unsaved.outcome(), &entry);
                 Ok((unsaved, Some(outcome)))
             },
             |_| Value::Null,
         )
     }
 
-    /// Encrypts a text under the id `message` of 32 hex digits. Result: the
-    /// message for the hub.
+    /// Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+    /// names what it answers: a message that `reply_account` sent, or without
+    /// an account a story by its content id. Result: the message for the hub.
     pub fn encrypt(
         &self,
         conversation: &str,
@@ -395,19 +447,127 @@ impl Messenger {
         now: u64,
     ) -> Result<String> {
         let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
-        let reply_to = match reply_to.zip(reply_account) {
-            None => None,
-            Some((reply, sender)) => Some(MessageRef {
-                id: MessageId::from_bytes(id(&reply)?),
-                sender: AccountId::from_bytes(id(&sender)?),
-            }),
-        };
+        let reply_to = reference(reply_to, reply_account)?;
         self.operate(
             None,
             now,
             |engine, basis| Ok((engine.encrypt(&chat, message, text, reply_to, basis)?, None)),
             |sent| base64url(&sent).into(),
         )
+    }
+
+    /// Seals a photo for one conversation: the key, 32 bytes, and then what to
+    /// upload. The photo was prepared as one of a post is.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+    /// [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+    /// every receiver loads and shows it.
+    pub fn enclose(&self, media_type: &str, photo: &[u8]) -> Result<Vec<u8>> {
+        if !media_type_code(media_type).is_some_and(hub_accepts_media_type) {
+            return Err(ErrorCode::MediaTypeNotSupported.into());
+        }
+        if photo.is_empty() {
+            return Err(ErrorCode::InvalidInput.into());
+        }
+        let size = u64::try_from(photo.len()).unwrap_or(u64::MAX);
+        if size > HUB_IMAGE_MAX_BYTES - ATTACHMENT_SEAL_BYTES {
+            return Err(ErrorCode::OverLimit.into());
+        }
+        let (key, sealed) = seal_attachment(photo)?;
+        Ok([key.export_bytes(), &sealed[..]].concat())
+    }
+
+    /// The photo in `sealed`, as a provider served it for the reference `photo`
+    /// of a message.
+    ///
+    /// # Errors
+    ///
+    /// [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+    /// message names. [`Malformed`](ErrorCode::Malformed) and
+    /// [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+    /// key or size.
+    pub fn reveal(&self, photo: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+        Ok(Photo::parse(photo)?.attachment()?.open(sealed)?)
+    }
+
+    /// Encrypts the reference to a photo that is at a provider, as
+    /// [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+    pub fn attach(
+        &self,
+        conversation: &str,
+        message: &str,
+        photo: &str,
+        caption: &str,
+        now: u64,
+    ) -> Result<String> {
+        let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
+        let photo = Photo::parse(photo)?.attachment()?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| {
+                let sent = engine.encrypt_attachment(&chat, message, &photo, caption, basis)?;
+                Ok((sent, None))
+            },
+            |sent| base64url(&sent).into(),
+        )
+    }
+
+    /// The plaintext, in base64url, of a text message whose `evidence` came
+    /// from [`process`](Self::process) with `plaintext` `null`: what a report of
+    /// it shows the hub.
+    ///
+    /// # Errors
+    ///
+    /// The code of the first rule that the text breaks, which no such message does.
+    pub fn plaintext(
+        &self,
+        message: &str,
+        text: &str,
+        reply_to: Option<String>,
+        reply_account: Option<String>,
+    ) -> Result<String> {
+        let reply_to = reference(reply_to, reply_account)?;
+        let plaintext = encode_text(MessageId::from_bytes(id(message)?), text, reply_to)?;
+        Ok(base64url(&plaintext))
+    }
+
+    /// Encrypts the name of a group under the id `message`, as
+    /// [`encrypt`](Self::encrypt) does a text.
+    #[cfg_attr(
+        all(target_arch = "wasm32", target_os = "unknown"),
+        wasm_bindgen(js_name = "encryptName")
+    )]
+    pub fn encrypt_name(
+        &self,
+        conversation: &str,
+        message: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<String> {
+        let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.encrypt_name(&chat, message, name, basis)?, None)),
+            |sent| base64url(&sent).into(),
+        )
+    }
+
+    /// Whether a group can have this name.
+    ///
+    /// # Errors
+    ///
+    /// The code of the first rule that it breaks.
+    #[cfg_attr(
+        all(target_arch = "wasm32", target_os = "unknown"),
+        wasm_bindgen(js_name = "checkName")
+    )]
+    pub fn check_name(&self, name: &str) -> Result<()> {
+        encode_group_name(MessageId::from_bytes([0; 16]), name)?;
+        Ok(())
     }
 
     /// Whether a text can be sent.
@@ -518,6 +678,9 @@ impl Messenger {
             Err(MessengerError::State(error)) => return Err(state_error(error)),
             Err(MessengerError::Unsaved) => return Err(ErrorCode::InvalidInput.into()),
             Err(MessengerError::Text(code)) => return Err(code.into()),
+            Err(MessengerError::GroupFull) => json!({ "refused": "group_full" }),
+            Err(MessengerError::TooManyAdded) => json!({ "refused": "too_many_added" }),
+            Err(MessengerError::NoDevice) => json!({ "refused": "no_device" }),
             Err(_) => Value::Null,
         };
         Ok(answer.to_string())
@@ -540,8 +703,7 @@ fn state_error(error: StateError) -> ClientError {
     }
 }
 
-/// An entry of `GET /messaging/queue`. The tag is not kept yet (messaging
-/// section 19, step 12).
+/// An entry of `GET /messaging/queue`.
 #[derive(Deserialize)]
 struct Entry {
     number: u64,
@@ -550,6 +712,8 @@ struct Entry {
     received_at: u64,
     data: String,
     sender: Option<Sender>,
+    tag: Option<String>,
+    group: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -571,7 +735,7 @@ fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId,
             Content::Message(device, data)
         }
         "commit" => Content::Commit(data),
-        "welcome" => Content::Welcome(data, decode(tree?).ok()?),
+        "welcome" => Content::Welcome(data, decode(tree?).ok()?, entry.group.is_some()),
         "leave" => Content::Leave(data),
         "device_revoked" => Content::DeviceRevoked(encoding::key_id(&data).ok()?),
         "account_deleted" => Content::AccountDeleted(encoding::account(&data).ok()?),
@@ -581,29 +745,175 @@ fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId,
     Some((entry, conversation, content))
 }
 
-fn show(outcome: &Outcome) -> Value {
+/// The reference to a photo as a line holds it. Whoever has it can open the
+/// photo.
+#[derive(Deserialize, Serialize)]
+struct Photo {
+    content_id: String,
+    key: String,
+    size: u64,
+    media_type: Option<String>,
+    locations: Vec<String>,
+}
+
+impl Photo {
+    fn of(attachment: &Attachment) -> Self {
+        let hex_of = |provider: &ProviderId| hex(provider.as_bytes());
+        Self {
+            content_id: attachment.object().to_text(),
+            key: hex(attachment.key().export_bytes()),
+            size: attachment.size(),
+            media_type: media_type_mime(attachment.media_type().code()),
+            locations: attachment.locations().iter().map(hex_of).collect(),
+        }
+    }
+
+    fn parse(photo: &str) -> Result<Self> {
+        serde_json::from_str(photo).map_err(|_| ErrorCode::InvalidInput.into())
+    }
+
+    fn attachment(&self) -> Result<Attachment> {
+        let code = self.media_type.as_deref().and_then(media_type_code);
+        let provider = |text: &String| Ok(ProviderId::from_bytes(id(text)?));
+        let locations: Result<_> = self.locations.iter().map(provider).collect();
+        Ok(Attachment::new(
+            ContentId::from_text(&self.content_id).map_err(|_| ErrorCode::InvalidInput)?,
+            SymmetricKey::from_random_bytes(&id(&self.key)?),
+            self.size,
+            MediaType::from_code(code.ok_or(ErrorCode::UnknownMediaType)?)?,
+            locations?,
+        )?)
+    }
+}
+
+/// What a text answers, as a line holds it.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Message { id: String, account: String },
+    Story { story: String },
+}
+
+impl Reply {
+    fn of(reply_to: &ReplyTo) -> Self {
+        match reply_to {
+            ReplyTo::Message(to) => Self::Message {
+                id: hex(to.id.as_bytes()),
+                account: hex(to.sender.as_bytes()),
+            },
+            ReplyTo::Story(story) => Self::Story {
+                story: story.to_text(),
+            },
+        }
+    }
+
+    fn read(&self) -> Result<ReplyTo> {
+        Ok(match self {
+            Self::Message {
+                id: message,
+                account,
+            } => ReplyTo::Message(MessageRef {
+                id: MessageId::from_bytes(id(message)?),
+                sender: AccountId::from_bytes(id(account)?),
+            }),
+            Self::Story { story } => {
+                ReplyTo::Story(ContentId::from_text(story).map_err(|_| ErrorCode::InvalidInput)?)
+            }
+        })
+    }
+}
+
+/// What a report of a message needs beside its line. The `plaintext` is `None`
+/// if it can be made again from the line.
+#[derive(Deserialize, Serialize)]
+struct Proof {
+    device: String,
+    epoch: u64,
+    tag: String,
+    opening_key: String,
+    plaintext: Option<String>,
+}
+
+impl Proof {
+    fn of(evidence: &Evidence, device: &KeyId, tag: &[u8; 32]) -> Self {
+        Self {
+            device: hex(device.as_bytes()),
+            epoch: evidence.epoch,
+            tag: hex(tag),
+            opening_key: hex(&evidence.opening_key),
+            plaintext: evidence.plaintext.as_deref().map(base64url),
+        }
+    }
+}
+
+/// The evidence of a message that `entry` brought, if the hub tagged it.
+fn proof(evidence: &Evidence, entry: &Entry) -> Option<Proof> {
+    let device = id(&entry.sender.as_ref()?.device_key_id).ok()?;
+    let tag = id(entry.tag.as_ref()?).ok()?;
+    Some(Proof::of(evidence, &KeyId::from_bytes(device), &tag))
+}
+
+/// What a line shows of a message: its text or caption, its photo and what it
+/// answers. `None` if this version cannot show it.
+fn said(content: &MessageContent) -> Option<(&str, Option<Photo>, Option<Reply>)> {
+    match content {
+        MessageContent::Text { text, reply_to } => {
+            Some((text, None, reply_to.as_ref().map(Reply::of)))
+        }
+        MessageContent::Attachment {
+            attachment,
+            caption,
+        } if hub_accepts_media_type(attachment.media_type().code()) => {
+            Some((caption, Some(Photo::of(attachment)), None))
+        }
+        MessageContent::Attachment { .. }
+        | MessageContent::GroupName(_)
+        | MessageContent::Unsupported(_) => None,
+    }
+}
+
+fn show(outcome: &Outcome, entry: &Entry) -> Value {
     let devices = |devices: &[Device]| -> Vec<Value> {
         let one = |d: &Device| json!({ "account": hex(d.account.as_bytes()), "device": hex(d.key_id.as_bytes()) });
         devices.iter().map(one).collect()
     };
+    let accounts = |accounts: &[AccountId]| -> Vec<String> {
+        accounts.iter().map(|one| hex(one.as_bytes())).collect()
+    };
     match outcome {
-        Outcome::Message(message) => {
+        Outcome::Message(message, evidence) => {
+            if let MessageContent::GroupName(name) = &message.content {
+                return json!({ "kind": "name", "name": name });
+            }
             let id = hex(message.id.as_bytes());
-            let MessageContent::Text { text, reply_to } = &message.content else {
-                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null });
+            let Some((text, photo, reply_to)) = said(&message.content) else {
+                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
             };
-            let reply_to = reply_to.map(
-                |to| json!({ "id": hex(to.id.as_bytes()), "account": hex(to.sender.as_bytes()) }),
-            );
-            json!({ "kind": "message", "id": id, "text": text, "reply_to": reply_to })
+            let evidence = evidence.as_ref().and_then(|kept| proof(kept, entry));
+            let mut line = json!({
+                "kind": "message", "id": id, "text": text, "reply_to": reply_to,
+                "evidence": evidence,
+            });
+            if let (Some(photo), Some(line)) = (photo, line.as_object_mut()) {
+                line.insert("photo".into(), json!(photo));
+            }
+            line
         }
         Outcome::Unsupported => {
-            json!({ "kind": "message", "id": null, "text": null, "reply_to": null })
+            json!({ "kind": "message", "id": null, "text": null, "reply_to": null, "evidence": null })
         }
-        Outcome::Joined(with) => json!({ "kind": "joined", "with": hex(with.as_bytes()) }),
-        Outcome::Changed { added, removed } => {
-            json!({ "kind": "changed", "added": devices(added), "removed": devices(removed) })
+        Outcome::Joined(with) => {
+            json!({ "kind": "joined", "with": with.map(|with| hex(with.as_bytes())) })
         }
+        Outcome::Changed {
+            added,
+            removed,
+            came,
+            went,
+        } => json!({
+            "kind": "changed", "added": devices(added), "removed": devices(removed),
+            "came": accounts(came), "went": accounts(went),
+        }),
         Outcome::DevicesGo => json!({ "kind": "devices_go" }),
         Outcome::Ended => json!({ "kind": "ended" }),
         Outcome::Repeated => json!({ "kind": "repeated" }),
@@ -614,6 +924,26 @@ fn show(outcome: &Outcome) -> Value {
 
 fn at(seconds: u64) -> UnixTime {
     UnixTime::from_secs(seconds)
+}
+
+/// What a text answers, as [`Messenger::encrypt`] and
+/// [`Messenger::plaintext`] take it.
+fn reference(reply_to: Option<String>, account: Option<String>) -> Result<Option<ReplyTo>> {
+    Ok(match (reply_to, account) {
+        (None, _) => None,
+        (Some(message), Some(account)) => Some(ReplyTo::Message(MessageRef {
+            id: MessageId::from_bytes(id(&message)?),
+            sender: AccountId::from_bytes(id(&account)?),
+        })),
+        (Some(story), None) => Some(ReplyTo::Story(
+            ContentId::from_text(&story).map_err(|_| ErrorCode::InvalidInput)?,
+        )),
+    })
+}
+
+fn all_accounts(texts: &[String]) -> Result<Vec<AccountId>> {
+    let one = |text: &String| Ok(AccountId::from_bytes(id(text)?));
+    texts.iter().map(one).collect()
 }
 
 /// The `N` bytes that `text` names in lowercase hex.

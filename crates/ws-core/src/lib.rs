@@ -31,7 +31,8 @@
 //!   media key, which only the binary holds, and [`DerivationSigner`]:
 //!   how the media module gets its derivation records signed.
 //!   [`MessageTagger`]: how the messaging module gets the hub's tag on a
-//!   message.
+//!   message, and [`MessageChecker`]: how the moderation module checks a
+//!   reported one.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
@@ -153,6 +154,7 @@ mod activity;
 mod auth;
 mod commission;
 mod dispatch;
+mod drafts;
 mod erasure;
 mod error;
 mod event;
@@ -189,6 +191,7 @@ mod search;
 mod staff;
 mod task;
 pub mod text;
+mod topic;
 mod transaction;
 mod usage;
 mod views;
@@ -207,6 +210,7 @@ pub use auth::{
     UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
+pub use drafts::{CollaborationDrafts, PostDrafts};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish, publish_all};
@@ -227,12 +231,12 @@ pub use limit::{
     RATE_LIMITED, RateLimited, UnknownLimitClass, classify, limited, open_to_closed,
     open_to_paused, open_to_suspended, operation_class, operations,
 };
-pub use message_tagger::MessageTagger;
+pub use message_tagger::{MessageChecker, MessageTagger};
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PictureRemoved,
-    PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectRemoved, ReportDecided, RequestRemoved,
-    StoryRemoved, SuspensionEnded,
+    AccountSuspended, CommentRemoved, ComplaintDecided, MarkedAsAd, MessagesWarned,
+    OrganisationRemoved, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileRemoved,
+    ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved, SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -251,7 +255,7 @@ pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
-pub use push::{PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
+pub use push::{MessagePushes, PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
 pub use reading::{
     READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
     ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
@@ -260,12 +264,13 @@ pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
     BlockCheck, CommentLimit, CommentOf, CommentStanding, ConnectedNodes, ContentCases,
-    DecidedComment, DerivationView, DeviceKeyRecord, FollowGraph, GoalWordRecords, GoalWords,
-    GoalWordsRefused, HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest, HeldPage, HeldPost,
-    HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice,
-    LiveStory, LocationView, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
-    ManifestUse, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, PageStanding, PageWords,
-    PostStanding, ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
+    Conversations, DecidedComment, DerivationView, DeviceKeyRecord, FollowGraph, FollowerBand,
+    GoalWordRecords, GoalWords, GoalWordsRefused, HUB_KEY_UNUSABLE, HeldComment, HeldContent,
+    HeldManifest, HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints,
+    KeyDirectory, KeyRecords, LegalNotice, LiveStory, LocationView, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting,
+    MessageAttachments, NodeAddress, ObjectHints, PageStanding, PageWords, PostStanding,
+    ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
     PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
     Recording, ReviewCounts, ReviewDecision, ReviewDecisions, ReviewVerdict, SignedAnswers,
     Standing, StoryMention, StoryStanding, plays_as_signed, without_blocked,
@@ -282,6 +287,7 @@ pub use staff::{
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,
 };
 pub use task::{Task, TaskExit};
+pub use topic::Topic;
 pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on, lock_caller};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,

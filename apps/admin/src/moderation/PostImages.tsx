@@ -1,7 +1,8 @@
-// The images of a reported post or story, each covered until the moderator shows it
-// by its own press. This screen's hook is the one owner of the frames and
-// of the object addresses of shown images: it revokes an address when its
-// image is covered again, delisted, or the case is left.
+// The images of a reported post or story, or the photos of reported messages,
+// each covered until the moderator shows it by its own press. This screen's
+// hook is the one owner of the frames and of the object addresses of shown
+// images: it revokes an address when its image is covered again, delisted, or
+// the case is left.
 
 import type { VerifiedImage } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
@@ -51,25 +52,29 @@ export function Blurred({ on, children }: { on: boolean; children: ReactNode }) 
   );
 }
 
+const keyOf = ({ block, original }: VerifiedImage) => `${block} ${original}`;
+
 /**
- * The frames of a post's images, keyed by block. An image of `delisted` is
+ * The frames of a case's images, each by its place and its original: messages
+ * can change places when they are read again. An image of `delisted` is
  * never fetched, and one shown is covered once the hub delists it.
  */
 export function useImageFrames(open: Open | null, delisted: ReadonlySet<string>): ImageFrames {
-  const [frames, setFrames] = useState<ReadonlyMap<number, Frame>>(() => new Map());
-  const [seen, setSeen] = useState<ReadonlySet<number>>(() => new Set());
-  const running = useRef(new Map<number, AbortController>());
-  // The release of each shown image, by block, with its original.
-  const releases = useRef(new Map<number, { original: string; release: () => void }>());
+  const [frames, setFrames] = useState<ReadonlyMap<string, Frame>>(() => new Map());
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const running = useRef(new Map<string, AbortController>());
+  // The release of each shown image, by its key, with its original.
+  const releases = useRef(new Map<string, { original: string; release: () => void }>());
   const delistedNow = useRef(delisted);
   delistedNow.current = delisted;
-  const set = (block: number, frame: Frame) => setFrames((now) => new Map(now).set(block, frame));
+  const set = (key: string, frame: Frame) => setFrames((now) => new Map(now).set(key, frame));
   const cover = useCallback((image: VerifiedImage) => {
-    running.current.get(image.block)?.abort();
-    running.current.delete(image.block);
-    releases.current.get(image.block)?.release();
-    releases.current.delete(image.block);
-    setFrames((now) => new Map(now).set(image.block, COVERED));
+    const key = keyOf(image);
+    running.current.get(key)?.abort();
+    running.current.delete(key);
+    releases.current.get(key)?.release();
+    releases.current.delete(key);
+    setFrames((now) => new Map(now).set(key, COVERED));
   }, []);
   useEffect(
     () => () => {
@@ -83,49 +88,51 @@ export function useImageFrames(open: Open | null, delisted: ReadonlySet<string>)
   // A viewer shows no delisted object, even a verified copy it holds
   // (storage protocol section 16).
   useEffect(() => {
-    for (const [block, { original, release }] of releases.current) {
+    for (const [key, { original, release }] of releases.current) {
       if (!delisted.has(original)) continue;
       release();
-      releases.current.delete(block);
+      releases.current.delete(key);
     }
   }, [delisted]);
   const show = (image: VerifiedImage) => {
     if (open === null || delisted.has(image.original)) return;
     const stop = new AbortController();
-    running.current.set(image.block, stop);
-    set(image.block, LOADING);
+    const key = keyOf(image);
+    running.current.set(key, stop);
+    set(key, LOADING);
     void open(image, stop.signal).then((frame) => {
-      if (running.current.get(image.block) !== stop) {
+      if (running.current.get(key) !== stop) {
         if (frame?.kind === "shown") frame.image.release();
         return;
       }
-      running.current.delete(image.block);
+      running.current.delete(key);
       if (frame === null) return;
       if (frame.kind === "shown" && delistedNow.current.has(image.original)) {
         frame.image.release();
         return;
       }
       if (frame.kind === "shown") {
-        releases.current.set(image.block, {
+        releases.current.set(key, {
           original: image.original,
           release: frame.image.release,
         });
-        if (!frame.known) setSeen((now) => new Set(now).add(image.block));
+        if (!frame.known) setSeen((now) => new Set(now).add(key));
       }
-      set(image.block, frame);
+      set(key, frame);
     });
   };
   const clear = (image: VerifiedImage) => {
-    const frame = frames.get(image.block);
+    const key = keyOf(image);
+    const frame = frames.get(key);
     if (frame?.kind !== "shown") return;
     const { known: _, ...shown } = frame;
-    set(image.block, shown);
-    setSeen((now) => new Set(now).add(image.block));
+    set(key, shown);
+    setSeen((now) => new Set(now).add(key));
   };
   const frameOf = (image: VerifiedImage): Frame =>
     delisted.has(image.original)
       ? { kind: "failed", failure: "delisted" }
-      : (frames.get(image.block) ?? COVERED);
+      : (frames.get(keyOf(image)) ?? COVERED);
   return { frameOf, seen: seen.size, show, cover, clear };
 }
 
@@ -151,7 +158,6 @@ export function PostImages({
           image={image}
           position={index + 1}
           count={images.length}
-          frame={frames.frameOf(image)}
           frames={frames}
           described={described}
         />
@@ -164,36 +170,122 @@ function ImageFrame({
   image,
   position,
   count,
-  frame,
   frames,
   described,
 }: {
   image: VerifiedImage;
   position: number;
   count: number;
-  frame: Frame;
   frames: ImageFrames;
   described: boolean;
 }) {
   const t = useText();
-  const theme = useTheme();
   const at = { position, count };
   const alt = altOf(image.altText);
+  return (
+    <CoveredImage
+      image={image}
+      frames={frames}
+      ratio={ratioOf(image.aspectRatio)}
+      testID={`image-${position}`}
+      words={{
+        title: t("case.image", at),
+        covered: t("case.image_label_covered", at),
+        shown:
+          alt === null
+            ? t("case.image_label_no_alt", at)
+            : t("case.image_label_alt", { ...at, alt }),
+        loading: t("case.image_loading", at),
+        missing: t(FAILURES.missing),
+        show: t("case.image_show", at),
+        cover: t("case.image_cover", at),
+        clear: t("case.image_clear", at),
+      }}
+    >
+      {described && <AltText text={image.altText} />}
+    </CoveredImage>
+  );
+}
+
+/**
+ * The photo of the reported message `id`, the one with `number`. What its
+ * sender wrote with it is the text of the message. The hub knows no ratio of
+ * it, so the frame is square until the photo shows.
+ */
+export function PhotoOfMessage({
+  id,
+  mediaType,
+  number,
+  frames,
+}: {
+  id: string;
+  mediaType: string;
+  number: number;
+  frames: ImageFrames;
+}) {
+  const t = useText();
+  const at = { number };
+  return (
+    <CoveredImage
+      image={{
+        ...{ block: number, original: id, mediaType, size: 0, locations: [] },
+        ...{ altText: null, aspectRatio: 1, hub: null },
+      }}
+      frames={frames}
+      ratio={null}
+      testID={`photo-${number}`}
+      words={{
+        title: t("case.photo", at),
+        covered: t("case.photo_covered", at),
+        shown: t("case.photo", at),
+        loading: t("case.photo_loading", at),
+        missing: t("case.photo_missing"),
+        show: t("case.photo_show", at),
+        cover: t("case.photo_cover", at),
+      }}
+    />
+  );
+}
+
+/**
+ * An image under its title, covered until it is shown, in `ratio` or else its
+ * own. `clear` names the button for one that a list of known pictures knows,
+ * which no photo of a message is.
+ */
+function CoveredImage({
+  image,
+  frames,
+  ratio,
+  testID,
+  words,
+  children,
+}: {
+  image: VerifiedImage;
+  frames: ImageFrames;
+  ratio: number | null;
+  testID: string;
+  words: Record<
+    "title" | "covered" | "shown" | "loading" | "missing" | "show" | "cover",
+    string
+  > & {
+    readonly clear?: string;
+  };
+  children?: ReactNode;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const frame = frames.frameOf(image);
   const shown = frame.kind === "shown" ? frame.image : null;
   const known = frame.kind === "shown" && frame.known === true;
-  const label =
-    shown === null
-      ? t("case.image_label_covered", at)
-      : alt === null
-        ? t("case.image_label_no_alt", at)
-        : t("case.image_label_alt", { ...at, alt });
   const status =
     frame.kind === "covered"
       ? t("case.image_covered")
       : frame.kind === "loading"
-        ? t("case.image_loading", at)
+        ? words.loading
         : frame.kind === "failed"
-          ? t(FAILURES[frame.failure])
+          ? frame.failure === "missing"
+            ? words.missing
+            : t(FAILURES[frame.failure])
           : known
             ? t("case.image_known")
             : frame.preview
@@ -201,32 +293,32 @@ function ImageFrame({
               : null;
   const delisted = frame.kind === "failed" && frame.failure === "delisted";
   return (
-    <View style={{ gap: theme.space.xs }} testID={`image-${position}`}>
+    <View style={{ gap: theme.space.xs }} testID={testID}>
       <Text variant="caption" tone="muted">
-        {t("case.image", at)}
+        {words.title}
       </Text>
       <Blurred on={known}>
         <Photo
-          ratio={ratioOf(image.aspectRatio)}
+          ratio={ratio ?? (shown === null ? 1 : shown.width / shown.height)}
           maxHeight={PHOTO_MAX_HEIGHT}
-          label={label}
+          label={shown === null ? words.covered : words.shown}
           {...(shown !== null && {
             uri: shown.uri,
             size: { width: shown.width, height: shown.height },
           })}
-          testID={`image-${position}-frame`}
+          testID={`${testID}-frame`}
         />
       </Blurred>
       <Text aria-live="polite">{status}</Text>
-      {described && <AltText text={image.altText} />}
+      {children}
       {!delisted && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
           <PillButton
-            label={t(frame.kind === "covered" ? "case.image_show" : "case.image_cover", at)}
+            label={frame.kind === "covered" ? words.show : words.cover}
             onPress={() => (frame.kind === "covered" ? frames.show(image) : frames.cover(image))}
           />
-          {known && (
-            <PillButton label={t("case.image_clear", at)} onPress={() => frames.clear(image)} />
+          {known && words.clear !== undefined && (
+            <PillButton label={words.clear} onPress={() => frames.clear(image)} />
           )}
           {frame.kind === "failed" && canRetry(frame.failure) && (
             <PillButton label={t("case.image_retry")} onPress={() => frames.show(image)} />

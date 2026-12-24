@@ -39,6 +39,7 @@ export type CryptoCore = Pick<
   | "prepareReplacement"
   | "replacePhrase"
   | "resumeReplacement"
+  | "resealBackups"
   | "blockDevice"
   | "listDevices"
   | "loadViewerState"

@@ -107,6 +107,11 @@
 //!
 //! Bytes served count for the platform only also for:
 //!
+//! - the attachment of a private message, which the hub names
+//!   ([`PgStateStore::attached_by`](crate::PgStateStore::attached_by)). Few
+//!   people can load it, and the uploader knows them: the number would tell
+//!   the uploader on which day somebody opened it. The media type does not
+//!   decide: it is the word of the grant under which the bytes came first;
 //! - an uploader whose account the hub deleted: the ending of the account
 //!   clears the object's account. It stays cleared while the bytes stay
 //!   attached: a later upload of the same bytes is discarded as a copy and
@@ -210,8 +215,9 @@ pub(crate) struct ServedCounts {
 pub struct ServedTotals {
     /// Bytes per UTC day and content id.
     pub objects: HashMap<(Date, ContentId), u64>,
-    /// Bytes per UTC day that the counts had no room to key by content id.
-    /// They count for the platform only.
+    /// Bytes per UTC day that count for the platform only: of
+    /// [unattributed](crate::Download::unattributed) downloads, and those that
+    /// the counts had no room to key by content id.
     pub platform_only: BTreeMap<Date, u64>,
 }
 
@@ -264,6 +270,16 @@ impl ServedCounts {
         shard.add(day, content_id, bytes);
     }
 
+    /// Adds `bytes` served on `day` that count for no account, if counting
+    /// started.
+    pub(crate) fn add_unattributed(&self, day: Date, bytes: u64) {
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut shard = self.shards[0].lock().unwrap_or_else(|e| e.into_inner());
+        add_to(shard.platform_only.entry(day).or_default(), bytes);
+    }
+
     /// Takes every count, leaving none.
     pub(crate) fn take(&self) -> ServedTotals {
         let mut totals = ServedTotals::default();
@@ -286,11 +302,8 @@ impl ServedCounts {
                 .unwrap_or_else(|e| e.into_inner());
             shard.add(day, content_id, bytes);
         }
-        if !totals.platform_only.is_empty() {
-            let mut shard = self.shards[0].lock().unwrap_or_else(|e| e.into_inner());
-            for (day, bytes) in totals.platform_only {
-                add_to(shard.platform_only.entry(day).or_default(), bytes);
-            }
+        for (day, bytes) in totals.platform_only {
+            self.add_unattributed(day, bytes);
         }
     }
 }

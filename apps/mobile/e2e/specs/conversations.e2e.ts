@@ -4,6 +4,9 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
+  chooseProfile,
+  confirmRecovery,
+  createAccount,
   followLink,
   isolated,
   newProfile,
@@ -24,7 +27,8 @@ import { text } from "../support/messages";
 import { type Scheme, showScheme } from "../support/scheme";
 import { stored } from "../support/storage";
 
-test.use({ messages: true });
+// A backup goes to the storage of the hub, which has the hub's own address.
+test.use({ messages: true, hubOrigin: "other" });
 // Two accounts, each made through onboarding.
 test.setTimeout(120_000);
 
@@ -80,7 +84,11 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   stack,
   shoot,
 }) => {
-  const vera = await signedInAccount(page, newProfile("Vera Viewer"));
+  const vera = newProfile("Vera Viewer");
+  await openApp(page);
+  await createAccount(page);
+  const phrase = await confirmRecovery(page);
+  await chooseProfile(page, vera);
   const other = await secondAccount(newContext, newProfile("عدا الكاتبة"));
   const ada = other.profile;
   const name = isolated(ada.name);
@@ -118,6 +126,12 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await start(page);
   await expect(page.getByTestId("message-text")).toBeFocused();
   await checkScreen(page, "conversation before the first message");
+  await page.getByRole("button", { name: text("messages.backup.yes") }).click();
+  await page.getByTestId("phrase").fill(phrase);
+  await checkScreen(page, "words for the backup");
+  await shoot(page, "words for the backup");
+  await page.getByRole("button", { name: text("messages.backup.yes") }).click();
+  await expect(page.getByTestId("backup-said")).toBeFocused();
   const first = "Hello Ada,\nare you there? 👋🏽";
   await write(page, first);
   await expect(message(page, first)).toContainText("Sent.");
@@ -133,7 +147,7 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await chat.getByRole("link").click();
   await expect(message(other.page, first)).toBeVisible();
   await other.page.getByTestId("message-text").fill("And then");
-  await other.page.getByRole("button", { name: text("common.back") }).click();
+  await other.page.getByRole("button", { name: text("common.back"), exact: true }).click();
   await expect(chat).toBeVisible();
   await expect(chat.getByText(text("messages.new"), { exact: true })).toHaveCount(0);
   await chat.getByRole("link").click();
@@ -168,13 +182,37 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await openApp(tab);
   await openProfile(tab);
   await openAccount(tab);
+  await tab.getByRole("link", { name: text("messages.backup.link") }).click();
+  await expect(tab.getByTestId("backup-state")).toContainText("The last one is from");
+  await checkScreen(tab, "backup");
+  await shoot(tab, "backup");
+  await tab.getByRole("button", { name: text("common.back"), exact: true }).click();
   await tab.getByRole("button", { name: text("account.signOut") }).click();
   await expect(tab.getByTestId("confirm-question")).toContainText(text("account.confirmMessages"));
   await tab.getByRole("button", { name: text("common.cancel") }).click();
+  // What came within the hour goes with the sign-out.
+  const backup = tab.waitForResponse(
+    (answer) => answer.request().method() === "PUT" && answer.url().endsWith("/media/backups"),
+  );
   await signOut(tab);
+  expect((await backup).status()).toBe(200);
   await expect
     .poll(async () => (await stored(tab)).keys.filter((key) => key.includes("messages/rows")))
     .toEqual([]);
+
+  await tab.getByRole("link", { name: text("welcome.signIn") }).click();
+  await tab.getByTestId("phrase").fill(phrase);
+  await tab.getByRole("button", { name: text("signIn.submit") }).click();
+  await openProfile(tab);
+  await tab.getByRole("link", { name: text("messages.title"), exact: true }).click();
+  await expect(tab.getByTestId("restore")).toContainText("are back from the backup.");
+  // The conversation shows once the name of the other is read.
+  await expect(tab.getByTestId("chat")).toBeVisible();
+  await checkScreen(tab, "conversations after a restore");
+  await shoot(tab, "conversations after a restore");
+  await tab.getByTestId("chat").getByRole("link").click();
+  await expect(message(tab, first)).toBeVisible();
+  await expect(message(tab, "Once more.")).toBeVisible();
 });
 
 test("words of any length fit, a block stops messages, and messages that do not load say what to do", async ({
@@ -185,7 +223,7 @@ test("words of any length fit, a block stops messages, and messages that do not 
   shoot,
 }) => {
   const vera = await signedInAccount(page, newProfile("Vera Viewer"));
-  const other = await secondAccount(newContext, newProfile("Ada Author"));
+  const other = await secondAccount(newContext, newProfile("Adelheid Autorin-Lindqvist"));
   const ada = isolated(other.profile.name);
 
   // As after a release that replaced the script.

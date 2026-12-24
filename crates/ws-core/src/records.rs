@@ -20,6 +20,10 @@
 //!   and lifts that, in the identity module.
 //! - [`BlockCheck`]: whether a block stands between two accounts, from
 //!   the social module.
+//! - [`Conversations`]: who is in a conversation, and which conversations go
+//!   on, from the messaging module.
+//! - [`MessageAttachments`]: the sealed attachments of private messages, for a
+//!   report of one, from the media module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
 //!   whom and when, and the display hints of their images, from the media
 //!   module.
@@ -206,6 +210,39 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, UnixTime>;
 }
 
+/// How many accounts follow somebody, in five steps. In the directory of the
+/// collaborations module others see it of whoever chose to stand there, and
+/// nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum FollowerBand {
+    /// Fewer than 1,000.
+    #[serde(rename = "under_1000")]
+    Under1000,
+    /// 1,000 or more.
+    #[serde(rename = "from_1000")]
+    From1000,
+    /// 10,000 or more.
+    #[serde(rename = "from_10000")]
+    From10000,
+    /// 100,000 or more.
+    #[serde(rename = "from_100000")]
+    From100000,
+    /// 1,000,000 or more.
+    #[serde(rename = "from_1000000")]
+    From1000000,
+}
+
+impl FollowerBand {
+    /// Every band, the smallest first.
+    pub const ALL: [Self; 5] = [
+        Self::Under1000,
+        Self::From1000,
+        Self::From10000,
+        Self::From100000,
+        Self::From1000000,
+    ];
+}
+
 /// The follow graph, for modules that show an account what the accounts
 /// it follows did, such as the following feed.
 ///
@@ -229,6 +266,19 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         account: &'a AccountId,
         others: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// The band of each of `accounts`, in the same order, and never a number.
+    /// Each account reaches the next band at a number of its own, which only
+    /// the hub knows: the round one or up to a tenth above it. Otherwise
+    /// somebody who follows and unfollows it with accounts of their own could
+    /// read its number off the change.
+    fn follower_bands<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<FollowerBand>> {
+        Box::pin(async { Err(LookupError::Internal("the follow graph knows no bands")) })
+    }
 }
 
 /// How many accounts the hub holds, for the platform's public numbers.
@@ -1041,6 +1091,20 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
 
+    /// Marks `post_id` as an advertisement whose author did not say so, for a
+    /// moderation decision, or with `marked` false takes that mark off again, on
+    /// the caller's transaction. Returns whether that changed anything. A post
+    /// that is deleted, that a removal withholds or whose author signed the
+    /// label gets no mark. Locks as [`withhold`](Self::withhold).
+    fn mark_as_ad<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// `post_id` as the hub holds it now, with its manifest from
     /// `manifests`, for a moderator who reads the case that names it, or
     /// `None` when its author or the account deletion removed it. Answers a
@@ -1485,6 +1549,8 @@ pub struct HeldContent<S> {
     /// The topic that a decision can take off it. `None` for a story, and for a
     /// post without one, deleted or withheld.
     pub topic: Option<String>,
+    /// Whether it has the hub's mark of an undisclosed advertisement.
+    pub marked_as_ad: bool,
     /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.
@@ -1630,6 +1696,17 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// As [`PublishedPosts::mark_as_ad`], for a story. One that ended gets no
+    /// mark either.
+    fn mark_as_ad<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+        _marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// A field of a profile: what an event says changed, and what a removal
@@ -1927,6 +2004,76 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
     }
+}
+
+/// Who is in a conversation, for a report of its messages and for its
+/// attachments.
+///
+/// The messaging module implements it. It runs on the caller's connection.
+pub trait Conversations: Send + Sync + 'static {
+    /// Whether `account` is in the group `group_id`, or is one of the two of
+    /// a direct chat, also after it left. False for a group that the hub does
+    /// not hold, such as one that everybody left. Locks nothing.
+    fn is_member<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Whether the device `key_id` can send into the group `group_id` now: it
+    /// has a leaf in it, is not revoked and did not leave. Locks nothing.
+    fn can_send<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Whether the group `group_id` still has a device that can send. Locks
+    /// nothing. A group that ended does not come back under its id.
+    fn goes_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a [u8; 32],
+    ) -> LookupFuture<'a, bool>;
+}
+
+/// The sealed attachments of private messages that the hub's own storage
+/// holds, for a report of a message with one.
+///
+/// The media module implements it.
+pub trait MessageAttachments: Send + Sync + 'static {
+    /// Those of `objects`, content ids of sealed bytes, that `account` uploaded
+    /// for a conversation and whose last lease has not ended. Runs on the
+    /// caller's connection. Locks nothing.
+    fn uploaded_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        objects: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>>;
+
+    /// The sealed bytes `object` of `size` bytes, also when the hub serves
+    /// them to nobody, or `None` if it holds none, delisted them or they are
+    /// more than a scan of an image reads. For moderators alone. Uses
+    /// connections of its own.
+    fn sealed_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        object: ContentId,
+        size: u64,
+    ) -> LookupFuture<'a, Option<Vec<u8>>>;
+
+    /// Puts `objects` on the hub's delist list, as
+    /// [`MediaDelisting::delist_media`] does with the media of a post. The
+    /// media module tells its hosted provider when it handles
+    /// [`MessagesWarned`](crate::MessagesWarned).
+    fn delist<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        objects: &'a [ContentId],
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// What revoked a device key, exactly as received, and R, when the hub

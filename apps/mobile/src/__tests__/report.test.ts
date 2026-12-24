@@ -21,6 +21,7 @@ const FILLED: ReportDraft = {
   name: " A. Reporter ",
   email: " reporter@example.org ",
 };
+const ADA = "a1".repeat(16);
 const SENT = { post_id: POST, explanation: " Threatens a person by name. " };
 
 describe("the body of a report", () => {
@@ -123,12 +124,27 @@ describe("the body of a report", () => {
       },
       { kind: "request", request: "0f".repeat(16) },
     ],
+    [
+      "messages: who sent them and the conversation",
+      { ground: "guideline" },
+      {
+        ...{ account: ADA, group_id: "e1".repeat(32) },
+        ...{ category: "harassment", ground: "guideline", explanation: SENT.explanation },
+      },
+      { kind: "messages", account: ADA, conversation: "e1".repeat(32) },
+    ],
   ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
     expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
-    expect(missingIn({ ...FILLED, ...change })).toBeNull();
+    expect(missingIn(subject, { ...FILLED, ...change })).toBeNull();
   });
 
-  it.each<[string, Partial<ReportDraft>, ReturnType<typeof missingIn>]>([
+  it.each<[string, Partial<ReportDraft>, ReturnType<typeof missingIn>, Subject?]>([
+    [
+      "messages of which none is chosen",
+      { category: null },
+      "messages",
+      { kind: "messages", account: ADA, conversation: null },
+    ],
     ["the empty form", EMPTY_DRAFT, "category"],
     ["no ground", { ground: null, explanation: "" }, "ground"],
     ["reasons of white space only", { explanation: " \n ", goodFaith: false }, "explanation"],
@@ -141,11 +157,14 @@ describe("the body of a report", () => {
     ],
     ["illegal without a name", { name: "  ", email: "" }, "name"],
     ["illegal without an address", { email: "" }, "email"],
-  ])("is none, and names the first thing missing, for %s", (_, change, missing) => {
-    const draft = { ...FILLED, ...change };
-    expect(reportBody({ kind: "post", post: POST }, draft)).toBeNull();
-    expect(missingIn(draft)).toBe(missing);
-  });
+  ])(
+    "is none, and names the first thing missing, for %s",
+    (_, change, missing, subject = { kind: "post", post: POST }) => {
+      const draft = { ...FILLED, ...change };
+      expect(reportBody(subject, draft)).toBeNull();
+      expect(missingIn(subject, draft)).toBe(missing);
+    },
+  );
 });
 
 describe("the form after the hub's answer", () => {
@@ -165,6 +184,11 @@ describe("the form after the hub's answer", () => {
     [
       "organisation_not_found: closed, nothing left to report",
       { ok: false, problem: { kind: "organisation_gone" } },
+      { kind: "gone" },
+    ],
+    [
+      "conversation_not_found: closed, nothing left to report",
+      { ok: false, problem: { kind: "conversation_gone" } },
       { kind: "gone" },
     ],
     [

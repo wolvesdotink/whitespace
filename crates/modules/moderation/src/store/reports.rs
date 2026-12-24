@@ -1,24 +1,25 @@
-//! Reports of posts, comments, stories, profiles, pages and requests to work
-//! together.
+//! Reports of posts, comments, stories, profiles, pages, requests to work
+//! together and messages.
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, CollaborationRequests, HeldPicture, PagePictures, Pages, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, read_as_member,
+    AccountStanding, CollaborationRequests, Conversations, HeldPicture, MessageAttachments,
+    MessageChecker, PagePictures, Pages, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::unfounded::refuse_set_aside;
 use super::{
-    Content, Named, PageOf, PageSources, Person, Received, Written, db_now, lock_active, open_case,
-    random_id, received,
+    CaseMessage, Content, Named, PageOf, PageSources, Person, Received, ShownMessages, Written,
+    db_now, lock_active, messages, open_case, random_id, received,
 };
 use crate::error::{Code, Failure};
 use crate::{Category, Ground, StartedBy};
 
 /// What a report names. It names a profile by its account and an organisation
 /// by its id: the hub reads the words the report is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reported {
     /// A post.
     Post(ContentId),
@@ -36,6 +37,8 @@ pub(crate) enum Reported {
     /// What the other side than the reporter wrote in a request to work
     /// together.
     Request([u8; 16]),
+    /// Messages of a conversation.
+    Messages(ShownMessages),
 }
 
 /// A report as the route checked it.
@@ -54,8 +57,8 @@ pub(crate) struct Report {
 /// or joins its open one, and stores the report, or finds the reporter's
 /// earlier report in that case. A comment others cannot see under the post
 /// is refused as one that does not exist, and so are a story that is not
-/// live, a profile that a decision withholds and an organisation without a
-/// public page. A code stands for one
+/// live, a profile that a decision withholds, an organisation without a
+/// public page and messages of a conversation the reporter is not in. A code stands for one
 /// report for good: a repeat finds it whatever became of its content. See
 /// [`refuse_set_aside`] for an account whose reports are set aside.
 pub(crate) async fn report(
@@ -76,10 +79,12 @@ pub(crate) async fn report(
             return Ok(Written::Existing(received(first)?));
         }
     }
-    let (content, sent_at) = shown(&mut tx, &with, reporter.account(), report.named).await?;
+    let (content, sent_at, messages) =
+        shown(&mut tx, &with, reporter.account(), &report.named).await?;
     let now = db_now(&mut tx).await?;
     let by = StartedBy::Report;
     let case_id = open_case(&mut tx, random_id()?, &content, by, None, sent_at).await?;
+    messages::keep(&mut tx, case_id, &messages).await?;
     let (name, email) = report.contact.clone().unzip();
     let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "INSERT INTO moderation.reports
@@ -123,15 +128,16 @@ pub(crate) async fn report(
 
 /// The content `named` names as people are shown it, and when its author sent
 /// it, with its row and its author's standing locked, or the refusal of
-/// content that nobody is shown. Refuses a deleted `reporter`.
+/// content that nobody is shown. With them the messages that a report hands
+/// over, none for other content. Refuses a deleted `reporter`.
 pub(super) async fn shown(
     tx: &mut Transaction<'static, Postgres>,
     with: &Reporting<'_>,
     reporter: Option<&AccountId>,
-    named: Reported,
-) -> Result<(Content, Option<i64>), Failure> {
+    named: &Reported,
+) -> Result<(Content, Option<i64>, Vec<CaseMessage>), Failure> {
     let mut picture_at = None;
-    let content = match named {
+    let content = match *named {
         Reported::Post(post_id) => {
             let Some(author) = with.posts.lock_post(tx, &post_id, reporter).await? else {
                 return Err(post_not_found());
@@ -211,7 +217,35 @@ pub(super) async fn shown(
                 },
                 picture: None,
             };
-            return Ok((content, Some(reported.written_at)));
+            return Ok((content, Some(reported.written_at), Vec::new()));
+        }
+        Reported::Messages(ref shown) => {
+            let Some(reporter) = reporter.filter(|by| **by != shown.sender) else {
+                return Err(Failure::invalid(
+                    "/account",
+                    "A report is about messages of another account.",
+                ));
+            };
+            let (Some(conversations), Some(checker)) = (with.conversations, with.checker) else {
+                return Err(Failure::Internal("the app has no conversations"));
+            };
+            let hidden = lock_active(tx, with.standing, Some(reporter), &[shown.sender]).await?;
+            let member = conversations.is_member(tx, &shown.group_id, reporter);
+            if hidden || !member.await? {
+                return Err(conversation_not_found());
+            }
+            // Only now: whoever got a message from a member would learn here
+            // whether it is genuine.
+            let (content_id, mut proven) = shown.prove(checker)?;
+            messages::leave_foreign_photos(tx, with.attachments, &shown.sender, &mut proven)
+                .await?;
+            let content = Content {
+                author: Some(shown.sender),
+                named: Named::Messages(content_id),
+                picture: None,
+            };
+            let sent_at = proven.last().map(|last| last.received_at);
+            return Ok((content, sent_at, proven));
         }
         Reported::Comment {
             comment_id,
@@ -262,9 +296,10 @@ pub(super) async fn shown(
         (Named::Profile(_), Some(account)) => {
             with.profiles.sent_at(tx, account).await?.max(picture_at)
         }
-        (Named::Profile(_), None) | (Named::Page { .. } | Named::Request { .. }, _) => None,
+        (Named::Profile(_), None)
+        | (Named::Page { .. } | Named::Request { .. } | Named::Messages(_), _) => None,
     };
-    Ok((content, sent_at))
+    Ok((content, sent_at, Vec::new()))
 }
 
 /// The picture `page` shows, which stays its picture until the commit.
@@ -334,6 +369,15 @@ fn request_not_found() -> Failure {
     )
 }
 
+/// The one answer for a conversation that the reporter is not in, one that
+/// the hub does not know, and one with an account that is gone.
+fn conversation_not_found() -> Failure {
+    Failure::refuse(
+        Code::ConversationNotFound,
+        "The reporter has no conversation with this id and this account.",
+    )
+}
+
 fn comment_not_visible() -> Failure {
     Failure::refuse(
         Code::CommentNotFound,
@@ -354,4 +398,7 @@ pub(crate) struct Reporting<'a> {
     pub(crate) read: Vec<&'a dyn Pages>,
     pub(crate) requests: &'a dyn CollaborationRequests,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) conversations: Option<&'a dyn Conversations>,
+    pub(crate) checker: Option<&'a dyn MessageChecker>,
+    pub(crate) attachments: Option<&'a dyn MessageAttachments>,
 }

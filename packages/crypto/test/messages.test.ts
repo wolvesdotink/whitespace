@@ -10,9 +10,10 @@ const f = loadFixture();
 const idOf = (session: Session) => Buffer.from(session.deviceKeyId).toString("hex");
 
 async function opening(session: Session, store: MemoryMessageStore) {
-  const viewer = (await loadCrypto()).createViewerState(f.hubRootKey);
+  const crypto = await loadCrypto();
+  const viewer = crypto.createViewerState(f.hubRootKey);
   const client = createApiClient({ baseUrl: "http://127.0.0.1:9" });
-  return Messages.open({ client, session, viewer, store, clock: () => f.now });
+  return Messages.open({ crypto, client, session, viewer, store, clock: () => f.now });
 }
 
 test("a tab of an ended session writes nothing any more and leaves the next one alone", async () => {
@@ -44,4 +45,14 @@ test("an entry of the queue that this version cannot read is refused, not an err
   for (const text of ["", "{}", JSON.stringify(entry)]) {
     expect(messenger.process(text, undefined, BigInt(f.now))).toBe("null");
   }
+});
+
+test("a photo that no receiver would load or show is refused before it is sealed", async () => {
+  const session = (await loadCrypto()).generateSession(f.account, f.hubRootKey);
+  const messages = await opening(session, new MemoryMessageStore());
+  const send = (mediaType: string, size: number) =>
+    messages.sendPhoto("00".repeat(32), { bytes: new Uint8Array(size), mediaType });
+  await expect(send("image/gif", 1)).rejects.toMatchObject({ code: "media_type_not_supported" });
+  const largest = (await loadCrypto()).hubImageMaxBytes - 40;
+  await expect(send("image/png", largest + 1)).rejects.toMatchObject({ code: "over_limit" });
 });

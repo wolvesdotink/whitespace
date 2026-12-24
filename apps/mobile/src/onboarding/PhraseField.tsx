@@ -10,16 +10,20 @@ import { useHiddenInSwitcher } from "./switcher";
  * Android's keyboards still suggest and learn words after all that, but not
  * in a field of the kind that shows a password.
  */
-export function PhraseField(
-  props: Pick<TextFieldProps, "value" | "onChangeText" | "error" | "errorKey" | "disabled" | "ref">,
-) {
+export function PhraseField({
+  label,
+  ...props
+}: Pick<TextFieldProps, "value" | "onChangeText" | "error" | "errorKey" | "disabled" | "ref"> & {
+  /** Which words, where a page asks for two phrases. */
+  label?: string;
+}) {
   const intl = useIntl();
   useHiddenInSwitcher();
   return (
     <TextField
       {...props}
       testID="phrase"
-      label={intl.formatMessage({ id: "phrase.field" })}
+      label={label ?? intl.formatMessage({ id: "phrase.field" })}
       hint={intl.formatMessage({ id: "phrase.hint" })}
       multiline
       // All 24 words show at 360 wide, to compare with the note.

@@ -22,7 +22,11 @@
 //! [`About::RequestRemoved`] and `moderation.request_removed`
 //! ([`ws_core::RequestRemoved`]) for what it wrote in a request to work
 //! together, [`About::TopicRemoved`] and `moderation.post_topic_removed`
-//! ([`ws_core::PostTopicRemoved`]) for the topic of one of its posts, and
+//! ([`ws_core::PostTopicRemoved`]) for the topic of one of its posts,
+//! [`About::MarkedAsAd`] and `moderation.marked_as_ad`
+//! ([`ws_core::MarkedAsAd`]) for the hub's mark on one of its posts or stories,
+//! [`About::MessagesWarned`] and `moderation.messages_warned`
+//! ([`ws_core::MessagesWarned`]) for messages the account sent, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
 //! or [`About::AccountClosed`] for one that closed it.
@@ -72,7 +76,9 @@
 //! the other devices of the account, `identity.device_revoked` a device that
 //! the root key revoked, and a task in the worker sends each a push without
 //! content through a [`ws_core::PushProvider`]. An account that chose so
-//! ([`News`]) gets one also for something new in its list.
+//! ([`News`]) gets one also for something new in its list, and one that chose
+//! so ([`MessageChoice`]) when somebody writes to it, which the messaging
+//! module tells through [`MessageTargets`].
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
@@ -104,6 +110,7 @@
 mod activity;
 mod error;
 mod events;
+mod messages;
 mod news;
 mod push;
 mod routes;
@@ -115,13 +122,14 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
-    KeyShared, Migration, Module, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
-    PictureRemoved, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, Task, WebsiteUnproven,
+    KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
+    OrganisationRemoved, PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved,
+    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
+    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
+    SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
+pub use messages::{MessageChoice, MessageTargets};
 pub use news::News;
 pub use push::{NewPushTarget, PushSettings, wake_due};
 pub use routes::{About, Notification, NotificationList};
@@ -290,6 +298,21 @@ impl Module for Notifications {
                 "topic_removed",
                 include_str!("../migrations/0031_topic_removed.sql"),
             ),
+            Migration::new(
+                32,
+                "messages_warned",
+                include_str!("../migrations/0032_messages_warned.sql"),
+            ),
+            Migration::new(
+                33,
+                "message_pushes",
+                include_str!("../migrations/0033_message_pushes.sql"),
+            ),
+            Migration::new(
+                34,
+                "marked_as_ad",
+                include_str!("../migrations/0034_marked_as_ad.sql"),
+            ),
         ]
     }
 
@@ -310,6 +333,8 @@ impl Module for Notifications {
             events::notify::<RequestRemoved>("notify_request_removed"),
             events::notify::<PictureRemoved>("notify_picture_removed"),
             events::notify::<PostTopicRemoved>("notify_topic_removed"),
+            events::notify::<MarkedAsAd>("notify_marked_as_ad"),
+            events::notify::<MessagesWarned>("notify_messages_warned"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<CommentPublished>("notify_post_commented"),

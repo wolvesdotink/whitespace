@@ -5,7 +5,7 @@
 
 use ws_crypto::EncapsulationKey;
 use ws_protocol::UnixTime;
-use ws_protocol::backup::{BackupIndex, SealedBackupIndex};
+use ws_protocol::backup::{BackupIndex, SealedBackupIndex, VerifiedBackupIndex};
 use ws_protocol::identity::{BackupKey, SignedBackupKey, backup_key_pair};
 
 use crate::encoding::{self, base64url};
@@ -84,12 +84,45 @@ impl RootKey {
         account: &[u8],
         now: u64,
     ) -> Result<Vec<u8>> {
+        let signed = self.open_signed(sealed, device_key, account, now)?;
+        Ok(signed.contents().to_payload_bytes()?)
+    }
+
+    /// Seals an index that [`open_backup`](Self::open_backup) opens, with the
+    /// same arguments, to `backup_key`: that of the phrase that takes the
+    /// place of this one. The signature of the device stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open_backup`](Self::open_backup), and
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a key that does not decode.
+    pub fn reseal_backup(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        account: &[u8],
+        now: u64,
+        backup_key: &[u8],
+    ) -> Result<Vec<u8>> {
+        let key = EncapsulationKey::from_bytes(backup_key).map_err(|_| ErrorCode::InvalidInput)?;
+        let signed = self.open_signed(sealed, device_key, account, now)?;
+        Ok(signed.signed().seal_to(&key)?.as_bytes().to_vec())
+    }
+}
+
+impl RootKey {
+    fn open_signed(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        account: &[u8],
+        now: u64,
+    ) -> Result<VerifiedBackupIndex> {
         let account = encoding::account(account)?;
         let device_key = identity_device_key(device_key)?;
-        let index = SealedBackupIndex::from_bytes(sealed)?
-            .open(&backup_key_pair(self.signing_key())?)?
-            .verify(&device_key, &account, UnixTime::from_secs(now))?;
-        Ok(index.contents().to_payload_bytes()?)
+        let signed =
+            SealedBackupIndex::from_bytes(sealed)?.open(&backup_key_pair(self.signing_key())?)?;
+        Ok(signed.verify(&device_key, &account, UnixTime::from_secs(now))?)
     }
 }
 

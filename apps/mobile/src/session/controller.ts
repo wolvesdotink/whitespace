@@ -41,6 +41,7 @@ import type {
   PublishOptions,
   PublishProgress,
   PublishResult,
+  Restored,
   RootKey,
   SecretStore,
   Session,
@@ -182,6 +183,8 @@ export type Post =
       readonly language: string | null;
       /** Whether its author signed it as advertising (posts protocol section 13). */
       readonly paidPartnership: boolean;
+      /** Set where the hub marked it as advertising that lacks that label, which no signature covers (section 13.1). */
+      readonly markedAsAd?: true;
       /** What it is about, by the hub's word, which no signature covers. Left out or null for no topic the app knows. */
       readonly topic?: Topic | null;
       /** When the hub published it, in seconds since the Unix epoch. */
@@ -267,6 +270,8 @@ export type StatementsPage = {
   readonly requestStatements: readonly Statement[];
   /** The comments of this account that the review did not publish, on the same page, newest first. */
   readonly reviewStatements: readonly ReviewStatement[];
+  /** The warnings for messages this account sent on the same page, newest first. */
+  readonly messageStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -281,7 +286,13 @@ export type OwnReport =
   | components["schemas"]["OwnProfileReport"]
   | components["schemas"]["OwnOrganisationReport"]
   | components["schemas"]["OwnProjectReport"]
-  | components["schemas"]["OwnRequestReport"];
+  | components["schemas"]["OwnRequestReport"]
+  | OwnMessagesReport;
+
+/** Has the members of a report of a profile, so it says what else it is about. */
+type OwnMessagesReport = components["schemas"]["OwnMessagesReport"] & {
+  readonly about: "messages";
+};
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -298,6 +309,8 @@ export type ReportsPage = {
   readonly projectReports: readonly OwnReport[];
   /** The reports of requests to work together on the same page, newest first. */
   readonly requestReports: readonly OwnReport[];
+  /** The reports of messages on the same page, newest first, each with `account`, who sent them. */
+  readonly messageReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -470,6 +483,8 @@ export type Story = {
   readonly language: string | null;
   /** Whether its author signed it as advertising (posts protocol section 13). */
   readonly paidPartnership: boolean;
+  /** As for a post: the hub's mark beside it. */
+  readonly markedAsAd?: true;
   /** The account it mentions, or `null`, also once the name was taken out. */
   readonly mentioned: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
@@ -549,6 +564,13 @@ export type ComposedRecording = Pick<RecordingCopy, "contentId" | "size" | "dura
     readonly size: number;
     readonly width: number;
     readonly height: number;
+  } | null;
+  /** The picture beside a sound, or `null` without one. */
+  readonly cover: {
+    readonly contentId: string;
+    readonly size: number;
+    /** As the person typed it. */
+    readonly altText: string;
   } | null;
 };
 
@@ -1082,6 +1104,26 @@ export interface AccountApi extends BlocksApi {
    * arrive within the time limit. `ConversationStore` alone calls it.
    */
   openMessages(): Promise<Pick<Messages, keyof Messages>>;
+  /** Whether this device ever opened its conversations. Loads no messenger. */
+  holdsMessages(): Promise<boolean>;
+  /** When the hub got the newest backup of another device of the account, or `null`. Loads no messenger. */
+  newestBackup(): Promise<Outcome<number | null>>;
+  /** Brings back into `messages` what other devices backed up, with the recovery phrase as typed. */
+  restoreMessages(
+    messages: Pick<Messages, "backup">,
+    phrase: string,
+    signal: AbortSignal,
+  ): Promise<Outcome<readonly Restored[]>>;
+  /**
+   * Runs `use` with the root key that `phrase` opens, as the person typed it,
+   * and drops the key after. With `phrase` `null` it is the one this device
+   * still holds, or `null`. The problem says why the phrase opens none, or why
+   * `use` failed.
+   */
+  withRootKey<T>(
+    phrase: string | null,
+    use: (rootKey: RootKey | null) => Promise<T>,
+  ): Promise<Outcome<T>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
@@ -1091,6 +1133,8 @@ export interface AccountApi extends BlocksApi {
   removePush(): Promise<Outcome<null>>;
   /** Chooses when the account's devices are told of news. Answers what the hub holds now. */
   chooseNews(news: components["schemas"]["News"]): Promise<Outcome<components["schemas"]["News"]>>;
+  /** Chooses whether the account's devices are told of messages. Answers what the hub holds now. */
+  chooseMessages(on: boolean): Promise<Outcome<boolean>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
   /** The words not sent, where this device keeps them (`state/keptWords.ts`). */
@@ -2573,6 +2617,23 @@ export class SessionController {
       if (this.#othersPins !== undefined) return this.#othersPins;
       return this.#newOthersPins(env, crypto, account, live, stored).catch(() => null);
     };
+    const withRootKey: AccountApi["withRootKey"] = async (phrase, use) => {
+      let rootKey: RootKey | null = null;
+      try {
+        if (phrase === null) rootKey = await env.core.loadRootKey(crypto, env.store);
+        else {
+          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          if (opened.ok) rootKey = opened.rootKey;
+          else if (opened.step === "not_signed_in") throw new Error("no session");
+          else return { ok: false, problem: problemOfSignIn(opened) };
+        }
+        return { ok: true, value: await use(rootKey) };
+      } catch (error: unknown) {
+        return { ok: false, problem: problemOfThrown(error) };
+      } finally {
+        rootKey?.dispose();
+      }
+    };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostsToVerify, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, mediaOf);
@@ -2767,8 +2828,16 @@ export class SessionController {
       if (!live()) return Promise.resolve({ kind: "aborted" });
       return readImage(
         {
-          download: (shown, stop) =>
-            env.core.downloadImage({ crypto, image: shown, signal: stop, ...way }),
+          download: async (shown, stop) => {
+            const options = { ...way, signal: stop };
+            const { open } = shown;
+            if (open === undefined) {
+              return env.core.downloadImage({ ...options, crypto, image: shown });
+            }
+            const viewer = await ownPins();
+            if (viewer === null) return { ok: false, reason: "not_served", attempts: [] };
+            return open({ ...options, addresses: lookupOf(viewer) });
+          },
           decode: env.decodeImage,
           types: crypto.hubImageTypes(),
           hintsFit: env.core.hintsFit,
@@ -2879,6 +2948,7 @@ export class SessionController {
           project_statements,
           request_statements,
           review_statements,
+          message_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2893,6 +2963,7 @@ export class SessionController {
             projectStatements: project_statements ?? [],
             requestStatements: request_statements ?? [],
             reviewStatements: review_statements ?? [],
+            messageStatements: message_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2925,6 +2996,7 @@ export class SessionController {
           organisation_reports,
           project_reports,
           request_reports,
+          message_reports,
           next_cursor,
         } = answer.data;
         return {
@@ -2938,6 +3010,7 @@ export class SessionController {
             organisationReports: organisation_reports ?? [],
             projectReports: project_reports ?? [],
             requestReports: request_reports ?? [],
+            messageReports: (message_reports ?? []).map((one) => ({ ...one, about: "messages" })),
             nextCursor: next_cursor ?? null,
           },
         };
@@ -3803,14 +3876,8 @@ export class SessionController {
             return { kind: "ready", devices: ready.devices.map(deviceOf(own)), held };
           }),
         check: async (phrase) => {
-          try {
-            const opened = await env.core.openRootKey(crypto, env.store, phrase);
-            if (opened.ok) opened.rootKey.dispose();
-            else if (opened.step === "not_signed_in") return { kind: "unexpected" };
-            return opened.ok ? null : problemOfSignIn(opened);
-          } catch (error: unknown) {
-            return problemOfThrown(error);
-          }
+          const opened = await withRootKey(phrase, async () => null);
+          return opened.ok ? null : opened.problem;
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
         replace: ({ old, fresh, keep }) =>
@@ -3824,6 +3891,22 @@ export class SessionController {
             });
             return answerOf(replaced);
           }),
+        reseal: async ({ old, fresh }) => {
+          try {
+            const phrases = { oldPhrase: old, newPhrase: fresh };
+            const options = { ...this.#options(env), ...phrases };
+            const sealed = await env.core.resealBackups(crypto, options);
+            if (sealed.ok) {
+              const { backups } = sealed;
+              if (backups === null) return { which: null, problem: { kind: "server" } };
+              return { behind: backups.behind > 0 };
+            }
+            if (sealed.step === "not_signed_in") throw new Error("no session");
+            return { which: sealed.which, problem: problemOfSignIn(sealed) };
+          } catch (error: unknown) {
+            return { which: null, problem: problemOfThrown(error) };
+          }
+        },
         resume: async () => {
           try {
             const record = await env.core.readAccountRecord(env.store);
@@ -3842,9 +3925,35 @@ export class SessionController {
         const session = this.#session;
         if (!live() || session === undefined || viewer === null) throw new Error("no session");
         const clock = this.#clock(env);
-        const options = { client: hub, session, viewer, store: env.messages, clock };
+        const { fetch, messages: store } = env;
+        const options = { crypto, client: hub, fetch, session, viewer, store, clock };
         return withinTime(CORE_LOAD_LIMIT_MS, () => env.core.Messages.open(options));
       },
+      holdsMessages: async () => {
+        const session = this.#session;
+        if (!live() || session === undefined) return false;
+        return (await env.messages.load(env.core.toHex(session.deviceKeyId))).size > 0;
+      },
+      newestBackup: async () => {
+        const own = this.#session && env.core.toHex(this.#session.deviceKeyId);
+        const answer = await hub.get("/media/backups");
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const others = answer.data.backups.filter((one) => one.device_key_id !== own);
+        const newest = Math.max(...others.map((one) => one.written_at));
+        return { ok: true, value: others.length === 0 ? null : newest };
+      },
+      restoreMessages: async ({ backup }, phrase, signal) => {
+        const restored = await withRootKey(phrase, async (rootKey) => {
+          const viewer = await ownPins();
+          if (rootKey === null || viewer === null) throw new Error("no session");
+          return backup.restore(rootKey, { addresses: lookupOf(viewer), signal });
+        });
+        if (!restored.ok) return restored;
+        const { value } = restored;
+        if (value.ok) return { ok: true, value: value.backups };
+        return { ok: false, problem: problemOf(value.error, "signed") };
+      },
+      withRootKey,
       blockDevice: async (device, phrase) => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
         const options = { ...this.#options(env), device, phrase };
@@ -3885,6 +3994,12 @@ export class SessionController {
         const answer = await hub.put("/notifications/push/news", { body: news });
         return answer.ok
           ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      chooseMessages: async (on) => {
+        const answer = await hub.put("/notifications/push/messages", { body: { on } });
+        return answer.ok
+          ? { ok: true, value: answer.data.on }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       pushChoice: () => whileLive(env.pushChoice.of(account)),
@@ -4303,6 +4418,7 @@ export class SessionController {
             content: storyContent,
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
+            ...(shown.markedAsAd && { markedAsAd: true }),
             mentioned: shown.story.mentioned,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
@@ -4866,6 +4982,7 @@ function verifyPage(
           readers: view.readers ?? null,
         }),
         ...(view.highlight === true && { highlight: true }),
+        ...(view.marked_as_ad === true && { markedAsAd: true }),
       };
     } catch (error: unknown) {
       const author = account ?? claimedAuthorOf(core, view.post);
@@ -5163,11 +5280,17 @@ function draftImage(core: CryptoCore, photo: ComposedPhoto): DraftImage | null {
 
 /** `recording` as a block to sign, or `null` for words over the byte limit. */
 function draftRecording(core: CryptoCore, recording: ComposedRecording): DraftBlock | null {
+  const { size, durationMillis, poster, cover } = recording;
   const words = constructText(recording.words);
-  if (new TextEncoder().encode(words).length > MAX_TEXT_BYTES) return null;
-  const { size, durationMillis, poster } = recording;
+  const altOfCover = constructText(cover?.altText ?? "");
+  const over = (text: string) => new TextEncoder().encode(text).length > MAX_TEXT_BYTES;
+  if (over(words) || over(altOfCover)) return null;
   const file = { contentId: core.fromHex(recording.contentId), size, durationMillis };
-  if (poster === null) return { kind: "sound", sound: { ...file, title: words } };
+  if (poster === null) {
+    const beside = cover && { contentId: core.fromHex(cover.contentId), size: cover.size };
+    const picture = beside && { cover: { ...beside, altText: altOfCover } };
+    return { kind: "sound", sound: { ...file, title: words, ...picture } };
+  }
   const { width, height } = poster;
   const picture = { poster: core.fromHex(poster.contentId), posterSize: poster.size };
   const altText = words !== "" && { altText: words };
