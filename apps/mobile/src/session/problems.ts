@@ -240,7 +240,15 @@ const COLLABORATION_MESSAGES = {
   invalid_terms: "collaborations.error.text",
   invalid_note: "collaborations.error.text",
   not_reachable: "collaborations.error.notReachable",
-} as const satisfies Partial<Record<CollaborationProblemCode, MessageId>>;
+  requests_closed: "collaborations.error.requestsClosed",
+  invalid_brief: "collaborations.error.text",
+  request_open: "collaborations.error.requestOpen",
+  asked_recently: "collaborations.error.askedRecently",
+  open_request_limit_reached: "collaborations.error.openLimit",
+  daily_request_limit_reached: "collaborations.error.dailyLimit",
+  // The app's own: see `sendRequest` in collaborations/api.ts.
+  cannot_ask: "collaborations.error.cannotAsk",
+} as const satisfies Partial<Record<CollaborationProblemCode | "cannot_ask", MessageId>>;
 
 export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;
 

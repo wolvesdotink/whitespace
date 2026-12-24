@@ -12,10 +12,25 @@ import type { Page } from "../state/pagedList";
 export type CollaborationRequest = components["schemas"]["CollaborationRequest"];
 /** What a side writes as a version of the terms. */
 export type TermsInput = components["schemas"]["CollaborationTermsInput"];
+/** Who may ask an account to work together. */
+export type RequestsFrom = components["schemas"]["RequestsFrom"];
+/** What a person writes to ask `account`. The creation key names the request. */
+export type NewRequest = Readonly<Record<"account" | "title" | "brief" | "creationKey", string>>;
 /** The two lists of an account. */
 export type RequestList = "received" | "sent";
 
 export interface CollaborationsApi {
+  /** Who may ask the account. */
+  readRequestsFrom(): Promise<Outcome<RequestsFrom>>;
+  /** Answers what the hub holds now. Doing it twice is safe. */
+  setRequestsFrom(from: RequestsFrom): Promise<Outcome<RequestsFrom>>;
+  /** Whether the account may send `account` a request, whatever became of earlier ones. */
+  readMayAsk(account: string): Promise<Outcome<boolean>>;
+  /**
+   * Asks an account to work together. The same creation key sends the same
+   * request, so doing it twice is safe.
+   */
+  sendRequest(request: NewRequest): Promise<Outcome<null>>;
   /** One page of the requests the account received or sent, newest first. */
   readRequests(
     list: RequestList,
@@ -53,6 +68,28 @@ export function collaborationsApi(
   held: Pick<CollaborationsApi, "readTerms" | "signTerms">,
 ): CollaborationsApi {
   return {
+    readRequestsFrom: async () => {
+      const answer = await hub.get("/collaborations/requests-from");
+      return answer.ok ? { ok: true, value: answer.data.requests_from } : failed(answer);
+    },
+    setRequestsFrom: async (from) => {
+      const body = { requests_from: from };
+      const answer = await hub.put("/collaborations/requests-from", { body });
+      return answer.ok ? { ok: true, value: from } : failed(answer);
+    },
+    readMayAsk: async (account) => {
+      const answer = await hub.get("/collaborations/reach/{account}", { path: { account } });
+      return answer.ok ? { ok: true, value: answer.data.reachable } : failed(answer);
+    },
+    sendRequest: async ({ creationKey, ...words }) => {
+      const body = { ...words, creation_key: creationKey };
+      const sent = done(await hub.post("/collaborations/requests", { body }));
+      const refused = !sent.ok && sent.problem.kind === "collaboration" && sent.problem.code;
+      // The hub says the same of terms that nobody can sign.
+      return refused === "not_reachable"
+        ? { ok: false, problem: { kind: "collaboration", code: "cannot_ask" } }
+        : sent;
+    },
     readRequests: async (list, cursor) => {
       const answer = await hub.get(`/collaborations/requests/${list}`, {
         query: cursor === null ? {} : { cursor },

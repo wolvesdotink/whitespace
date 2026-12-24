@@ -6,6 +6,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { type CollaborationRequest, collaborationsApi } from "../collaborations/api";
 import { RequestsScreen } from "../collaborations/RequestsScreen";
+import { problem } from "../testing/fakeHub";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -133,15 +134,59 @@ it("keeps a request whose other account is deleted, without its words", async ()
   );
 });
 
+it("reads who may ask once somebody opens that, and saves a choice at once", async () => {
+  const memory = hub();
+  await open(memory);
+  expect(memory.count("GET /collaborations/requests-from")).toBe(0);
+  await press(en["collaborations.from.open"]);
+  const now = await screen.findByTestId("requests-from-now");
+  expect(now).toHaveTextContent(en["collaborations.fromNow.verified_organisations"]);
+  await press(en["collaborations.from.nobody"]);
+  await waitFor(() =>
+    expect(screen.getByTestId("requests-from-now")).toHaveTextContent(
+      en["collaborations.fromNow.nobody"],
+    ),
+  );
+  expect(memory.count("PUT /collaborations/requests-from nobody")).toBe(1);
+});
+
+it("says why a hub takes no requests from everyone, and shows what still holds", async () => {
+  const memory = hub();
+  memory.queue("setRequestsFrom", refused({ kind: "collaboration", code: "requests_closed" }));
+  await open(memory);
+  await press(en["collaborations.from.open"]);
+  await screen.findByTestId("requests-from-now");
+  await press(en["collaborations.from.everyone"]);
+  expect(await screen.findByText(en["collaborations.error.requestsClosed"])).toBeOnTheScreen();
+  expect(screen.getByTestId("requests-from-now")).toHaveTextContent(
+    en["collaborations.fromNow.verified_organisations"],
+  );
+});
+
 it("asks the hub for each list and change by its own route", async () => {
   const asked: string[] = [];
+  const sent: unknown[] = [];
   const api = collaborationsApi(
     createApiClient({
       baseUrl: "https://hub.example",
       signer: () => "AAAA",
       fetch: async (url, init) => {
         asked.push(`${init?.method} ${String(url).replace("https://hub.example", "")}`);
-        const page = { requests: [request("1", MIRA, "Night Shift")], next_cursor: "older" };
+        const requests = [request("1", MIRA, "Night Shift")];
+        const page = {
+          requests,
+          next_cursor: "older",
+          requests_from: "following",
+          reachable: true,
+        };
+        if (String(url).endsWith("/collaborations/requests")) {
+          sent.push(await new Response(init?.body).json());
+          const { status, body } = problem(422, "not_reachable");
+          return new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/problem+json" },
+          });
+        }
         return init?.method === "GET"
           ? new Response(JSON.stringify(page), { headers: { "Content-Type": "application/json" } })
           : new Response(null, { status: 204 });
@@ -158,19 +203,31 @@ it("asks the hub for each list and change by its own route", async () => {
   const first = await api.readRequests("received", null);
   expect(first).toMatchObject({ ok: true, value: { nextCursor: "older" } });
   await api.readRequests("sent", "older");
+  expect(await api.readRequestsFrom()).toEqual({ ok: true, value: "following" });
+  expect(await api.setRequestsFrom("nobody")).toEqual({ ok: true, value: "nobody" });
+  expect(await api.readMayAsk(MIRA)).toEqual({ ok: true, value: true });
+  const words = { title: "Night Shift", brief: "The harbour." };
+  expect(await api.sendRequest({ account: MIRA, ...words, creationKey: "k" })).toMatchObject({
+    problem: { code: "cannot_ask" },
+  });
+  expect(sent).toEqual([{ account: MIRA, ...words, creation_key: "k" }]);
   await api.answerRequest("1", "accept");
   await api.answerRequest("1", "decline");
   await api.takeBackRequest("1");
   await api.readTerms("1".repeat(32));
   const parts = [{ kind: "post", by: "first", last_day: 20_828, shows: "The loft." }] as const;
   const limits = { answer_days: 7, change_rounds: 2, public_days: 90, shares_figures: true };
-  const words = { title: "Night Shift", agreed: "", note: "", owner: "first" } as const;
-  await api.writeTerms("1", { number: 1, ...limits, ...words, parts: [...parts] });
+  const terms = { title: "Night Shift", agreed: "", note: "", owner: "first" } as const;
+  await api.writeTerms("1", { number: 1, ...limits, ...terms, parts: [...parts] });
   // An address somebody typed: no request carries it.
   expect(await api.readTerms("../me")).toMatchObject({ problem: { code: "request_not_found" } });
   expect(asked).toEqual([
     "GET /collaborations/requests/received",
     "GET /collaborations/requests/sent?cursor=older",
+    "GET /collaborations/requests-from",
+    "PUT /collaborations/requests-from",
+    `GET /collaborations/reach/${MIRA}`,
+    "POST /collaborations/requests",
     "POST /collaborations/requests/1/accept",
     "POST /collaborations/requests/1/decline",
     "DELETE /collaborations/requests/1",

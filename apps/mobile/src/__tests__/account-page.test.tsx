@@ -255,6 +255,13 @@ describe("following", () => {
   });
 });
 
+it("asks nothing about requests to work together in a build that does not offer them", async () => {
+  const memory = memoryApi(world());
+  await openPage(memory, "/u/noa");
+  await followButton();
+  expect(memory.count("GET /collaborations")).toBe(0);
+});
+
 it("leads from another account's page to the form that reports its profile", async () => {
   await renderScreens(memoryApi(world()).api, { "report/profile/[account]": () => null }, "/u/noa");
   const name = `Report the profile of ${inSentence(RTL_NAME)}`;

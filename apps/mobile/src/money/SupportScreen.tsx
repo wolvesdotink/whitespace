@@ -12,6 +12,7 @@ import { legalHref } from "../legal/routes";
 import { type LegalText, readLegalText } from "../legal/useLegalText";
 import { newCreationKey } from "../members/CreateScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { HandleNotice } from "../people/HandleNotice";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome, PublicProfile } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -71,23 +72,7 @@ export function SupportScreen({ api, handle }: { api: AccountApi; handle: string
   return (
     <ActionScreen testID="support" back={leave}>
       <Panel gap="lg">
-        {answer === null ? (
-          <Text tone="muted" aria-live="polite">
-            {intl.formatMessage({ id: "accountPage.loading" })}
-          </Text>
-        ) : answer.ok ? (
-          <Text>
-            {intl.formatMessage({ id: "accountPage.missingBody" }, { handle: isolate(handle) })}
-          </Text>
-        ) : (
-          <ProblemNotice
-            problem={answer.problem}
-            action={{
-              label: intl.formatMessage({ id: "common.tryAgain" }),
-              onPress: () => void again(),
-            }}
-          />
-        )}
+        <HandleNotice {...{ answer, handle, again }} />
       </Panel>
     </ActionScreen>
   );
