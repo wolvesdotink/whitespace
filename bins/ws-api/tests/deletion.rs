@@ -386,6 +386,7 @@ async fn close_month(pool: &PgPool, at: u64) -> ws_costs::Closing {
     ws_costs::close_month(
         pool,
         &ws_identity::IdentityDirectory::new(),
+        &ws_media::MediaRecords,
         ws_protocol::UnixTime::from_secs(at),
     )
     .await

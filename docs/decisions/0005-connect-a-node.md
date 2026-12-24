@@ -184,9 +184,9 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 
 Rejected: entering only the base URL (nothing would prove that the operator agrees).
 
-**Footprint screen.** For a node it shows when the node last answered, and says that the numbers of the page leave out what is there. The bytes and objects under live leases follow when a route gives them. The hub cannot know the bytes a node serves. No saving is shown until the platform has a cost estimate.
+**Footprint screen.** For a node it shows when the node last answered, and says that the numbers of the page leave out what is there. The bytes and objects under live leases follow when a route gives them. The hub cannot know the bytes a node serves. Once the way to a node is open, the estimate of what the account costs says how much of it a node would take off the platform's bill, at most: photos alone can lie there, and the usage does not tell photos from videos.
 
-**Cost page.** The plan asks for "the share of media served from self-hosted nodes", which nobody can measure. The page shows the number of accounts with a connected node.
+**Cost page.** The plan asks for "the share of media served from self-hosted nodes", which nobody can measure. The page shows the share of accounts with a connected node, counted as each month closes, and hides it while fewer than five accounts, but not none, are the share or the rest.
 
 **What the routes do not give yet.** The app goes on without each of these.
 
@@ -225,7 +225,7 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 9. **A code for a phone that cannot paste from the node.** The node could show it on a local web page, or push it to the hub under a short pairing word.
 10. **Photos only in version 1, or also video?** This decision covers photos, the types the hub scans today. Video follows decision 0004.
 11. **The 60 minutes a connection code is good for.** Long enough to hand it over, short enough that a leaked one expires. Built so.
-12. **The cost page.** The number of accounts with a node in place of the plan's share of media served, which nobody can measure.
+12. **The cost page.** Built so: the share of accounts with a node in place of the plan's share of media served, which nobody can measure. Alternative: their number, which on a small hub shows each one that comes.
 13. **What the screen calls a node.** Recommended, and built so: "a computer you choose", since a node may belong to somebody else and serve several accounts. Alternative: "your own computer", which tells a viewer that the author runs it.
 14. **Two switches or one.** Recommended, and built so: a constant in the app beside the hub's switch, both turned on in one change. Alternative: the hub tells the app, a route more for a state that changes once.
 15. **Whom the ask names.** Recommended, and built so: "the account that published this", since a person or an organisation can have a node. Alternative: "this person" or "this organisation", which the app learns only from a further request to the hub, so the question would wait for it or change while somebody reads it.

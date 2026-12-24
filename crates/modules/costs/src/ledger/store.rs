@@ -37,9 +37,11 @@
 //! count from changing. A closing that finds the month's row skips the
 //! count; that saves a read and holds no rule.
 
+use std::num::TryFromIntError;
+
 use sqlx::{PgPool, Postgres, Transaction};
 use time::Date;
-use ws_core::AccountCount;
+use ws_core::{AccountCount, ConnectedNodes};
 
 use super::plan::{Booked, Plan, Stored, plan};
 use super::totals::{Entered, EntryKind};
@@ -334,14 +336,23 @@ pub(crate) async fn take_in(
     Ok(result)
 }
 
+/// The accounts the hub counted when it closed a month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Counted {
+    pub(crate) accounts: u64,
+    /// How many of them had a node connected, if the hub counted those.
+    pub(crate) with_node: Option<u64>,
+    pub(crate) on: Date,
+}
+
 /// One month of the public read: its entries summed per category, kind and
-/// day, the number of accounts with the day it was counted, if the hub
-/// closed the month, and its payments, if the hub took any.
+/// day, its accounts, if the hub closed the month, and its payments, if the
+/// hub took any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LedgerMonth {
     pub(crate) month: Month,
     pub(crate) entered: Vec<Entered>,
-    pub(crate) accounts: Option<(u64, Date)>,
+    pub(crate) accounts: Option<Counted>,
     pub(crate) payments: Option<MonthPayments>,
 }
 
@@ -418,8 +429,8 @@ pub(crate) async fn months(
         .bind(newest)
         .fetch_all(&mut *tx)
         .await?;
-        let counts: Vec<(Date, i64, Date)> = sqlx::query_as(
-            "SELECT month, accounts, counted_on FROM costs.month_accounts \
+        let counts: Vec<(Date, i64, Date, Option<i64>)> = sqlx::query_as(
+            "SELECT month, accounts, counted_on, with_node FROM costs.month_accounts \
              WHERE month BETWEEN $1 AND $2",
         )
         .bind(oldest)
@@ -435,13 +446,16 @@ pub(crate) async fn months(
             let month = Month::of(*day);
             let count = counts
                 .iter()
-                .find(|(counted, _, _)| counted == day)
-                .map(|(_, accounts, on)| {
-                    u64::try_from(*accounts)
-                        .map(|accounts| (accounts, *on))
-                        .map_err(|_| Failure::Internal("a negative count of accounts"))
+                .find(|(counted, ..)| counted == day)
+                .map(|(_, accounts, on, with_node)| {
+                    Ok(Counted {
+                        accounts: u64::try_from(*accounts)?,
+                        with_node: with_node.map(u64::try_from).transpose()?,
+                        on: *on,
+                    })
                 })
-                .transpose()?;
+                .transpose()
+                .map_err(|_: TryFromIntError| Failure::Internal("a negative count of accounts"))?;
             months.push(LedgerMonth {
                 month,
                 entered: rows
@@ -486,11 +500,13 @@ pub enum Closing {
     Already,
 }
 
-/// Stores the number of accounts for the month before the month of
-/// `today`, as `counter` reads it now, unless the month has one.
+/// Stores the number of accounts and of those with one of `nodes` for the
+/// month before the month of `today`, as `counter` reads them now, unless the
+/// month has them.
 pub(crate) async fn close_month(
     pool: &PgPool,
     counter: &dyn AccountCount,
+    nodes: &dyn ConnectedNodes,
     today: Date,
 ) -> Result<Closing, Failure> {
     let Some(month) = Month::of(today).previous() else {
@@ -507,14 +523,17 @@ pub(crate) async fn close_month(
         return Ok(Closing::Already);
     }
     let accounts = counter.count_accounts(&mut tx).await?;
-    let stored = i64::try_from(accounts).map_err(|_| Failure::Internal("too many accounts"))?;
+    let with_node = nodes.uploading_accounts(&mut tx).await?;
+    let with_node = counter.count_among(&mut tx, &with_node).await?;
+    let stored = |count| i64::try_from(count).map_err(|_| Failure::Internal("too many accounts"));
     let added = sqlx::query(
-        "INSERT INTO costs.month_accounts (month, accounts, counted_on) VALUES ($1, $2, $3) \
-         ON CONFLICT (month) DO NOTHING",
+        "INSERT INTO costs.month_accounts (month, accounts, counted_on, with_node) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (month) DO NOTHING",
     )
     .bind(month.first_day())
-    .bind(stored)
+    .bind(stored(accounts)?)
     .bind(today)
+    .bind(stored(with_node)?)
     .execute(&mut *tx)
     .await?
     .rows_affected();

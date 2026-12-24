@@ -8,7 +8,7 @@ use ws_core::{
     AppState, ConnectedNodes, DerivationView, LookupError, LookupFuture, ManifestReceipt,
     ManifestRecords, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, Recording,
 };
-use ws_protocol::{ContentId, ProviderId};
+use ws_protocol::{AccountId, ContentId, ProviderId};
 
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
@@ -143,6 +143,13 @@ impl ConnectedNodes for MediaRecords {
         provider: &'a ProviderId,
     ) -> LookupFuture<'a, Option<NodeAddress>> {
         Box::pin(async move { nodes::address(conn, provider).await.map_err(lookup) })
+    }
+
+    fn uploading_accounts<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move { nodes::uploading_accounts(conn).await.map_err(lookup) })
     }
 }
 

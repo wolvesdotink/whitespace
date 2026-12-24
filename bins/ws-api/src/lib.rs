@@ -103,7 +103,7 @@
 //!
 //! A third task closes the cost months: once a minute, the first time at
 //! once, it asks the costs module to store the number of accounts for the
-//! month that ended, which it does once per month (see
+//! month that ended, and how many had a storage node, which it does once per month (see
 //! [`ws_costs::close_month`]). So while the hub runs, a month's number of
 //! accounts is counted within a minute of the month's end. On a hub that
 //! takes payments it also has the costs module store the payments of the
@@ -1097,7 +1097,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         .push
         .install(state)
         .with_extension(config.sign_up)
-        .with_extension(config.video_stories);
+        .with_extension(config.video_stories)
+        .with_extension(config.stated);
     state = config.payments.install(state);
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),
@@ -1335,7 +1336,7 @@ async fn close_cost_months(state: AppState) {
     loop {
         interval.tick().await;
         let now = ws_costs::Clock::now(&ws_costs::SystemClock);
-        match ws_costs::close_month(pool, &counter, now).await {
+        match ws_costs::close_month(pool, &counter, &MediaRecords, now).await {
             Ok(ws_costs::Closing::Closed { month, accounts }) => {
                 info!(%month, accounts, "cost month closed");
             }

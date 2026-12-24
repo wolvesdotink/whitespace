@@ -194,6 +194,11 @@ async fn a_voice_key_makes_an_account_that_readers_can_verify_and_that_is_no_per
 
     assert_eq!(site.standing().await, Standing::Organisation);
     assert_eq!(directory.count_accounts(&mut conn).await.unwrap(), 1);
+    let both = [site.owner.id, ORGANISATION];
+    let people = directory.count_among(&mut conn, &both).await;
+    assert_eq!(people.unwrap(), 1);
+    let people = directory.count_among(&mut conn, &[ORGANISATION]).await;
+    assert_eq!(people.unwrap(), 0);
     let suspended = directory.suspend(&mut conn, &ORGANISATION, [1; 16], None);
     assert!(!suspended.await.unwrap());
     let recorded = operator::recorded_at(&pool, &ORGANISATION).await;

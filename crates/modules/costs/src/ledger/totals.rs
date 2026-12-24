@@ -109,6 +109,26 @@ pub(crate) fn cost_per_account(total: u128, accounts: u64) -> Option<u128> {
         .checked_div(accounts.checked_mul(2)?)
 }
 
+/// The fewest accounts a share may count on either side, unless it is none:
+/// fewer could point at a person. The transparency report of the moderation
+/// module leaves out the same small numbers.
+const FEWEST_SHOWN: u64 = 5;
+
+/// The share `with_node` of `accounts` in hundredths of a percent, rounded up
+/// so that some never read as none. `None` without accounts, and when fewer
+/// than five accounts are the share or the rest.
+pub(crate) fn node_share(with_node: u64, accounts: u64) -> Option<u16> {
+    let shown = |count| count == 0 || count >= FEWEST_SHOWN;
+    if !shown(with_node) || !shown(accounts.checked_sub(with_node)?) {
+        return None;
+    }
+    let part = u128::from(with_node).checked_mul(10_000)?;
+    let share = part
+        .checked_add(u128::from(accounts.checked_sub(1)?))?
+        .checked_div(u128::from(accounts))?;
+    u16::try_from(share).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -221,6 +241,29 @@ mod tests {
                 .map(|file| Just(file).prop_shuffle())
                 .collect::<Vec<_>>()
         })
+    }
+
+    #[test]
+    fn a_share_that_few_accounts_make_up_is_left_out() {
+        for (with_node, accounts, share) in [
+            (0, 0, None),
+            (0, 3, None),
+            (0, 12, Some(0)),
+            (1, 1000, None),
+            (4, 1000, None),
+            (5, 1000, Some(50)),
+            (5, 12, Some(4167)), // 41.666
+            (5, 1_000_000, Some(1)),
+            (8, 12, None),
+            (7, 12, Some(5834)), // 58.333
+            (12, 12, Some(10_000)),
+        ] {
+            assert_eq!(
+                node_share(with_node, accounts),
+                share,
+                "{with_node}/{accounts}"
+            );
+        }
     }
 
     fn id(text: &str) -> EntryId {

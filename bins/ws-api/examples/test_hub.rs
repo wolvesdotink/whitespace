@@ -490,7 +490,14 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let state = ws_app::config::PushSenders::from_vars(&vars)?
         .install(state)
-        .with_extension(ws_stories::VideoStories::On);
+        .with_extension(ws_stories::VideoStories::On)
+        .with_extension(ws_costs::Stated {
+            hosting: Some(ws_costs::Hosting::new(
+                "Example Hosting",
+                "https://hosting.example/energy",
+            )?),
+            prices: Some(ws_costs::UnitPrices::new("0.044", "0.001")?),
+        });
     let state = with_nodes(state, hub_root.verifying_key())?;
     let provider = match app_url {
         Some(app_url) => Some(payments::Provider::new(pool.clone(), &app_url).await?),

@@ -16,6 +16,8 @@
 //! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
 //! | `WS_API_SIGN_UP` | `invited` | Who can create an account: `everybody`, `invited` or `nobody`. See [`Config::sign_up`] |
 //! | `WS_API_VIDEO_STORIES` | `off` | Whether the hub takes a video as a story: `on` or `off`. See [`Config::video_stories`] |
+//! | `WS_API_HOSTING_PROVIDER`, `WS_API_HOSTING_ENERGY_URL` | unset | Where the platform runs, for the public cost page. See [`Config::stated`] |
+//! | `WS_API_STORED_GB_MONTH_PRICE`, `WS_API_SERVED_GB_PRICE` | unset | What storage and traffic cost, for the estimate of what an account costs. See [`Config::stated`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -64,6 +66,7 @@ use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_app::payments::Payments;
 use ws_core::LimitClass;
+use ws_costs::{Hosting, Stated, UnitPrices};
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_fetch::Egress;
@@ -546,6 +549,11 @@ pub struct Config {
     /// `WS_API_VIDEO_STORIES`: whether the hub takes a video as a story. Not
     /// unless the operator says so: the apps that show one must be out first.
     pub video_stories: VideoStories,
+    /// `WS_API_HOSTING_PROVIDER` with `WS_API_HOSTING_ENERGY_URL`, and
+    /// `WS_API_STORED_GB_MONTH_PRICE` with `WS_API_SERVED_GB_PRICE`: what the
+    /// public costs say of the hosting, see [`ws_costs::Stated`]. Each two
+    /// belong together, and without them the page says nothing of it.
+    pub stated: Stated,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES`, `WS_API_REQUEST_TIMEOUT_SECS` and the
@@ -697,6 +705,7 @@ impl Config {
             legal_texts,
             sign_up: sign_up(vars)?,
             video_stories: video_stories(vars)?,
+            stated: stated(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -1093,6 +1102,38 @@ fn video_stories(vars: &Vars<'_>) -> Result<VideoStories, ConfigError> {
     })
 }
 
+const HOSTING: [&str; 2] = ["WS_API_HOSTING_PROVIDER", "WS_API_HOSTING_ENERGY_URL"];
+const PRICES: [&str; 2] = ["WS_API_STORED_GB_MONTH_PRICE", "WS_API_SERVED_GB_PRICE"];
+
+fn stated(vars: &Vars<'_>) -> Result<Stated, ConfigError> {
+    Ok(Stated {
+        hosting: pair(vars, HOSTING, Hosting::new)?,
+        prices: pair(vars, PRICES, UnitPrices::new)?,
+    })
+}
+
+/// What `read` makes of two settings that belong together, or `None` when
+/// neither is set.
+fn pair<T>(
+    vars: &Vars<'_>,
+    [first, second]: [&'static str; 2],
+    read: impl Fn(&str, &str) -> Result<T, &'static str>,
+) -> Result<Option<T>, ConfigError> {
+    let lacks = |var, other| ConfigError {
+        var,
+        reason: format!("is not set, but {other} is. Set both or neither"),
+    };
+    match (vars.get(first), vars.get(second)) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(lacks(second, first)),
+        (None, Some(_)) => Err(lacks(first, second)),
+        (Some(one), Some(two)) => read(&one, &two).map(Some).map_err(|reason| ConfigError {
+            var: first,
+            reason: format!("or {second} cannot be used: {reason}"),
+        }),
+    }
+}
+
 fn required(vars: &Vars<'_>, var: &'static str, what: &str) -> Result<String, ConfigError> {
     vars.get(var).ok_or_else(|| ConfigError {
         var,
@@ -1380,6 +1421,30 @@ mod tests {
         assert_eq!(config.video_stories, VideoStories::Off);
         let on = parse(&[("DATABASE_URL", URL), (VIDEO_STORIES, "on")])?;
         assert_eq!(on.video_stories, VideoStories::On);
+        assert_eq!(config.stated, Stated::default());
+        Ok(())
+    }
+
+    #[test]
+    fn what_the_operator_states_of_the_hosting_comes_in_pairs() -> Result<(), ConfigError> {
+        let [provider, energy] = HOSTING;
+        let [stored, served] = PRICES;
+        let all = [
+            ("DATABASE_URL", URL),
+            (provider, "Example Hosting"),
+            (energy, "https://hosting.example/energy"),
+            (stored, "0.044"),
+            (served, "0.001"),
+        ];
+        let stated = parse(&all)?.stated;
+        assert!(stated.hosting.is_some() && stated.prices.is_some());
+        for (left_out, named) in [(1, provider), (2, energy), (3, stored), (4, served)] {
+            let mut some = all.to_vec();
+            some.remove(left_out);
+            assert_eq!(parse(&some).err().map(|err| err.var), Some(named));
+        }
+        let wrong = [("DATABASE_URL", URL), (stored, "0,044"), (served, "0.001")];
+        assert_eq!(parse(&wrong).err().map(|err| err.var), Some(stored));
         Ok(())
     }
 

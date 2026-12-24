@@ -2652,11 +2652,19 @@ pub(crate) async fn lock_standing(
 /// How many accounts of people the hub created and has not deleted: rows of
 /// `accounts`, which the account and its first device key enter together
 /// and the deletion removes. A reservation is not an account yet.
-pub(crate) async fn count_accounts(conn: &mut PgConnection) -> Result<u64, Failure> {
-    let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM identity.accounts WHERE voice_key IS NULL")
-            .fetch_one(&mut *conn)
-            .await?;
+pub(crate) async fn count_accounts(
+    conn: &mut PgConnection,
+    among: Option<&[AccountId]>,
+) -> Result<u64, Failure> {
+    let among: Option<Vec<&[u8]>> =
+        among.map(|accounts| accounts.iter().map(|a| a.as_bytes().as_slice()).collect());
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM identity.accounts
+         WHERE voice_key IS NULL AND ($1::bytea[] IS NULL OR account = ANY($1))",
+    )
+    .bind(among)
+    .fetch_one(&mut *conn)
+    .await?;
     u64::try_from(count).map_err(|_| Failure::Internal("a negative count of accounts"))
 }
 

@@ -14,8 +14,9 @@ use ws_protocol::identity::CanonicalQuery;
 use super::{Query, RouteClock, malformed, page_limit, query};
 use crate::commission::{CommissionInForce, MonthPayments};
 use crate::error::{Code, Failure};
-use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
+use crate::ledger::totals::{EntryKind, cost_per_account, month_totals, node_share};
 use crate::ledger::{self, Category, Month};
+use crate::stated::{Hosting, Stated, UnitPrices};
 
 /// `Cache-Control` of an answer of the cost months: the same for everyone,
 /// and it changes only when the operator takes entries in or a month ends,
@@ -131,6 +132,12 @@ pub(crate) struct CostMonth {
     /// nearest minor unit, a half up. Null without accounts.
     #[schema(example = "265")]
     pub cost_per_account_minor: Option<String>,
+    /// The share of `accounts_at_close` that had a storage node connected, in
+    /// hundredths of a percent, rounded up. Null if the hub did not count
+    /// them, and when fewer than five accounts, but not none, have one or
+    /// have none.
+    #[schema(example = 250)]
+    pub node_share_basis_points: Option<u16>,
     /// The payments of the month. Null on a hub that took none by then, and
     /// until the second day after the month.
     pub payments: Option<CostMonthPayments>,
@@ -158,6 +165,13 @@ pub(crate) struct CostMonths {
     pub next_before: Option<String>,
     /// The commission rate. Null on a hub that takes no payments.
     pub commission: Option<CommissionInForce>,
+    /// Where the platform runs, the same on every page. Null if its operator
+    /// does not state it.
+    pub hosting: Option<Hosting>,
+    /// What storage and traffic cost the platform, for an estimate of what an
+    /// account costs. Null if its operator does not state it, or without a
+    /// `currency`.
+    pub prices: Option<UnitPrices>,
 }
 
 /// The payments of a month whose costs come to `total`.
@@ -210,8 +224,8 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
 /// produced it. An amount that could show what one person gave or got waits
 /// for a later month.
 ///
-/// The share of media served from self-hosted nodes is not served yet: the
-/// costs module README says why.
+/// The answer also names where the platform runs and what storage and traffic
+/// cost it, as its operator states them.
 #[utoipa::path(
     get,
     path = "/months",
@@ -299,15 +313,20 @@ pub(super) async fn get_months(
                 })
                 .collect(),
             last_entered_on: ws_core::format_day(last_entered_on),
-            accounts_at_close: count.map(|(accounts, _)| accounts),
-            accounts_counted_on: count.map(|(_, on)| ws_core::format_day(on)),
+            accounts_at_close: count.map(|count| count.accounts),
+            accounts_counted_on: count.map(|count| ws_core::format_day(count.on)),
             cost_per_account_minor: count
-                .and_then(|(accounts, _)| cost_per_account(total, accounts))
+                .and_then(|count| cost_per_account(total, count.accounts))
                 .map(|cost| cost.to_string()),
+            node_share_basis_points: count
+                .and_then(|count| node_share(count.with_node?, count.accounts)),
             payments: paid.as_ref().map(|paid| payments(paid, totals.total())),
         });
     }
+    let stated = state.extension::<Stated>().cloned().unwrap_or_default();
     let body = CostMonths {
+        prices: stated.prices.filter(|_| page.currency.is_some()),
+        hosting: stated.hosting,
         currency: page.currency.map(|c| c.code().to_owned()),
         currency_digits: page.currency.map(ledger::Currency::digits),
         months,
