@@ -11,6 +11,7 @@ use support::*;
 use ws_crypto::{ContentHash, DecapsulationKey, KemAlgorithm, SigningKey};
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
+    backup::SignedBackupIndex,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         DeviceState, HttpRequest, KeyShare, RequestNonce, RequestSignature, RootKeyChange,
@@ -314,12 +315,14 @@ proptest! {
             StructureType::MlsKeyCertificate,
             StructureType::ReceivingKey,
             StructureType::BackupKey,
+            StructureType::BackupIndex,
         ]),
     ) {
         let key = match structure {
             StructureType::SignOut
             | StructureType::MlsKeyCertificate
-            | StructureType::ReceivingKey => cached("device"),
+            | StructureType::ReceivingKey
+            | StructureType::BackupIndex => cached("device"),
             _ => cached("root"),
         };
         let bytes = EnvelopeSpec::new(structure, payload.clone(), key).build();
@@ -367,6 +370,11 @@ proptest! {
                 {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
                 }
+            }
+            StructureType::BackupIndex => {
+                // It drops the extensions it reads, so it may encode to less.
+                let _ = SignedBackupIndex::from_bytes(&bytes)
+                    .and_then(|s| s.verify(key.verifying_key(), &account, now()));
             }
             _ => {
                 if let Ok(v) = SignedSignOut::from_bytes(&bytes)

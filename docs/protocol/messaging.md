@@ -624,16 +624,19 @@ When an account is deleted, its leases are not renewed, and the hosted provider 
 
 ### 11.1 What is backed up
 
-Only the recovery phrase opens a backup (plan, "Messaging"). What this version backs up:
+Only the recovery phrase opens a backup (plan, "Messaging"). Each device writes a backup of its own, in two kinds of object: the index (section 11.3) and the parts (section 11.4). It holds:
 
-- The list of conversations the account belongs to, with their group ids.
-- Message history: the plaintext of messages the device has received and sent, with timestamps, sender account, message type and message id.
-- Attachment references with their keys, without the blobs. A restored device fetches a blob again as long as its lease holds.
+- The conversations of the device, with their group ids and the other accounts in them.
+- Their messages: the plaintext, with the sender, the time, whether the hub took it, and for a received message what a report of it needs (section 12.2).
+- Attachment references with their keys, as part of the plaintext, without the blobs. A restored device fetches a blob again as long as its lease holds.
 
-What it does not back up:
+It does not hold:
 
 - MLS group state. A backup of it would keep keys that forward secrecy needs deleted.
 - MLS signing keys. A restored device generates new keys and rejoins its groups.
+- A message that this device sends and that the hub has neither taken nor refused yet. It goes into a later backup, once its state is final: a full part is never written again (section 11.4), so the message would stay "waiting" in it for good.
+- A message that this device could not read, of which it has no plaintext.
+- When devices joined or left a conversation. This says something about a group that the restored device is no member of.
 
 ### 11.2 The backup key
 
@@ -699,7 +702,90 @@ Decisions:
 - **A number, not the hash of the statement before.** With a hash, a device that missed one statement cannot tell which of two is newer without all those in between, so the hub would keep and serve a chain. Between two root keys that chain exists already: each root key change names the one before it. Rejected: the time alone, because a clock that ran ahead once would block every statement after it.
 - **The number starts again with a new root key.** Rejected: one count for the account. A thief could take the highest number, and the new phrase of the owner would come too late for it.
 
-### 11.3 What a restored device can read
+### 11.3 The index
+
+The index says what a device backed up. It is signed first and sealed then.
+
+**The signed index** is an envelope (storage section 6.2) with structure type 26 and the context string `whitespace/identity/v1/backup-index`, signed by the device key of the device that writes it. The payload:
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account of the device |
+| written at | `u64` | seconds since the Unix epoch, signer's clock |
+| conversation count | `u16` | |
+| conversations | conversation[] | in ascending order of the group id, none twice |
+| part count | `u16` | |
+| parts | part reference[] | see below |
+| extensions | extension list | storage section 6.6 |
+
+A conversation is the group id (`bytes[32]`), the number of the other accounts in it (`u8`), their account ids (`bytes[16]` each) and an extension list. The accounts are those that the device last knew. A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
+
+Verifying, with the key of the device that wrote it:
+
+1. Verify the envelope by storage section 6.2 as structure type 26. Then parse the payload in the order of its fields, with no trailing bytes.
+2. The account differs: `wrong_account`.
+3. Written at more than 300 seconds after the current time: `not_yet_valid`.
+
+The reader learns from the directory that a root key of the account certified that device key (directory section 11.3). A device key that was revoked since counts too.
+
+**The sealed index** is what the hub keeps:
+
+| Offset | Field | Type | Rule |
+|---|---|---|---|
+| 0 | magic | `bytes[4]` | ASCII `wsbi` |
+| 4 | version | `u8` | 1 |
+| 5 | recipient | `bytes[32]` | the BLAKE3 hash of the encoded backup key |
+| 37 | KEM ciphertext | `bytes[1569]` | tag byte `0x22`, then the 1568 bytes of FIPS 203 |
+| 1606 | sealed envelope | the rest | XChaCha20-Poly1305: nonce, ciphertext, tag, with empty associated data |
+
+The sealing key is BLAKE3 `derive_key` with the context `whitespace/messaging/v1/backup-index` over the KEM shared secret, then the BLAKE3 hash of bytes 0 to 1605. A device seals to the key of the backup key statement that holds (section 11.2).
+
+Opening, with the pair that the phrase gives: more bytes than the largest index has `over_limit`; then in the order of the fields `malformed`, `unknown_version`, and `unsupported_algorithm` for another tag byte; `bad_signature` if the envelope does not open, as with the pair of another phrase. A reader that finds another recipient can say that the backup belongs to earlier words.
+
+Decisions:
+
+- **Sign, then seal.** The device that replaces the phrase has both phrases in its hands for a moment. It opens each index of the account with the old one and seals it to the new one, and each keeps the signature of the device that wrote it, also of a device that is gone. Rejected: a signature over the sealed bytes, which that device could not renew for another one. The hub could check such a signature, but it knows from the signed request which device brings an index.
+- **A signature at all.** The backup key is public to the hub, so without one the hub could write a history that nobody lived, and seal it.
+- **The index of a revoked device counts.** What a person restores is most often the history of a phone that is gone. So a thief who holds a signed-in device can leave false messages in its backup, as they can in the conversations themselves.
+- **At most 512 KiB**, the limit of every envelope. That is room for 7500 full parts, millions of messages. Rejected: a larger limit for this one structure, which every reader of envelopes would have to know.
+- **No sign that a newer index exists.** The hub can hand out an old one. The app says up to when the messages go, from written at. A new device has nobody else to ask.
+- **The hub learns** which backup key an index is sealed to, its size, and the parts, which the device names beside it so that the hub keeps them. It does not learn which conversations are in it.
+
+### 11.4 The parts
+
+A part holds messages of any conversations, in any order. Its plaintext is a version (`u8`, 1) and then lines up to the end:
+
+| Field | Type | Rule |
+|---|---|---|
+| group id | `bytes[32]` | the conversation |
+| place | `u32` | the place of the message in the conversation on the device that writes; a higher one came later |
+| sender | `bytes[16]` | the account that sent it |
+| at | `u64` | seconds since the Unix epoch: when the hub received it, or for one that this device sent, when it was written |
+| state | `u8` | 1 received, 2 sent, 3 refused by the hub, 4 sent when the conversation had ended |
+| plaintext length | `u32` | in bytes |
+| plaintext | `bytes[plaintext length]` | the plaintext of section 9.1, without the opening key |
+| evidence | `u8` | 0 none, 1 the four fields below follow |
+| sender device | `bytes[32]` | the device key id that sent it |
+| epoch | `u64` | the epoch it was encrypted in |
+| opening key | `bytes[32]` | section 12.2 |
+| tag | `bytes[32]` | the hub's tag |
+| extensions | extension list | storage section 6.6 |
+
+Another state or another value of evidence is `malformed`. A reader does not check the plaintext while it parses a part: a message of a version it does not know costs no other one. It shows no line of a conversation that the index does not name.
+
+A device seals each part under a new random key with XChaCha20-Poly1305 and the associated data `whitespace/messaging/v1/backup-part`. The content id of the sealed bytes names it, and its key is in the index. A sealed part is at most 1 MiB. The reader checks the content id first (`hash_mismatch`), and a seal that does not open is `malformed`.
+
+A part that has no room for the next line is full, and the device never writes it again. It seals the last one anew with each backup, under a new key.
+
+Decisions:
+
+- **Parts beside the index.** Rejected: one object with everything, which a device would upload anew for each message.
+- **The plaintext as sent.** The hub checks a report against exactly those bytes. Rejected: a form of its own for text, answer and photo, a second format of the same thing that every new type of message would have to enter.
+- **The group id in each line.** Rejected: a number into the list of the index, which would name another conversation once the list changes, while the part stays.
+- **The place beside the time.** The time of a sent message comes from the clock of the device and that of a received one from the hub. Sorted by time alone, an answer could stand above its question. With two backups of one conversation the reader sorts by time across them, because their places count differently.
+
+### 11.5 What a restored device can read
 
 A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7).
 
@@ -807,6 +893,8 @@ The statement of reasons of moderation section 6, which never says who reported.
 | Ratchet tree fetch | 2 MiB of tree, before base64url (section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |
+| Part of a backup, sealed (section 11.4) | 1 MiB |
+| Index of a backup (section 11.3) | 512 KiB of payload, 542318 bytes sealed |
 | Queue per device | 10000 entries, or 100 MiB of them without the trees, whichever is reached first (section 8.3 names what gets in regardless) |
 
 ### 13.3 What a hostile member can do to a group
@@ -845,7 +933,8 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `unsupported_algorithm` | An MLS key certificate whose MLS key is not ML-DSA-87, or a key package for a suite other than `0x0022` |
 | `wrong_structure_type` | An MLS key certificate envelope of another type |
 | `wrong_signer` | An MLS key certificate signed by a key that is not a device key of the expected account, or by a revoked one |
-| `bad_signature` | A signature that does not verify |
+| `bad_signature` | A signature that does not verify, or a sealed index that does not open |
+| `hash_mismatch` | Other bytes than the content id of a part or an attachment names |
 | `wrong_account` | An MLS key certificate or credential that names another account |
 | `not_yet_valid` | A certificate time more than 300 seconds in the future |
 | `not_reachable` | The target account cannot be reached: a block in either direction, a message request setting or another hub rule that this version does not name |
@@ -868,20 +957,22 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 
 ## 16. Test vectors to produce
 
-`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` holds those of the backup key (item 5). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
+`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` and `messaging-backup-contents-v1.json` hold those of backups (items 5 and 6). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
 
 1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
 2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.
 3. Attachment encryption: encrypt with known key and associated data `"whitespace/messaging/v1/attachment"`, compute content id, decrypt. The vector stores the sealed ciphertext, since `SymmetricKey::seal` takes no nonce outside tests.
 4. Franking: compute commitment with a known opening key, verify commitment, mismatched commitment, the hub's tag with a known franking key.
 5. Backup key: the root key and the backup key that one phrase gives, and the signing, parsing, verification and order of the statement (section 11.2). Done, in `messaging-backup-v1.json`: `phrases` holds the phrase, the seed, the root key, the 64-byte backup seed and the backup key, and `statements` the cases, each with `envelope`, `root_key` (by name), `account`, `now` and `held`: null, or the number and the phrase of the statement that the verifier holds.
-6. The MLS-level group tests from `crates/ws-mls/tests/` extended with credential verification, the leaf extension, and the post-quantum guard across the full flow.
+6. The index and the parts of a backup (sections 11.3 and 11.4): done, in `messaging-backup-contents-v1.json`, with the keys of `messaging-backup-v1.json` and `identity-v1.json` by name. `indexes` holds signed indexes, `sealed_indexes` sealed ones and the phrase to open them with, `part` a sealed part that the first of them names, and `part_plaintexts` what is in a part.
+7. The MLS-level group tests from `crates/ws-mls/tests/` extended with credential verification, the leaf extension, and the post-quantum guard across the full flow.
 
-To regenerate the two files in `crates/ws-protocol/tests/vectors/`:
+To regenerate the three files in `crates/ws-protocol/tests/vectors/`:
 
 ```sh
 WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test messaging_vectors
 WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test backup_key_vectors
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test backup_vectors
 ```
 
 ## 17. Open questions
@@ -963,7 +1054,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 10. **Story replies.** The story reply message type. Opening a direct chat from a story. Needs: step 7.
 
-11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts; the hub's storage of them; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
+11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
 
 12. **Reports.** The reporting flow, the moderation endpoint for messages, and the call of the check that step 6 built. Needs: step 6 and the moderation protocol's change (section 18, item 3).
 
