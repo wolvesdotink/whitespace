@@ -56,6 +56,9 @@
 //! leaves out one whose comment, follow, invitation, ownership or
 //! announcement no longer stands.
 //!
+//! [`About::StoryMentioned`] says that somebody mentioned the account in a story,
+//! from [`ws_core::StoryMentionChanged`], and goes with the mention.
+//!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
 //! The hub keeps no record of what an account has read, except for one that
@@ -111,8 +114,8 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, Migration, Module, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, RequestRemoved, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, Task, WebsiteUnproven,
+    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
+    SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use news::News;
@@ -268,6 +271,11 @@ impl Module for Notifications {
                 "push_choices",
                 include_str!("../migrations/0028_push_choices.sql"),
             ),
+            Migration::new(
+                29,
+                "story_mentioned",
+                include_str!("../migrations/0029_story_mentioned.sql"),
+            ),
         ]
     }
 
@@ -302,6 +310,8 @@ impl Module for Notifications {
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
             events::notify::<CollaborationChanged>("notify_collaboration"),
             events::notify::<WebsiteUnproven>("notify_website_unproven"),
+            events::follow_mention::<StoryMentionChanged>("follow_mention"),
+            events::follow_mention::<StoryEnded>("end_mention"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

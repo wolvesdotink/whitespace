@@ -12,6 +12,9 @@
 //! the directory module's configuration row shared
 //! ([`HubDirectory::check_configuration`]), for one with media the
 //! manifest's lock shared ([`ManifestRecords::lock_manifest`]), for one
+//! that mentions somebody the accounts of the caller, of the story and of the
+//! mentioned person and then the two that a block takes, shared
+//! ([`ws_core::BlockCheck::lock_blocked_between`]), for one
 //! that names an organisation the accounts of the caller and of the
 //! organisation and then its row, all shared ([`ws_core::may_act`]), for one
 //! in a project the caller's account and that project's row, shared
@@ -26,11 +29,13 @@
 //! story's row, then for an organisation what [`ws_core::may_act`] locks,
 //! then the account's standing shared. A report, a decision or
 //! a reversal of the moderation module takes the story's row before any
-//! standing too, and peeks at the clock. The removal of ended
+//! standing too, and peeks at the clock. Taking a name out of a story takes the
+//! story's row alone. The removal of ended
 //! stories takes the clock row, then the rows it reads, passing over a
-//! locked one. The erasure of an account takes its own rows and those it
-//! published for an organisation, and what follows a deleted project the rows of
-//! its stories, in the order of their ids.
+//! locked one. The erasure of an account takes its own rows, those it
+//! published for an organisation and those that mention it, what follows a
+//! block the rows in which one of the two mentions the other, and what follows
+//! a deleted project the rows of its stories, in the order of their ids.
 //! So the order is: story id locks, configuration row, manifest locks, a
 //! story's row that exists, account rows, the row of an organisation, that of a
 //! project, device key rows, clock row, new rows. No transaction that holds one of this
@@ -69,7 +74,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, Event, KeyDirectory, LookupError,
     ManifestReleased, ManifestUse, PageKind, Pages, ProjectPlaces, ProjectsOpen, SignedRequest,
-    Standing, StoryEnded, acting_account,
+    Standing, StoryEnded, StoryMentionChanged, acting_account,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -284,7 +289,8 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
         "UPDATE stories.stories
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              manifest_id = NULL, withheld_by = NULL, author_deleted = false,
-             published_by = NULL, project = NULL, for_members = false, taken_off = false
+             published_by = NULL, project = NULL, for_members = false, taken_off = false,
+             mention = NULL
          WHERE story_id = ANY($1)",
     )
     .bind(stories)
@@ -493,10 +499,95 @@ pub(crate) async fn manifest_of(
     id.as_deref().map(content_id_from_db).transpose()
 }
 
-/// Removes every row of `account`, which the hub deleted, and its name from
-/// what it published for an organisation, in transactions of at most
-/// [`BATCH`] rows. Idempotent.
+/// Takes the name of `mentioned` out of the story `story_id`, for good. Changes
+/// nothing for a story that does not mention them, without saying so: the
+/// caller learns of no story by asking.
+pub(crate) async fn end_mention(
+    pool: &PgPool,
+    mentioned: &AccountId,
+    story_id: &ContentId,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let ended = sqlx::query(
+        "UPDATE stories.stories SET mention = NULL
+         WHERE story_id = $1 AND substr(mention, 1, 16) = $2",
+    )
+    .bind(&story_id.to_bytes()[..])
+    .bind(&mentioned.as_bytes()[..])
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if ended > 0 {
+        mention_changed(&mut tx, story_id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Publishes [`StoryMentionChanged`] for `story_id`.
+pub(crate) async fn mention_changed(
+    tx: &mut Transaction<'_, Postgres>,
+    story_id: &ContentId,
+) -> Result<(), Failure> {
+    let story_id = story_id.to_text();
+    publish_event(tx, &StoryMentionChanged { story_id }).await
+}
+
+/// Ends every mention of one of `a` and `b` in the stories of the other, once a
+/// block began between them. A publication holds the block off until its commit,
+/// so this sees its row. Idempotent.
+pub(crate) async fn end_mentions_between(
+    pool: &PgPool,
+    a: &AccountId,
+    b: &AccountId,
+) -> Result<(), Failure> {
+    for (author, mentioned) in [(a, b), (b, a)] {
+        end_mentions(pool, Some(author), Some(mentioned)).await?;
+    }
+    Ok(())
+}
+
+/// Ends the mentions in the stories of `author`, of `mentioned`, or of the one
+/// by the other, in transactions of at most [`BATCH`] rows, and publishes
+/// [`StoryMentionChanged`] for each. A crash loses nothing, a second call finds
+/// none.
+async fn end_mentions(
+    pool: &PgPool,
+    author: Option<&AccountId>,
+    mentioned: Option<&AccountId>,
+) -> Result<(), Failure> {
+    let bytes = |account: Option<&AccountId>| account.map(|id| id.as_bytes().to_vec());
+    loop {
+        let mut tx = begin(pool).await?;
+        let ended: Vec<Vec<u8>> = sqlx::query_scalar(
+            "UPDATE stories.stories SET mention = NULL WHERE story_id IN (
+                 SELECT story_id FROM stories.stories
+                 WHERE mention IS NOT NULL AND ($1::bytea IS NULL OR account = $1)
+                       AND ($2::bytea IS NULL OR substr(mention, 1, 16) = $2)
+                 ORDER BY story_id LIMIT $3 FOR UPDATE)
+             RETURNING story_id",
+        )
+        .bind(bytes(author))
+        .bind(bytes(mentioned))
+        .bind(BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        for story_id in &ended {
+            mention_changed(&mut tx, &content_id_from_db(story_id)?).await?;
+        }
+        tx.commit().await?;
+        if i64::try_from(ended.len()) != Ok(BATCH) {
+            return Ok(());
+        }
+    }
+}
+
+/// Removes every row of `account`, which the hub deleted, its name from
+/// what it published for an organisation, and every mention of it, in
+/// transactions of at most [`BATCH`] rows. Idempotent.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    end_mentions(pool, Some(account), None).await?;
+    end_mentions(pool, None, Some(account)).await?;
     for sql in [
         "DELETE FROM stories.views WHERE story_id IN (
              SELECT v.story_id FROM stories.views v JOIN stories.stories s USING (story_id)
@@ -523,6 +614,30 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         }
     }
     Ok(())
+}
+
+/// A story that mentions somebody, as their export holds it: its id and P.
+pub(crate) type MentionRow = (Vec<u8>, i64);
+
+/// Those that mention `person` after `after`, as [`voice_page`], which leaves
+/// out the same ones.
+pub(crate) async fn mention_page(
+    conn: &mut PgConnection,
+    person: &AccountId,
+    after: (i64, Vec<u8>),
+) -> Result<Vec<MentionRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT story_id, published_at FROM stories.stories
+         WHERE substr(mention, 1, 16) = $1 AND (published_at, story_id) > ($2, $3)
+               AND NOT kept AND NOT author_deleted
+         ORDER BY published_at, story_id LIMIT $4",
+    )
+    .bind(&person.as_bytes()[..])
+    .bind(after.0)
+    .bind(after.1)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 /// Who published the story `story_id` of `organisation`, `None` inside once
@@ -576,7 +691,8 @@ pub(crate) async fn voice_page(
 /// One row of the account for the export: the story id, P, and for a
 /// story its author did not delete its envelope, its record and the member who
 /// published it for an organisation, until that member is erased, its project,
-/// whether it is for the members alone and whether it was taken off.
+/// whether it is for the members alone and whether it was taken off, and the
+/// opening of its mention.
 pub(crate) type ExportRow = (
     Vec<u8>,
     i64,
@@ -586,6 +702,7 @@ pub(crate) type ExportRow = (
     Option<Vec<u8>>,
     bool,
     bool,
+    Option<Vec<u8>>,
 );
 
 /// The rows of `account` its author learns of after `after`, a publication
@@ -599,7 +716,8 @@ pub(crate) async fn export_page(
         "SELECT story_id, published_at, CASE WHEN NOT author_deleted THEN envelope END,
                 CASE WHEN NOT author_deleted THEN record END,
                 CASE WHEN NOT author_deleted THEN published_by END,
-                project, for_members, taken_off
+                project, for_members, taken_off,
+                CASE WHEN NOT author_deleted THEN mention END
          FROM stories.stories
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),

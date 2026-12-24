@@ -35,6 +35,7 @@ const FILM = {
 };
 const NOT_FOUND = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 const NEXT = "And that was the harbour.";
+const OVER = "The bars never stop.";
 
 /** Holds what the storage answers after the poster until `release`, and notes what was asked. */
 async function hold(page: Page): Promise<{ asked: string[]; release: () => void }> {
@@ -183,6 +184,8 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   await pick("portrait.mp4");
   await expect(page.getByTestId("compose-recording")).toBeFocused();
   await page.getByTestId("compose-recording-words").fill(FILM.altText);
+  await page.getByTestId("story-words").fill(OVER);
+  await expect(page.getByTestId("story-preview-words")).toHaveText(OVER);
   await expectNoHorizontalOverflow(page, "story writer with a video");
   await shoot(page, "story writer with a video");
   await walkScreen(page, "story writer with a video");
@@ -231,7 +234,14 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   await reader.page.getByRole("link", { name: text("stories.open") }).click();
   await expect(shown(reader.page)).toBeVisible();
   await reader.page.getByRole("button", { name: text("stories.play") }).click();
-  await expect(reader.page.getByTestId("story").locator("video")).toBeVisible();
+  const film = reader.page.getByTestId("story").locator("video");
+  await expect(film).toBeVisible();
+  // The words lie on the video and not on the controls below it.
+  const over = await reader.page.getByTestId("story-words").boundingBox();
+  const under = await film.boundingBox();
+  if (over === null || under === null) throw new Error("the video is not laid out");
+  expect(over.y + over.height).toBeLessThanOrEqual(under.y + under.height + 1);
+  await expect(reader.page.getByTestId("story-words")).toHaveText(OVER);
   // After the stopped upload the app asks the storage whether it arrived.
   const { consoleErrors, foreign, scriptErrors } = await guard.settle();
   expect({ consoleErrors, foreign, scriptErrors }).toEqual({

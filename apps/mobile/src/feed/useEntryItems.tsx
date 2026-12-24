@@ -3,7 +3,7 @@ import { useIntl } from "react-intl";
 import { CommentsLink } from "../comments/CommentsLink";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { organisationPageHref } from "../organisations/routes";
-import { LikeControl, useShownPosts } from "../page/LikeControl";
+import { LikeControl, useShown } from "../page/LikeControl";
 import { postItem } from "../page/lists";
 import type { TimelineItem } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -41,7 +41,7 @@ export function useEntryItems(
         .map((entry) => entry.id),
     [entries, api, unnamed],
   );
-  useShownPosts(likes, likeable);
+  useShown(likes, likeable);
   return useMemo(
     () =>
       entries.map(({ id, post, byline: author }) => {
@@ -59,7 +59,7 @@ export function useEntryItems(
           byline,
           menu: (
             <>
-              {!own && !unnamed && <LikeControl store={likes} postId={id} />}
+              {!own && !unnamed && <LikeControl store={likes} id={id} />}
               <CommentsLink
                 postId={id}
                 author={post.author}

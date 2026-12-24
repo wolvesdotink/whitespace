@@ -510,6 +510,10 @@ export type Problem =
   | { readonly kind: "report_field"; readonly field: ReportField }
   /** The text of a story breaks a rule of the posts protocol, which stories take on. */
   | { readonly kind: "story_text"; readonly code: PostTextCode }
+  /** The words over the picture of a story break one of the same rules. */
+  | { readonly kind: "story_words"; readonly code: PostTextCode }
+  /** The hub does not let the story mention the account it names (409 `mention_refused`), and says no more. */
+  | { readonly kind: "mention_refused" }
   /**
    * The hub refused a story as signed too long ago or ahead of its clock
    * (422 `expired` or `not_yet_valid`, stories protocol section 10). It
@@ -748,6 +752,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           return { kind: "voice", why: "role" };
         }
         if (code === "page_not_public") return { kind: "voice", why: "not_public" };
+        if (code === "mention_refused") return { kind: "mention_refused" };
       }
       if (context === "comment" || context === "story") {
         // A comment and a story are signed twice, as a post is.
@@ -806,9 +811,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
         return { kind: "comment_gone" };
       }
-      if (context === "report" && error.status === 404 && code === "story_not_found") {
-        return { kind: "story_gone" };
-      }
+      if (error.status === 404 && code === "story_not_found") return { kind: "story_gone" };
       if (context === "report" && error.status === 404 && code === "profile_not_found") {
         return { kind: "profile_gone" };
       }
@@ -1052,7 +1055,10 @@ export function messageOf(problem: Problem): {
     case "message_text":
       return { id: "messages.error.text" };
     case "story_text":
+    case "story_words":
       return storyTextMessage(problem.code);
+    case "mention_refused":
+      return { id: "storyWriter.mention.refused" };
     case "story_stale":
       return { id: "storyWriter.error.stale" };
     case "story_over":

@@ -37,9 +37,31 @@ export const PEOPLE_LABELS = {
 
 /**
  * Which list a `PeopleList` shows: one of the account's own lists of
- * follows, or the accounts that like one of its posts.
+ * follows, or the accounts that like one of its posts or live stories.
  */
-export type PeopleSource = { list: ListKind } | { list: "likers"; post: string };
+export type PeopleSource =
+  | { list: ListKind }
+  | { list: "likers"; post: string }
+  | { list: "likers"; story: string };
+
+const LIKERS = {
+  post: {
+    title: "likers.title",
+    total: "likers.total",
+    private: "likers.private",
+    emptyTitle: "likers.emptyTitle",
+    emptyBody: "likers.emptyBody",
+    gone: "likers.gone",
+  },
+  story: {
+    title: "storyLikers.title",
+    total: "storyLikers.total",
+    private: "storyLikers.private",
+    emptyTitle: "storyLikers.emptyTitle",
+    emptyBody: "storyLikers.emptyBody",
+    gone: "storyLikers.gone",
+  },
+} as const;
 
 /**
  * One of the account's own lists, newest first, in pages: the accounts that
@@ -50,6 +72,9 @@ export type PeopleSource = { list: ListKind } | { list: "likers"; post: string }
  * account follows someone belongs to the follow store: the list of followed
  * accounts follows its changes, so a page opened from the list and left
  * again cannot leave the list behind.
+ *
+ * The list of a story's likers is that of a post's without the number of
+ * views, which stands in the viewer.
  *
  * The list of a post's likers shows how often the post was viewed and how
  * many accounts like it, which only the author sees, the latter from the page that arrived last. The hub still counts a
@@ -77,10 +102,14 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
           const answer = await api.readPeople(source.list, cursor);
           return answer.ok ? withBylines(api, answer.value) : answer;
         }
-        const { post } = source;
-        const answer = await api.readLikers(post, cursor);
+        const answer =
+          "story" in source
+            ? await api.readStoryLikers(source.story, cursor)
+            : await api.readLikers(source.post, cursor);
         if (!answer.ok) return answer;
         if (answer.value === null) {
+          if ("story" in source) return { ok: false, problem: { kind: "story_gone" } };
+          const { post } = source;
           // Not a post of this account: another account's, or one that is
           // gone. If it was one of the own posts, it leaves the profile too.
           // One that names its places may only be hidden, and stays there.
@@ -164,12 +193,13 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
     [snapshot.items, intl, linkTo, kind, api, list, announcer, followStore, nameless],
   );
 
+  const likers = LIKERS["story" in source ? "story" : "post"];
   const title =
     kind === "followers"
       ? "people.followersTitle"
       : kind === "following"
         ? "people.followingTitle"
-        : "likers.title";
+        : likers.title;
   const first = snapshot.first;
   const stated =
     total !== null && first.kind === "ready" && snapshot.more.kind === "end"
@@ -178,8 +208,9 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   // Reading again cannot make a post the account's, or bring it back, so
   // its notice offers no retry.
   const status: TimelineStatus =
-    first.kind === "error" && first.problem.kind === "post_gone"
-      ? { kind: "error", message: intl.formatMessage({ id: "likers.gone" }) }
+    first.kind === "error" &&
+    (first.problem.kind === "post_gone" || first.problem.kind === "story_gone")
+      ? { kind: "error", message: intl.formatMessage({ id: likers.gone }) }
       : listStatus(snapshot, list, intl, PEOPLE_LABELS);
   return (
     <View style={{ flex: 1 }} testID="people-list">
@@ -194,14 +225,16 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
             {source.list === "likers" ? (
               // As the profile's header: the numbers, then whom they are for.
               <>
-                <OwnViews api={api} kind="posts" id={source.post} turn={turn} />
+                {"post" in source && (
+                  <OwnViews api={api} kind="posts" id={source.post} turn={turn} />
+                )}
                 {stated !== null && stated > 0 && (
                   <Text variant="label" testID="likers-total">
-                    {intl.formatMessage({ id: "likers.total" }, { count: stated })}
+                    {intl.formatMessage({ id: likers.total }, { count: stated })}
                   </Text>
                 )}
                 <Text variant="caption" tone="muted">
-                  {intl.formatMessage({ id: "likers.private" })}
+                  {intl.formatMessage({ id: likers.private })}
                 </Text>
               </>
             ) : (
@@ -217,7 +250,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         empty={{
           icon: "users",
           title: intl.formatMessage({
-            id: kind === "likers" ? "likers.emptyTitle" : "people.emptyTitle",
+            id: kind === "likers" ? likers.emptyTitle : "people.emptyTitle",
           }),
           body: intl.formatMessage({
             id:
@@ -225,7 +258,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
                 ? "people.followersEmpty"
                 : kind === "following"
                   ? "people.followingEmpty"
-                  : "likers.emptyBody",
+                  : likers.emptyBody,
           }),
         }}
         status={status}

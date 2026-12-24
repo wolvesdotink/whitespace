@@ -28,7 +28,7 @@ import { SupportersLink } from "../money/Supporters";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ShownOrganisations } from "../organisations/FoundOrganisations";
-import { LikeControl, useDropGone, useShownPosts } from "../page/LikeControl";
+import { LikeControl, useDropGone, useShown } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline, type TimelineProps } from "../page/Timeline";
@@ -263,7 +263,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
     () => snapshot.items.filter((post) => post.kind === "text").map((post) => post.id),
     [snapshot.items],
   );
-  useShownPosts(likes, likeable);
+  useShown(likes, likeable);
   useEffect(
     () =>
       blockStore.onChange((account, on) => {
@@ -280,7 +280,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         postItem(post, intl, {
           menu: (
             <>
-              {!blocked && <LikeControl store={likes} postId={post.id} />}
+              {!blocked && <LikeControl store={likes} id={post.id} />}
               <CommentsLink
                 postId={post.id}
                 {...(post.kind !== "unverified" && { author: post.author })}

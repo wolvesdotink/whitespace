@@ -1,11 +1,11 @@
 // Stories against the real hub: a text story published, read back verified
 // by a viewer, refused when the answer was tampered with, shown once when
 // served twice, left out once it ended by the viewer's clock, and gone
-// once deleted; an image story published once though its answers were lost,
-// read back and downloaded; one held past the window signed anew; a video
-// story read back with what a player may load, and withheld without it; and the
-// story row, which names a followed account with a live story and not one
-// without.
+// once deleted; a mention read back until the mentioned person took it out; an
+// image story published once though its answers were lost, read back and
+// downloaded; one held past the window signed anew; a video story read back
+// with what a player may load, and withheld without it; and the story row,
+// which names a followed account with a live story and not one without.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   deleteStory,
   directoryAddresses,
   downloadImage,
+  endStoryMention,
   fromBase64,
   type ImageStoryOptions,
   loadCrypto,
@@ -140,6 +141,40 @@ test("a text story is published, read back verified and once, refused when tampe
     delisted: 0,
     unsupported: [],
   });
+});
+
+test("a viewer reads whom a story mentions until that person takes their name out", async () => {
+  const hub = await startHub();
+  const account = async () => {
+    const created = await createAccount(crypto, {
+      baseUrl: hub.url,
+      hubRootKey: hub.rootKey,
+      store: new MemorySecretStore(),
+      allowCleartextSigning: true,
+    });
+    if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+    return created;
+  };
+  const [author, mentioned] = [await account(), await account()];
+  const story = author.session.signStory("At the lake together.", {
+    language: "en",
+    mention: mentioned.session.accountText,
+    createdAt: systemClock(),
+  });
+  expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+  const read = async () => {
+    const list = await readAccountStories({
+      client: createApiClient({ baseUrl: hub.url }),
+      viewer: crypto.createViewerState(hub.rootKey),
+      account: author.session.accountText,
+    });
+    if (!list.ok) throw new Error(list.error.message);
+    return list.stories.map(({ story }) => [story.mentioned, story.hasMention]);
+  };
+  expect(await read()).toEqual([[mentioned.session.accountText, true]]);
+  const out = { client: mentioned.client, storyId: story.storyIdText };
+  expect(await endStoryMention(out)).toEqual({ ok: true });
+  expect(await read()).toEqual([[null, true]]);
 });
 
 /** A 9:16 image, a new account on `hub`, and a publication of it that counts its requests. */

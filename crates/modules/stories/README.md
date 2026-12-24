@@ -2,7 +2,7 @@
 
 The stories module: publishing text, image and video stories, serving an account's live stories until each ends, telling a person which accounts they follow have a live story, and deleting stories, in the Postgres schema `stories`. A story is the signed envelope of [the stories protocol](../../../docs/protocol/stories.md). The hub publishes a story by section 10, signs the publication record of the posts protocol (section 12.4 of [posts.md](../../../docs/protocol/posts.md)) with the hub media key, and serves both exactly as stored until the story ends, 86400 seconds after the publication time in the record. For an image or a video story the manifest must already be published through the media module, and the hub serves it with the manifest envelope, display hints and delisted objects, and for a video what the hub derived from it, as the posts module does for a post with media.
 
-The module depends on no other module crate and reads no other module's tables. It reads key standings and the hub clock through `KeyDirectory`, account standings through `AccountStanding`, whom an account follows through `FollowGraph`, the signed directory answers it serves through `HubDirectory`, and the media manifests through `ManifestRecords`, all of ws-core. It signs records through `HubRecordSigner`. It publishes `stories.story_ended` when a story ended, is deleted or loses its project, and `media.manifest_released` when one with media ends, is deleted, withheld or served again. The social module keeps the likes of live stories and asks through `PublishedStories` which are live. This module keeps nothing about who read a story: only how often each was viewed. `src/store.rs` gives the locks.
+The module depends on no other module crate and reads no other module's tables. It reads key standings and the hub clock through `KeyDirectory`, account standings through `AccountStanding`, blocks through `BlockCheck`, whom an account follows through `FollowGraph`, the signed directory answers it serves through `HubDirectory`, and the media manifests through `ManifestRecords`, all of ws-core. It signs records through `HubRecordSigner`. It publishes `stories.story_ended` when a story ended, is deleted or loses its project, `stories.mention_changed` when a story mentions somebody or nobody any more, and `media.manifest_released` when one with media ends, is deleted, withheld or served again. The social module keeps the likes of live stories and asks through `PublishedStories` which are live. This module keeps nothing about who read a story: only how often each was viewed. `src/store.rs` gives the locks.
 
 ## Routes
 
@@ -13,6 +13,7 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 | `PUT /stories/{story_id}` | yes | Publishes a story of the caller, also in a project | 201 published, 200 published before, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `DELETE /stories/{story_id}` | yes | Deletes a story of the caller | 204, 400, 401, 403, 404, 410, 413 |
 | `DELETE /stories/{story_id}/pages/{project}` | yes | The owner or an admin takes a story off their project | 204, 400, 401, 403, 404, 410, 413 |
+| `DELETE /stories/{story_id}/mention` | yes | The person a story mentions takes their name out of it | 204, 400, 401, 413 |
 | `GET /stories/{story_id}/publisher` | yes | Which member published a story of an organisation | 200, 400, 401, 404, 413 |
 | `GET /stories/by-account/{account}` | no | The live stories of an account or of a public project, newest first | 200, 400, 401, 500, 503 |
 | `POST /stories/views` | yes | Counts a view of each story the caller's device showed | 204, 400, 401, 413 |
@@ -22,12 +23,12 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 
 The read by account takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it then answers 401 `sign_in_required`, whether the account has a live story or not.
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}`, and `DELETE /stories/{story_id}/pages/{project}`, are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher`, `GET /stories/by-project/{project}` and `GET /stories/views` are `account_read`, and a report of views is `view`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
+Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}`, `DELETE /stories/{story_id}/pages/{project}` and `DELETE /stories/{story_id}/mention` are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher`, `GET /stories/by-project/{project}` and `GET /stories/views` are `account_read`, and a report of views is `view`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
 Bodies. Envelopes are base64url without padding, story ids 66 lowercase hex digits, account ids 32:
 
-- `PUT /stories/{story_id}` takes `{"story": "<envelope>"}`, for one in a project also `"project": "<32 hex digits>"`, and answers `{"story_id": "…", "publication": "<record>"}`.
-- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A story in a project also has `project`, and the caller's own that was taken off it `"taken_off": true`. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
+- `PUT /stories/{story_id}` takes `{"story": "<envelope>"}`, for one in a project also `"project": "<32 hex digits>"`, for one signed with a mention also `"mention": "<its opening>"`, and answers `{"story_id": "…", "publication": "<record>"}`.
+- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty. A story in a project also has `project`, and the caller's own that was taken off it `"taken_off": true`. A story with a mention also has `mention`, its opening, while the name stands. A video story also has `derivations`, as `GET /posts/{post_id}` answers them.
 - `POST /stories/views` and `GET /stories/views` take and answer what [the routes for posts](../posts/README.md#views) do, with story ids.
 - `GET /stories/following` takes no query and no body and answers `{"accounts": [{"account", "kind", "newest_story_id"}], "rule": "newest_first"}`.
 
@@ -69,6 +70,7 @@ Every refusal is a problem detail with a `code`.
 | `media_not_scanned` | 409 | The hub holds no pixel size for the image or the poster, which was delisted or not scanned yet, or has not finished with the video |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
 | `page_not_public` | 409 | The story names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `mention_refused` | 409 | The story cannot mention this account: the story's own, no person with an open account, one that is not in the private project the story is for, or one in a block with the story's account or with the member who asks. The answer does not say which |
 | `unsupported_block` | 422 | The story's block is one this version cannot show, or a video while `WS_API_VIDEO_STORIES` is `off` |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |
 | `expired` | 422 | The story's created at is 300 seconds or more before the hub clock, the manifest is too old for the story, or a retry's story has ended |
@@ -96,9 +98,25 @@ Every refusal is a problem detail with a `code`.
 3. Steps 5 to 12 of section 9 with the request's account, or the organisation it may publish for, through `Signed<Story>::verify_for_publication` of ws-protocol, then `Manifest::check_publishable` at P (the manifest's freshness and expiry), then the publish rule through `Story::check_publishable`.
 4. An image's pixel size matches 9:16 (posts section 10.5). A video has a poster of its shape, its scan is accepted, and it is as long and as large as its block states. The media module has refused one of more than 60 seconds before, with its manifest. The manifest lists no original the story does not show. A delisted original is refused with `media_not_scanned`.
 5. A deleted story id gets `story_deleted`. A published one gets 200 with its first record while it is live, and `expired` once it has ended.
-6. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and, for a story with media, the manifest receipt, and stores the story and the record in the same transaction. Every refusal commits the transaction so the hub clock reading is stored.
+6. The opening of the mention opens what the story was signed with, or both are missing, `malformed` otherwise; and the story may mention the account, see "A mention". This comes after the signature, so that nobody learns of a block by a story that is not theirs.
+7. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and, for a story with media, the manifest receipt, and stores the story and the record in the same transaction. Every refusal commits the transaction so the hub clock reading is stored.
 
 The hub clock never goes back, so P never decreases. A revocation of the signing key waits for its shared lock and then reads the same clock, so it is either recorded at or before P, and the story is refused, or at or after P.
+
+## A mention
+
+A story can mention one person ([section 7.6 of the protocol](../../../docs/protocol/stories.md)). The signed story holds a commitment, and the hub the opening that names the account, in the column `mention` of the story's row and nowhere else: no event, no log line and no second table holds it, and the module keeps no request. `stories.mention_changed` says that a mention began or ended, with the story id alone. The notifications module then asks `PublishedStories::lock_mentioned` whom the story mentions now, and tells that person or removes what it told them.
+
+Whom a story can mention is asked once, when the story is published, under locks on the accounts and on a block between the story's account and the person, so that a deletion or a block that begins meanwhile finds the row. For a story of an organisation a block between the person and the member who asks counts too. In a private project only its members can be mentioned: a mention would tell anybody else that the story is there. The lock leaves the person the row in `social.accounts` that a like or a follow makes too, with their account id and nothing of the story or its author; it stays until their account is deleted.
+
+The opening goes, and never comes back, when
+
+- the mentioned person takes their name out, which nobody is told, the author included;
+- a block begins between them and the story's account, by the handler `stories.end_mentions` of `social.blocked`;
+- their account is deleted, by the handler of the account's deletion;
+- the story's bytes go.
+
+While the mentioned account is closed by a moderator, the reads leave the opening out. A retry of the publication changes nothing about it.
 
 ## The voice of an organisation
 
@@ -163,15 +181,16 @@ The hub writes nothing for this route. The request log records the method, the r
 
 ## Account deletion and export
 
-A read whose snapshot begins after the account deletion commits serves none of the account's stories, and its keys are gone, so no publication of it is accepted. The handler `stories.erase_account` of `identity.account_deleted` removes every row of the account in batches of 100, each its own transaction, so it is idempotent. A story the account published for an organisation stays without `published_by`.
+A read whose snapshot begins after the account deletion commits serves none of the account's stories, and its keys are gone, so no publication of it is accepted. The handler `stories.erase_account` of `identity.account_deleted` removes every row of the account in batches of 100, each its own transaction, so it is idempotent. A story the account published for an organisation stays without `published_by`, and one that mentions it without the mention.
 
 The module adds the section `stories` to the account export (bundle format in `crates/modules/identity/README.md`): every row the module holds for the account, oldest first by P and by story id within one second:
 
 | Kind | Data |
 |---|---|
-| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, `taken_off`, whether it was taken off it, and `views`; for an organisation also `published_by`, the member who published it, until they delete their account |
+| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), `project` or null, `for_members`, whether it is for the project's members alone, `taken_off`, whether it was taken off it, `mention`, the opening of its mention, or null, and `views`; for an organisation also `published_by`, the member who published it, until they delete their account |
 | `deleted_story` | `story_id`, `published_at` |
 | `voice_story` | `story_id`, `organisation`, `published_at`: a story the account published in the name of an organisation, until its end. It says nothing about what became of it, and leaves out one that was deleted or that only a case keeps |
+| `story_mention` | `story_id`, `published_at`: a story of somebody else that mentions the account, while the name stands. It says nothing about whose it is, and leaves out one that only a case keeps |
 
 ## Decisions
 
@@ -188,11 +207,14 @@ These are the choices of the first version. The project owner may change any of 
 | Order | Newest first by P, then by story id, highest first | A sequence number as posts: the order within one second matters to no viewer of one account's stories |
 | Size of the read | The 50 newest live stories, no pages | Pages with cursors: an account that publishes more than 50 stories a day is rare, and the cap bounds an answer the rate limit would let reach megabytes |
 | What the hub keeps | The envelope, its signer, the record, P and the manifest id, until E plus at most five minutes | The publication request, which posts keep (posts section 12.2): section 10 of the stories protocol asks for a signed request, not for keeping it, and the plan asks to keep nothing of a story after its end |
+| Where the opening of a mention lies | In the story's own row, so one statement takes the name out and it goes with the story's bytes | A table of mentions: a second place to clear in every path that ends a story |
+| Taking a name out | 204 for every story id, whether the story mentions the caller or not | 404 for a story that does not mention them: anybody could ask which ids are stories |
+| Whom a story can mention | Everybody whom no block separates from the author; for the owner to confirm | Only who follows the author: the person has the way out either way, and the author would learn from the refusal who does not follow them |
 | A deleted story's row | Kept until E, without envelope, record and manifest id. While a case needs the story these stay, for moderators alone; for the owner to confirm | Letting them go with a case open: an author could end a case by deleting. Removing the row at once: the id could be published again until E. Keeping it for good: the freshness rule refuses the id from E on |
 | What the export holds | Every row the module still holds, live, withheld, ended before the worker's round, or deleted, but not one kept only for a case, which would tell the author of a report. Beside the moderator's read of a case, this is the one route that serves a story after its end, to its owner alone, and section 10 of the stories protocol names it among its exceptions | Live stories only: the export has no hub clock, and the person should get every record the hub holds about them |
 | Withheld and ended | A story withheld by a removal still ends at E, and a reversal after it serves nothing | Giving the author the lost hours back: the publication record is signed, and viewers read E from it |
 | Signer and verification | `Signed<Story>::verify_for_publication` in ws-protocol, which shares steps 5 to 12 with the viewer's `verify_bytes` | Signing a record first and verifying it as a viewer: the hub would sign records it then throws away |
-| Events | `stories.story_ended`, with the story id and its account, when the author deletes a story, in the round that finds it ended and when its project is deleted, so the social module removes its likes. A story that a case kept past its end publishes it again when no case needs it any more. `media.manifest_released` when a story with media ends, is deleted, withheld or served again, reported or not, so the media module asks who still needs its manifest | A `stories.story_published` event: nothing subscribes |
+| Events | `stories.story_ended`, with the story id and its account, when the author deletes a story, in the round that finds it ended and when its project is deleted, so the social module removes its likes. A story that a case kept past its end publishes it again when no case needs it any more. `media.manifest_released` when a story with media ends, is deleted, withheld or served again, reported or not, so the media module asks who still needs its manifest | A `stories.story_published` event: nothing subscribes. The mentioned account in `stories.mention_changed`: the outbox keeps its events, and the hub would not forget the name |
 | The story row's answer | Each followed account with a live story and the id of its newest one | The stories and their directory answers: the answer would grow with every followed account's stories and the hub would sign answers for stories nobody opens. Accounts alone: the app could not tell a new story from one the person opened |
 | Size of the story row | One answer of at most 500 accounts, the newest first. Its work is two bounded index reads per followed account or project, of `stories_by_account` and `stories_by_project`, and the social module caps follows at 5000 | Pages with a cursor: a second parameter and a second request for a row whose end nobody scrolls to, and each page would still read every followed account, since the order needs each one's newest story. With 3000 follows, the cap is reached only when one in six posted a story within 24 hours |
 | One rule of live | The read by account and the row share the query of unended stories and the key check | A second query for the row with its own conditions: the two could drift, and the row would show accounts whose viewer finds nothing |

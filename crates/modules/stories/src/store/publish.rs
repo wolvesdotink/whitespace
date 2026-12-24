@@ -4,19 +4,19 @@ use sqlx::PgConnection;
 use ws_core::{
     ActingRole, AppState, Caller, HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt,
     ManifestRecords, ManifestUse, ObjectHints, PageStanding, Recording, SignedRequest, Standing,
-    may_act, plays_as_signed,
+    may_act, plays_as_signed, read_as_member,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::{
     AspectRatio, DirectoryAnswers, KeyStatus, Publication, Receipts, VideoBlock,
 };
-use ws_protocol::story::{SignedStory, StoryContent};
+use ws_protocol::story::{MentionOpening, SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
 use super::{
-    account_deleted, begin, lock_story, manifest_use, media_key_of, page_not_found, projects,
-    time_from_db, time_to_db,
+    account_deleted, begin, lock_story, manifest_use, media_key_of, mention_changed,
+    page_not_found, projects, time_from_db, time_to_db,
 };
 use crate::VideoStories;
 use crate::error::{Code, Failure};
@@ -48,9 +48,9 @@ pub(crate) struct Hub<'a> {
 
 /// Publishes a story for the account of the signed request `asked`, or for
 /// the organisation it names if [`voice_of`] lets the caller, in `project` if
-/// [`lock_project`] lets them, or returns the
-/// record of an earlier publication of the same story id while the story is
-/// live. Section 10 of the stories protocol: the checks with the hub clock
+/// [`lock_project`] lets them, with the opening `mention` of whom it mentions,
+/// or returns the record of an earlier publication of the same story id while
+/// the story is live. Section 10 of the stories protocol: the checks with the hub clock
 /// as now and P, the receipt and publication time, the same reading; then
 /// the record, signed with the hub media key, stored with the story in the
 /// same transaction.
@@ -69,13 +69,17 @@ pub(crate) async fn publish(
     asked: &SignedRequest,
     signed: &SignedStory,
     project: Option<AccountId>,
+    mention: Option<&MentionOpening>,
 ) -> Result<Outcome, Failure> {
     let mut tx = begin(state.pool()).await?;
     lock_story(&mut tx, &signed.content_id()).await?;
     hub.directory.check_configuration(&mut tx).await?;
-    let outcome = decide(&mut tx, state, hub, asked, signed, project).await;
-    // The new row is the last write, so a refusal has written the clock
-    // reading and nothing else.
+    let outcome = decide(&mut tx, state, hub, asked, signed, project, mention).await;
+    if mention.is_some() && matches!(outcome, Ok(Outcome::Published(_))) {
+        mention_changed(&mut tx, &signed.content_id()).await?;
+    }
+    // The new row and its event are the last writes, so a refusal has written
+    // the clock reading and nothing else.
     if !matches!(outcome, Err(Failure::Database(_))) {
         tx.commit().await?;
     }
@@ -91,6 +95,7 @@ async fn decide(
     asked: &SignedRequest,
     signed: &SignedStory,
     project: Option<AccountId>,
+    mention: Option<&MentionOpening>,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
     // A payload that does not parse names none, and verification below
@@ -135,8 +140,16 @@ async fn decide(
         }
         _ => None,
     };
-    let voice = voice_of(conn, state, asked, signed, earlier.is_none()).await?;
     let caller = asked.caller();
+    // Before every other account and page, as the order of the locks says. Only
+    // step 6 below uses the answer, once the story verified.
+    let may_name = match (&earlier, mention, signed.unverified_account()) {
+        (None, Some(opening), Ok(author)) => {
+            lock_mentioned(conn, state, &caller.account(), &author, &opening.account()).await?
+        }
+        _ => false,
+    };
+    let voice = voice_of(conn, state, asked, signed, earlier.is_none()).await?;
     let account = voice.unwrap_or(caller.account());
     let for_members = match (&earlier, project) {
         (None, Some(project)) => {
@@ -213,13 +226,41 @@ async fn decide(
         check_unused(manifest.contents(), &shown)?;
     }
 
+    // Step 6: the mention.
+    match mention {
+        Some(opening) if story.contents().mentioned(&opening.to_bytes()).is_some() => {
+            let mentioned = opening.account();
+            let reads = match project.filter(|_| for_members) {
+                Some(project) => {
+                    !read_as_member(&state.pages(), conn, Some(&mentioned), &[project])
+                        .await?
+                        .is_empty()
+                }
+                None => true,
+            };
+            if !may_name || !reads {
+                return Err(Failure::refuse(
+                    Code::MentionRefused,
+                    "The story cannot mention this account.",
+                ));
+            }
+        }
+        None if !story.contents().has_mention() => {}
+        _ => {
+            return Err(Failure::refuse(
+                Code::Malformed,
+                "The mention does not open what the story was signed with.",
+            ));
+        }
+    }
+
     let named = manifest_id.map(|id| (id, received));
     let record = sign(hub.media_key, story_id, account, named, now)?;
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
-              published_by, project, for_members)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+              published_by, project, for_members, mention)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(&story_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -231,6 +272,7 @@ async fn decide(
     .bind(asking.map(|member| member.account().as_bytes().to_vec()))
     .bind(project.map(|project| project.as_bytes().to_vec()))
     .bind(for_members)
+    .bind(mention.map(|opening| opening.to_bytes().to_vec()))
     .execute(&mut *conn)
     .await?;
     sqlx::query("INSERT INTO stories.views (story_id) VALUES ($1)")
@@ -238,6 +280,34 @@ async fn decide(
         .execute(&mut *conn)
         .await?;
     Ok(Outcome::Published(record))
+}
+
+/// Whether a story of `author`, for which `person` asks, may mention
+/// `mentioned`: another person with an open account, whom no block stands
+/// between and either of the two. That holds until the transaction ends for the
+/// account and for a block with the author, so that what follows a deletion or a
+/// block finds the story.
+async fn lock_mentioned(
+    conn: &mut PgConnection,
+    state: &AppState,
+    person: &AccountId,
+    author: &AccountId,
+    mentioned: &AccountId,
+) -> Result<bool, Failure> {
+    let standing = state.account_standing();
+    let standing = standing.ok_or(Failure::Internal("the app has no account standing"))?;
+    let blocks = state.block_check();
+    let blocks = blocks.ok_or(Failure::Internal("the app has no block check"))?;
+    let accounts = [*mentioned, *author, *person];
+    let found = standing.lock_standing(conn, &accounts).await?;
+    let gone = |standing: &Standing| matches!(standing, Standing::Deleted | Standing::Unknown);
+    if mentioned == author || found.first() != Some(&Standing::Active) || found.iter().any(gone) {
+        return Ok(false);
+    }
+    let with_author = blocks.lock_blocked_between(conn, author, mentioned).await?;
+    Ok(with_author == [false; 2]
+        && !blocks.blocked_between(conn, person, mentioned).await?
+        && standing.hidden(conn, &[*mentioned]).await?.is_empty())
 }
 
 /// The organisation in whose voice `story` speaks, or `None` for a story that

@@ -10,7 +10,7 @@ import HiddenCommentsRoute from "../app/hidden-comments/[post]";
 import LikersRoute from "../app/likes/[post]";
 import CommentsRoute from "../app/post-comments/[post]";
 import PublishedByRoute from "../app/published-by/[content]";
-import StoryViewsRoute from "../app/story-views/[story]";
+import StoryLikersRoute from "../app/story-likes/[story]";
 import { FeedScreen } from "../feed/FeedScreen";
 import { OrganisationPosts } from "../organisations/OrganisationPosts";
 import { PublicPageScreen } from "../organisations/PublicPageScreen";
@@ -46,6 +46,7 @@ const hub = (members: StoredOrganisation["members"] = []) =>
     ]),
     profiles: new Map([[MIRA, profileOf(MIRA, "mira", "Mira")]]),
     likes: new Map([[POST, [GONE, "a3".repeat(16)]]]),
+    storyLikes: new Map([[STORY, [GONE]]]),
     comments: new Map([[POST, [comment("k1", MIRA, "Is there a ramp?")]]]),
     views: new Map([
       [POST, 31],
@@ -80,6 +81,7 @@ const hub = (members: StoredOrganisation["members"] = []) =>
             content: { kind: "text" as const, text: "The ink is dry." },
             language: "en",
             paidPartnership: false,
+            mentioned: null,
             publishedAt: NOW - 60,
             expiresAt: NOW + 86_340,
           },
@@ -122,7 +124,7 @@ const openMenu = async (api: AccountApi) => {
     "likes/[post]": LikersRoute,
     "account-stories/[account]": StoriesRoute,
     "published-by/[content]": PublishedByRoute,
-    "story-views/[story]": StoryViewsRoute,
+    "story-likes/[story]": StoryLikersRoute,
     "post-comments/[post]": CommentsRoute,
     "hidden-comments/[post]": HiddenCommentsRoute,
   });
@@ -140,7 +142,7 @@ it("tells its members how many like a post in its voice, and not who", async () 
   expect(screen.queryByText(en["views.forEditors"])).toBeNull();
 });
 
-it("tells an editor how often a post and a story in its voice were viewed, one press away", async () => {
+it("tells an editor how many like a story in its voice, and how often it and a post were viewed, one press away", async () => {
   const { api, requests } = hub([{ account: OWN, role: "editor" }]);
   await openMenu(api);
   await fireEvent.press(screen.getByRole("link", { name: en["likers.open"] }));
@@ -148,11 +150,14 @@ it("tells an editor how often a post and a story in its voice were viewed, one p
   expect(screen.getByText(en["views.forEditors"])).toBeOnTheScreen();
   await act(async () => router.back());
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
-  const link = await screen.findByRole("link", { name: en["views.storyTitle"] });
+  const link = await screen.findByRole("link", { name: en["storyLikers.voiceTitle"] });
   // The viewer reads unsigned: a signed read beside it would name the reader.
-  expect(requests.filter((request) => request.startsWith("GET /stories/views"))).toEqual([]);
+  const numbers = /^GET \/(stories\/views|social\/story-likes\/)/;
+  expect(requests.filter((request) => numbers.test(request))).toEqual([]);
   await fireEvent.press(link);
   expect(await screen.findByText("9 views.")).toBeOnTheScreen();
+  expect(screen.getByText("1 person likes this story.")).toBeOnTheScreen();
+  expect(screen.getByText(en["storyLikers.forMembers"])).toBeOnTheScreen();
   expect(screen.getByText(en["views.forEditors"])).toBeOnTheScreen();
 });
 
@@ -267,7 +272,7 @@ it("offers a member below editor no deletion", async () => {
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   expect(await screen.findByText("The ink is dry.")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["stories.delete"] })).toBeNull();
-  expect(screen.queryByRole("link", { name: en["views.storyTitle"] })).toBeNull();
+  expect(screen.queryByRole("link", { name: en["storyLikers.voiceTitle"] })).toBeNull();
 });
 
 it("tells an admin who published a post and a story in its voice", async () => {

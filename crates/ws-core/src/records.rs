@@ -1041,6 +1041,20 @@ pub enum CommentLimit {
     Nobody,
 }
 
+/// A live story that mentions an account, for [`PublishedStories::mentions_of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoryMention {
+    /// The story.
+    pub story_id: ContentId,
+    /// The account the story names as its own.
+    pub author: AccountId,
+    /// The project it is in, instead of on its author's page.
+    pub project: Option<AccountId>,
+    /// Whether the members of the project
+    /// ([`read_as_member`](crate::read_as_member)) alone read it.
+    pub for_members: bool,
+}
+
 /// Who a comment a moderator can read is served to now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentStanding {
@@ -1430,6 +1444,42 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<HeldStory>>;
+
+    /// The opening of the mention of `story_id` (stories protocol, section
+    /// 7.6) while it stands: it names the mentioned account. A caller keeps
+    /// neither, so that the name goes from the hub when it is taken out of the
+    /// story. Locks nothing.
+    fn mention<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The account that `story_id` mentions, or `None` once the name or the story
+    /// is gone. A story that a moderator withholds still mentions them. Locks the
+    /// story's row as [`lock_live`](Self::lock_live) does, so what the caller
+    /// writes is there before the name can go.
+    fn lock_mentioned<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The stories of `story_ids` that are live and mention `account`, in no
+    /// particular order, without locking anything. Whether `account` reads one
+    /// that is for members is for the caller to ask.
+    fn mentions_of<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+        _story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<StoryMention>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// Withholds `story_id` for the moderation decision of the case
     /// `case_id`: once the caller commits, no route serves it. Returns

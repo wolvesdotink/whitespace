@@ -374,6 +374,8 @@
   "case.post_unverified": "The post the hub sent does not verify as this author's post, so it is not shown.",
   "case.story": "The reported story",
   "case.story_text": "Text of the story",
+  "case.story_words": "Text over the picture",
+  "case.story_mention": "{account, select, gone {The story mentioned an account. The name is gone: the person took it out, a block began, or their account was deleted.} other {Mentions the account: {account}}}",
   "case.story_times": "Published {published}. End: {ends}.",
   "case.story_state": "{state, select, live {When this page read it, the story was live: everyone can see it until it ends.} withheld {When this page read it, a removal withheld the story: the hub serves it to staff alone, through its case.} ended {When this page read it, the story had ended: the hub serves it to staff alone, through its case.} deleted {When this page read it, its author had deleted the story. The hub keeps it for this case alone: without a removal it goes soon after the decision, unless a complaint is open.} other {When this page read it, the hub named a state of the story this version does not know.}}",
   "case.story_unverified": "The story the hub sent does not verify as this author's story, so it is not shown.",

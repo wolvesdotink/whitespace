@@ -148,6 +148,22 @@ pub enum About {
         /// The comment id, 66 lowercase hex digits.
         comment_id: String,
     },
+    /// Somebody mentioned the caller in a story, which they can take their name
+    /// out of at `DELETE /stories/{story_id}/mention`. The story is among those
+    /// of its `account` at `GET /stories/by-account/{account}`, or with `project`
+    /// among those of that project.
+    StoryMentioned {
+        /// The story id, 66 lowercase hex digits.
+        story_id: String,
+        /// Whose story it is, 32 lowercase hex digits. Absent in the account
+        /// export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        /// The project the story is in, 32 lowercase hex digits. Absent for one
+        /// on its account's page, and in the account export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+    },
     /// Another account follows the caller.
     Followed {
         /// The follower, 32 lowercase hex digits.
@@ -377,6 +393,16 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
                 },
             }
         }
+        Subject::StoryMentioned(id) => {
+            let mut stories = known.mentions.iter();
+            let story = stories.find(|story| story.story_id.to_bytes() == id);
+            let project = story.and_then(|story| story.project);
+            About::StoryMentioned {
+                story_id: hex(&id),
+                account: story.map(|story| hex(story.author.as_bytes())),
+                project: project.map(|project| hex(project.as_bytes())),
+            }
+        }
         Subject::Followed(follower) => About::Followed {
             account: hex(&follower),
         },
@@ -487,22 +513,22 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// they are an editor, an admin or an owner. Everybody who may read it reads
 /// the same list, and the hub does not record who did.
 ///
-/// Newest first, 100 a page: what was done to the caller or decided about
+/// Newest first, 110 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
-/// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
+/// `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_announced`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `support_received`, `support_given_back`,
 /// `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
 /// `monthly_terms_changed` and `monthly_commission_changed`.
 /// Those from `comment_not_published` to `terms_signed` are left out while the
-/// comments, the follow, the invitation, the ownership, the announcement, the
-/// role or the request do not stand, a follow, an invitation and a request that
+/// comments, the mention, the follow, the invitation, the ownership, the announcement, the
+/// role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the
 /// other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,

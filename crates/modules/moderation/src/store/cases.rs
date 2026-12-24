@@ -475,6 +475,9 @@ pub(crate) async fn read_case_comment(
     Ok((content.author, held))
 }
 
+/// A story as the hub holds it, and the opening of its mention while it stands.
+pub(crate) type MentioningStory = (HeldStory, Option<Vec<u8>>);
+
 /// The story the case `case_id` names, with its author, as the stories
 /// module holds it now, each `None` when it is gone. The story of a deleted
 /// account is gone. Writes the entry `case_read` as [`read_case_comment`]
@@ -487,7 +490,7 @@ pub(crate) async fn read_case_story(
     standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
-) -> Result<(Option<AccountId>, Option<HeldStory>), Failure> {
+) -> Result<(Option<AccountId>, Option<MentioningStory>), Failure> {
     let mut tx = begin(pool).await?;
     let (content, _) = case_content(&mut tx, case_id).await?;
     let story_id = match content.named {
@@ -505,7 +508,10 @@ pub(crate) async fn read_case_story(
     };
     let held = match content.author {
         Some(author) if standing.deleted(&mut tx, &[author]).await?.is_empty() => {
-            stories.held_story(&mut tx, &story_id).await?
+            match stories.held_story(&mut tx, &story_id).await? {
+                Some(held) => Some((held, stories.mention(&mut tx, &story_id).await?)),
+                None => None,
+            }
         }
         Some(_) | None => None,
     };

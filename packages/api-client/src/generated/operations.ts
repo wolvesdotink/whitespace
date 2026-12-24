@@ -1907,6 +1907,14 @@ export const operationTable = {
       }
     }
   },
+  "/stories/{story_id}/mention": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/stories/{story_id}/pages/{project}": {
     "delete": {
       "signed": true,

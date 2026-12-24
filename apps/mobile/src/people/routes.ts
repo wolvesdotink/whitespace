@@ -27,9 +27,12 @@ export function publishedByHref(what: Published, content: string, organisation: 
   return { pathname: "/published-by/[content]", params: { content, organisation, what } };
 }
 
-/** How often a story in the voice of `organisation` was viewed. */
-export function storyViewsHref(story: string, organisation: string): Href {
-  return { pathname: "/story-views/[story]", params: { story, organisation } };
+/** Who likes one of the account's own live stories, or the numbers of one in the voice of `organisation`. */
+export function storyLikersHref(storyId: string, organisation?: string): Href {
+  return {
+    pathname: "/story-likes/[story]",
+    params: { story: storyId, ...(organisation !== undefined && { organisation }) },
+  };
 }
 
 /** Where one of the account's own posts shows. */
@@ -76,9 +79,12 @@ export function reportHref(postId: string, commentId?: string): Href {
   };
 }
 
-/** The form that reports another account's story. */
-export function reportStoryHref(storyId: string): Href {
-  return { pathname: "/report/story/[story]", params: { story: storyId } };
+/** The form that reports another account's story, or with `mention` that it mentions the reader. */
+export function reportStoryHref(storyId: string, mention = false): Href {
+  return {
+    pathname: "/report/story/[story]",
+    params: { story: storyId, ...(mention && { about: "mention" }) },
+  };
 }
 
 /** The form that reports another account's profile, by the account's id. */

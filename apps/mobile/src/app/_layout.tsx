@@ -411,8 +411,8 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "publishedBy.title" }) }}
         />
         <Stack.Screen
-          name="story-views/[story]"
-          options={{ title: intl.formatMessage({ id: "views.storyTitle" }) }}
+          name="story-likes/[story]"
+          options={{ title: intl.formatMessage({ id: "storyLikers.title" }) }}
         />
         <Stack.Screen
           name="post-pages/[post]"

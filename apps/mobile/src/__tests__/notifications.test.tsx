@@ -171,6 +171,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.appealDecided",
     [`/post-comments/${POST}`, "/decisions"],
   ],
+  [
+    "a mention in a story",
+    { kind: "story_mentioned", story_id: POST, account: ADA },
+    "notifications.storyMentioned",
+    [`/account-stories/${ADA}`],
+  ],
+  [
+    "a mention in a story of a project",
+    { kind: "story_mentioned", story_id: POST, account: ADA, project: CASE },
+    "notifications.unknown",
+    [],
+  ],
   ["a follower", { kind: "followed", account: ADA }, "notifications.followed", []],
   [
     "an invitation",

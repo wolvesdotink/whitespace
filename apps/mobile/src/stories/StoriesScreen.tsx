@@ -20,17 +20,19 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Role } from "../organisations/api";
 import { edits } from "../organisations/voiceMenu";
-import { useLatest } from "../page/LikeControl";
+import { LikeControl, useLatest, useShown } from "../page/LikeControl";
 import { nameOf } from "../people/PeopleList";
-import { publishedByHref, reportStoryHref, storyViewsHref } from "../people/routes";
+import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { readByline, storesFor } from "../state/accountStores";
 import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
+import { AskedStep } from "./AskedStep";
 import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./advance";
 import { StoryFrame } from "./StoryFrame";
+import { StoryMention } from "./StoryMention";
 import { useShownStories } from "./useStories";
 
 type Read =
@@ -78,6 +80,9 @@ const web = Platform.OS === "web";
  * then opens the form over the viewer. While a screen covers it, the viewer
  * stands still: no story moves on, none counts as opened, and what ended
  * meanwhile is said when the person is back.
+ *
+ * The heart in the bar likes the story on screen, if it is not the person's
+ * own; under an own one a button leads to who likes it.
  */
 export function StoriesScreen({
   api,
@@ -96,7 +101,8 @@ export function StoriesScreen({
   const leave = useLeave(own ? "/profile" : "/");
   const focused = useIsFocused();
   const inView = useLatest(focused);
-  const { announcer, opened, images } = storesFor(api);
+  const router = useRouter();
+  const { announcer, opened, images, storyLikes } = storesFor(api);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The story the person went to; `null` shows the first.
@@ -214,7 +220,10 @@ export function StoriesScreen({
       ? undefined
       : {
           id: story.id,
-          ms: story.content.kind === "text" ? readingTimeMs(story.content.text) : IMAGE_STORY_MS,
+          ms:
+            story.content.kind === "text"
+              ? readingTimeMs(story.content.text)
+              : Math.max(IMAGE_STORY_MS, readingTimeMs(story.content.words?.text ?? "")),
           ready,
         };
   useAdvance(advanceStory, paused || !focused, () => go(1));
@@ -228,7 +237,7 @@ export function StoriesScreen({
     // Closed or covered by another page meanwhile, the viewer leaves nothing.
     if (after === undefined && inView.current && start.current !== null) {
       leave();
-      return { ok: true } as const;
+      return answer;
     }
     setRead((current) =>
       current.kind === "ready"
@@ -238,8 +247,29 @@ export function StoriesScreen({
     setChosen(after?.id ?? null);
     // The control left with its story.
     focus(start.current);
-    return { ok: true } as const;
+    return answer;
   };
+  const endMention = async (id: string) => {
+    const answer = await api.endStoryMention(id);
+    if (!answer.ok) return answer;
+    announcer.say("stories.mention.ended");
+    setRead((current) =>
+      current.kind === "ready"
+        ? {
+            ...current,
+            stories: current.stories.map((one) =>
+              one.id === id ? { ...one, mentioned: null } : one,
+            ),
+          }
+        : current,
+    );
+    // The control left with the name.
+    if (inView.current) focus(start.current);
+    return answer;
+  };
+
+  const likeable = story !== undefined && story.account !== api.account ? story.id : null;
+  useShown(storyLikes, likeable === null ? [] : [likeable]);
 
   const name = read.kind === "ready" ? read.name : null;
   let body: React.ReactElement | null;
@@ -336,21 +366,40 @@ export function StoriesScreen({
           />
         )}
         {body}
+        {story?.mentioned != null && (
+          <StoryMention
+            key={`mention-${story.id}`}
+            api={api}
+            account={story.mentioned}
+            onAsk={() => setPlaying(false)}
+            onEnd={() => endMention(story.id)}
+          />
+        )}
         {(own || edits(role)) && story !== undefined && (
           <View style={{ gap: theme.space.sm }}>
-            {own && <OwnViews key={story.id} api={api} kind="stories" id={story.id} />}
-            <DeleteStory
-              key={story.id}
+            {own && <OwnViews key={`views-${story.id}`} api={api} kind="stories" id={story.id} />}
+            {own && (
+              <View style={{ flexDirection: "row" }}>
+                <PillButton
+                  label={intl.formatMessage({ id: "storyLikers.open" })}
+                  onPress={() => router.push(storyLikersHref(story.id))}
+                />
+              </View>
+            )}
+            <AskedStep
+              key={`delete-${story.id}`}
+              label={intl.formatMessage({ id: "stories.delete" })}
+              question={intl.formatMessage({ id: "stories.deleteConfirm" })}
               onAsk={() => setPlaying(false)}
-              onDelete={() => deleteStory(story.id)}
+              onGo={() => deleteStory(story.id)}
             />
           </View>
         )}
         {!own && edits(role) && story !== undefined && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
-              {...linkTo(storyViewsHref(story.id, account))}
-              label={intl.formatMessage({ id: "views.storyTitle" })}
+              {...linkTo(storyLikersHref(story.id, account))}
+              label={intl.formatMessage({ id: "storyLikers.voiceTitle" })}
             />
             {(role === "admin" || role === "owner") && (
               <PillButton
@@ -361,7 +410,12 @@ export function StoriesScreen({
           </View>
         )}
         {!own && read.kind === "ready" && story !== undefined && (
-          <ReportStory id={story.id} author={read.name} onAsk={() => setPlaying(false)} />
+          <ReportStory
+            id={story.id}
+            author={read.name}
+            mention={story.mentioned === api.account}
+            onAsk={() => setPlaying(false)}
+          />
         )}
       </View>
       <BottomBar testID="stories-actions">
@@ -371,6 +425,7 @@ export function StoriesScreen({
           label={intl.formatMessage({ id: "stories.close" })}
           onPress={leave}
         />
+        {likeable !== null && <LikeControl store={storyLikes} id={likeable} />}
         {story !== undefined && (
           <View style={{ flexDirection: "row", marginStart: "auto", gap: theme.space.sm }}>
             <PillButton
@@ -396,80 +451,24 @@ export function StoriesScreen({
   );
 }
 
-type Deleting =
-  | { readonly kind: "idle" }
-  | { readonly kind: "deleting" }
-  | { readonly kind: "failed"; readonly problem: Problem };
-
-/**
- * "Delete story" for the own story on screen, with the question of
- * `Confirm` in its place, as an own post's menu asks. Asking pauses the
- * viewer, so the story stays while the question shows. A failure keeps the
- * story, says why, and puts focus on "Try again".
- */
-function DeleteStory({
-  onAsk,
-  onDelete,
-}: {
-  onAsk: () => void;
-  onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-}) {
-  const intl = useIntl();
-  const [state, setState] = useState<Deleting>({ kind: "idle" });
-  const { confirming, ask, cancel, trigger } = useConfirmation();
-  const retry = useRef<FocusTarget>(null);
-  const failed = state.kind === "failed";
-  useEffect(() => {
-    if (failed) refocus(retry.current);
-  }, [failed]);
-  const remove = async () => {
-    setState({ kind: "deleting" });
-    const result = await onDelete();
-    // On success the story leaves the screen, and this control with it.
-    if (!result.ok) setState({ kind: "failed", problem: result.problem });
-  };
-  if (state.kind === "failed") {
-    return (
-      <ProblemNotice
-        problem={state.problem}
-        action={{
-          label: intl.formatMessage({ id: "common.tryAgain" }),
-          onPress: () => void remove(),
-          ref: retry,
-        }}
-      />
-    );
-  }
-  return confirming ? (
-    <Confirm
-      question={intl.formatMessage({ id: "stories.deleteConfirm" })}
-      confirmLabel={intl.formatMessage({ id: "stories.delete" })}
-      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-      onConfirm={() => void remove()}
-      onCancel={cancel}
-      busy={state.kind === "deleting"}
-    />
-  ) : (
-    <View style={{ flexDirection: "row" }}>
-      <PillButton
-        ref={trigger}
-        label={intl.formatMessage({ id: "stories.delete" })}
-        onPress={() => {
-          onAsk();
-          ask();
-        }}
-      />
-    </View>
-  );
-}
-
 /**
  * "Report" for the story on screen. It asks before it opens the form: the
  * viewer can move on just before the press, so the person sees, paused,
  * which story they report. A question about a story that left the screen
  * closes.
  */
-function ReportStory({ id, author, onAsk }: { id: string; author: string; onAsk: () => void }) {
+function ReportStory({
+  id,
+  author,
+  mention,
+  onAsk,
+}: {
+  id: string;
+  author: string;
+  /** Whether it mentions the reader, so that the form begins with words about that. */
+  mention: boolean;
+  onAsk: () => void;
+}) {
   const intl = useIntl();
   const router = useRouter();
   const { confirming, ask, cancel, close, trigger } = useConfirmation(id);
@@ -482,7 +481,7 @@ function ReportStory({ id, author, onAsk }: { id: string; author: string; onAsk:
       onConfirm={() => {
         // Closed first, so a second press opens no second form.
         close();
-        router.push(reportStoryHref(id));
+        router.push(reportStoryHref(id, mention));
       }}
       onCancel={cancel}
     />

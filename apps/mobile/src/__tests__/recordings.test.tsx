@@ -17,6 +17,7 @@ import { shapeFits } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { MAX_PHOTOS, unfinished } from "../state/draft";
+import type { StoryDraftStore } from "../state/storyDraft";
 import { StoryWriter } from "../stories/StoryWriter";
 import { flush } from "../testing/manualClock";
 import { memoryApi, OWN } from "../testing/memoryApi";
@@ -220,19 +221,26 @@ it("offers a video in a story only in a build for it, and brings the text back w
   endStores(api);
 });
 
-it("keeps the signed story for the next press when a video is refused, unless its language changed", async () => {
-  const { storyDraft, memory, refuse } = setup();
-  storyDraft.setText("Sent, no answer.");
-  memory.queue("publishStory", { ok: false, problem: { kind: "unreachable" } });
-  await storyDraft.publish("en", { set: jest.fn() });
-  void storyDraft.addVideo(PICKED);
-  await refuse("too_long");
-  expect(storyDraft.getSnapshot()).toMatchObject({ kept: expect.anything(), unanswered: true });
-  void storyDraft.addVideo(PICKED);
-  storyDraft.setLanguage("de");
-  await refuse("too_long");
-  expect(storyDraft.getSnapshot()).toMatchObject({ kept: null, unanswered: true, language: "de" });
-});
+const AURELIA = { account: "b".repeat(32), name: "Aurelia", handle: "aurelia" };
+it.each<[string, (store: StoryDraftStore) => void, object]>([
+  ["language", (store) => store.setLanguage("de"), { language: "de" }],
+  ["mention", (store) => store.setMention(AURELIA), { mention: AURELIA }],
+])(
+  "keeps the signed story for the next press when a video is refused, unless its %s changed",
+  async (_, change, changed) => {
+    const { storyDraft, memory, refuse } = setup();
+    storyDraft.setText("Sent, no answer.");
+    memory.queue("publishStory", { ok: false, problem: { kind: "unreachable" } });
+    await storyDraft.publish("en", { set: jest.fn() });
+    void storyDraft.addVideo(PICKED);
+    await refuse("too_long");
+    expect(storyDraft.getSnapshot()).toMatchObject({ kept: expect.anything(), unanswered: true });
+    void storyDraft.addVideo(PICKED);
+    change(storyDraft);
+    await refuse("too_long");
+    expect(storyDraft.getSnapshot()).toMatchObject({ kept: null, unanswered: true, ...changed });
+  },
+);
 
 it("says of a story's video what is wrong with its description, and that the hub checks it", async () => {
   const { api, storyDraft, memory, finish } = setup(true);

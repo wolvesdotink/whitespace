@@ -6,8 +6,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, ProjectDeleted, Subscription,
+    AccountBlocked, AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery,
+    ExportError, ExportFuture, ExportSink, ProjectDeleted, Subscription,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -16,7 +16,8 @@ use crate::store;
 
 /// Writes every row the module holds for the account, oldest first: each
 /// story that is not deleted, live or ended but not yet removed, and each
-/// deleted story id; then what it published for organisations. The format is
+/// deleted story id; then what it published for organisations, and which
+/// stories mention it. The format is
 /// in the crate README.
 pub(crate) struct StoriesExport;
 
@@ -49,8 +50,8 @@ async fn write(
             .await
             .map_err(export_error)?;
         for (story_id, row) in ids.iter().zip(&page) {
-            let (_, published_at, envelope, record, published_by, project, for_members, taken_off) =
-                row;
+            let (_, published_at, envelope, record, published_by, ..) = row;
+            let (.., project, for_members, taken_off, mention) = row;
             let id = story_id.to_text();
             let (kind, mut data) = match (envelope, record) {
                 (Some(envelope), Some(record)) => (
@@ -63,6 +64,7 @@ async fn write(
                         "project": project.as_deref().map(crate::routes::hex),
                         "for_members": for_members,
                         "taken_off": taken_off,
+                        "mention": mention.as_ref().map(|opening| URL_SAFE_NO_PAD.encode(opening)),
                     }),
                 ),
                 _ => (
@@ -106,6 +108,24 @@ async fn write(
             Some((id, at, _)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
                 after = (*at, id.clone());
             }
+            _ => break,
+        }
+    }
+    let mut after = (-1, Vec::new());
+    loop {
+        let page = store::mention_page(conn, account, after.clone())
+            .await
+            .map_err(export_error)?;
+        for (story_id, published_at) in &page {
+            let id = ContentId::from_bytes(story_id)
+                .map_err(|_| ExportError::Internal("a story id that does not parse"))?;
+            let data = json!({ "story_id": id.to_text(), "published_at": published_at });
+            sink.record("story_mention", &data).await?;
+        }
+        match page.last() {
+            Some((id, at)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after = (*at, id.clone());
+            }
             _ => return Ok(()),
         }
     }
@@ -129,7 +149,7 @@ impl AccountExport for StoriesExport {
 }
 
 /// The handler of `identity.account_deleted`: removes every row of the
-/// account.
+/// account and every mention of it.
 pub(crate) fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_account",
@@ -152,6 +172,21 @@ pub(crate) fn end_with_project() -> Subscription {
         |state: AppState, delivery: Delivery<ProjectDeleted>| async move {
             let project = delivery.event.page().ok_or("the event names no project")?;
             store::end_with_project(state.pool(), project.as_bytes())
+                .await
+                .map_err(|failure| loggable(&failure).into())
+        },
+    )
+}
+
+/// The handler of `social.blocked`: [`store::end_mentions_between`]. A block
+/// that was lifted since began all the same.
+pub(crate) fn end_mentions_on_block() -> Subscription {
+    Subscription::new(
+        "end_mentions",
+        |state: AppState, delivery: Delivery<AccountBlocked>| async move {
+            let both = delivery.event.both();
+            let (a, b) = both.ok_or("the block event names no two accounts")?;
+            store::end_mentions_between(state.pool(), &a, &b)
                 .await
                 .map_err(|failure| loggable(&failure).into())
         },

@@ -3,21 +3,32 @@
 // the viewer moving on by itself, and the states of the read.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { palettes } from "@whitespace/ui";
+import { palettes, typeScale } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
-import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { ComponentType } from "react";
-import { AccessibilityInfo, AppState, Text } from "react-native";
+import { AccessibilityInfo, AppState, StyleSheet, Text } from "react-native";
+import ReportStoryRoute from "../app/report/story/[story]";
 import type { PostImage } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import { ReportScreen } from "../report/ReportScreen";
-import type { AccountStories, Outcome, Story } from "../session/controller";
+import type {
+  AccountApi,
+  AccountStories,
+  Outcome,
+  Story,
+  StoryContent,
+} from "../session/controller";
 import { IMAGE_STORY_MS, readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 import { swipe } from "../testing/swipe";
+
+// The route of the report form takes its account from the session.
+let mockApi: AccountApi | null = null;
+jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => mockApi }));
 
 const en = MESSAGES.en;
 const B = "b".repeat(32);
@@ -31,6 +42,7 @@ function story(id: string, text: string, ago: number): Story {
     content: { kind: "text", text },
     language: "en",
     paidPartnership: false,
+    mentioned: null,
     publishedAt,
     expiresAt: publishedAt + 86400,
   };
@@ -450,6 +462,66 @@ it("deletes the own story on screen after the question, keeps it when that fails
   expect(memory.world.stories.get(OWN)).toEqual([]);
 });
 
+it("names whom a story mentions, as a link to a page there is, and nobody it could not read", async () => {
+  const gone = "c".repeat(32);
+  const memory = memoryApi(
+    world([
+      { ...FIRST, mentioned: B },
+      { ...SECOND, mentioned: gone },
+    ]),
+  );
+  // The first read is of the author, the next of the one mentioned.
+  memory.queue("readProfileOf", { ok: true, value: profileOf(B, "aurelia", "Aurelia") });
+  memory.queue("readProfileOf", refused({ kind: "unreachable" }));
+  await renderStories(memory);
+  await screen.findByText(textOf(FIRST));
+  expect(memory.count(`GET /profiles/by-account/${B}`)).toBe(2);
+  expect(screen.queryByTestId("story-mention")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(await screen.findByTestId("story-mention")).toHaveTextContent(/^With /);
+  expect(within(screen.getByTestId("story-mention")).queryByRole("link")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.previous"] }));
+  await fireEvent.press(await screen.findByRole("link", { name: `With ${inSentence("Aurelia")}` }));
+  expect(screen).toHavePathname("/u/aurelia");
+});
+
+it("takes the reader's name out of a story after the question, keeps it when that fails, and leaves the story", async () => {
+  const memory = memoryApi(world([{ ...FIRST, mentioned: OWN }]));
+  memory.queue("endStoryMention", refused({ kind: "unreachable" }));
+  await renderStories(memory);
+  expect(await screen.findByText(en["stories.mention.own"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.mention.end"] }));
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    en["stories.mention.endConfirm"],
+  );
+  expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
+  await fireEvent.press(
+    within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.mention.end"] }),
+  );
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(screen.getByText(en["stories.mention.own"])).toBeOnTheScreen();
+  const focused = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  await waitFor(() => expect(screen.queryByText(en["stories.mention.own"])).toBeNull());
+  expect(focused).toHaveBeenCalledWith(expect.anything(), "focus");
+  expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.mention.ended"]);
+  expect(memory.world.stories.get(B)).toMatchObject([{ mentioned: null }]);
+});
+
+it("begins a report of a story that mentions the reader with words about it", async () => {
+  const memory = memoryApi(world([{ ...FIRST, mentioned: OWN }]));
+  mockApi = memory.api;
+  await renderStories(memory, B, { "report/story/[story]": ReportStoryRoute });
+  await fireEvent.press(
+    await screen.findByRole("button", { name: `Report the story by ${inSentence("Aurelia")}` }),
+  );
+  await fireEvent.press(screen.getByRole("button", { name: en["report.open"] }));
+  expect(await screen.findByLabelText(en["report.explanation"])).toHaveDisplayValue(
+    `${en["report.mentionBegins"]} `,
+  );
+});
+
 it.each(["closed", "covered"])(
   "leaves the screen the person went to alone when the last story is deleted after the viewer was %s",
   async (how) => {
@@ -478,14 +550,20 @@ it.each(["closed", "covered"])(
 const STORY_IMAGE = photo("img1", 9 / 16, "A sunset over the city.");
 
 /** An image story the hub published `ago` seconds before `NOW`. */
-function imageStory(id: string, image: PostImage, ago: number): Story {
+function imageStory(
+  id: string,
+  image: PostImage,
+  ago: number,
+  words: Extract<StoryContent, { kind: "image" }>["words"] = null,
+): Story {
   const publishedAt = NOW - ago;
   return {
     id,
     account: B,
-    content: { kind: "image", image },
+    content: { kind: "image", image, words },
     language: "en",
     paidPartnership: false,
+    mentioned: null,
     publishedAt,
     expiresAt: publishedAt + 86400,
   };
@@ -499,6 +577,66 @@ it("shows an image story's picture with its description", async () => {
   expect(await screen.findByTestId("story-image-bytes")).toBeOnTheScreen();
   expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
   expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
+});
+
+it("lays the words of a story over its picture until the person hides them", async () => {
+  const memory = memoryApi(world());
+  const words = { place: "top", text: "We left @anna at six." } as const;
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words)]);
+  await renderStories(memory);
+  await screen.findByTestId("story-image-bytes");
+  const over = screen.getByTestId("story-words");
+  expect(over).toHaveTextContent(words.text);
+  expect(over).toHaveStyle({ justifyContent: "flex-start" });
+  // A screen reader comes to them after the picture's description.
+  const drawn = JSON.stringify(screen.toJSON());
+  expect(drawn.indexOf("A sunset over the city.")).toBeLessThan(drawn.indexOf(words.text));
+  expect(within(over).queryByRole("link")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.words.hide"] }));
+  expect(screen.queryByText(words.text)).toBeNull();
+  expect(screen.getByTestId("story-image-bytes")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.words.show"] }));
+  expect(screen.getByText(words.text)).toBeOnTheScreen();
+});
+
+it("shortens words too tall for half of the picture to whole lines, and pauses while the person reads them whole", async () => {
+  const memory = memoryApi(world());
+  const words = { place: "bottom", text: "a".repeat(120) } as const;
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words)]);
+  await renderStories(memory);
+  await screen.findByTestId("story-image-bytes");
+  const layout = (height: number) => ({ nativeEvent: { layout: { width: 300, height } } });
+  const whole = () => screen.queryByRole("button", { name: en["stories.words.whole"] });
+  const shortened = () =>
+    within(screen.getByTestId("story-words")).queryByText("…", { includeHiddenElements: true });
+  await fireEvent(screen.getByTestId("story-words"), "layout", layout(533));
+  await fireEvent(screen.getByText(words.text), "layout", layout(120));
+  expect(whole()).toBeNull();
+  expect(shortened()).toBeNull();
+  await fireEvent(screen.getByText(words.text), "layout", layout(480));
+  expect(shortened()).toBeOnTheScreen();
+  const { maxHeight } = StyleSheet.flatten(screen.getByText(words.text).parent?.props["style"]);
+  expect(maxHeight).toBeGreaterThan(0);
+  expect(maxHeight).toBeLessThanOrEqual(533 / 2);
+  expect(maxHeight % typeScale.body.lineHeight).toBe(0);
+  expect(screen.getByRole("button", { name: en["stories.pause"] })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.words.whole"] }));
+  expect(shortened()).toBeNull();
+  expect(whole()).toBeExpanded();
+  expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
+  // The words scroll now, so a swipe down does not close the viewer.
+  await swipe(screen.getByTestId("story-swipe"), 0, 60);
+  expect(screen.getByText(words.text)).toBeOnTheScreen();
+});
+
+it("leaves the sentence of a failed picture uncovered by the words", async () => {
+  const memory = memoryApi(world());
+  memory.world.images.set("img1", { kind: "failed", failure: "unreachable" });
+  const words = { place: "middle", text: "Look at this." } as const;
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words)]);
+  await renderStories(memory);
+  expect(await screen.findByText(en["image.failed.unreachable"])).toBeOnTheScreen();
+  expect(screen.queryByText(words.text)).toBeNull();
 });
 
 it("shows the sentence for an image without a description", async () => {
@@ -569,6 +707,24 @@ it("does not advance an image story while its picture loads, and advances once i
     await act(async () => {
       jest.advanceTimersByTime(1);
     });
+    expect(screen.getByText("After the sunset.")).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("shows a picture with words as long as they take to read", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    const words = { place: "bottom", text: "a".repeat(120) } as const;
+    const text = story("s2", "After the sunset.", 300);
+    memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words), text]);
+    await renderStories(memory);
+    await screen.findByTestId("story-image-bytes");
+    await act(async () => jest.advanceTimersByTime(7_199));
+    expect(screen.queryByText("After the sunset.")).toBeNull();
+    await act(async () => jest.advanceTimersByTime(1));
     expect(screen.getByText("After the sunset.")).toBeOnTheScreen();
   } finally {
     jest.useRealTimers();

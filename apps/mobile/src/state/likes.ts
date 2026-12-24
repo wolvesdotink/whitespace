@@ -1,8 +1,10 @@
-// The one place that knows whether this account likes a post. Every screen
-// that shows a post reads it here and asks it to change; nothing else calls
-// the hub for it. It holds the liker's own yes or no, never a number.
+// The one place that knows whether this account likes a post or a story.
+// Every screen that shows one reads it here and asks it to change. It holds
+// the liker's own yes or no, never a number. What it says of a post holds for
+// a story too, unless it names stories.
 
-import { type AccountApi, MAX_LIKES_READ } from "../session/controller";
+import type { MessageId } from "@whitespace/i18n";
+import { type AccountApi, MAX_LIKES_READ, type Outcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { Announcer } from "./announcer";
 
@@ -30,22 +32,50 @@ export type LikeState =
 
 const LOADING: LikeState = { kind: "loading" };
 
-/**
- * The sentence for why a like failed, under the post and announced. The
- * likes routes answer 410 `account_deleted` only about the signer, never
- * about the post's author, whose deletion is a 404: so under another
- * account's post the sentence names the person's own account.
- */
-export function likeMessageOf(problem: Problem): ReturnType<typeof messageOf> {
-  return problem.kind === "account_deleted" ? { id: "like.accountDeleted" } : messageOf(problem);
-}
+/** Where a store reads and changes likes, and of what they are. */
+export type LikeSource = {
+  readonly what: "post" | "story";
+  /**
+   * Whether the account likes each of 1 to 50 `ids`. One that the answer
+   * leaves out is not known. `again` says that the person asked for it.
+   */
+  readonly read: (
+    ids: readonly string[],
+    again: boolean,
+  ) => Promise<Outcome<ReadonlyMap<string, boolean>>>;
+  readonly set: (id: string, on: boolean) => Promise<Outcome<null>>;
+};
+
+/** The likes of posts, which the hub is asked for by their ids. */
+export const postLikes = (api: AccountApi): LikeSource => ({
+  what: "post",
+  read: (ids) => api.readLikes(ids),
+  set: (id, on) => api.setLike(id, on),
+});
+
+const WORDS = {
+  post: {
+    checking: "like.checking",
+    unread: "like.unread",
+    added: "like.added",
+    gone: "like.gone",
+    notAllowed: "like.notAllowed",
+  },
+  story: {
+    checking: "storyLike.checking",
+    unread: "storyLike.unread",
+    added: "storyLike.added",
+    gone: "storyLike.gone",
+    notAllowed: "storyLike.notAllowed",
+  },
+} as const satisfies Record<LikeSource["what"], Record<string, MessageId>>;
 
 /**
  * Problems after which the hub did not change the like: it refused the
  * request before acting on it. After any other, such as a lost answer, the
  * request may have arrived.
  */
-function refusedForSure(problem: Problem): boolean {
+export function refusedForSure(problem: Problem): boolean {
   switch (problem.kind) {
     case "unreachable":
     case "server":
@@ -74,7 +104,9 @@ function refusedForSure(problem: Problem): boolean {
  * saw last, and no request undoes a later tap.
  */
 export class LikeStore {
-  readonly #api: AccountApi;
+  /** What the control says and the store announces of the likes of this kind. */
+  readonly words: (typeof WORDS)[LikeSource["what"]];
+  readonly #source: LikeSource;
   readonly #announcer: Announcer;
   readonly #entries = new Map<string, LikeState>();
   /** The posts each screen shows, by the screen's token. */
@@ -84,9 +116,21 @@ export class LikeStore {
   readonly #listeners = new Set<() => void>();
   readonly #goneListeners = new Set<(postId: string) => void>();
 
-  constructor(api: AccountApi, announcer: Announcer) {
-    this.#api = api;
+  constructor(source: LikeSource, announcer: Announcer) {
+    this.words = WORDS[source.what];
+    this.#source = source;
     this.#announcer = announcer;
+  }
+
+  /**
+   * The sentence for why a like failed, under the post and announced. The
+   * likes routes answer 410 `account_deleted` only about the signer, never
+   * about the post's author, whose deletion is a 404: so under another
+   * account's post the sentence names the person's own account.
+   */
+  messageOf(problem: Problem): ReturnType<typeof messageOf> {
+    if (problem.kind === "account_deleted") return { id: "like.accountDeleted" };
+    return problem.kind === "like_not_allowed" ? { id: this.words.notAllowed } : messageOf(problem);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -142,10 +186,10 @@ export class LikeStore {
     const unread = [...this.#entries]
       .filter(([, state]) => state.kind === "unread")
       .map(([id]) => id);
-    return this.#read(unread);
+    return this.#read(unread, true);
   }
 
-  async #read(postIds: readonly string[]): Promise<void> {
+  async #read(postIds: readonly string[], again = false): Promise<void> {
     if (postIds.length === 0) return;
     // A fresh object per read, so an answer only lands on the entry it was
     // asked for, not on one a later read made after this one was let go.
@@ -162,7 +206,7 @@ export class LikeStore {
     }
     await Promise.all(
       batches.map(async (batch) => {
-        const answer = await this.#api.readLikes(batch);
+        const answer = await this.#source.read(batch, again);
         let changed = false;
         for (const id of batch) {
           if (this.#entries.get(id) !== marks.get(id)) continue;
@@ -233,7 +277,7 @@ export class LikeStore {
     value: boolean,
   ): Promise<void> {
     this.#set(postId, { ...state, sending: value });
-    const answer = await this.#api.setLike(postId, value);
+    const answer = await this.#source.set(postId, value);
     const now = this.get(postId);
     // Only `#send` sets `sending`, and only one runs per post.
     if (now.kind !== "ready") return;
@@ -244,10 +288,10 @@ export class LikeStore {
         return;
       }
       this.#set(postId, held);
-      this.#announcer.say(value ? "like.added" : "like.removed");
-    } else if (answer.problem.kind === "post_gone") {
+      this.#announcer.say(value ? this.words.added : "like.removed");
+    } else if (answer.problem.kind === "post_gone" || answer.problem.kind === "story_gone") {
       this.#set(postId, { kind: "gone" });
-      this.#announcer.say("like.gone");
+      this.#announcer.say(this.words.gone);
       for (const listener of this.#goneListeners) listener(postId);
     } else {
       const { problem } = answer;
@@ -260,7 +304,7 @@ export class LikeStore {
           ? { ...now, on: now.held ?? now.on, sending: null, problem }
           : { ...now, held: null, sending: null, problem },
       );
-      const { id, values } = likeMessageOf(problem);
+      const { id, values } = this.messageOf(problem);
       this.#announcer.say(id, values);
     }
     if (!this.#watchers.has(postId)) this.#forget(postId);

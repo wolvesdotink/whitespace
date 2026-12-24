@@ -7,7 +7,7 @@ import type { Outcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { Announcer } from "../state/announcer";
-import { LikeStore } from "../state/likes";
+import { LikeStore, postLikes } from "../state/likes";
 import { deferred, memoryApi, OWN, refused, textPost } from "../testing/memoryApi";
 
 const B = "b".repeat(32);
@@ -26,7 +26,7 @@ function world(count = 3, liked: string[] = []) {
 function setup(count = 3, liked: string[] = []) {
   const memory = memoryApi(world(count, liked));
   const announcer = new Announcer();
-  const store = new LikeStore(memory.api, announcer);
+  const store = new LikeStore(postLikes(memory.api), announcer);
   const said = () => announcer.getSnapshot()?.message;
   return { memory, store, announcer, said };
 }

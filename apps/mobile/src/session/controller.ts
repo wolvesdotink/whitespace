@@ -48,6 +48,7 @@ import type {
   SignedComment,
   SignedStory,
   SignInResult,
+  StoryWords,
   TermsRead,
   ViewerState,
   Voice,
@@ -420,12 +421,16 @@ export type TextStoryContent = {
 export type ImageStoryContent = {
   readonly kind: "image";
   readonly image: PostImage;
+  /** What its author laid over the picture. */
+  readonly words: StoryWords | null;
 };
 
 /** The content of a video story, played as a video of a post is. */
 export type VideoStoryContent = {
   readonly kind: "video";
   readonly recording: PostRecording;
+  /** As over a picture. */
+  readonly words: StoryWords | null;
 };
 
 /** What a verified story shows: a text card, one image or one video. */
@@ -443,6 +448,8 @@ export type Story = {
   readonly language: string | null;
   /** Whether its author signed it as advertising (posts protocol section 13). */
   readonly paidPartnership: boolean;
+  /** The account it mentions, or `null`, also once the name was taken out. */
+  readonly mentioned: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
   readonly publishedAt: number;
   /** When it ends: `publishedAt` plus 86400 seconds (section 8.1). */
@@ -535,8 +542,12 @@ export type AbandonRun = Pick<AbandonOptions, "pending" | "save" | "signal">;
 
 /** What a run of a story needs beyond its photo or video and what the session holds. */
 type MediaStoryRun = {
+  /** What lies over the picture, as the person typed it, or nothing if that is empty after construction. */
+  readonly words: StoryWords;
   readonly language: string | null;
   readonly paidPartnership: boolean;
+  /** The account it mentions, or `null`. */
+  readonly mention: string | null;
   /** The organisation it is by, or `null` for the person. */
   readonly organisation: string | null;
   /** What the run before of the same story returned, or null for a new story. */
@@ -769,6 +780,22 @@ export interface AccountApi extends BlocksApi {
     cursor: string | null,
     organisation?: string,
   ): Promise<Outcome<LikersPage | null>>;
+  /** One page of the ids of the live stories this account likes. It names no story to the hub. */
+  readLikedStories(
+    cursor: string | null,
+  ): Promise<Outcome<{ readonly ids: readonly string[]; readonly nextCursor: string | null }>>;
+  /**
+   * Likes a story, or takes the like back. Doing it twice changes nothing. A
+   * story that ended, or that this account does not read, is the problem
+   * `story_gone`.
+   */
+  setStoryLike(storyId: string, on: boolean): Promise<Outcome<null>>;
+  /** `readLikers` of a live story; `null` also once it ended. */
+  readStoryLikers(
+    storyId: string,
+    cursor: string | null,
+    organisation?: string,
+  ): Promise<Outcome<LikersPage | null>>;
   /**
    * Tells the hub that this device showed 1 to 50 posts or stories. The hub
    * adds to their numbers what counts and answers alike whatever did.
@@ -907,13 +934,14 @@ export interface AccountApi extends BlocksApi {
    * device clock, or one of `organisation` with its voice key, as a post by
    * it is signed. The text goes through the text construction of the posts
    * protocol first, and the client core runs the hub's publish rule before
-   * it signs.
+   * it signs. `mention` is the account it mentions.
    */
   signStory(
     text: string,
     language: string | null,
     paidPartnership: boolean,
     organisation: string | null,
+    mention: string | null,
   ): Promise<Outcome<SignedStory>>;
   /**
    * Sends a signed story. Sending the same signed story again converges at
@@ -946,6 +974,12 @@ export interface AccountApi extends BlocksApi {
   ): Promise<Outcome<{ readonly account: string | null } | null>>;
   /** Deletes a story by id, one of the account's or of `organisation`, as `deletePost` does. */
   deleteStory(storyId: string, organisation?: string): Promise<Outcome<null>>;
+  /**
+   * Takes this account's name out of a story that mentions it, for good.
+   * Doing it twice changes nothing, and the hub answers alike for a story
+   * that does not mention the account.
+   */
+  endStoryMention(storyId: string): Promise<Outcome<null>>;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -2594,18 +2628,27 @@ export class SessionController {
     };
     /** Runs `send`, or refuses words over the byte limit, for which it is `null`. */
     const publishMediaStory = async (
-      { language, paidPartnership, organisation, resumable, signal, onProgress }: MediaStoryRun,
+      run: MediaStoryRun,
       medium: "photo" | "video",
       send:
         | ((options: Omit<ImageStoryOptions, "image" | "bytes">) => Promise<MediaStoryResult>)
         | null,
     ): Promise<MediaStoryOutcome> => {
+      const { language, paidPartnership, organisation, resumable, signal, onProgress } = run;
+      const { mention } = run;
+      const words = { ...run.words, text: constructText(run.words.text) };
       const session = this.#session;
       if (!live() || session === undefined || session.accountText !== account) {
         return { kind: "aborted", resumable };
       }
       if (send === null) {
         return { kind: "refused", problem: { kind: "story_text", code: "too_long" }, resumable };
+      }
+      const fault = words.text === "" ? null : crypto.storyWordsFault(words);
+      if (fault !== null) {
+        // The core refuses words over its byte limit as malformed.
+        const code = isPostTextCode(fault) ? fault : "too_long";
+        return { kind: "refused", problem: { kind: "story_words", code }, resumable };
       }
       try {
         const result = await send({
@@ -2618,6 +2661,8 @@ export class SessionController {
           organisation,
           ...(language !== null && { language }),
           paidPartnership,
+          ...(words.text !== "" && { words }),
+          ...(mention !== null && { mention }),
           ...(resumable !== null && { resumable }),
           signal,
           onProgress,
@@ -3145,7 +3190,7 @@ export class SessionController {
         const floor = (live() ? this.#othersPins?.clockFloor : undefined) ?? time;
         return Math.max(time, floor);
       },
-      signStory: async (text, language, paidPartnership, organisation) => {
+      signStory: async (text, language, paidPartnership, organisation, mention) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
           return { ok: false, problem: { kind: "unexpected" } };
@@ -3165,6 +3210,7 @@ export class SessionController {
           const story = by.session.signStory(constructed, {
             ...(language !== null && { language }),
             paidPartnership,
+            ...(mention !== null && { mention }),
             createdAt: by.createdAt,
           });
           return { ok: true, value: story };
@@ -3242,6 +3288,12 @@ export class SessionController {
           }),
           "story_not_found",
         ),
+      endStoryMention: async (storyId) => {
+        const answer = await env.core.endStoryMention({ client: hub, storyId });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
       readComments: async (postId, cursor, signal) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         return this.#readComments(
@@ -3475,18 +3527,40 @@ export class SessionController {
           }
           return { ok: false, problem: problemOf(error, "signed") };
         }
-        const page = checkedAccounts(answer.data);
-        const total: unknown = answer.data.total;
-        if (
-          answer.data.post_id !== postId ||
-          !page.ok ||
-          typeof total !== "number" ||
-          !Number.isSafeInteger(total) ||
-          total < 0
-        ) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
-        return { ok: true, value: { total, ...page.value } };
+        return checkedLikers(answer.data, answer.data.post_id === postId);
+      },
+      readLikedStories: async (cursor) => {
+        const query = cursor === null ? {} : { cursor };
+        const answer = await hub.get("/social/story-likes", { query });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const { story_ids: ids, next_cursor: nextCursor = null } = answer.data;
+        return Array.isArray(ids) && ids.every(isPostId)
+          ? { ok: true, value: { ids, nextCursor } }
+          : { ok: false, problem: { kind: "unexpected" } };
+      },
+      setStoryLike: async (storyId, on) => {
+        if (!isPostId(storyId)) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { path: { story_id: storyId } };
+        const answer = on
+          ? await hub.put("/social/story-likes/{story_id}", options)
+          : await hub.delete("/social/story-likes/{story_id}", options);
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readStoryLikers: async (storyId, cursor, organisation) => {
+        if (!isPostId(storyId)) return { ok: true, value: null };
+        const answer = await hub.get("/social/story-likes/{story_id}/likers", {
+          path: { story_id: storyId },
+          query: { ...(cursor !== null && { cursor }), ...(organisation && { organisation }) },
+        });
+        if (answer.ok) return checkedLikers(answer.data, answer.data.story_id === storyId);
+        const { error } = answer;
+        const outside = error.kind === "problem" && error.is("organisation_not_found");
+        const problem = problemOf(error, "signed");
+        return outside || problem.kind === "story_gone"
+          ? { ok: true, value: null }
+          : { ok: false, problem };
       },
       preparePost: (post, from) => {
         const blocks: DraftBlock[] = [];
@@ -3986,12 +4060,13 @@ export class SessionController {
       const addresses = lookupOf(viewer);
       const stories = list.stories
         .map((shown): Story => {
-          const { content } = shown.story;
+          const { content, words } = shown.story;
           const { displayHints: hints, playback } = shown;
           let storyContent: StoryContent;
           if (content.kind === "image") {
             storyContent = {
               kind: "image",
+              words,
               image: {
                 account: shown.story.accountText,
                 original: content.imageOriginal,
@@ -4024,7 +4099,7 @@ export class SessionController {
                   ),
               },
             );
-            storyContent = { kind: "video", recording };
+            storyContent = { kind: "video", recording, words };
           } else {
             storyContent = { kind: "text", text: content.text };
           }
@@ -4034,6 +4109,7 @@ export class SessionController {
             content: storyContent,
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
+            mentioned: shown.story.mentioned,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
           };
@@ -4771,6 +4847,18 @@ export type SeenKind = "posts" | "stories";
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */
 export const MAX_LIKES_READ = 50;
+
+/** A page of who likes a post or a story, if it is the answer about the one asked for. */
+function checkedLikers(
+  data: Parameters<typeof checkedAccounts>[0] & { readonly total?: unknown },
+  asked: boolean,
+): Outcome<LikersPage> {
+  const page = checkedAccounts(data);
+  const { total } = data;
+  return asked && page.ok && typeof total === "number" && Number.isSafeInteger(total) && total >= 0
+    ? { ok: true, value: { total, ...page.value } }
+    : { ok: false, problem: { kind: "unexpected" } };
+}
 
 /** A page of accounts the hub served, if each entry names an account id. */
 function checkedAccounts(page: {

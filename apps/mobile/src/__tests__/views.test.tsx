@@ -35,6 +35,7 @@ const story = (n: number, account: string): Story => ({
   content: { kind: "text", text: `Story ${n}.` },
   language: "en",
   paidPartnership: false,
+  mentioned: null,
   publishedAt: NOW - 60,
   expiresAt: NOW - 60 + 86_400,
 });
@@ -215,7 +216,7 @@ describe("what counts as seen", () => {
     const failing = {
       ...first,
       id: id(23),
-      content: { kind: "image" as const, image: photo("c1") },
+      content: { kind: "image" as const, image: photo("c1"), words: null },
     };
     memory.world.stories.set(B, [first, failing]);
     memory.world.images.set("c1", { kind: "failed", failure: "unreachable" });
@@ -254,13 +255,18 @@ describe("the own numbers", () => {
     expect(screen.queryByTestId("own-views")).toBeNull();
   });
 
-  it("stand under the own story, which is not reported, and under nobody else's", async () => {
+  it("stand under each own story, which is not reported, and under nobody else's", async () => {
     const memory = world();
+    memory.world.stories.set(OWN, [story(29, OWN), story(30, OWN)]);
+    memory.world.views.set(id(30), 5);
     await renderScreens(memory.api, {
       index: () => <StoriesScreen api={memory.api} account={OWN} />,
     });
     expect(await screen.findByText("1 view.")).toBeOnTheScreen();
     expect(screen.getByText(en["views.private"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+    expect(await screen.findByText("5 views.")).toBeOnTheScreen();
+    expect(screen.queryByText("1 view.")).toBeNull();
     expect(await flushed(memory)).toEqual([]);
     const failed = world();
     failed.queue("readOwnViews", refused({ kind: "unreachable" }));

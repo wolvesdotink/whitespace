@@ -145,6 +145,17 @@ it("asks until the hub has checked a video, says so once, and counts no ask as a
   expect(await took).toBe(true);
 });
 
+it("mentions one person in a photo story, and nobody in the text that comes after it", async () => {
+  const { store, memory, publish } = setup();
+  const mention = { account: "b".repeat(32), name: "Aurelia", handle: "aurelia" };
+  store.setText("Fog.");
+  store.setMention(mention);
+  await store.addPhoto(hill);
+  expect(await publish()).toBe(true);
+  expect(memory.world.stories.get(OWN)).toMatchObject([{ mentioned: mention.account }]);
+  expect(store.getSnapshot()).toMatchObject({ kind: "text", text: "Fog.", mention: null });
+});
+
 it.each<[string, Problem, boolean, string | null, boolean]>([
   ["a failure the hub may have published under", { kind: "unexpected" }, true, "story-1", true],
   ["a clock the hub refuses", { kind: "clock" }, true, "story-1", false],
@@ -171,6 +182,11 @@ it.each<[string, (store: StoryDraftStore) => void, string]>([
   ["description", (store) => store.setAltText("Another hill."), "photo"],
   ["language", (store) => store.setLanguage("de"), "photo"],
   ["label", (store) => store.setPaidPartnership(true), "photo"],
+  [
+    "mention",
+    (store) => store.setMention({ account: "b".repeat(32), name: "Aurelia", handle: "aurelia" }),
+    "photo",
+  ],
   ["photo", (store) => store.removeMedia(), "text"],
 ])(
   "a change of the %s after signing ends the wait, and warns until another story is signed",

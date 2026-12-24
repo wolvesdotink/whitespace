@@ -564,13 +564,14 @@ pub(super) async fn get_case_story(
     )
     .await?;
     let author = author.map(|author| hex(author.as_bytes()));
-    let Some(held) = held else {
+    let Some((held, mention)) = held else {
         return Ok(Json(CaseStory {
             author,
             state: CaseStoryState::Gone,
             story: None,
             record: None,
             manifest: None,
+            mention: None,
             delisted: Vec::new(),
             derivations: Vec::new(),
             directory: CaseDirectory::default(),
@@ -597,6 +598,7 @@ pub(super) async fn get_case_story(
         story: Some(base64(&held.envelope)),
         record: Some(base64(&held.record)),
         manifest,
+        mention: mention.as_deref().map(base64),
         delisted,
         derivations,
         directory,

@@ -25,7 +25,7 @@ use ws_core::{
     SignedRequest, ViewCounts, asked_ids, limited, reading_account, seen_ids,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
-use ws_protocol::story::SignedStory;
+use ws_protocol::story::{MentionOpening, SignedStory};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::bodies::{
@@ -37,11 +37,11 @@ use crate::store::{self, Outcome, Served};
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// project and the member names.
+/// project, the opening of a mention and the member names.
 pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN
     .div_ceil(3)
     .saturating_mul(4)
-    .saturating_add(128);
+    .saturating_add(256);
 
 /// The routes, with their rate limit classes: a publication and a deletion
 /// spend the budget of posts, `post_write`, since each verifies a signature
@@ -56,6 +56,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(put_story, delete_story),
         ))
         .routes(limited(LimitClass::PostWrite, routes!(delete_story_page)))
+        .routes(limited(
+            LimitClass::PostWrite,
+            routes!(delete_story_mention),
+        ))
         .routes(limited(LimitClass::PostRead, routes!(account_stories)))
         .routes(limited(LimitClass::Feed, routes!(following_stories)))
         .routes(limited(LimitClass::AccountRead, routes!(project_stories)))
@@ -188,6 +192,9 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// and admins ask. One sent while the project is private is for its members
 /// alone, also once the project is public. A retry that names another project,
 /// or none, changes nothing: the story stays where its first publication put it.
+/// A story signed with a mention comes with its opening in `mention`, which the
+/// hub serves beside the story until the mentioned person takes their name out;
+/// a retry does not put it back.
 /// For a text story, the hub checks the
 /// publish rule of the text. For an image or a video story, the manifest
 /// must already be published (`PUT /media/manifests/{id}`), must have an
@@ -263,6 +270,10 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            deleted and is never published again. `page_not_public`: the website \
                            of the organisation the story names is not verified, a moderator \
                            removed its page, or none of its owners has an open account. \
+                           `mention_refused`: the story cannot mention this account, which \
+                           is the story's own, no person with an open account, not in the \
+                           private project the story is for, or in a block with whoever \
+                           publishes. The answer does not say which. \
                            `media_not_scanned`: the hub \
                            holds no pixel size for the image or the poster, or has not finished \
                            with the video.",
@@ -316,11 +327,20 @@ async fn put_story(
 ) -> Result<Response, Failure> {
     let story_id = path_story_id(story_id)?;
     nothing_else(!signed.query_pairs().is_empty(), &[])?;
-    let body: NewStory = serde_json::from_slice(signed.body())
-        .map_err(|_| malformed("The body is not a JSON object with only a story and a project."))?;
+    let body: NewStory = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a JSON object with only a story, a project and a mention.")
+    })?;
     let project = body
         .project
         .map(|id| path_account(Ok(Path(id))))
+        .transpose()?;
+    let mention = body
+        .mention
+        .map(|opening| {
+            let bytes = URL_SAFE_NO_PAD.decode(opening).ok();
+            bytes.and_then(|bytes| MentionOpening::from_bytes(&bytes).ok())
+        })
+        .map(|opening| opening.ok_or_else(|| malformed("mention is not 48 bytes in base64url.")))
         .transpose()?;
     let envelope = URL_SAFE_NO_PAD
         .decode(&body.story)
@@ -344,6 +364,7 @@ async fn put_story(
         &signed,
         &story,
         project,
+        mention.as_ref(),
     )
     .await?;
     let (status, record) = match outcome {
@@ -483,6 +504,37 @@ async fn delete_story_page(
     let project = path_account(Ok(Path(project)))?;
     for_organisation(&signed)?;
     store::take_off(&state, standing(&state)?, &signed, &story_id, &project).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Take your name out of a story.
+///
+/// The person the story mentions takes their name out of it, for good, and the
+/// hub forgets it: the story stays, and names nobody. Also while a moderation
+/// case about the story is open. Nobody is told, its author included.
+/// Idempotent: 204 also for a story that does not mention the caller and for an
+/// id no story has, so the answer tells nothing of a story.
+#[utoipa::path(
+    delete,
+    path = "/{story_id}/mention",
+    tag = "stories",
+    params(("story_id" = String, Path, description = "The story id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The story does not mention the caller."),
+        (status = 400, description = "`malformed`: the story id does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn delete_story_mention(
+    State(state): State<AppState>,
+    story_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let story_id = path_story_id(story_id)?;
+    nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
+    store::end_mention(state.pool(), &signed.caller().account(), &story_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -854,6 +906,7 @@ fn story_view(served: &Served) -> StoryView {
         publication: b64(&served.record),
         project: served.story.project.map(|id| hex(id.as_bytes())),
         taken_off: served.story.taken_off,
+        mention: served.mention.as_deref().map(b64),
         manifest: served.story.manifest.as_ref().map(|m| b64(&m.envelope)),
         display_hints: served
             .hints

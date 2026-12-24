@@ -15,10 +15,10 @@ use ws_core::{
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
     KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, RequestRemoved, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, WebsiteUnproven, parse_hex,
+    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
+    SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 use crate::activity::Known;
 use crate::error::{Failure, loggable};
@@ -345,6 +345,40 @@ async fn told(
         return Ok(vec![(account, subject)]);
     }
     Ok(owners.into_iter().map(|owner| (owner, of_owners)).collect())
+}
+
+/// An event after which a story can mention somebody else than before.
+pub(crate) trait OfMention: Event {
+    fn story(&self) -> Option<ContentId>;
+}
+
+impl OfMention for StoryMentionChanged {
+    fn story(&self) -> Option<ContentId> {
+        self.story()
+    }
+}
+
+impl OfMention for StoryEnded {
+    fn story(&self) -> Option<ContentId> {
+        self.story()
+    }
+}
+
+/// The handler `name` of `E`: whoever the story mentions now has its
+/// notification, and nobody else has one, whatever the order in which the
+/// events of one story arrive. See [`store::follow_mention`].
+pub(crate) fn follow_mention<E: OfMention>(name: &'static str) -> Subscription {
+    Subscription::new(name, |state: AppState, delivery: Delivery<E>| async move {
+        let story = delivery.event.story().ok_or("the event names no story")?;
+        let standing = state.account_standing();
+        let standing = standing.ok_or("the handler state has no account standing")?;
+        let stories = state.published_stories();
+        let stories = stories.ok_or("the handler state has no stories")?;
+        let made_at = delivery.occurred_at.unix_timestamp();
+        store::follow_mention(state.pool(), standing, stories, &story, made_at)
+            .await
+            .map_err(|failure| handler_error(&failure))
+    })
 }
 
 /// The handler of `identity.account_keys_changed`: marks the account's

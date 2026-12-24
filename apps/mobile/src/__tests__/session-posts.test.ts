@@ -456,7 +456,7 @@ describe("a post by an organisation", () => {
       pending: { organisation: B, post: null },
     });
     expect(hub.count("GET /identity/key-shares")).toBe(1);
-    expect(await api.signStory("Dusk", null, false, B)).toEqual({
+    expect(await api.signStory("Dusk", null, false, B, null)).toEqual({
       ok: false,
       problem: { kind: "voice", why: "key" },
     });
@@ -748,9 +748,29 @@ describe("a post by an organisation", () => {
     }
   });
 
+  it("goes nowhere as a story that the hub lets nobody mention that account in", async () => {
+    const { hub, api } = await signedIn();
+    const signed = await api.signStory("Dusk", null, false, null, B);
+    if (!signed.ok) throw new Error(signed.problem.kind);
+    hub.queue("PUT /stories/{post_id}", problem(409, "mention_refused"));
+    expect(await api.publishStory(signed.value, null, new AbortController().signal)).toEqual({
+      ok: false,
+      problem: { kind: "mention_refused" },
+    });
+  });
+
+  it("loses the name of the account that takes it out, by a signed request", async () => {
+    const { hub, api } = await signedIn();
+    const route = "DELETE /stories/{post_id}/mention";
+    hub.queue(route, { status: 204, body: null }, problem(503, "unavailable"));
+    expect(await api.endStoryMention(IMAGE_POST_ID)).toEqual({ ok: true, value: null });
+    expect(hub.requests.at(-1)).toMatchObject({ method: "DELETE", signed: true });
+    expect(await api.endStoryMention(IMAGE_POST_ID)).toMatchObject({ ok: false });
+  });
+
   it("goes nowhere as a story whose key ended after this device signed it", async () => {
     const { hub, api } = await signedIn();
-    const signed = await api.signStory("Dusk", null, false, null);
+    const signed = await api.signStory("Dusk", null, false, null, null);
     if (!signed.ok) throw new Error(signed.problem.kind);
     hub.queue("PUT /stories/{post_id}", problem(403, "wrong_signer"));
     expect(await api.publishStory(signed.value, B, new AbortController().signal)).toEqual({

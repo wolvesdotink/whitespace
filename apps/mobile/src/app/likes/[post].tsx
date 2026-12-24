@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from "expo-router";
 import { AccountNeeded } from "../../components/AccountNeeded";
 import { pageIdOf } from "../../members/api";
-import { PostLikes } from "../../organisations/PostLikes";
+import { VoiceNumbers } from "../../organisations/VoiceNumbers";
 import { PeopleList } from "../../people/PeopleList";
 import { useLeave } from "../../people/useLeave";
 import { useAccountApi } from "../../session/SessionProvider";
@@ -22,7 +22,7 @@ export default function LikersRoute() {
   const organisation = pageIdOf(params.organisation);
   if (organisation !== undefined) {
     const key = `${api.account}/${organisation}/${post}`;
-    return <PostLikes key={key} api={api} post={post} organisation={organisation} />;
+    return <VoiceNumbers key={key} api={api} kind="posts" id={post} organisation={organisation} />;
   }
   return <PeopleList key={`${api.account}/${post}`} api={api} list="likers" post={post} />;
 }

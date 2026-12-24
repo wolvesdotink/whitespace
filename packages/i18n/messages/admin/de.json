@@ -374,6 +374,8 @@
   "case.post_unverified": "Der Beitrag, den der Hub geschickt hat, lässt sich nicht als Beitrag dieses Kontos prüfen und wird daher nicht gezeigt.",
   "case.story": "Die gemeldete Story",
   "case.story_text": "Text der Story",
+  "case.story_words": "Text über dem Bild",
+  "case.story_mention": "{account, select, gone {Die Story hat ein Konto erwähnt. Der Name ist weg: Die Person hat ihn entfernt, eine Blockierung hat begonnen, oder ihr Konto wurde gelöscht.} other {Erwähnt das Konto: {account}}}",
   "case.story_times": "Veröffentlicht {published}. Ende: {ends}.",
   "case.story_state": "{state, select, live {Als diese Seite sie gelesen hat, war die Story zu sehen: Alle können sie bis zu ihrem Ende sehen.} withheld {Als diese Seite sie gelesen hat, hielt eine Entfernung die Story zurück: Der Hub liefert sie nur über ihren Fall dem Team.} ended {Als diese Seite sie gelesen hat, war die Story zu Ende: Der Hub liefert sie nur über ihren Fall dem Team.} deleted {Als diese Seite sie gelesen hat, hatte die verfassende Person die Story gelöscht. Der Hub behält sie nur für diesen Fall: Ohne Entfernung löscht er sie bald nach der Entscheidung, außer eine Beschwerde ist offen.} other {Als diese Seite sie gelesen hat, nannte der Hub einen Stand der Story, den diese Version nicht kennt.}}",
   "case.story_unverified": "Die Story, die der Hub geschickt hat, lässt sich nicht als Story dieses Kontos prüfen und wird daher nicht gezeigt.",

@@ -26,7 +26,7 @@ use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
 use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
-use common::{Reply, database_url, get, run_outbox};
+use common::{Reply, database_url, get, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::STORAGE_PATH;
@@ -117,6 +117,8 @@ struct Filled {
     /// Every needle the scan searches for, by what it is.
     needles: BTreeMap<String, String>,
     post_ids: Vec<String>,
+    /// The other account's story that mentions the deleted one.
+    mentioning: String,
 }
 
 /// The rows of a direct chat of two devices of `gone` with `other`. They
@@ -268,6 +270,11 @@ async fn fill(setup: &Setup) -> Filled {
         &setup.call(&gone, "DELETE", &path).await,
         StatusCode::NO_CONTENT,
     );
+    // A live story of the other account that mentions the deleted one.
+    let (naming, opening) = stories::naming(&other, now().as_secs(), gone.account);
+    let sent = json!({ "mention": opening });
+    let reply = stories::put_with(setup, &other, &naming, sent).await;
+    assert_status(&reply, StatusCode::CREATED);
     // A key package of its device. The row stands in for a real one, which
     // only an MLS client can make.
     sqlx::query(
@@ -368,6 +375,7 @@ async fn fill(setup: &Setup) -> Filled {
         other,
         needles,
         post_ids: vec![kept, deleted],
+        mentioning: stories::id(&naming),
     }
 }
 
@@ -656,6 +664,7 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         other,
         needles,
         post_ids,
+        ..
     } = &filled;
     // The other account reads the deleted account's photo, and a metering
     // step charges the bytes to the deleted account, its only holder.
@@ -1143,6 +1152,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("comments", "deleted_comment"),
         ("stories", "story"),
         ("stories", "deleted_story"),
+        ("stories", "story_mention"),
         ("moderation", "report"),
         ("notifications", "notification"),
         ("payments", "recipient"),
@@ -1170,6 +1180,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         json!({"kind": "report_decided", "report_id": "0d".repeat(16)}),
         json!({"kind": "followed", "account": hex(filled.other.account.as_bytes())}),
         json!({"kind": "post_commented", "post_id": filled.post_ids[0]}),
+        json!({"kind": "story_mentioned", "story_id": filled.mentioning}),
     ];
     assert_eq!(notifications, about.iter().map(Value::to_string).collect());
     // The direct chat, with whom, and both devices that have a leaf in it.

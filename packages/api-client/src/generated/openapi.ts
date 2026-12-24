@@ -2621,22 +2621,22 @@ export interface paths {
          *     they are an editor, an admin or an owner. Everybody who may read it reads
          *     the same list, and the hub does not record who did.
          *
-         *     Newest first, 100 a page: what was done to the caller or decided about
+         *     Newest first, 110 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
-         *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
+         *     `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_announced`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
          *     Those from `comment_not_published` to `terms_signed` are left out while the
-         *     comments, the follow, the invitation, the ownership, the announcement, the
-         *     role or the request do not stand, a follow, an invitation and a request that
+         *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
+         *     role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
          *     other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -5308,6 +5308,9 @@ export interface paths {
          *     and admins ask. One sent while the project is private is for its members
          *     alone, also once the project is public. A retry that names another project,
          *     or none, changes nothing: the story stays where its first publication put it.
+         *     A story signed with a mention comes with its opening in `mention`, which the
+         *     hub serves beside the story until the mentioned person takes their name out;
+         *     a retry does not put it back.
          *     For a text story, the hub checks the
          *     publish rule of the text. For an image or a video story, the manifest
          *     must already be published (`PUT /media/manifests/{id}`), must have an
@@ -5336,6 +5339,30 @@ export interface paths {
          *     organisation, whoever published it.
          */
         delete: operations["delete_story"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/{story_id}/mention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take your name out of a story.
+         * @description The person the story mentions takes their name out of it, for good, and the
+         *     hub forgets it: the story stays, and names nobody. Also while a moderation
+         *     case about the story is open. Nobody is told, its author included.
+         *     Idempotent: 204 also for a story that does not mention the caller and for an
+         *     id no story has, so the answer tells nothing of a story.
+         */
+        delete: operations["delete_story_mention"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5474,6 +5501,21 @@ export interface components {
             comment_id: string;
             /** @enum {string} */
             kind: "comment_decided";
+        } | {
+            /**
+             * @description Whose story it is, 32 lowercase hex digits. Absent in the account
+             *     export.
+             */
+            account?: string | null;
+            /** @enum {string} */
+            kind: "story_mentioned";
+            /**
+             * @description The project the story is in, 32 lowercase hex digits. Absent for one
+             *     on its account's page, and in the account export.
+             */
+            project?: string | null;
+            /** @description The story id, 66 lowercase hex digits. */
+            story_id: string;
         } | {
             /** @description The follower, 32 lowercase hex digits. */
             account: string;
@@ -6029,6 +6071,12 @@ export interface components {
              *     padding, null for a text story and when gone.
              */
             manifest?: string | null;
+            /**
+             * @description The opening of the story's mention in base64url without padding, as
+             *     `GET /stories/by-account/{account}` serves it. Absent for a story
+             *     without one and once the mentioned person took their name out.
+             */
+            mention?: string;
             /** @description The publication record in base64url without padding, null when gone. */
             record?: string | null;
             /** @description Whether the hub serves the story now. */
@@ -8535,6 +8583,12 @@ export interface components {
         };
         /** @description A story to publish. */
         NewStory: {
+            /**
+             * @description For a story signed with a mention, its opening (section 7.6 of
+             *     docs/protocol/stories.md): the 16 bytes of the mentioned account's id
+             *     and the 32 of the opening key, in base64url without padding.
+             */
+            mention?: string | null;
             /**
              * @description The project to show it in, 32 lowercase hex digits. Without it the story
              *     is on its account's page.
@@ -11129,6 +11183,12 @@ export interface components {
              *     padding, or null for a text story.
              */
             manifest?: string | null;
+            /**
+             * @description The opening of the story's mention, as the author's app sent it. Absent
+             *     for a story without one, and once the name was taken out of it: a viewer
+             *     says nothing about either.
+             */
+            mention?: string;
             /**
              * @description The project the story is in, 32 lowercase hex digits. Absent for one on
              *     its account's page.
@@ -26233,7 +26293,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -26316,6 +26376,48 @@ export interface operations {
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_story_mention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The story id, 66 lowercase hex digits. */
+                story_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The story does not mention the caller. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the story id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

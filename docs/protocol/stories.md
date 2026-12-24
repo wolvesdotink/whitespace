@@ -194,15 +194,15 @@ A viewer that verified a story with a mention, by section 9:
 1. Computes the commitment from the opening the hub gave. If it matches, the viewer shows the name the account has now, as a link to its page, outside the words.
 2. Without an opening, or with one of another length or that does not match, it shows the story without a name and says nothing about a mention. This is no error: a hub can always leave the opening out, so refusing the story would give it one more way to hide a story and protect nobody.
 
-The hub deletes the opening when the mentioned person takes their name out, when a block between them and the story's account begins, when the mentioned account is deleted, and with the bytes of the story. Nobody learns of a mention who cannot read the story, the mentioned person included once they left its project. The commitment that stays names nobody: without the opening key it cannot be tested against a guessed account.
+The hub deletes the opening when the mentioned person takes their name out, when a block between them and the story's account begins, when the mentioned account is deleted, and with the bytes of the story. Nobody learns of a mention who cannot read the story, the mentioned person included once they left its project; their own account export still lists the id of the story. The commitment that stays names nobody: without the opening key it cannot be tested against a guessed account.
 
-**Where the hub holds it.** In one place: a record of its own beside the story, with the story id, the account id and the opening key. Everything else that could hold it does not, so that deleting this record is enough:
+**Where the hub holds it.** In one place: its own record of the story, beside the envelope. Everything else that could hold it does not, so that clearing it there is enough:
 
 - The request that carried the opening is not kept. A hub keeps the body of a signed request for a post (posts section 12.2), and MUST NOT for a story: the story envelope and the publication record prove what was published.
 - No log line and no event holds the opening or the mentioned account. An event names the story, and whoever handles it asks for the opening that stands then.
 - What the hub writes because of the mention, a notice to the mentioned person, goes with the opening.
 - A retry of the publication brings no opening back. The hub reads the one in the request only when it publishes the story, not when it answers for a story it published before.
-- A backup made before holds the record until the backup's own end, encrypted, as it does an account that was deleted. A hub that restores one MUST apply the later deletions before it serves.
+- A backup made before holds the opening until the backup's own end, encrypted, as it does an account that was deleted. A hub that restores one MUST apply the later deletions before it serves.
 
 What this does not promise: whoever read the opening before can have kept it, and the creator knows whom they mentioned and finds it in an account export they made while it stood.
 

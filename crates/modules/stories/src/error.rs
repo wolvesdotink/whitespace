@@ -42,6 +42,7 @@ pub(crate) enum Code {
     StoryIdMismatch,
     StoryDeleted,
     PageNotPublic,
+    MentionRefused,
     StoryNotFound,
     PageNotFound,
     AccountDeleted,
@@ -81,6 +82,7 @@ impl Code {
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
             Self::PageNotPublic => "page_not_public",
+            Self::MentionRefused => "mention_refused",
             Self::StoryNotFound => "story_not_found",
             Self::PageNotFound => "page_not_found",
             Self::AccountDeleted => "account_deleted",
@@ -90,7 +92,8 @@ impl Code {
     /// The HTTP status of a refusal with this code, as for posts: bytes
     /// that do not parse are 400, a signer, signature or account that does
     /// not hold up 403, a story that verifies but breaks a rule of
-    /// publishing or of time 422, a deleted story id 409, an unknown story
+    /// publishing or of time 422, a deleted story id and a mention the hub does
+    /// not take 409, an unknown story
     /// or project 404 and a deleted account 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
@@ -121,7 +124,8 @@ impl Code {
             Self::ManifestMismatch
             | Self::MediaNotScanned
             | Self::StoryDeleted
-            | Self::PageNotPublic => StatusCode::CONFLICT,
+            | Self::PageNotPublic
+            | Self::MentionRefused => StatusCode::CONFLICT,
             Self::StoryNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
