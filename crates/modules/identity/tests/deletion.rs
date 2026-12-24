@@ -55,6 +55,10 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         .await
         .assert_status(StatusCode::OK);
     let other = hub.create_account().await;
+    let backup_key = hub.backup_key(&account, &account.root, 1);
+    hub.put_backup_key(&account, &backup_key)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     let new_root = root_key();
     let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
     let changed = hub.change_root_key(&account, &change, &account.device);
@@ -92,6 +96,7 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         "SELECT count(*) FROM identity.accounts WHERE account = $1",
         "SELECT count(*) FROM identity.device_keys WHERE account = $1",
         "SELECT count(*) FROM identity.root_key_changes WHERE account = $1",
+        "SELECT count(*) FROM identity.backup_keys WHERE account = $1",
         "SELECT count(*) FROM identity.waiting_revocations WHERE $1 IS NOT NULL",
         "SELECT count(*) FROM identity.reservations WHERE account = $1",
         "SELECT count(*) FROM identity.account_ids WHERE account = $1 AND issued_at IS NOT NULL",
@@ -349,6 +354,9 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     let changed = hub.change_root_key(&account, &change, &account.device);
     changed.await.assert_status(StatusCode::CREATED);
     account.root = new_root;
+    let backup_key = hub.backup_key(&account, &account.root, 1);
+    let put = hub.put_backup_key(&account, &backup_key).await;
+    put.assert_status(StatusCode::NO_CONTENT);
     let (paused, waiting) = hub.add_paused_device(&account).await;
     // Enough requests that the replay records take more than one page.
     for _ in 0..99 {
@@ -458,18 +466,24 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
         changes[0]["data"],
         json!({"number": 1, "envelope": b64(&change), "recorded_at": T0})
     );
-    // The creation, the revocation, the root key change, 99 reads, three of the new devices, and the export's own request. The records of
+    let backup_keys = of_kind("backup_key");
+    assert_eq!(backup_keys.len(), 1);
+    assert_eq!(
+        backup_keys[0]["data"],
+        json!({"statement": b64(&backup_key)})
+    );
+    // The creation, the revocation, the root key change, the backup key, 99 reads, three of the new devices, and the export's own request. The records of
     // the revoked keys went with their revocations.
     let replay = of_kind("replay_record");
-    assert_eq!(replay.len(), 106);
+    assert_eq!(replay.len(), 107);
     let mut nonces: Vec<&str> = replay
         .iter()
         .map(|r| r["data"]["nonce"].as_str().unwrap_or_default())
         .collect();
     nonces.sort_unstable();
     nonces.dedup();
-    assert_eq!(nonces.len(), 106, "no record twice across pages");
-    assert_eq!(records.len(), 1 + 1 + 5 + 106);
+    assert_eq!(nonces.len(), 107, "no record twice across pages");
+    assert_eq!(records.len(), 1 + 1 + 1 + 5 + 107);
     // Nothing of the other account.
     assert!(!String::from_utf8_lossy(&body).contains(&other.hex()));
 

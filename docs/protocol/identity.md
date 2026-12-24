@@ -165,7 +165,7 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 
 | Key | Parameter set | Held by | Signs |
 |---|---|---|---|
-| root key | ML-DSA-87 | the account holder | device certificates, device revocations, root key changes, root key replacements of an organisation, account deletions |
+| root key | ML-DSA-87 | the account holder | device certificates, device revocations, root key changes, root key replacements of an organisation, account deletions, backup keys (messaging section 11.2) |
 | device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8), posts (posts protocol, section 6) |
 
 Rules:
@@ -212,7 +212,7 @@ Rejected alternatives:
 - A format of our own, or BIP-39 with a tag for Whitespace in the checksum. It would refuse a wallet's phrase at once, and nobody could check or restore a phrase with the many tools that read BIP-39. Section 6.3 stops a wallet's phrase as safely.
 - A version word in front of the 24. It would make every phrase longer, and no BIP-39 tool could read it. The count does the same.
 - The 64-byte seed that BIP-39 derives from the words and a passphrase with PBKDF2, from which wallets make their keys. The phrase could not be made from a root key that exists, and a forgotten passphrase would give another key instead of an error.
-- A new secret from which the root key and later the messaging backup key are derived. Accounts that exist would have no phrase. The backup key can be derived from the root key's seed (messaging section 11.2).
+- A new secret from which the root key and later the messaging backup key are derived. Accounts that exist would have no phrase. The backup key is derived from the root key's seed instead (messaging section 11.2).
 - The NFKD normalisation of BIP-39. The list is ASCII, which no Unicode normalisation form changes. It would only turn letters such as full-width ones into ASCII. They are a wrong word here, with its position.
 - Accepting the first four letters of a word, which are unique in the list, or guessing the nearest word. A mistyped word would pass for another one.
 - Word lists in other languages. A phrase would then need its language to be read, and some words are in two lists.
@@ -383,6 +383,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 22 | export header | hub directory key | ML-DSA-65 | `whitespace/identity/v1/export-header` |
 | 23 | receiving key | device key | ML-DSA-65 | `whitespace/identity/v1/receiving-key` |
 | 24 | root key replacement | an organisation's new root key | ML-DSA-87 | `whitespace/identity/v1/root-key-replacement` |
+| 25 | backup key | root key | ML-DSA-87 | `whitespace/identity/v1/backup-key` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | 34 | story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
@@ -395,7 +396,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 80 | terms signature | device key | ML-DSA-65 | `whitespace/collaborations/v1/terms-signature` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6; codes 25 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6. 25 is the backup key, defined in `docs/protocol/messaging.md` section 11.2. Codes 26 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs nine kinds of message: manifests, posts, stories, comments, terms of collaborations, sign-outs, requests, MLS key certificates and receiving keys. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -936,6 +937,7 @@ The directory protocol, `docs/protocol/directory.md`, defines the signed answers
 - For each device key that named one and is not revoked: its receiving key envelope, the last one it sent (section 20.3).
 - For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
 - For each account: its root key changes, exactly as received, with their times (section 9.6), and the waiting revocations of its device keys and when each is due (section 9.7).
+- For each account: the last backup key statement, exactly as received (messaging section 11.2).
 - For each deleted account: its account id and D, and the key ids of its device keys without the account. The hub removes every other record of a deleted account listed here (section 9.5).
 - The replay records and the replay clock of section 11.
 - The receipt time of each manifest, which storage section 12 requires, and of each post, which section 15 of the posts protocol requires.
@@ -1007,7 +1009,7 @@ This document uses the codes of storage section 18 and adds five. An implementat
 | `expired` | a request's or account deletion's time lies more than the allowed skew in the past; a root key change reached the hub more than a day and the skew after it was signed |
 | `wrong_account` | a structure or request names another account than expected; also a device revocation for a key that is not a device key of the signing account |
 | `wrong_audience` | an account deletion, a root key change or a root key replacement names another hub than the one that verifies it |
-| `broken_chain` | a root key change does not follow the account's recorded changes |
+| `broken_chain` | a root key change does not follow the account's recorded changes; a backup key is older than the one held |
 | `device_too_new` | the device that asks is new, and what it asks for needs one that is not |
 | `device_paused` | a waiting revocation pauses the device key that signed the request |
 | `missing_signature` | a request without a `Whitespace-Signature` header |

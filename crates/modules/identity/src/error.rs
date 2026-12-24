@@ -39,7 +39,7 @@ pub enum Code {
     /// `wrong_audience`
     WrongAudience,
     /// `broken_chain`: a root key change does not follow the account's
-    /// recorded ones.
+    /// recorded ones, or a backup key the one the hub has.
     BrokenChain,
     /// `device_too_new`: the device key that signed the request is new, and
     /// what it asks for needs one that is not.

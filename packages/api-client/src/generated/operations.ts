@@ -376,6 +376,20 @@ export const operationTable = {
       }
     }
   },
+  "/identity/backup-key": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/identity/key-shares": {
     "get": {
       "signed": true,

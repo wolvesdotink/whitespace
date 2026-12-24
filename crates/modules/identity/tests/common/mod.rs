@@ -24,9 +24,10 @@ use ws_identity::{
 };
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
-    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, DeviceState, ExpectedExport,
-    ExportHeader, ExportOpenError, HttpRequest, RequestNonce, RequestSignature, RootKeyChange,
-    RootKeyChangeFields, SignOut, SignedExportHeader, open_sealed_export, request_id,
+    AccountDeletion, Audience, BackupKey, DeviceCertificate, DeviceRevocation, DeviceState,
+    ExpectedExport, ExportHeader, ExportOpenError, HttpRequest, RequestNonce, RequestSignature,
+    RootKeyChange, RootKeyChangeFields, SignOut, SignedExportHeader, backup_key_pair,
+    open_sealed_export, request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -559,19 +560,32 @@ impl Hub {
         signer: &SigningKey,
         account: AccountId,
     ) -> Request<Body> {
-        let body = body.to_string();
+        self.signed_request("POST", path, body.to_string(), signer, account)
+    }
+
+    /// A request of any method, signed by `signer` of `account`.
+    pub fn signed_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: String,
+        signer: &SigningKey,
+        account: AccountId,
+    ) -> Request<Body> {
         let header = sign(
             signer,
             account,
             &self.audience,
-            "POST",
+            method,
             path,
             "",
             body.as_bytes(),
             self.now(),
             None,
         );
-        Request::post(path)
+        Request::builder()
+            .method(method)
+            .uri(path)
             .header("content-type", "application/json")
             .header("whitespace-signature", header)
             .body(Body::from(body))
@@ -728,6 +742,36 @@ impl Hub {
             account.id,
         );
         self.send(request).await
+    }
+
+    /// The backup key statement `number` of `root`, signed now for `account`.
+    pub fn backup_key(&self, account: &Account, root: &SigningKey, number: u32) -> Vec<u8> {
+        let now = UnixTime::from_secs(self.now());
+        backup_key_pair(root)
+            .and_then(|pair| BackupKey::new(account.id, pair.encapsulation_key(), number, now))
+            .and_then(|statement| statement.sign(root))
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// The request with which a device of `account` sets the backup key.
+    pub fn backup_key_request(&self, account: &Account, envelope: &[u8]) -> Request<Body> {
+        let body = json!({"statement": b64(envelope)}).to_string();
+        let (path, device) = ("/identity/backup-key", &account.device);
+        self.signed_request("PUT", path, body, device, account.id)
+    }
+
+    pub async fn put_backup_key(&self, account: &Account, envelope: &[u8]) -> Reply {
+        self.send(self.backup_key_request(account, envelope)).await
+    }
+
+    /// The statement that the hub has for `account`, in base64url, or null.
+    pub async fn read_backup_key(&self, account: &Account) -> Value {
+        let (path, device) = ("/identity/backup-key", &account.device);
+        let request = self.signed_request("GET", path, String::new(), device, account.id);
+        let reply = self.send(request).await;
+        reply.assert_status(StatusCode::OK)["statement"].clone()
     }
 
     pub async fn sign_out(&self, account: &Account, envelope: &[u8]) -> Reply {

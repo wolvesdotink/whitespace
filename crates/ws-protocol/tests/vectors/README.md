@@ -24,8 +24,10 @@
 
 `messaging-v1.json` holds the test vectors for the MLS key certificate of version 1 of the messaging protocol: signing, parsing and verification. Section 16 of [docs/protocol/messaging.md](../../../../docs/protocol/messaging.md) lists the vectors it will need; the certificate cases exist, the rest do not yet. The test `tests/messaging_vectors.rs` checks it.
 
-The files other than `identity-export-v1.json`, `identity-key-sharing-v1.json` and `identity-phrase-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/terms_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs`, `tests/directory_vectors.rs` and `tests/messaging_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
+`messaging-backup-v1.json` holds the test vectors for the backup key of section 11.2 of the messaging protocol: the root key and the backup key that one phrase gives, and the statement that names the backup key. The test `tests/backup_key_vectors.rs` checks it.
+
+The files other than `identity-export-v1.json`, `identity-key-sharing-v1.json` and `identity-phrase-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/terms_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs`, `tests/directory_vectors.rs`, `tests/messaging_vectors.rs` and `tests/backup_key_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
 
 ```sh
-WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test key_sharing_vectors --test post_vectors --test comment_vectors --test terms_vectors --test story_vectors --test http_vectors --test directory_vectors --test messaging_vectors
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test key_sharing_vectors --test post_vectors --test comment_vectors --test terms_vectors --test story_vectors --test http_vectors --test directory_vectors --test messaging_vectors --test backup_key_vectors
 ```

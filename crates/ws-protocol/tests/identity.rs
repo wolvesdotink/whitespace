@@ -11,12 +11,13 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, ProviderId, SignedDelistPage, SignedDerivation,
     SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
     identity::{
-        AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
+        AccountDeletion, Audience, BackupKey, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         DeviceState, HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT,
         ReceivingKey, RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields,
         SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT, SignOut, SignedAccountDeletion,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
-        SignedReceivingKey, SignedRootKeyChange, SignedSignOut, VerifiedRequest, canonical_request,
+        SignedBackupKey, SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
+        SignedReceivingKey, SignedRootKeyChange, SignedSignOut, VerifiedRequest, backup_key_pair,
+        canonical_request,
     },
     limits::{MAX_EXTENSION_LEN, MAX_ROOT_KEY_CHANGE_DEVICES, MAX_SIGNATURE_HEADER_LEN},
     post::KeyStatus,
@@ -59,7 +60,7 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 12] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 13] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
@@ -72,6 +73,7 @@ const ENVELOPE_TYPES: [(StructureType, &str); 12] = [
     (StructureType::AccountDeletion, "root"),
     (StructureType::MlsKeyCertificate, "device"),
     (StructureType::ReceivingKey, "device"),
+    (StructureType::BackupKey, "root"),
 ];
 
 fn mls_key() -> ws_crypto::SigningKey {
@@ -119,7 +121,14 @@ fn payload(structure: StructureType) -> Vec<u8> {
                 .to_payload_bytes()
                 .unwrap()
         }
-        _ => unreachable!("twelve structure types"),
+        StructureType::BackupKey => {
+            let key = backup_key_pair(&root()).unwrap();
+            BackupKey::new(account(), key.encapsulation_key(), 1, now())
+                .unwrap()
+                .to_payload_bytes()
+                .unwrap()
+        }
+        _ => unreachable!("thirteen structure types"),
     }
 }
 
@@ -171,7 +180,10 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::ReceivingKey => SignedReceivingKey::from_bytes(bytes)?
             .verify(key, &account(), KeyStatus::Active, now())
             .map(|_| ()),
-        _ => unreachable!("twelve structure types"),
+        StructureType::BackupKey => SignedBackupKey::from_bytes(bytes)?
+            .verify(key, &account(), None, now())
+            .map(|_| ()),
+        _ => unreachable!("thirteen structure types"),
     }
 }
 
@@ -259,6 +271,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             MlDsa65,
             "whitespace/identity/v1/receiving-key",
         ),
+        (
+            StructureType::BackupKey,
+            25,
+            MlDsa87,
+            "whitespace/identity/v1/backup-key",
+        ),
     ];
     for (structure, code, algorithm, context) in table {
         assert_eq!(structure.code(), code);
@@ -275,7 +293,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 16);
+    assert_eq!(contexts.len(), 17);
 }
 
 #[test]

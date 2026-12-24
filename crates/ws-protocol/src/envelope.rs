@@ -119,6 +119,8 @@ pub enum StructureType {
     MlsKeyCertificate,
     /// A receiving key, signed by a device key. Code 23.
     ReceivingKey,
+    /// A backup key, signed by an account root key. Code 25.
+    BackupKey,
     /// A connection statement, signed by a node's identity key. Code 6.
     ConnectionStatement,
 }
@@ -148,6 +150,7 @@ impl StructureType {
             Self::HubKeyCertificate => 48,
             Self::MlsKeyCertificate => 19,
             Self::ReceivingKey => 23,
+            Self::BackupKey => 25,
             Self::ConnectionStatement => 6,
             Self::KeyStanding => 49,
             Self::RootKeyStatement => 50,
@@ -196,6 +199,7 @@ impl StructureType {
                 SigningContext::new(b"whitespace/identity/v1/messaging-key-certificate")
             }
             Self::ReceivingKey => SigningContext::new(b"whitespace/identity/v1/receiving-key"),
+            Self::BackupKey => SigningContext::new(b"whitespace/identity/v1/backup-key"),
             Self::ConnectionStatement => {
                 SigningContext::new(b"whitespace/storage/v1/connection-statement")
             }
@@ -214,6 +218,7 @@ impl StructureType {
             | Self::RootKeyChange
             | Self::RootKeyReplacement
             | Self::AccountDeletion
+            | Self::BackupKey
             | Self::HubKeyCertificate => SignatureAlgorithm::MlDsa87,
             Self::MediaManifest
             | Self::UploadGrant
@@ -263,8 +268,8 @@ pub(crate) trait Codec: Sized {
 /// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], a [`TermsSignature`], or one
 /// of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
-/// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`] or a
-/// [`ConnectionStatement`]. Other crates cannot implement it.
+/// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`], a
+/// [`BackupKey`] or a [`ConnectionStatement`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -301,6 +306,7 @@ pub(crate) trait Codec: Sized {
 /// [`ProviderEntry`]: crate::directory::ProviderEntry
 /// [`MlsKeyCertificate`]: crate::identity::MlsKeyCertificate
 /// [`ReceivingKey`]: crate::identity::ReceivingKey
+/// [`BackupKey`]: crate::identity::BackupKey
 /// [`ConnectionStatement`]: crate::ConnectionStatement
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.

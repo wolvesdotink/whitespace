@@ -1117,6 +1117,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/backup-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the key that your devices seal backups to.
+         * @description Only for the account's own devices.
+         */
+        get: operations["get_backup_key"];
+        /**
+         * Set the key that your devices seal backups to.
+         * @description The body holds a statement that the account's root key signed, so only
+         *     somebody with the recovery phrase can set it. A repeat of the one the hub
+         *     has succeeds.
+         */
+        put: operations["put_backup_key"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/key-shares": {
         parameters: {
             query?: never;
@@ -5269,6 +5295,16 @@ export interface components {
          * @enum {string}
          */
         BackReason: "account_deleted" | "no_owner" | "not_received" | "operator" | "bank";
+        /** @description The backup key of the caller's account. */
+        BackupKeyView: {
+            /**
+             * @description The last statement the hub took, a signed envelope in base64url
+             *     without padding. Null if the account has none. The device verifies it
+             *     with the account's current root key: the hub also returns one that a
+             *     replaced root key signed.
+             */
+            statement?: string | null;
+        };
         /** @description Whether the caller blocks an account. */
         BlockView: {
             /**
@@ -7456,6 +7492,11 @@ export interface components {
         NewAppeal: {
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
+        };
+        /** @description A backup key, signed by the account's root key. */
+        NewBackupKey: {
+            /** @description The signed envelope, in base64url without padding. */
+            statement: string;
         };
         /**
          * @description A device certificate for an existing account.
@@ -13625,6 +13666,96 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_backup_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statement, or none. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupKeyView"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_backup_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBackupKey"];
+            };
+        };
+        responses: {
+            /** @description The hub has the statement. */
+            204: {
+                content?: never;
+            };
+            /** @description The body, the statement or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`, `bad_signature`: the statement is not signed by the account's root key. `wrong_account`: it names another account. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `broken_chain`: the hub has another statement of the same root key with this number or a higher one. The device reads that one. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the statement is dated more than 300 seconds ahead. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

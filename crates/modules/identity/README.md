@@ -13,7 +13,7 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
 | `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 404, 409, 410, 429, 503 |
 
-Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookup of an account by its root key is `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. The deletion status is `account_deletion`, limited per client only; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes`, `POST /identity/accounts/{account}/revocations` and `POST /identity/accounts/{account}/deletion` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookup of an account by its root key is `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. The deletion status is `account_deletion`, limited per client only; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes`, `POST /identity/accounts/{account}/revocations`, `POST /identity/accounts/{account}/deletion` and the two routes of `/identity/backup-key` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 The routes for certificates, revocations, sign-outs, root key changes and deletions answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
@@ -67,6 +67,14 @@ Each page of [the account's device keys](#the-list-of-an-accounts-device-keys) n
 - **One code for every mismatch.** The client does the same each time: it reads the terms again. Rejected: a code for each, with no reader.
 - **The age is a constant, 16, here and in the app.** Rejected: a setting of the operator, for a number the plan fixes.
 - **A table of its own, `identity.terms_acceptances`.** Rejected: columns on `identity.accounts`, which every lookup of a root key reads.
+
+## The key for backups
+
+`PUT /identity/backup-key` takes the statement of messaging section 11.2, `{"statement": "<base64url>"}`, which the root key signed, and answers 204. `GET` returns it, or null, to the account's own devices. The hub keeps one, the last.
+
+- **A replaced root key leaves the statement in place.** The devices refuse it then, because the new root key did not sign it. Rejected: deleting it with the change. The change would lock and write one more table, and a device could not tell a replaced phrase from an account without backups.
+- **A second statement with a number that is taken gets 409 `broken_chain`.** Two devices on which the person typed the phrase at the same time sign the same key and differ in the time only. The one that came second reads the first and is done.
+- **The hub learns from it that the account wants backups.** Nothing else reads it, and no other account can ask.
 
 ## Who may read what an account publishes
 
@@ -279,6 +287,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `receiving_key` (one per device key that named one, after its `device`) | `key_id`, `envelope` (as received) |
 | `key_share` (one per key of an organisation that the hub keeps sealed to the device) | `key_id`, `organisation`, `kind`: `voice` or `root` |
 | `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C) |
+| `backup_key` (one, or none) | `statement`, the last one the hub took (as received) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
 The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.
