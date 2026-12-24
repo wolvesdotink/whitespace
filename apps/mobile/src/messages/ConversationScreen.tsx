@@ -1,5 +1,12 @@
 import { List, Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import {
   type NativeScrollEvent,
@@ -71,7 +78,13 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   const byline = people.get(account);
   const name = isolate(nameOf(byline ?? { kind: "unknown" }, intl));
   useHeard(api, thread, front, name);
-  const { scroll, keep } = useEnd();
+  const { scroll, keep, toEnd } = useEnd();
+  const last = thread?.lines.at(-1);
+  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
+  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
+  useLayoutEffect(() => {
+    if (wroteLast !== null) toEnd();
+  }, [wroteLast, toEnd]);
   const ending = useConfirmation(thread?.open);
 
   if (phase !== "ready" || byline === undefined || thread === null) {
@@ -213,7 +226,8 @@ export function useEnd() {
         Math.abs(now.content - was.content),
         Math.abs(now.window - was.window),
       );
-      if (changed >= 1) return;
+      // Follow it now: the next scroll would read the lines that came as passed.
+      if (changed >= 1) return settle();
       below.current = now.content - now.window - contentOffset.y;
     },
     onLayout: ({ nativeEvent }: { nativeEvent: { layout: { height: number } } }) => {
@@ -225,7 +239,11 @@ export function useEnd() {
       settle();
     },
   };
-  return { scroll, keep };
+  /** The next change of a height brings the end in sight. */
+  const toEnd = useCallback(() => {
+    below.current = 0;
+  }, []);
+  return { scroll, keep, toEnd };
 }
 
 /** One action at a time, and why the last one did not do it. */
