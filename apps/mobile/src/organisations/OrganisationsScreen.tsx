@@ -9,6 +9,7 @@ const WORDS = {
   title: "organisations.title",
   loading: "organisations.loading",
   empty: "organisations.what",
+  rule: "organisations.rule",
   more: "organisations.more",
   loadingMore: "organisations.loadingMore",
   open: "organisations.open",

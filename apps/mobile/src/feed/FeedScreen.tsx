@@ -12,6 +12,7 @@ import { nameOf } from "../people/PeopleList";
 import { storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { endOfNew, newestOf } from "./rules";
 import { useEntryItems } from "./useEntryItems";
 
 /**
@@ -62,6 +63,13 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   );
 
   const items = useEntryItems(api, snapshot.items);
+  const end = endOfNew(snapshot);
+  const newest = newestOf(snapshot.items);
+  // The time never goes back, also when another tab has seen more.
+  const onReached = useCallback(() => {
+    const storage = api.feedSeenStorage();
+    if (newest !== null && newest > (storage.read() ?? 0)) storage.write(newest);
+  }, [api, newest]);
 
   return (
     <Timeline
@@ -127,6 +135,13 @@ export function FeedScreen({ api }: { api: AccountApi }) {
       }}
       status={listStatus(snapshot, feed, intl)}
       more={listMore(snapshot, feed, intl)}
+      {...(end !== null && {
+        mark: {
+          text: intl.formatMessage({ id: end.before === null ? "feed.end" : "feed.endBefore" }),
+          before: end.before,
+          onReached,
+        },
+      })}
       refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void feed.refresh() }}
     />
   );

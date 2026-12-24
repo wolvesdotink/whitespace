@@ -131,6 +131,8 @@ export type SessionEnvironment =
       readonly opened: DeviceOpened;
       /** The highest notification id the signed-in account was shown on this device. */
       readonly seen: DeviceSeen;
+      /** Up to when the signed-in account has seen its feed on this device (`feed/rules.ts`). */
+      readonly feedSeen: DeviceValue<number>;
       /** From whose own computers the signed-in account always loads photos on this device. */
       readonly nodes: DeviceValue<readonly string[]>;
       /** The device keys whose sign-in the person dismissed on this device. */

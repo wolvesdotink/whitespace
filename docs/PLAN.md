@@ -10,7 +10,7 @@ These are rules the code enforces, and each one has a test.
 
 1. **No ads, no paid reach.** Nobody can pay to place a post in front of anyone. Sponsored posts carry a paid-partnership label and reach people the same way any other post does.
 2. **No engagement ranking.** No list in the app orders content by predicted or measured engagement. See "Feeds and discovery".
-3. **No behavioural profile.** Our servers do not store what a user viewed, how long they looked, or what they scrolled past, in any table, log or metric. A server has to see a request to answer it. It keeps nothing that links a viewer to what they viewed. The one place such state may live is the user's own phone, for the two uses in the story row described under "Stories": drawing the ring and showing unopened previews first. It never leaves the phone.
+3. **No behavioural profile.** Our servers do not store what a user viewed, how long they looked, or what they scrolled past, in any table, log or metric. A server has to see a request to answer it. It keeps nothing that links a viewer to what they viewed. The one place such state may live is the user's own phone, for the two uses in the story row described under "Stories", drawing the ring and showing unopened previews first, and for the marker that ends the following feed, which needs one time and no list of posts. It never leaves the phone.
 4. **Post-quantum only in everything we build.** See "Cryptography" for where the boundary sits.
 5. **Open costs, no profit.** Anyone can see what the platform costs to run and what it earns. The commission covers costs and nothing more.
 6. **Kind by rule.** A comment is published only when it is friendly or constructive. Disagreement is welcome, hostility is not.

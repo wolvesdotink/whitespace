@@ -852,6 +852,8 @@ export interface AccountApi {
   openedStorage(): OpenedStorage;
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
+  /** Up to when this account has seen its feed on this device (`feed/rules.ts`). */
+  feedSeenStorage(): AccountValue<number>;
   /** From whose own computers this device always loads photos (`state/nodeChoices.ts`). */
   nodeStorage(): AccountValue<readonly string[]>;
   /**
@@ -1149,6 +1151,7 @@ export class SessionController {
   #forget(account: string): void {
     this.#ready?.opened.clear(account);
     this.#ready?.seen.clear(account);
+    this.#ready?.feedSeen.clear(account);
     this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.pushChoice.clear(account);
@@ -3272,6 +3275,7 @@ export class SessionController {
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
       seenStorage: () => whileLive(env.seen.of(account)),
+      feedSeenStorage: () => whileLive(env.feedSeen.of(account)),
       nodeStorage: () => whileLive(env.nodes.of(account)),
       readDevices: async () => {
         const session = this.#session;

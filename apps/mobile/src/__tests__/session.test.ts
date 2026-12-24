@@ -510,6 +510,7 @@ describe("a record the app cannot use", () => {
     const { api, account } = signedIn(first.getState());
     api.openedStorage().write(new Set(["s1"]));
     api.seenStorage().write(5);
+    api.feedSeenStorage().write(5);
     api.nodeStorage().write(["n"]);
     api.dismissedStorage().write(["k"]);
     api.pushChoice().write("on");
@@ -523,6 +524,7 @@ describe("a record the app cannot use", () => {
     expect(device.opened.of(account).read().size).toBe(0);
     for (const value of [
       device.seen,
+      device.feedSeen,
       device.nodes,
       device.dismissed,
       device.pushChoice,

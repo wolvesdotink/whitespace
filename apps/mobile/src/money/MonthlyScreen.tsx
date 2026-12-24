@@ -26,6 +26,7 @@ const WORDS = {
   title: "money.monthly.title",
   intro: "money.monthly.intro",
   empty: "money.monthly.empty",
+  rule: null,
   loading: "money.monthly.loading",
   more: "money.monthly.more",
   loadingMore: "money.monthly.loadingMore",

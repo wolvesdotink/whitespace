@@ -31,6 +31,7 @@ export const MEMBER_WORDS = {
   loading: "people.loading",
   // There is always a member, so no one reads this.
   empty: "people.emptyTitle",
+  rule: "organisation.memberRule",
   more: "organisation.moreMembers",
   loadingMore: "people.loadingMore",
 } as const;

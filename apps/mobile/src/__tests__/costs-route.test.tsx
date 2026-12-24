@@ -9,6 +9,7 @@ import { act, fireEvent, renderRouter, screen } from "expo-router/testing-librar
 import type { PropsWithChildren } from "react";
 import { COSTS_PATH } from "../costs/routes";
 import { storedDismissed } from "../devices/devices";
+import { storedFeedSeen } from "../feed/rules";
 import { FREE_SOFTWARE_PATH, legalHref, TRANSPARENCY_PATH } from "../legal/routes";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -46,6 +47,7 @@ const loading: SessionEnvironment = {
   progress: memoryProgress(),
   opened: storedOpened(undefined),
   seen: storedSeen(undefined),
+  feedSeen: storedFeedSeen(undefined),
   nodes: storedNodes(undefined),
   dismissed: storedDismissed(undefined),
   pushChoice: storedPushChoice(undefined),

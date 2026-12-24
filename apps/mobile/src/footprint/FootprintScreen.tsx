@@ -85,6 +85,11 @@ export function FootprintScreen({
         </Panel>
       )}
       {days.length > 0 && (
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: "footprint.rule" })}
+        </Text>
+      )}
+      {days.length > 0 && (
         <View role="list" testID="footprint-days" style={{ gap: theme.space.md }}>
           {days.map((day) => (
             <DayRow key={day.id} ref={rowRef(day.id)} day={day} />

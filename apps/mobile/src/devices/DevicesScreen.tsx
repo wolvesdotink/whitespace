@@ -23,6 +23,7 @@ const WORDS: DecisionsWords = {
   loadingMore: "devices.loadingMore",
   more: "devices.more",
   empty: "devices.empty",
+  rule: "devices.rule",
 };
 
 /**

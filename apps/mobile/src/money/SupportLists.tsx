@@ -22,6 +22,7 @@ const wordsOf = (side: "received" | "given") =>
     title: `money.${side}.title`,
     intro: `money.${side}.intro`,
     empty: `money.${side}.empty`,
+    rule: null,
     loading: "money.list.loading",
     more: "money.list.more",
     loadingMore: "money.list.loadingMore",

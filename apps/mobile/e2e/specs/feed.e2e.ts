@@ -138,6 +138,8 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   await expect(post(PAGE + 2)).toBeFocused();
   await expect(post(PAGE + 2)).toContainText("The oldest post, from Ada.");
   await expect(post(PAGE + 2)).toHaveAttribute("aria-setsize", String(PAGE + 2));
+  const mark = feed.getByTestId("timeline-mark");
+  await expect(mark).toHaveText(text("feed.end"));
   // Control+Home leaves for the control before the list, Control+End for
   // the one Tab reaches after it: with every page read, the tab bar, which
   // Tab reaches by wrapping round.
@@ -163,8 +165,9 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   await expect(feedPost(page, "Ben, after the refresh.")).toHaveCount(0);
   await page.getByRole("button", { name: text("feed.refresh") }).click();
   await expect(feedPost(page, "Ben, after the refresh.")).toBeVisible();
-  await expect(feed.getByText(/^(Ada|Ben), (newest|after the refresh)\.$/)).toHaveText([
+  await expect(mark.or(feed.getByText(/^(Ada|Ben), (newest|after the refresh)\.$/))).toHaveText([
     "Ben, after the refresh.",
+    text("feed.endBefore"),
     "Ada, newest.",
   ]);
 });

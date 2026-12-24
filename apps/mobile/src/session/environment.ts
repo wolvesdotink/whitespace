@@ -3,6 +3,7 @@
 
 import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { storedDismissed } from "../devices/devices";
+import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
@@ -41,6 +42,7 @@ export function defaultEnvironment(): SessionEnvironment {
     progress: storage === undefined ? memoryProgress() : localStorageProgress(storage),
     opened: storedOpened(storage),
     seen: storedSeen(storage),
+    feedSeen: storedFeedSeen(storage),
     nodes: storedNodes(storage),
     dismissed: storedDismissed(storage),
     pushChoice: storedPushChoice(storage),
