@@ -96,9 +96,10 @@ describe("message files", () => {
   });
 
   // The phone builds show the same texts. Only these speak of a browser: the
-  // web build alone shows the first six, and the others name both.
+  // web build alone shows those of `web`, and the others name both.
   it("speaks of the device, not of a browser, in every text a phone can show", () => {
     const web = ["unavailable.wasm", "unavailable.storage", "recovery.pointEvict"];
+    web.push("keptStories.browser");
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");
     allowed.push("push.off", "push.on", "push.denied", "push.homeScreen", "news.whoLearns");

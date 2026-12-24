@@ -6,6 +6,7 @@ import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { HighlightRow } from "../highlights/HighlightRow";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { MESSAGES_PATH } from "../messages/routes";
 import { RECEIVE_PATH } from "../money/routes";
@@ -44,7 +45,7 @@ export function OwnProfileScreen({
   const theme = useTheme();
   const own = useOwnProfile(api);
   const { loadHeader } = own;
-  const { ownPosts, announcer, images, newNotifications } = storesFor(api);
+  const { ownPosts, highlights, announcer, images, newNotifications } = storesFor(api);
   const fresh = useSnapshot(newNotifications);
   const focused = useIsFocused();
   const posts = useSnapshot(ownPosts);
@@ -64,11 +65,13 @@ export function OwnProfileScreen({
     useCallback(() => {
       void loadHeader();
       void ownPosts.load();
-    }, [loadHeader, ownPosts]),
+      void highlights.load();
+    }, [loadHeader, ownPosts, highlights]),
   );
   const refresh = () => {
     void loadHeader();
     void ownPosts.refresh();
+    void highlights.refresh();
   };
 
   const items = useMemo(
@@ -343,6 +346,7 @@ export function OwnProfileScreen({
           )}
           {reminder}
           {header}
+          <HighlightRow list={highlights} images={images} active={focused} />
           <ShownOrganisations api={api} account={api.account} />
         </View>
       }

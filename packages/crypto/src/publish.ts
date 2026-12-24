@@ -247,6 +247,8 @@ export interface PendingPost {
   readonly comments: CommentLimit | null;
   /** What the post is about from its publication on, or null for no topic. No signature covers it. */
   readonly topic: PostTopic | null;
+  /** Whether it is a highlight of its author, which no list of posts holds. No signature covers it. */
+  readonly highlight: boolean;
   /** The organisation the post is by, 32 lowercase hex digits, or null for the person. */
   readonly organisation: string | null;
   /** The hosted provider the grants name, once the first grant arrived. */
@@ -283,12 +285,19 @@ export type PostTopic = NonNullable<NewPostBody["topic"]>;
  * profile alone; without `comments`, for comments of everyone; without
  * `topic`, about none. With
  * `organisation` it is by that one, and shows on its page.
+ *
+ * `heldAt` is the provider, 64 lowercase hex digits, that holds every file
+ * of the draft already, as that of a live story holds its photo. The run
+ * then registers them without an upload, and uploads what the hub says
+ * that it lacks.
  */
 export type PlacedDraft = PostDraft & {
   readonly pages?: PostPages | null;
   readonly comments?: CommentLimit | null;
   readonly topic?: PostTopic | null;
+  readonly highlight?: boolean;
   readonly organisation?: string | null;
+  readonly heldAt?: string | null;
 };
 
 /** What `preparePost` and `revisePost` return. */
@@ -396,9 +405,10 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
   const fault = crypto.checkPostDraft(draft);
   if (fault !== null) return { ok: false, fault };
   const blocks = Object.freeze(draft.blocks.map(pendingBlock));
+  const heldAt = draft.heldAt ?? null;
   const uploads: Record<string, UploadState> = {};
   for (const { contentId } of originals(blocks))
-    uploads[contentId] = { step: "needs_grant", altered: 0 };
+    uploads[contentId] = heldAt === null ? { step: "needs_grant", altered: 0 } : { step: "held" };
   return {
     ok: true,
     pending: Object.freeze({
@@ -411,8 +421,10 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       pages: draft.pages ?? null,
       comments: draft.comments ?? null,
       topic: draft.topic ?? null,
+      highlight: draft.highlight ?? false,
       organisation: draft.organisation ?? null,
-      provider: null,
+      // Nothing goes to an address before a grant names it.
+      provider: heldAt === null ? null : { id: heldAt, baseUrl: "" },
       uploads: Object.freeze(uploads),
       manifest: null,
       post: null,
@@ -456,6 +468,7 @@ export function revisePost(
     paidPartnership: next.paidPartnership,
     pages: next.pages,
     comments: next.comments,
+    highlight: next.highlight,
     topic: next.topic,
   };
   if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
@@ -818,6 +831,7 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   cluster_too_long: "not_published",
   too_long: "not_published",
   unused_media: "not_published",
+  too_many_highlights: "not_published",
   aspect_mismatch: "not_published",
   media_not_scanned: "not_published",
   media_refused: "not_published",
@@ -1776,6 +1790,7 @@ class Run {
           ...(this.pending.pages !== null && { pages: this.pending.pages }),
           ...(this.pending.comments !== null && { comments: this.pending.comments }),
           ...(this.pending.topic !== null && { topic: this.pending.topic }),
+          ...(this.pending.highlight && { highlight: true }),
         },
         ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
       });

@@ -127,6 +127,8 @@ export type SessionEnvironment =
       readonly store: SecretStore;
       /** The conversations of this device, which `AccountApi.openMessages` opens. */
       readonly messages: MessageStore;
+      /** The stories the person keeps on this device (`state/storyArchive.ts`). */
+      readonly archive: SecretStore;
       readonly progress: ProgressStore;
       /** The ids of the stories the signed-in account opened on this device. */
       readonly opened: DeviceOpened;

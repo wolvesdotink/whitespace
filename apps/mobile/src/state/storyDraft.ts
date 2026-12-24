@@ -13,8 +13,9 @@ import type {
 import type { Speaker } from "../compose/voices";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { PickedRecording } from "../recordings/prepare";
-import type { AccountApi, MediaStoryOutcome } from "../session/controller";
+import { type AccountApi, constructText, type MediaStoryOutcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
+import { STORY_ASPECT } from "../stories/localPicture";
 import type { Announcer } from "./announcer";
 import {
   autoWait,
@@ -27,6 +28,7 @@ import {
 } from "./draft";
 import { KeptWords } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
+import { type Keeping, StoryArchive } from "./storyArchive";
 
 /** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
 type Open = { readonly kind: "open"; readonly problem: Problem | null };
@@ -132,11 +134,10 @@ const EMPTY: TextStory = {
   pick: null,
 };
 
+const noPhoto = () => Promise.reject(new Error("a text has no photo"));
+
 /** What a new photo or video begins with. */
 const NEW_MEDIA = { words: { place: "bottom", text: "" }, resumable: null } as const;
-
-/** The aspect ratio code of 9:16, the one a story takes (stories protocol section 7.2). */
-const STORY_ASPECT = 4;
 
 /** Whether the draft holds a signed story, which the next press sends again. */
 export function holdsSigned(draft: StoryDraft): boolean {
@@ -249,6 +250,7 @@ export class StoryDraftStore {
   readonly #stop = new AbortController();
   readonly #clock: DraftClock;
   readonly #kept: KeptWords;
+  readonly #archive: StoryArchive;
   /** Ends the run of a story with media that is under way. */
   #abort: AbortController | null = null;
   /** Ends the wait for the next run of a story with media, which then does not start. */
@@ -260,11 +262,13 @@ export class StoryDraftStore {
     announcer: Announcer,
     clock: DraftClock = platformClock,
     kept = new KeptWords(),
+    archive = new StoryArchive(api.account, api.archiveStore()),
   ) {
     this.#api = api;
     this.#announcer = announcer;
     this.#clock = clock;
     this.#kept = kept;
+    this.#archive = archive;
     const { text, language, paidPartnership, voice: unreadVoice = null } = kept.read("story");
     this.#draft = { ...EMPTY, text, language, paidPartnership, unreadVoice };
     const show = (recording: DraftRecording) => {
@@ -462,7 +466,8 @@ export class StoryDraftStore {
    * when the writer is left, so the store learns the answer. Resolves to
    * whether the hub took the story, for a photo or a video after the runs the
    * store starts by itself too; `published` is then set. Nothing starts while
-   * a copy or a picture is made.
+   * a copy or a picture is made. The device keeps a copy first, if the person
+   * wants that (`StoryArchive`), and the app says when it could not.
    */
   async publish(language: string | null, published: { set(): void }): Promise<boolean> {
     const draft = this.#draft;
@@ -471,13 +476,42 @@ export class StoryDraftStore {
       draft.kind === "text"
         ? await this.#publishText(draft, language)
         : await this.#publishMedia(language);
-    if (!took) return false;
+    if (took === null || this.#stop.signal.aborted) return false;
     published.set();
-    this.#announcer.say("storyWriter.published");
+    const lost = took === "full" || took === "failed";
+    this.#announcer.say(lost ? "storyWriter.publishedNotKept" : "storyWriter.published");
     return true;
   }
 
-  async #publishText(draft: TextStory, language: string | null): Promise<boolean> {
+  /** Keeps a copy of the story `id`, which the hub took. An organisation's story is not the person's. */
+  async #keep(
+    id: string,
+    draft: TextStory | PhotoStory,
+    language: string | null,
+  ): Promise<Keeping> {
+    const { paidPartnership, voice } = draft;
+    if (voice !== null) return "off";
+    const shared = { id, at: this.#api.storyTime(), language, paidPartnership };
+    if (draft.kind === "text") {
+      const text = constructText(draft.text);
+      return this.#archive.keep({ ...shared, text, photo: null }, noPhoto);
+    }
+    const { size, mediaType, blob } = draft.photo;
+    const words = { ...draft.words, text: constructText(draft.words.text) };
+    const photo = {
+      size,
+      mediaType,
+      altText: constructText(draft.altText),
+      words: words.text === "" ? null : words,
+    };
+    return this.#archive.keep(
+      { ...shared, text: "", photo },
+      async () => new Uint8Array(await blob.arrayBuffer()),
+    );
+  }
+
+  /** Resolves to what became of the device's copy, or `null` if the hub did not take the story. */
+  async #publishText(draft: TextStory, language: string | null): Promise<Keeping | null> {
     let story = draft.kept;
     let mayHold = draft.unanswered;
     const by = draft.voice?.id ?? null;
@@ -486,7 +520,7 @@ export class StoryDraftStore {
       const { text, paidPartnership, mention } = draft;
       const whom = mention?.account ?? null;
       const signed = await this.#api.signStory(text, language, paidPartnership, by, whom);
-      if (this.#stop.signal.aborted) return false;
+      if (this.#stop.signal.aborted) return null;
       if (!signed.ok) {
         return this.#fail({ ...draft, kept: null, unanswered: mayHold }, signed.problem);
       }
@@ -495,7 +529,7 @@ export class StoryDraftStore {
       mayHold = false;
     }
     const answer = await this.#api.publishStory(story, by, this.#stop.signal);
-    if (this.#stop.signal.aborted) return false;
+    if (this.#stop.signal.aborted) return null;
     if (!answer.ok) {
       const { problem } = answer;
       if (problem.kind === "voice" && problem.why === "key" && draft.kept !== null) {
@@ -506,8 +540,9 @@ export class StoryDraftStore {
       mayHold = kept !== null && (mayHold || unanswered(problem));
       return this.#fail({ ...draft, kept, unanswered: mayHold }, problem);
     }
+    const keeping = await this.#keep(story.storyIdText, draft, language);
     this.#set(EMPTY);
-    return true;
+    return keeping;
   }
 
   /**
@@ -516,13 +551,13 @@ export class StoryDraftStore {
    * what the one before returned: one without it could publish a second
    * story. The hub's check of a video is no failure: it takes minutes.
    */
-  async #publishMedia(language: string | null): Promise<boolean> {
+  async #publishMedia(language: string | null): Promise<Keeping | null> {
     this.#endWait();
     let streak = 0;
     let checking = false;
     for (;;) {
       const draft = this.#draft;
-      if (draft.kind === "text") return false;
+      if (draft.kind === "text") return null;
       const show = (progress: PublishProgress | null) =>
         this.#set({ ...draft, status: { kind: "sending", checking, progress } });
       show(null);
@@ -535,13 +570,17 @@ export class StoryDraftStore {
       const stopped = abort.signal.aborted && ended.kind === "retry";
       const answer = stopped ? { ...ended, kind: "aborted" as const } : ended;
       this.#abort = null;
-      if (this.#stop.signal.aborted) return false;
+      if (this.#stop.signal.aborted) return null;
       switch (answer.kind) {
         case "aborted":
           // The hub may hold a story that was signed before the person's press arrived.
           this.#set({ ...afterRun(draft, answer.resumable, true), status: OPEN });
-          return false;
-        case "published":
+          return null;
+        case "published": {
+          const keeping =
+            draft.kind === "photo" ? await this.#keep(answer.storyId, draft, language) : "off";
+          // The end of the session released the photo.
+          if (this.#stop.signal.aborted) return null;
           this.#release(draft);
           // The text was not published, so it stays. The label, the mention and the
           // author were the photo's or the video's.
@@ -552,7 +591,8 @@ export class StoryDraftStore {
             mention: null,
             unanswered: false,
           });
-          return true;
+          return keeping;
+        }
         case "refused": {
           const { problem } = answer;
           // A story that is over is settled, and the next press makes a new one.
@@ -566,7 +606,7 @@ export class StoryDraftStore {
             checking = true;
             const next = afterRun(draft, answer.resumable, false);
             this.#set({ ...next, status: { kind: "sending", checking, progress: null } });
-            if (!(await this.#waited((answer.after ?? 5) * 1000))) return false;
+            if (!(await this.#waited((answer.after ?? 5) * 1000))) return null;
             break;
           }
           checking = false;
@@ -579,7 +619,7 @@ export class StoryDraftStore {
           });
           if (wait === null) this.#announcer.say("compose.wait.stopped");
           else if (streak === 1) this.#announcer.say("storyWriter.paused");
-          if (wait === null || !(await this.#waited(wait))) return false;
+          if (wait === null || !(await this.#waited(wait))) return null;
         }
       }
     }
@@ -622,12 +662,12 @@ export class StoryDraftStore {
     });
   }
 
-  #fail(draft: StoryDraft, problem: Problem): false {
+  #fail(draft: StoryDraft, problem: Problem): null {
     this.#set({ ...draft, status: { kind: "open", problem } });
     const { id, values } = messageOf(problem);
     // A writer on screen shows it as an alert, which says it.
     if (this.#listeners.size === 0) this.#announcer.say(id, values);
-    return false;
+    return null;
   }
 
   /**

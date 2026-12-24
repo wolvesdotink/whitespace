@@ -277,14 +277,23 @@ async fn a_full_sample_holds_posts_of_its_window_only_and_lasts_the_hour(pool: P
         }
     }
     // Two accounts the hub deleted: the sample takes the next posts
-    // instead, and 504 are left to fill it.
+    // instead, and 501 are left to fill it.
     for i in [169u8, 170] {
         TestStanding::delete(&site.pool, account(i)).await;
     }
+    // A highlight is no candidate.
+    let highlight = "UPDATE posts.posts SET on_timeline = false, highlight = true
+         WHERE account = $1";
+    let highlight = sqlx::query(highlight).bind(&account(168).as_bytes()[..]);
+    assert_eq!(
+        highlight.execute(&site.pool).await.unwrap().rows_affected(),
+        3
+    );
     site.set_clock(drawn_at).await;
     let all = walk(&site, 50).await;
     assert_eq!(all.len(), 500, "sample capped at 500, got {}", all.len());
     assert!(outside.iter().all(|id| !all.contains(id)));
+    assert!(ids[501..504].iter().all(|id| !all.contains(id)));
     let old_set: HashSet<&String> = ids[..9].iter().collect();
     assert!(
         all.iter().any(|id| old_set.contains(id)),

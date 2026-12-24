@@ -21,6 +21,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/by-project/{project}` | yes | The posts in a project for its members, also while it is not public, newest first, in pages | 200, 400, 401, 413, 500, 503 |
 | `GET /posts/{post_id}/in-project` | yes | A post in a project for its members, also while it is not public | 200, 400, 401, 404, 413, 500, 503 |
+| `GET /posts/highlights/{account}` | no | The highlights of a person, newest first, all in one answer | 200, 400, 401, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/by-topic/{topic}` | no | The posts of one topic, newest first, in pages, see "Topics" | 200, 400, 401, 500, 503 |
 | `GET /posts/search` | no | The posts with the words a person looks for, newest or oldest first, in pages, see "Search" | 200, 400, 401, 500, 503 |
@@ -29,19 +30,20 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `POST /posts/views` | yes | Counts a view of each post the caller's device showed | 204, 400, 401, 413 |
 | `GET /posts/views` | yes | How often posts of the caller were viewed | 200, 400, 401, 404, 413 |
 
-The five unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore, a topic and the search leave the posts out.
+The five unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post, a creator's posts and their highlights answer 401 `sign_in_required`, whether the account has any or not, and explore, a topic and the search leave the posts out.
 
 Rate limit classes of `ws-api`: the publication, the deletion, the placing and the topic of a post are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
-- `PUT /posts/{post_id}` takes `{"post": "<envelope>", "pages": {…}, "comments": "followers"|"nobody", "topic": "<topic>"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`. `pages` is the body of `PUT /posts/{post_id}/pages`, or left out for a post on its author's timeline alone. `comments` says whose comments the post takes, and is left out for everyone's; the comments module stores it in the same transaction, so nobody finds the post without it. `topic` says what the post is about, and is left out for none. A retry changes none of them.
+- `PUT /posts/{post_id}` takes `{"post": "<envelope>", "pages": {…}, "highlight": true|false, "comments": "followers"|"nobody", "topic": "<topic>"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`. `pages` is the body of `PUT /posts/{post_id}/pages`, or left out for a post on its author's timeline alone. `comments` says whose comments the post takes, and is left out for everyone's; the comments module stores it in the same transaction, so nobody finds the post without it. `highlight` is left out for an ordinary post, see "Highlights". `topic` says what the post is about, and is left out for none. A retry changes none of them.
 - `GET /posts/{post_id}`: `{"post_id", "post", "publication", "manifest", "display_hints", "delisted", "directory"}`.
 - A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints", "delisted"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
 - `POST /posts/views` takes `{"ids": ["…"]}`, 1 to 50 post ids. `GET /posts/views?ids=…,…` takes as many, and `organisation`, and answers `{"counts": [{"id", "views"}]}` for those that are posts of the caller or of the organisation. See "Views".
-- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one.
+- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one. `"highlight": true` stands beside a highlight, and no other post has it.
+- `GET /posts/highlights/{account}`: the same shape as a creator's posts, with `next_cursor` always null.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
 - `PUT /posts/{post_id}/topic` takes `{"topic": "<topic>"|null}`. `GET /posts/by-topic/{topic}`: the same shape as a creator's posts.
 - `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
@@ -82,6 +84,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), a video is shown at another size than its block states, or a poster does not have the shape of its video, with `block` |
 | `unsupported_ratio` | 422 | A video is narrower than 9:16 or wider than 16:9, with `block` |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
+| `too_many_highlights` | 409 | The caller has as many highlights as there can be (`MAX_HIGHLIGHTS`) |
 | `page_not_found` | 404 | No organisation or project with this id takes from the caller what they ask: they are no member of one they attach a post to, or neither owner nor admin of one they take it off, or the project is archived. The same for every page while the hub has not opened attaching |
 | `page_not_public` | 409 | The post names an organisation the caller may publish for, or the caller attaches it to one they are a member of, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
@@ -123,6 +126,19 @@ A post that names an organisation as its account is signed with its voice key, a
 `published_by` keeps the member. `GET /posts/{post_id}/publisher` gives it to owners and admins, and `PublishedPosts::published_by` lets the moderation module show members the statements about what they published themselves. No event, log line or other answer names them. Their export lists these posts as `voice_post`, and their erasure clears the column and the stored request. With the query `organisation`, an editor or above deletes a post of the organisation, and its owners, its admins and the member who published it read it once it is withheld.
 
 A publication spends the `post_write` budget of the member and of the organisation, so several members send no more than one. The cost: one editor can use up the organisation's budget alone, also with posts that the hub then refuses. A deletion spends the member's alone. Rejected: the organisation's as well, because a member who floods it would then keep the others from taking the posts down.
+
+### Highlights
+
+A highlight is what the app makes of a story that its author keeps on their profile: an ordinary post with a manifest of its own ([storage protocol, section 17.3](../../../docs/protocol/storage.md)), published with `highlight` and by a person. It shows in the row of `GET /posts/highlights/{account}` and nowhere else, so it is on no timeline and on no page, and `PUT /posts/{post_id}/pages` does not find it. It is liked, commented on, reported, removed and deleted like any post. Rejected: a story without an end, which every viewer refuses after a day.
+
+| Reads a highlight | Leaves it out |
+|---|---|
+| `GET /posts/{post_id}` and the search, which say that it is one, so that whoever comes by a link understands why no list has it | The feed, a creator's posts, the author's own list, which `GET /posts/highlights/{account}` completes, and explore, both ways to draw it |
+| The views, the author's read of a withheld post, the export, the cases of the moderation | The pages of organisations and projects, where none can stand |
+
+- **At most 50 for each person** (`MAX_HIGHLIGHTS`), so that one answer holds them all. The publication counts them under the counter, and one that a moderator removed counts until its author deletes it, so that a reversal never leads beyond. Rejected: pages of them, which would make a second list of posts out of a row.
+- **Newest first.** Rejected: an order of the author's own, which needs a route and a column for a row that fits on a screen or two.
+- **No link to the story.** Rejected: the id of the story in the row, which would keep a trace of what ended.
 
 ### The publication request
 

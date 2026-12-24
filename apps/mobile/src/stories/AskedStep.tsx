@@ -14,9 +14,9 @@ type Running =
   | { readonly kind: "failed"; readonly problem: Problem };
 
 /**
- * A step about the story on screen that cannot be undone, with the question of
- * `Confirm` in its button's place, as an own post's menu asks. `onAsk` pauses
- * the viewer, so the story stays while the question shows. A failure says why,
+ * A step about a story, with the question of `Confirm` in its button's
+ * place, as an own post's menu asks. In the viewer
+ * `onAsk` pauses, so the story stays while the question shows. A failure says why,
  * and puts focus on "Try again".
  */
 export function AskedStep({
@@ -27,7 +27,7 @@ export function AskedStep({
 }: {
   label: string;
   question: string;
-  onAsk: () => void;
+  onAsk?: () => void;
   onGo: () => Promise<Outcome<unknown>>;
 }) {
   const intl = useIntl();
@@ -41,7 +41,7 @@ export function AskedStep({
   const go = async () => {
     setState({ kind: "running" });
     const result = await onGo();
-    // On success what it was about leaves the screen, and this control with it.
+    // On success this control leaves the screen, with what it was about or without it.
     if (!result.ok) setState({ kind: "failed", problem: result.problem });
   };
   if (state.kind === "failed") {
@@ -71,7 +71,7 @@ export function AskedStep({
         ref={trigger}
         label={label}
         onPress={() => {
-          onAsk();
+          onAsk?.();
           ask();
         }}
       />

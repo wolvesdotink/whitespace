@@ -242,6 +242,19 @@ it.each<[string, (store: StoryDraftStore) => void, object]>([
   },
 );
 
+it("says of a story's video that this device does not keep it, while it keeps stories", async () => {
+  const { api, storyDraft, finish } = setup(true);
+  void storyDraft.addVideo(PICKED);
+  await finish();
+  const { archive } = storesFor(api);
+  await archive.turn(true);
+  await renderScreens(api, { index: () => <StoryWriter api={api} /> }, "/");
+  expect(await screen.findByTestId("story-video-not-kept")).toBeOnTheScreen();
+  await act(() => archive.turn(false));
+  expect(screen.queryByTestId("story-video-not-kept")).toBeNull();
+  endStores(api);
+});
+
 it("says of a story's video what is wrong with its description, and that the hub checks it", async () => {
   const { api, storyDraft, memory, finish } = setup(true);
   void storyDraft.addVideo(PICKED);

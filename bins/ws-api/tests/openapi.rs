@@ -454,6 +454,12 @@ fn documents_the_posts_routes() {
             &["200", "400", "401", "429", "500", "503"][..],
         ),
         (
+            "/posts/highlights/{account}",
+            "get",
+            false,
+            &["200", "400", "401", "429", "500", "503"][..],
+        ),
+        (
             "/posts/by-project/{project}",
             "get",
             true,

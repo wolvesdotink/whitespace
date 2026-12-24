@@ -124,6 +124,18 @@ describe("posts of other accounts", () => {
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
   });
 
+  it("verify as highlights too, and say that they are some", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, ...page } = signedPage();
+    hub.pages.set("highlights", {
+      ...page,
+      posts: posts.map((post) => ({ ...post, highlight: true })),
+    });
+    const value = [{ kind: "text", author: AUTHOR, highlight: true }];
+    expect(await api.readHighlights(AUTHOR)).toMatchObject({ ok: true, value });
+  });
+
   it("verify after the author replaced the root key that certified the device", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);

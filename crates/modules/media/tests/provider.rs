@@ -842,6 +842,36 @@ async fn a_story_keeps_its_objects_no_longer_than_its_expiry_and_the_upload_hold
     assert!(!world.served(id).await);
 }
 
+/// A highlight is a post that names the photo of a story in a manifest of its own
+/// (section 17.3 of docs/protocol/storage.md). Once the hub let go of the photo, the app
+/// uploads it again.
+#[sqlx::test(migrations = false)]
+async fn a_running_story_s_photo_takes_a_lasting_manifest_without_an_upload(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let (kept, left) = (object(1, 2500), object(2, 2500));
+    let ends = START + 86_400;
+    for photo in [&kept, &left] {
+        world.upload(&quill, photo).await;
+        let story = quill.manifest_with(&[Item::of(photo)], START, Some(ends));
+        let story = world.site.register(&quill, &story).await;
+        story.assert_status(StatusCode::CREATED);
+    }
+    // The holds of the uploads are over, and the stories run.
+    world.set_clock(HOLD_ENDS).await;
+    let highlight = world.site.register(&quill, &quill.manifest(&[&kept])).await;
+    highlight.assert_status(StatusCode::CREATED);
+    world.pass(ends + MAX_CLOCK_SKEW_SECS).await;
+    assert!(world.served(ContentId::of(&kept)).await);
+    assert!(!world.served(ContentId::of(&left)).await);
+    let late = world.site.register(&quill, &quill.manifest(&[&left])).await;
+    late.assert_refused_objects(
+        StatusCode::CONFLICT,
+        "objects_missing",
+        &[ContentId::of(&left)],
+    );
+}
+
 /// The grant check takes the projected usage from one provider read, as
 /// the reservation counts it: a new upload of an object the account's
 /// live hold already charges at that size adds nothing, so a repair upload

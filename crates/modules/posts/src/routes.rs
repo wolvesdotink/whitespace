@@ -59,6 +59,9 @@ pub const DEFAULT_PAGE_LIMIT: u32 = 20;
 /// How many posts a page holds at most.
 pub const MAX_PAGE_LIMIT: u32 = 50;
 
+/// How many highlights a person has at most, so that one answer holds them all.
+pub const MAX_HIGHLIGHTS: u32 = 50;
+
 /// What every handler needs besides the app state.
 #[derive(Clone)]
 struct Shared {
@@ -78,6 +81,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PostWrite, routes!(put_post_topic)))
         .routes(limited(LimitClass::PostRead, routes!(get_post)))
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
+        .routes(limited(LimitClass::PostRead, routes!(list_highlights)))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(list_project_posts),
@@ -120,6 +124,11 @@ pub struct NewPost {
     /// timeline alone.
     #[serde(default)]
     pub pages: Option<PostPlaces>,
+    /// Whether the post is a highlight of its author: it shows in that row of
+    /// their profile and nowhere else, for as long as it is there. Then `pages`
+    /// is absent, and the post is by the caller and not by an organisation.
+    #[serde(default)]
+    pub highlight: bool,
     /// Whose comments the post takes from the start. Without it,
     /// everyone's.
     #[serde(default)]
@@ -160,6 +169,7 @@ impl PostPlaces {
             organisation: page(self.organisation)?,
             project: page(self.project)?,
             on_timeline: self.on_timeline,
+            highlight: false,
             author_left: false,
         })
     }
@@ -234,6 +244,11 @@ pub struct PostView {
     /// said. Absent if they said nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<Topic>,
+    /// Hub data, outside every signature: whether the post is a highlight of
+    /// its author, which no list shows but `GET /posts/highlights/{account}` and
+    /// the search. Absent for every other post.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub highlight: bool,
     /// Whether the post is on its author's timeline. Only `GET /posts/own`
     /// says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -642,6 +657,7 @@ fn post_views(served: &Served) -> Vec<PostView> {
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
             topic: post.topic,
+            highlight: post.places.highlight,
             on_timeline: post.readers.map(|_| post.places.on_timeline),
             readers: post.readers,
         })
@@ -877,12 +893,13 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             body = PublishedView,
             headers(("Location" = String, description = "The path of the post.")),
         ),
-        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. And `topic`: `PUT /posts/{post_id}/topic` changes it.", body = PublishedView),
+        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So are `highlight`, `comments` and `topic`: `/comments/by-post/{post_id}/closed` changes the comments and `PUT /posts/{post_id}/topic` the topic.", body = PublishedView),
         (
             status = 400,
             description = "`malformed`: the path, the query or the body does not parse, or the \
                            post breaks the format, with the block's index from 0 in `block` when \
-                           one block does. `post_id_mismatch`: the path names another \
+                           one block does, or a highlight names `pages` or an organisation. \
+                           `post_id_mismatch`: the path names another \
                            post id than the envelope's. `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`: the envelope or post. Or the signature header \
@@ -917,6 +934,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `page_not_public`: the website of the organisation the post names, or \
                            of the one in `pages`, is not verified, a moderator removed its page, or none of its owners \
                            has an open account. \
+                           `too_many_highlights`: the caller has 50 highlights. One that a \
+                           moderator removed counts until they delete it. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
                            names: it never accepted one, or its account deleted it. \
                            `media_not_scanned`: the hub has not finished with a file of the \
@@ -995,9 +1014,12 @@ async fn put_post(
              its topic.",
         )
     })?;
-    let wanted = body.pages.map(PostPlaces::places).transpose()?;
+    let mut wanted = body.pages.map(PostPlaces::places).transpose()?;
     if wanted.is_some() {
         store::require_open(&state)?;
+    }
+    if body.highlight && wanted.replace(Places::HIGHLIGHT).is_some() {
+        return Err(malformed("A highlight shows on no other page."));
     }
     let envelope = text::parse_base64(&body.post)
         .ok_or_else(|| malformed("post is not base64url without padding."))?;
@@ -1689,7 +1711,41 @@ async fn list_account_posts(
     let limit = page_limit(limit)?;
     let audience = audience(&state, reader)?;
     let place = (Listed::Page(&account), before, limit);
-    let page = list_posts(&state, &audience, Kind::Account, place).await?;
+    let page = list_posts(&state, &audience, Some(Kind::Account), place).await?;
+    Ok(Json(page))
+}
+
+/// The highlights of a person.
+///
+/// The posts that they published as a highlight, newest first, all in one
+/// answer: `next_cursor` is always null. No other list has them, only the
+/// search finds them. Empty for an organisation, a project, and an account that
+/// has none or that `GET /posts/by-account/{account}` shows nothing of.
+#[utoipa::path(
+    get,
+    path = "/highlights/{account}",
+    tag = "posts",
+    params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
+    security((), ("whitespace_reading_pass" = [])),
+    responses(
+        (status = 200, description = "The account's highlights, at most 50, newest first.", body = PostPage),
+        (status = 400, description = "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
+    ),
+)]
+async fn list_highlights(
+    State(state): State<AppState>,
+    reader: Reader,
+    account: PathParam,
+    query: RawQuery,
+) -> Result<Json<PostPage>, Failure> {
+    let account = path_account(account)?;
+    pick(unsigned_query(&query)?.pairs(), [])?;
+    let audience = audience(&state, reader)?;
+    let place = (Listed::Page(&account), None, MAX_HIGHLIGHTS);
+    let page = list_posts(&state, &audience, None, place).await?;
     Ok(Json(page))
 }
 
@@ -1703,11 +1759,12 @@ enum Listed<'a> {
 }
 
 /// The page `limit` long of the posts that are `listed`, below `before`, with
-/// cursors of `kind`: those that the `audience` reads there.
+/// cursors of `kind`: those that the `audience` reads there. Without a kind the
+/// highlights of an account, which are one page.
 async fn list_posts(
     state: &AppState,
     audience: &Audience<'_>,
-    kind: Kind,
+    kind: Option<Kind>,
     (listed, before, limit): (Listed<'_>, Option<u64>, u32),
 ) -> Result<PostPage, Failure> {
     for _ in 0..READ_ATTEMPTS {
@@ -1716,7 +1773,15 @@ async fn list_posts(
         let page = match listed {
             Listed::Page(account) => {
                 store::account_page(
-                    pool, directory, hub, records, audience, account, before, limit,
+                    pool,
+                    directory,
+                    hub,
+                    records,
+                    audience,
+                    account,
+                    kind.is_none(),
+                    before,
+                    limit,
                 )
                 .await?
             }
@@ -1734,7 +1799,7 @@ async fn list_posts(
         return Ok(PostPage {
             posts: post_views(&page.served),
             directory,
-            next_cursor: page.next().map(|seq| encode(kind, seq)),
+            next_cursor: kind.and_then(|kind| Some(encode(kind, page.next()?))),
             rule: Rule::NewestFirst,
         });
     }
@@ -1779,14 +1844,14 @@ async fn list_project_posts(
     let limit = page_limit(limit)?;
     let audience = member_audience(&state, &signed)?;
     let place = (Listed::Page(&project), before, limit);
-    let page = list_posts(&state, &audience, Kind::Account, place).await?;
+    let page = list_posts(&state, &audience, Some(Kind::Account), place).await?;
     Ok(Json(page))
 }
 
 /// The caller's own posts, also those that nobody else reads.
 ///
 /// Every post of the caller that is neither deleted nor removed by a
-/// moderator, newest first as in `GET /posts/by-account/{account}`. Each says
+/// moderator, nor a highlight, newest first as in `GET /posts/by-account/{account}`. Each says
 /// who reads it in `readers`, and where it shows: `organisation`, `project` and
 /// `on_timeline`, also a page
 /// that not everyone reads now. With `organisation` every member reads what the
@@ -1867,7 +1932,7 @@ async fn list_own_posts(
         ..audience(&state, Reader::signed_in())?
     };
     let place = (Listed::Page(&account), before, limit);
-    let page = list_posts(&state, &audience, Kind::Own, place).await?;
+    let page = list_posts(&state, &audience, Some(Kind::Own), place).await?;
     Ok(Json(page))
 }
 
@@ -1914,8 +1979,8 @@ async fn list_own_posts(
         ),
         (
             status = 404,
-            description = "`post_not_found`: no post of the caller has this id, or a moderator \
-                           removed it. `page_not_found`: the caller is no member of an \
+            description = "`post_not_found`: no post of the caller has this id, a moderator \
+                           removed it, or it is a highlight. `page_not_found`: the caller is no member of an \
                            organisation or a project with this id, the project is archived, or \
                            this hub has no pages that take posts. `organisation_not_found`: the \
                            caller is no owner or admin of an organisation with this id that has \
@@ -2262,7 +2327,7 @@ async fn list_topic_posts(
         page_limit(limit)?,
     );
     let audience = audience(&state, reader)?;
-    let page = list_posts(&state, &audience, Kind::Topic, place).await?;
+    let page = list_posts(&state, &audience, Some(Kind::Topic), place).await?;
     Ok(Json(page))
 }
 
@@ -2694,6 +2759,7 @@ mod tests {
                                     organisation: None,
                                     project: None,
                                     on_timeline: true,
+                                    highlight: false,
                                     author_left: false,
                                 },
                                 topic: None,
@@ -2764,6 +2830,7 @@ mod tests {
                 project: Some("0".repeat(32)),
                 on_timeline: false,
             }),
+            highlight: false,
             comments: Some(CommentLimit::Followers),
             topic: Some(Topic::Photography),
         })

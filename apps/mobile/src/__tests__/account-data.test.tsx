@@ -16,6 +16,7 @@ import { organisationsApi } from "../organisations/api";
 import type { ExportFile } from "../session/accountExport";
 import type { SessionState } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { StoryArchive } from "../state/storyArchive";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff } from "../testing/phrase";
@@ -136,6 +137,25 @@ it("a blocked device shows that in place of the app, until the block is lifted o
   await fireEvent.press(await button(en["account.signOut"]));
   await heading(en["signedOut.title"]);
   expect(await readAccountRecord(device.store)).toMatchObject({ state: "signed_out" });
+});
+
+it("says before a deletion and a sign-out that the stories on this device go", async () => {
+  const { device } = await accountScreen("quill");
+  const account = (await readAccountRecord(device.store))?.account ?? "";
+  const archive = new StoryArchive(account, device.archive);
+  await archive.turn(true);
+  const kept = { at: 1, text: "Fog.", language: null, paidPartnership: false, photo: null };
+  await archive.keep({ ...kept, id: "a" }, async () => new Uint8Array());
+  await openDeletion();
+  const goes = en["account.confirmKept"];
+  const asked = await screen.findByTestId("confirm-question");
+  expect(asked).toHaveTextContent(`${en["deleteAccount.confirm"]} ${goes}`);
+  await fireEvent.press(await button(en["common.cancel"]));
+  await fireEvent.press(await button(en["common.back"]));
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByTestId("confirm-question")).toHaveTextContent(
+    `${en["account.confirm"]} ${goes} ${en["account.confirmDue"]}`,
+  );
 });
 
 describe("deleting the account", () => {

@@ -7,6 +7,7 @@ import { png } from "@whitespace/crypto/test-png";
 import type { PhotoKit } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { Announcer } from "../state/announcer";
+import { StoryArchive } from "../state/storyArchive";
 import { StoryDraftStore } from "../state/storyDraft";
 import { storedFlag } from "../stories/publishedHere";
 import { flush, manualClock } from "../testing/manualClock";
@@ -27,13 +28,16 @@ function setup(change: (kit: PhotoKit) => PhotoKit = (kit) => kit) {
   const memory = memoryApi({}, { photos: change(photos.kit) });
   const time = manualClock();
   const announcer = new Announcer();
-  const store = new StoryDraftStore(memory.api, announcer, time.clock);
+  const { api } = memory;
+  const archive = new StoryArchive(OWN, api.archiveStore(), 1_000);
+  const store = new StoryDraftStore(api, announcer, time.clock, undefined, archive);
   const published = storedFlag(undefined);
   return {
     photos,
     memory,
     time,
     store,
+    archive,
     published,
     heard: announcer.getSnapshot,
     said: () => announcer.getSnapshot()?.message,
@@ -143,6 +147,37 @@ it("asks until the hub has checked a video, says so once, and counts no ask as a
     await time.advance(5_000);
   }
   expect(await took).toBe(true);
+});
+
+it("keeps the own stories as they were published, none of an organisation, and says when it could not", async () => {
+  const { store, memory, archive, photos, publish, said } = setup();
+  await archive.turn(true);
+  store.setVoice({ id: "c".repeat(32), name: "Moss", language: null });
+  store.setText("Ours.");
+  expect(await publish()).toBe(true);
+  store.setPaidPartnership(true);
+  store.setText(" Fog. ");
+  expect(await publish()).toBe(true);
+  await store.addPhoto(hill);
+  store.setAltText(" A hill. ");
+  store.setWords({ place: "top", text: " Up here. " });
+  expect(await publish()).toBe(true);
+  expect(said()).toBe("storyWriter.published");
+  const [size, mediaType] = [photos.written[0]?.size, "image/jpeg"];
+  const at = memory.api.storyTime();
+  const words = { place: "top", text: "Up here." };
+  const photo = { size, mediaType, altText: "A hill.", words };
+  const kept = [
+    { id: "story-3", at, text: "", language: "en", paidPartnership: false, photo },
+    { id: "story-2", at, text: "Fog.", language: "en", paidPartnership: true, photo: null },
+  ];
+  expect(archive.getSnapshot()).toMatchObject({ stories: kept });
+  expect((await archive.photo("story-3"))?.length).toBe(size);
+
+  store.setText("x".repeat(900));
+  expect(await publish()).toBe(true);
+  expect(said()).toBe("storyWriter.publishedNotKept");
+  expect(archive.getSnapshot()).toMatchObject({ stories: kept });
 });
 
 it("mentions one person in a photo story, and nobody in the text that comes after it", async () => {

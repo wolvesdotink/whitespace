@@ -10,11 +10,13 @@ import type { ApiError } from "@whitespace/api-client";
 import {
   type MediaStoryResumable,
   MemoryPendingStore,
+  MemorySecretStore,
   type PendingPost,
   type ProviderAddresses,
   type PublishResult,
   type Refusal,
   type RetryReason,
+  type SecretStore,
   type SignedStory,
   type TermsRead,
   unixSecondsFromMillis,
@@ -152,11 +154,14 @@ type Method = Exclude<
   | "publishImageStory"
   | "publishVideoStory"
   | "abandonPost"
+  | "contentIdOf"
   | "pendingStore"
   | "openedStorage"
   | "seenStorage"
   | "feedSeenStorage"
   | "nodeStorage"
+  | "archiveStore"
+  | "decodeImage"
   | "signComment"
   | "signStory"
   | "storyTime"
@@ -221,7 +226,7 @@ export type AbandonStep =
 
 export type World = {
   profiles: Map<string, PublicProfile>;
-  /** Each account's posts, newest first. */
+  /** Each account's posts, newest first, its highlights among them. */
   posts: Map<string, Post[]>;
   /** Accounts the own account follows, newest first. */
   following: string[];
@@ -411,9 +416,14 @@ export function memoryApi(
     readonly storage?: KeyValue;
     /** What a phone keeps of the words not sent; nothing by default, as in a browser. */
     readonly kept?: AccountValue<Kept>;
+    /** Where the device keeps the own stories; a new store in memory by default. */
+    readonly archive?: SecretStore;
+    readonly decodeImage?: AccountApi["decodeImage"];
+    readonly saveFile?: AccountApi["saveFile"];
   } = {},
 ) {
   const pageSize = options.pageSize ?? 20;
+  const archive = options.archive ?? new MemorySecretStore();
   const opened = storedOpened(options.storage ?? memoryStorage());
   const seen = storedSeen(options.storage ?? memoryStorage());
   const feedSeen = storedFeedSeen(options.storage ?? memoryStorage());
@@ -521,6 +531,11 @@ export function memoryApi(
     };
   };
 
+  const isHighlight = (post: Post) => post.kind === "text" && post.highlight === true;
+  /** The posts of a list, which holds no highlight. */
+  const listed = (account: string) =>
+    (state.posts.get(account) ?? []).filter((post) => !isHighlight(post));
+
   /** The blocks of the account, or of the organisation `by`. */
   const blocksOf = (by?: string): BlocksApi => {
     const read = () => (by === undefined ? state.blocked : (state.blockedBy.get(by) ?? []));
@@ -573,9 +588,7 @@ export function memoryApi(
   };
 
   const feed = () =>
-    state.following
-      .flatMap((account) => state.posts.get(account) ?? [])
-      .sort((a, b) => publishedOf(b) - publishedOf(a));
+    state.following.flatMap(listed).sort((a, b) => publishedOf(b) - publishedOf(a));
 
   /** The id stands for the signed bytes: a text signed twice is two stories, as with a real signature. */
   const signStory = (story: StoryToSign): SignedStory => {
@@ -657,8 +670,8 @@ export function memoryApi(
   };
   /** What everybody reads, newest first. */
   const everybodys = () =>
-    [...state.posts.values()]
-      .flat()
+    [...state.posts.keys()]
+      .flatMap(listed)
       .filter((post) => post.kind === "text" && !state.deleted.has(post.author))
       .sort((a, b) => publishedOf(b) - publishedOf(a));
   const api: AccountApi = {
@@ -804,7 +817,7 @@ export function memoryApi(
       );
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPosts");
       if (answer !== undefined) return answer;
-      const { items, nextCursor } = page(state.posts.get(organisation ?? OWN) ?? [], cursor);
+      const { items, nextCursor } = page(listed(organisation ?? OWN), cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
     readStatements: async (cursor, organisation) => {
@@ -895,8 +908,14 @@ export function memoryApi(
       requests.push(`GET /posts/by-account/${account}`);
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPostsOf");
       if (answer !== undefined) return answer;
-      const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
+      const { items, nextCursor } = page(listed(account), cursor);
       return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readHighlights: async (account) => {
+      requests.push(`GET /posts/highlights/${account}`);
+      const answer = queued<readonly Post[]>("readHighlights");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: (state.posts.get(account) ?? []).filter(isHighlight) };
     },
     readPagePosts: (page, cursor) => api.readPostsOf(page, cursor),
     readProjectPosts: async (project, cursor, membersOnly) => {
@@ -1460,9 +1479,12 @@ export function memoryApi(
         pages: pagesOf(post.places),
         comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
         topic: post.topic,
+        highlight: post.highlight ?? false,
         organisation: post.organisation,
         provider: null,
-        uploads: from?.uploads ?? {},
+        uploads: post.heldAt
+          ? Object.fromEntries(post.photos.map((one) => [one.contentId, { step: "held" }]))
+          : (from?.uploads ?? {}),
         manifest: null,
         post: null,
         retired: [],
@@ -1568,8 +1590,13 @@ export function memoryApi(
           const { contentId, width, height, altText } = block.image;
           return photo(contentId, width / height, altText);
         });
-        const { paidPartnership, topic } = pending;
-        const stored = { ...imagePost(post.id, author, parts, newest), paidPartnership, topic };
+        const { paidPartnership, topic, highlight } = pending;
+        const stored = {
+          ...imagePost(post.id, author, parts, newest),
+          paidPartnership,
+          topic,
+          ...(highlight && { highlight }),
+        };
         state.posts.set(author, [stored, ...own]);
         if (pending.comments !== null) state.commentsFrom.set(post.id, pending.comments);
       }
@@ -1604,12 +1631,16 @@ export function memoryApi(
       }
       return { kind: "abandoned" };
     },
+    contentIdOf: (bytes) => `content-${bytes.length}`,
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
     seenStorage: (organisation) =>
       organisation === undefined ? seen.of(OWN) : seen.ofOrganisation(OWN, organisation),
     feedSeenStorage: () => feedSeen.of(OWN),
     nodeStorage: () => nodes.of(OWN),
+    archiveStore: () => archive,
+    decodeImage: options.decodeImage,
+    saveFile: options.saveFile,
     readDevices: async () => {
       requests.push("GET /identity/accounts/{account}/keys");
       const value = { devices: [...state.devices], changedTerms: state.changedTerms };

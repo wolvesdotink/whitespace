@@ -2524,6 +2524,8 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "PUT /posts/{post_id}",
     "PUT /posts/{post_id}/pages",
     "PUT /posts/{post_id}/topic",
+    // A highlight stands in no project.
+    "GET /posts/highlights/{account}",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -3160,6 +3162,39 @@ async fn a_role_that_ends_while_a_request_waits_places_nothing(pool: PgPool) {
             refused(&reply, 404, "page_not_found");
         }
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_highlight_is_a_person_s_own_and_stands_on_no_page(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let org = with_account(&site).await;
+    run(setup.state.pool(), PUBLIC).await;
+    let timeline = json!({"organisation": null, "project": null, "on_timeline": true});
+    let publish = async |author: &Device, pages: &Value| {
+        let (path, body) = post_by(setup, author, author, "Moss at dawn.");
+        let mut body: Value = serde_json::from_str(&body).unwrap();
+        body["highlight"] = json!(true);
+        body["pages"] = pages.clone();
+        let reply = put(setup, owner, &(path.clone(), body.to_string())).await;
+        (path, reply)
+    };
+    let (_, elsewhere) = publish(owner, &timeline).await;
+    refused(&elsewhere, 400, "malformed");
+    let (_, of_org) = publish(&org, &Value::Null).await;
+    refused(&of_org, 400, "malformed");
+
+    let (path, reply) = publish(owner, &Value::Null).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    // It is not among one's posts, and never becomes one of them.
+    assert!(placed(&site, owner, "/posts/own?").await.is_empty());
+    let places = setup.signed(
+        owner,
+        "PUT",
+        &format!("{path}/pages"),
+        &timeline.to_string(),
+    );
+    refused(&setup.send(places).await, 404, "post_not_found");
 }
 
 #[sqlx::test(migrations = false)]

@@ -81,6 +81,7 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   device_paused: { kind: "device_paused" },
   device_clock: { kind: "clock" },
   post_deleted: { kind: "post_deleted" },
+  too_many_highlights: { kind: "highlight", why: "full" },
   account_deleted: { kind: "account_deleted" },
   account_suspended: { kind: "account_suspended" },
   account_closed: { kind: "account_closed" },

@@ -245,6 +245,15 @@ test("a person publishes a photo as a story that mentions somebody, who sees it 
   const named = page.getByTestId("story-mention").getByRole("link");
   await expect(named).toContainText("Rita Reader");
   await shoot(page, "published photo story");
+  // A small phone at 200 percent zoom.
+  const size = page.viewportSize();
+  if (size === null) throw new Error("no viewport");
+  await page.setViewportSize({ width: 195, height: 422 });
+  const small = page.getByTestId("story").getByRole("img", { name: HILLS, exact: true });
+  await expect.poll(async () => (await small.boundingBox())?.height).toBeGreaterThan(200);
+  await expect(small).toBeInViewport({ ratio: 0.5 });
+  await expectNoHorizontalOverflow(page, "published photo story on a small screen");
+  await page.setViewportSize(size);
 
   await openAccountPage(reader.page, profile.handle);
   await reader.page

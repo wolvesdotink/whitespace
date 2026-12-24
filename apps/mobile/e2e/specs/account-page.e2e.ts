@@ -78,6 +78,7 @@ test("following an account found on the Explore tab brings its posts into the fe
     [
       `GET /profiles/${author.profile.handle} unsigned`,
       `GET /posts/by-account/${account} unsigned`,
+      `GET /posts/highlights/${account} unsigned`,
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether the header offers the account's stories.
       `GET /stories/by-account/${account} unsigned`,

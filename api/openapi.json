@@ -19052,13 +19052,113 @@
         "x-whitespace-limit-class": "feed"
       }
     },
+    "/posts/highlights/{account}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The highlights of a person.",
+        "description": "The posts that they published as a highlight, newest first, all in one\nanswer: `next_cursor` is always null. No other list has them, only the\nsearch finds them. Empty for an organisation, a project, and an account that\nhas none or that `GET /posts/by-account/{account}` shows nothing of.",
+        "operationId": "list_highlights",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's highlights, at most 50, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error, as for `GET /posts/{post_id}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
     "/posts/own": {
       "get": {
         "tags": [
           "posts"
         ],
         "summary": "The caller's own posts, also those that nobody else reads.",
-        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read, and nothing of what the\norganisation left behind in one that then went public.",
+        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, nor a highlight, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read, and nothing of what the\norganisation left behind in one that then went public.",
         "operationId": "list_own_posts",
         "parameters": [
           {
@@ -19758,7 +19858,7 @@
         },
         "responses": {
           "200": {
-            "description": "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. And `topic`: `PUT /posts/{post_id}/topic` changes it.",
+            "description": "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So are `highlight`, `comments` and `topic`: `/comments/by-post/{post_id}/closed` changes the comments and `PUT /posts/{post_id}/topic` the topic.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19786,7 +19886,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse.",
+            "description": "`malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does, or a highlight names `pages` or an organisation. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19826,7 +19926,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20186,7 +20286,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
+            "description": "`post_not_found`: no post of the caller has this id, a moderator removed it, or it is a highlight. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -33151,6 +33251,10 @@
               }
             ]
           },
+          "highlight": {
+            "type": "boolean",
+            "description": "Whether the post is a highlight of its author: it shows in that row of\ntheir profile and nowhere else, for as long as it is there. Then `pages`\nis absent, and the post is by the caller and not by an organisation."
+          },
           "pages": {
             "oneOf": [
               {
@@ -35474,6 +35578,10 @@
               "$ref": "#/components/schemas/DisplayHints"
             },
             "description": "Hub data, outside every signature (section 10.4): the display hints\nof each image of the manifest, posters and covers included, in the\nmanifest's order. A viewer finds a block's hints by its original,\nuses them only to draw a placeholder until it has verified the\nimage, and never for what the post says or shows. Empty for a post\nwithout media."
+          },
+          "highlight": {
+            "type": "boolean",
+            "description": "Hub data, outside every signature: whether the post is a highlight of\nits author, which no list shows but `GET /posts/highlights/{account}` and\nthe search. Absent for every other post."
           },
           "image_versions": {
             "type": "array",

@@ -39,6 +39,8 @@ export function defaultEnvironment(): SessionEnvironment {
     loadCore: () => import("@whitespace/crypto"),
     store: new IndexedDbSecretStore(indexedDB),
     messages: new IndexedDbMessageStore(indexedDB),
+    // A database of its own: hundreds of megabytes stay out of the one with the keys.
+    archive: new IndexedDbSecretStore(indexedDB, "whitespace-archive"),
     progress: storage === undefined ? memoryProgress() : localStorageProgress(storage),
     opened: storedOpened(storage),
     seen: storedSeen(storage),

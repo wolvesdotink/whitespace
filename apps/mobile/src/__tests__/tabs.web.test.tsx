@@ -1,6 +1,7 @@
 // Runs the app's tab navigator with react-native-web in a DOM, so the tab
 // and panel relationship is checked as a browser sees it.
 
+import { MemorySecretStore } from "@whitespace/crypto";
 import { MemoryMessageStore } from "@whitespace/crypto/message-store";
 import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
@@ -252,6 +253,7 @@ describe("the cover while the session loads", () => {
         replace: async () => false,
       },
       messages: new MemoryMessageStore(),
+      archive: new MemorySecretStore(),
       progress: memoryProgress(),
       opened: storedOpened(undefined),
       seen: storedSeen(undefined),

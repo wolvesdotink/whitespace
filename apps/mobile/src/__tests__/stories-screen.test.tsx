@@ -3,7 +3,7 @@
 // the viewer moving on by itself, and the states of the read.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { palettes, typeScale } from "@whitespace/ui";
+import { palettes, space, typeScale } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { ComponentType } from "react";
@@ -19,6 +19,7 @@ import type {
   Story,
   StoryContent,
 } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { IMAGE_STORY_MS, readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
@@ -462,6 +463,29 @@ it("deletes the own story on screen after the question, keeps it when that fails
   expect(memory.world.stories.get(OWN)).toEqual([]);
 });
 
+it("deletes the device's copy with the own story, says so before, and says of a story that it has none", async () => {
+  const memory = memoryApi(world());
+  const mine = [FIRST, SECOND].map((one) => ({ ...one, account: OWN }));
+  memory.world.stories.set(OWN, mine);
+  const { archive } = storesFor(memory.api);
+  await archive.turn(true);
+  const kept = { at: NOW, text: "Fog.", language: null, paidPartnership: false, photo: null };
+  await archive.keep({ ...kept, id: FIRST.id }, async () => new Uint8Array());
+  const large = { size: 2 ** 40, mediaType: "image/jpeg", altText: "", words: null };
+  await archive.keep({ ...kept, id: SECOND.id, photo: large }, async () => new Uint8Array());
+  await renderStories(memory, OWN);
+  await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    `${en["stories.deleteConfirm"]} ${en["stories.deleteKept"]}`,
+  );
+  expect(screen.queryByTestId("story-not-kept")).toBeNull();
+  await fireEvent.press(
+    within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
+  );
+  expect(await screen.findByTestId("story-not-kept")).toBeOnTheScreen();
+  expect(archive.getSnapshot()).toMatchObject({ stories: [] });
+});
+
 it("names whom a story mentions, as a link to a page there is, and nobody it could not read", async () => {
   const gone = "c".repeat(32);
   const memory = memoryApi(
@@ -627,6 +651,43 @@ it("shortens words too tall for half of the picture to whole lines, and pauses w
   // The words scroll now, so a swipe down does not close the viewer.
   await swipe(screen.getByTestId("story-swipe"), 0, 60);
   expect(screen.getByText(words.text)).toBeOnTheScreen();
+});
+
+it("scrolls where the story does not fit above the bar, with the picture before its buttons", async () => {
+  const memory = memoryApi(world());
+  const words = { place: "bottom", text: "Up here." } as const;
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words)]);
+  await renderStories(memory);
+  await screen.findByTestId("story-image-bytes");
+  const page = screen.getByTestId("stories-page");
+  const holds = (height: number) => fireEvent(page, "contentSizeChange", 179, height);
+  const pictureFirst = () => {
+    const drawn = JSON.stringify(screen.toJSON());
+    return drawn.indexOf("A sunset over the city.") < drawn.indexOf(en["stories.words.hide"]);
+  };
+  await fireEvent(page, "layout", { nativeEvent: { layout: { width: 179, height: 300 } } });
+  await holds(300);
+  expect(pictureFirst()).toBe(false);
+  await holds(700);
+  expect(pictureFirst()).toBe(true);
+  // A finger that moves down scrolls and closes nothing.
+  await swipe(screen.getByTestId("story-swipe"), 0, 60);
+  expect(screen.getByText(words.text)).toBeOnTheScreen();
+});
+
+it("ends the frame with the photo where the screen is narrow, so that the words lie on it", async () => {
+  const memory = memoryApi(world());
+  const words = { place: "bottom", text: "Up here." } as const;
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words)]);
+  await renderStories(memory);
+  await screen.findByTestId("story-image-bytes");
+  const frame = screen.getByTestId("story");
+  const room = (width: number) => ({ nativeEvent: { layout: { width, height: 408 } } });
+  if (frame.parent === null) throw new Error("no room around the frame");
+  await fireEvent(frame.parent, "layout", room(90));
+  expect(frame).toHaveStyle({ height: 160 });
+  await fireEvent(frame.parent, "layout", room(900));
+  expect(frame).toHaveStyle({ height: 408 - space.sm });
 });
 
 it("leaves the sentence of a failed picture uncovered by the words", async () => {
