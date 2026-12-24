@@ -16038,6 +16038,115 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/payments/received/years": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "What the caller, or an organisation of theirs, received in each year.",
+        "description": "Each movement counts in the month in which the hub entered it, so money\nthat goes back in a later year changes that year and not the one in which\nit came. It names no giver and no payment.",
+        "operationId": "list_received_years",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, whose years to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every year in which something moved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedYears"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/payments/recipients/{account}": {
       "get": {
         "tags": [
@@ -32248,6 +32357,24 @@
           }
         }
       },
+      "ReceivedMonth": {
+        "type": "object",
+        "description": "A month in which something moved.",
+        "required": [
+          "month",
+          "moved"
+        ],
+        "properties": {
+          "month": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 to 12."
+          },
+          "moved": {
+            "$ref": "#/components/schemas/ReceivedSums"
+          }
+        }
+      },
       "ReceivedState": {
         "type": "string",
         "description": "Where the money of a support is, as its recipient reads it.",
@@ -32261,6 +32388,84 @@
           "given_back",
           "no_part"
         ]
+      },
+      "ReceivedSums": {
+        "type": "object",
+        "description": "What moved for a recipient in a time, in euro cents. What came in, less the\nfour others, is what the hub still owes them of it. Each can be below\nzero, for example the commission of a month in which more came back than was\nkept.",
+        "required": [
+          "received",
+          "fees",
+          "commission",
+          "given_back",
+          "transferred"
+        ],
+        "properties": {
+          "commission": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The commission that the platform kept."
+          },
+          "fees": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The provider's fees for it."
+          },
+          "given_back": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What went back to supporters."
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What supporters paid to them. Of a payment to a project it is only their\npart, after the fee and the commission."
+          },
+          "transferred": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the hub sent to their account at the provider, less what it took\nback from there."
+          }
+        }
+      },
+      "ReceivedYear": {
+        "type": "object",
+        "description": "A calendar year in which something moved.",
+        "required": [
+          "year",
+          "total",
+          "months"
+        ],
+        "properties": {
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceivedMonth"
+            },
+            "description": "The oldest first, without those in which nothing moved."
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReceivedSums"
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ReceivedYears": {
+        "type": "object",
+        "required": [
+          "years"
+        ],
+        "properties": {
+          "years": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceivedYear"
+            },
+            "description": "The newest first. Years and months begin at midnight in UTC."
+          }
+        }
       },
       "ReceivingDevice": {
         "type": "object",

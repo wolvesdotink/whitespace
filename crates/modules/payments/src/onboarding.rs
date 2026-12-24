@@ -24,7 +24,7 @@ use crate::payees::{self, Payee};
 use crate::recipients::{self, owners_if_open};
 use crate::store::clock;
 use crate::transfers::ask;
-use crate::{PaymentService, cases, goals, lists, log_word, monthly, split, support, terms};
+use crate::{PaymentService, cases, goals, lists, log_word, monthly, split, support, terms, years};
 
 /// The version of the words a person states now, for themself or for an
 /// organisation. The README holds both.
@@ -49,6 +49,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .merge(split::routes())
         .merge(monthly::routes())
         .merge(goals::routes())
+        .merge(years::routes())
         .layer(DefaultBodyLimit::max(4096)) // For a few members and a reason, or a goal.
         .layer(map_response(no_store))
 }

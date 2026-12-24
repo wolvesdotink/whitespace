@@ -458,7 +458,8 @@ async fn a_list_names_a_giver_only_as_they_chose_and_the_export_says_the_same(po
     }
 
     let export = async |who, list: &[Value], kind| {
-        let records = hub.site.export(who).await;
+        let mut records = hub.site.export(who).await;
+        records.retain(|record| record["kind"] != "received_year");
         assert!(records.iter().all(|record| record["kind"] == kind));
         let payments = records.iter().map(|record| &record["data"]["payment"]);
         assert_eq!(

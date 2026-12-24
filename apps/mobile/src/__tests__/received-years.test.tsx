@@ -1,0 +1,91 @@
+// What came in each year, and the table of a year for a tax return.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen } from "expo-router/testing-library";
+import type { ReceivedYear } from "../money/api";
+import { ReceiveScreen } from "../money/ReceiveScreen";
+import { memoryApi, OWN, refused } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const { de } = MESSAGES;
+const answer = <T,>(value: T) => ({ ok: true, value }) as const;
+const january = { received: 0, fees: -55, commission: -100, given_back: 1000, transferred: 0 };
+const march = { received: 123_456, fees: 1905, commission: 12_345, given_back: 0, transferred: 9 };
+const total = {
+  received: 123_456,
+  fees: 1850,
+  commission: 12_245,
+  given_back: 1000,
+  transferred: 9,
+};
+const YEAR: ReceivedYear = {
+  year: 2027,
+  total,
+  months: [
+    { month: 1, moved: january },
+    { month: 3, moved: march },
+  ],
+};
+
+async function open(
+  locale: "en" | "de",
+  ...answers: Parameters<ReturnType<typeof memoryApi>["queue"]>[1][]
+) {
+  const { api, queue } = memoryApi();
+  queue("readReceiving", answer({ state: "enabled", countries: ["DE"] }));
+  queue("readRaising", answer({ goal: null, total: 0, total_public: null, shown: null }));
+  queue("readYears", ...answers);
+  const saveFile = jest.fn();
+  const money = { ...api.money, saveFile };
+  await renderScreens(api, { index: () => <ReceiveScreen api={{ ...api, money }} /> }, "/", {
+    locale,
+  });
+  return saveFile;
+}
+
+it.each([
+  ["en", "€1,234.56", ",", ["0.00", "-0.55", "-1.00", "10.00", "0.00"], "1234.56"],
+  ["de", "1.234,56 €", ";", ["0,00", "-0,55", "-1,00", "10,00", "0,00"], "1234,56"],
+] as const)(
+  "shows a year in %s and saves its months as a table",
+  async (locale, sum, mark, first, large) => {
+    const saveFile = await open(locale, answer([YEAR]));
+    const words = MESSAGES[locale];
+    const paid = await screen.findByText(new RegExp(`^${words["money.years.received"]}: `));
+    expect(paid).toHaveTextContent(`${words["money.years.received"]}: ${sum}`);
+    await fireEvent.press(
+      screen.getByRole("button", { name: words["money.years.save"].replace("{year}", "2027") }),
+    );
+    const [{ name, bytes }] = saveFile.mock.calls[0] ?? [];
+    expect(name).toBe("whitespace-2027.csv");
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+    expect(text.startsWith("\uFEFF")).toBe(true);
+    const row = (cells: readonly string[]) => cells.map((cell) => `"${cell}"`).join(mark);
+    const rows = text.slice(1).split("\r\n");
+    expect(rows[0]).toBe(
+      row([
+        words["money.years.month"],
+        words["money.years.received"],
+        words["money.years.fees"],
+        words["money.years.commission"],
+        words["money.years.given_back"],
+        words["money.years.transferred"],
+        words["money.years.currency"],
+      ]),
+    );
+    expect(rows[1]).toBe(row(["2027-01", ...first, "EUR"]));
+    expect(rows[2]?.startsWith(row(["2027-03", large]))).toBe(true);
+    expect(rows[3]?.startsWith(row([words["money.years.whole"], large]))).toBe(true);
+    expect(rows).toContain(row([words["money.years.account"], OWN]));
+  },
+);
+
+it("stands nowhere before money came, and says when the hub did not answer", async () => {
+  await open("en", answer([]));
+  await screen.findByTestId("goal");
+  expect(screen.queryByTestId("years")).toBeNull();
+  await screen.unmount();
+  await open("de", refused({ kind: "unreachable" }), answer([YEAR]));
+  await fireEvent.press(await screen.findByRole("button", { name: de["common.tryAgain"] }));
+  expect(await screen.findByText(de["money.years.title"])).toBeOnTheScreen();
+});

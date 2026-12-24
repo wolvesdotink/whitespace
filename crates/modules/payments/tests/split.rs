@@ -409,6 +409,80 @@ async fn who_had_a_part_or_was_to_get_one_is_told_that_it_went_back(pool: PgPool
     assert_eq!(told(waits).await, [2, 3, 4].map(|n: u8| hex(&[n; 16])));
 }
 
+/// Two payments to people and one to the project come in an hour before the end
+/// of a year. Early in the next both people lose a dispute, and one of them has
+/// moved the money on, so its transfer comes back only from their next payment.
+#[sqlx::test(migrations = false)]
+async fn a_year_says_what_came_in_was_kept_went_back_and_was_sent(pool: PgPool) {
+    const LAST_DAY: u64 = 350 * DAY + 15 * 3600;
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let give = async |to: Recipient, after: u64| {
+        let paid = hub.money.pay_to(to, eur(1000)).await;
+        hub.money.see(hub.settle(&paid.charge).await, after).await;
+        paid.charge
+    };
+    let person = |seed: u8| Recipient::Account(account(seed));
+    let lost = [
+        give(person(2), LAST_DAY).await,
+        give(person(4), LAST_DAY).await,
+    ];
+    give(Recipient::Project(PROJECT), LAST_DAY).await;
+    hub.money.work(LAST_DAY + 7 * DAY).await;
+    let bank = BalanceOwner::Connected(hub.accounts[3].clone());
+    let provider = &hub.money.provider;
+    let payout = provider.create_payout(&bank, &eur(845), "payout").await;
+    payout.unwrap();
+    for charge in &lost {
+        hub.lose(charge, 1000, LAST_DAY + 8 * DAY).await;
+    }
+    hub.money.work(LAST_DAY + 8 * DAY).await;
+    let years = async |seed: u8| {
+        let read = hub.site.ask("GET", account(seed), "/received/years").await;
+        read.assert_status(StatusCode::OK)["years"].clone()
+    };
+    let year = |year: i32, month: i32, [received, fees, commission, back, sent]: [i64; 5]| {
+        let moved = json!({
+            "received": received, "fees": fees, "commission": commission,
+            "given_back": back, "transferred": sent,
+        });
+        let months = [json!({"month": month, "moved": moved})];
+        json!({"year": year, "total": moved, "months": months})
+    };
+    // The part of the project has its fee and commission off.
+    let came = year(2027, 12, [1000 + 253, 55, 100, 0, 0]);
+    let back = year(2028, 1, [0, -55, -100, 1000, 253]);
+    assert_eq!(years(2).await, json!([back, came]));
+    let mut export = hub.site.export(account(2)).await;
+    export.retain(|record| record["kind"] == "received_year");
+    let data = export.iter().map(|record| &record["data"]);
+    assert_eq!(data.collect::<Vec<_>>(), [&back, &came]);
+    let fund = year(2028, 1, [423, 0, 0, 0, 423]);
+    assert_eq!(years(1).await, json!([fund]));
+    // The provider took nothing back from the account 4, so they keep it.
+    let came = year(2027, 12, [1000, 55, 100, 0, 0]);
+    let kept = year(2028, 1, [0, -55, -100, 155, 845]);
+    assert_eq!(years(4).await, json!([kept, came]));
+
+    give(person(4), LAST_DAY + 8 * DAY).await;
+    hub.money.work(LAST_DAY + 15 * DAY).await;
+    hub.money.work(LAST_DAY + 17 * DAY).await;
+    let both = year(2028, 1, [1000, 0, 0, 1000, 845]);
+    assert_eq!(years(4).await, json!([both, came]));
+
+    // The other dispute is won after all, so its money is sent once more.
+    let disputes = provider.list_disputes(0).await.unwrap();
+    let won = disputes.iter().find(|dispute| dispute.charge_id == lost[0]);
+    let won = &won.unwrap().id;
+    provider.end_dispute(won, DisputeStatus::Won).unwrap();
+    let won = Seen::Dispute(provider.read_dispute(won).await.unwrap());
+    hub.money.see(won, LAST_DAY + 18 * DAY).await;
+    hub.money.work(LAST_DAY + 18 * DAY).await;
+    let came = year(2027, 12, [1000 + 253, 55, 100, 0, 0]);
+    let again = year(2028, 1, [0, 0, 0, 0, 253 + 845]);
+    assert_eq!(years(2).await, json!([again, came]));
+}
+
 /// The rounding gives the fund a cent it did not have before the loss. The
 /// charge holds it only once the members gave back their parts.
 #[sqlx::test(migrations = false)]

@@ -55,6 +55,7 @@ mod totals;
 mod transfers;
 mod webhook;
 mod words;
+mod years;
 
 use std::sync::Arc;
 
@@ -171,6 +172,7 @@ impl Module for Payments {
                 "project_holds",
                 include_str!("../migrations/0017_project_holds.sql"),
             ),
+            Migration::new(18, "years", include_str!("../migrations/0018_years.sql")),
         ]
     }
 

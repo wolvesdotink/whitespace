@@ -1199,6 +1199,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/received/years": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/recipients/{account}": {
     "get": {
       "signed": true,

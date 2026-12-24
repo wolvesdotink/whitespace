@@ -53,6 +53,8 @@ export type ReceivedPayment = components["schemas"]["SupportReceivedView"];
 
 /** What goes from this account's money at the provider to its bank. */
 export type Payouts = components["schemas"]["PayoutList"];
+/** What moved in a calendar year of what this account got, in euro cents. */
+export type ReceivedYear = components["schemas"]["ReceivedYear"];
 
 /** What the hub says of a support this account gives each month. */
 export type MonthlySupport = components["schemas"]["MonthlyView"];
@@ -94,6 +96,8 @@ export interface MoneyApi extends Device {
   /** What this account gave, and what it got. */
   readonly readGiven: PageReader<GivenPayment>;
   readonly readReceived: PageReader<ReceivedPayment>;
+  /** What came in each year, the newest first. Nothing before money came. */
+  readYears(): Promise<Outcome<readonly ReceivedYear[]>>;
   /** What this account gives each month, also what ended. */
   readonly readMonthly: PageReader<MonthlySupport>;
   /** Stops a monthly support, and answers how it stands then. A repeat changes nothing. */
@@ -222,6 +226,10 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
     readGiven: async (cursor) => pageOfPayments(await hub.get("/payments/support", after(cursor))),
     readReceived: async (cursor) =>
       pageOfPayments(await hub.get("/payments/received", after(cursor))),
+    readYears: async () => {
+      const answer = answered(await hub.get("/payments/received/years"));
+      return answer.ok ? { ok: true, value: answer.value.years } : answer;
+    },
     readMonthly: async (cursor) => {
       const answer = await hub.get("/payments/monthly", after(cursor));
       if (!answer.ok) return failed(problemOf(answer.error, "payment"));

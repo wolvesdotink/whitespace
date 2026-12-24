@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, step 20, goals, for people, of step 21 the split and the fund, and of step 22 support to an organisation and to a project, once or each month, and that staff can hold back a project's money, without the screens. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, step 20, goals, for people, step 25, the yearly summary, for people and organisations, of step 21 the split and the fund, and of step 22 support to an organisation and to a project, once or each month, and that staff can hold back a project's money, without the screens. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -279,7 +279,7 @@ The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost
 - The commission is taken from the gross amount, and the provider's fee passes through at cost.
 - The first quarters sit at the ceiling, with the gap shown as founder funding.
 
-**VAT on the commission** is a question for the tax adviser. The hub stores each recipient's country, whether they are a business, and a VAT ID if they gave one, so that either answer can be built.
+**VAT on the commission** is a question for the tax adviser. The hub stores each recipient's country, and the provider has whether they are a business and their VAT ID (section 10), so that either answer can be built.
 
 ## 7. Onboarding to receive
 
@@ -333,9 +333,27 @@ Whether erasure and the retention duty can both be met is a question for the law
 
 ## 10. Reporting and tax data
 
-The hub stores per recipient: country, business or private person, VAT ID, and the total received per calendar year. A recipient can download a yearly summary. The DAC7 report (Directive (EU) 2021/514, German PStTG) needs more fields, and whether it covers gifts at all is a question for the tax adviser. Stripe offers DAC7 reports for platforms (docs.stripe.com/connect/platform-tax-reporting).
+**Who has what of a recipient.** The hub collects nothing that the provider keeps for it.
 
-Rejected: relying on Stripe alone for the data, since a second provider could follow.
+| What | The hub | The provider |
+|---|---|---|
+| Country | The person names it once, and it opens the account at the provider | Checks it |
+| Private person or business | Only whether the recipient is an organisation | Has it, `business_type` of the account |
+| VAT ID | Nothing | Has it if the recipient gave one. Not verified: whether its interface shows the number or only that there is one |
+| Name, address, date of birth, tax number, bank account | Nothing | Has them |
+| Each charge, fee, commission, refund and dispute | The ledger | On the platform's account, so not in the recipient's papers |
+| Each transfer and reversal | The ledger | On the recipient's account too |
+| The sums of a year | Nothing: added up from the ledger when somebody reads them | Its papers for the recipient show only the transfers, and what it paid to their bank |
+
+**The yearly summary** is built for people and, on the hub, for the owners of an organisation. A recipient reads, for each year and month, what came in, the provider's fee, the commission, what went back and what was sent to their account at the provider, and saves it as a table (CSV) that spreadsheet programs open. It names no giver. Money that goes back counts in the month in which it goes back. The payments module's README says how each movement counts.
+
+Rejected: asking for the VAT ID and whether somebody is a business at the hub too, which people would fill in twice and which could contradict the provider. The owner confirms this one: it means that a second provider has to bring these fields or the hub has to ask then. Rejected: a PDF, from which an adviser would copy the numbers by hand.
+
+**Which sum is "the total received"** the tax adviser says (question 4): the summary shows what people paid and each deduction, so either answer can be read from it.
+
+**If DAC7 covers gifts** (question 3), the report of Directive (EU) 2021/514 and the German PStTG needs for each recipient their name, address, tax number with the country that gave it, VAT ID, date of birth or register number, bank account, and for each quarter what was paid, the fees and commission, and the number of payments. The hub would have to add the number of payments to the sums of the ledger, group the months into quarters, and get the other fields from the provider, which offers DAC7 reports for platforms (docs.stripe.com/connect/platform-tax-reporting), or ask for them. The recipient gets a copy of what was reported. This list was not checked against the text of the law; the tax adviser confirms it. Nothing of it is built, and nobody is asked for more.
+
+**How long the numbers stay.** An entry of the ledger, the random id, the country and the statement stay until the tax adviser's question 2 and the lawyer's question 9 are answered; no period is built. After a deletion they name nobody at the hub. The person gets their sums in the export.
 
 ## 11. The app stores
 
@@ -380,7 +398,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. Only the missing provider keeps support to projects closed, no switch does. Before a hub has one, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
-| 25 | Tax data per recipient, yearly download | Step 16 | Nothing |
+| 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |
 | 26 | The creator directory with audience bands (needs a trait of the social module for follow counts) | Step 5 | Nothing |
 
 **What step 17 must show**, because Stripe's pages leave it open: whether the platform can end the login of somebody who set up a connected account, or make the provider ask them again, before anybody opens support to organisations (section 7); that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; whether the total `fee` is enough on interchange-plus pricing; whether a reversed transfer frees its charge for a new one, which a late win needs; whether Stripe refuses a transfer while a dispute is open; whether a charge with a lost dispute below it takes a transfer of the rest; and whether the list of balance transactions fits into the 30 seconds that one call may take with all its pages. After a long gap it may not, and then the reconciliation never catches up. For step 16a: the least amount of a payout in each currency; how long money of a transfer is pending on the connected account; that the account's bank gets another id once its owner corrected it, and that the onboarding link lets them do so on an account that is enabled; how late a payout that was reported paid can fail; and that a payout of money that stands beside a reversal under way is refused, not paid.

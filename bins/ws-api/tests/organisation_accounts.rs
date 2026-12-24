@@ -3986,6 +3986,9 @@ async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(
     let paid = [json!("01".repeat(16))];
     assert_eq!(till.received(owner, &reads).await, paid);
     assert_eq!(till.received(owner, RECEIVED).await, [Value::Null; 0]);
+    let years = till.of_org("/payments/received/years");
+    let year = &site.own(owner, &years).await["years"][0];
+    assert_eq!(year["total"]["received"], 3000, "{year}");
 
     // They hand the organisation over, which keeps its money.
     let next = setup.device().await;
@@ -4032,6 +4035,7 @@ async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(
     tell(setup, &next, "PUT", &own, &json!({"role": "owner"})).await;
     tell(setup, &next, "PUT", &members, &json!({"role": "editor"})).await;
     assert!(!told(site, &next, NOTIFICATIONS).await.contains(&returned));
+    not_acting(&setup.call(&next, "GET", &years).await);
 }
 
 #[sqlx::test(migrations = false)]
