@@ -265,7 +265,10 @@ it("follows the browser's settings when the app comes to the front", async () =>
   let permission: NotificationPermission = "denied";
   const api: AccountApi = {
     ...memoryApi({ devices: [own] }).api,
-    readPush: async () => ({ ok: true, value: { kinds: [], application_server_key: "k" } }),
+    readPush: async () => ({
+      ok: true,
+      value: { kinds: [], application_server_key: "k", news: { when: "off" } },
+    }),
     push: { ...NO_PUSH, permission: async () => permission },
   };
   const index = () => (

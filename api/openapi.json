@@ -11169,7 +11169,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -11266,7 +11266,7 @@
           "notifications"
         ],
         "summary": "Whether the hub wakes the caller's device.",
-        "description": "Says which kinds of push target the hub takes, the key a browser needs\nto subscribe, and whether the device that signed has a target. A target\nends when its push service says so, so an app asks when it opens.",
+        "description": "Says which kinds of push target the hub takes, the key a browser needs\nto subscribe, whether the device that signed has a target, and what the\naccount chose about pushes for news. A target ends when its push service\nsays so, so an app asks when it opens.",
         "operationId": "read_push",
         "responses": {
           "200": {
@@ -11419,6 +11419,84 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
+      }
+    },
+    "/notifications/push/news": {
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Choose when your devices are woken for something new in your list.",
+        "description": "For every device of the account that has a push target, also one that\nregisters later. The push says neither what is new nor how much. What was\nin the list before the choice wakes nobody. With `off` the hub forgets the\nchoice and what it noted for it.",
+        "operationId": "choose_news",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/News"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The choice as the hub now holds it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/News"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is no choice, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`revoked`: the device was signed out meanwhile.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31332,6 +31410,64 @@
         },
         "additionalProperties": false
       },
+      "News": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Never. A sign-in on another device still wakes them.",
+            "required": [
+              "when"
+            ],
+            "properties": {
+              "when": {
+                "type": "string",
+                "enum": [
+                  "off"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "When something happens, at most once an hour.",
+            "required": [
+              "when"
+            ],
+            "properties": {
+              "when": {
+                "type": "string",
+                "enum": [
+                  "as_it_happens"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Once a day, if there is something new.",
+            "required": [
+              "hour",
+              "when"
+            ],
+            "properties": {
+              "hour": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The hour of the day in UTC, 0 to 23.",
+                "maximum": 23,
+                "minimum": 0
+              },
+              "when": {
+                "type": "string",
+                "enum": [
+                  "daily"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "When the hub wakes the account's devices for something new in its list.\n`when` names the choice. Every account starts with `off`."
+      },
       "NextPayout": {
         "type": "object",
         "required": [
@@ -34001,9 +34137,10 @@
       },
       "PushSettings": {
         "type": "object",
-        "description": "What the hub can wake, and whether it wakes the caller's device.",
+        "description": "What the hub can wake, whether it wakes the caller's device, and when for\nsomething new.",
         "required": [
-          "kinds"
+          "kinds",
+          "news"
         ],
         "properties": {
           "application_server_key": {
@@ -34019,6 +34156,10 @@
               "type": "string"
             },
             "description": "The kinds of target the hub takes, `web`, `apple` and `google`, or none."
+          },
+          "news": {
+            "$ref": "#/components/schemas/News",
+            "description": "When the account's devices are woken for something new in its list."
           },
           "registered": {
             "type": [

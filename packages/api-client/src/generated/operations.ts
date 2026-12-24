@@ -899,6 +899,14 @@ export const operationTable = {
       }
     }
   },
+  "/notifications/push/news": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations": {
     "get": {
       "signed": true,

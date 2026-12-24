@@ -4652,6 +4652,7 @@ dependencies = [
  "ws-media",
  "ws-messaging",
  "ws-moderation",
+ "ws-notifications",
  "ws-organisations",
  "ws-payments",
  "ws-posts",

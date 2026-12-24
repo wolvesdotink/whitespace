@@ -82,6 +82,8 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// organisations module's answer who owns one and whether its page is public,
 /// for the open payments to a project the projects module's answer whether a
 /// moderator removed its page,
+/// for a push about something new the modules' answers that the list of
+/// notifications asks for,
 /// and for the delisting of a removed post's media and the deletion of what
 /// a deleted post or story named the answers of the posts and the stories
 /// module which manifests they name, and for the removal of ended stories
@@ -113,6 +115,13 @@ pub fn handler_state(pool: PgPool) -> AppState {
             ws_identity::IdentityDirectory::new(),
         )))
         .with_published_projects(ws_projects::PlaceRecords)
+        .with_follow_graph(ws_social::SocialGraph::new())
+        .with_published_comments(ws_comments::CommentRecords)
+        .with_acts_for(ws_organisations::Roles)
+        .with_open_invitations(ws_organisations::InvitationRecords)
+        .with_project_places(ws_projects::PlaceRecords)
+        .with_collaboration_requests(ws_collaborations::RequestRecords)
+        .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
 }
 
 /// [`handler_state`] with what the settings of both processes hold: the
@@ -173,5 +182,18 @@ mod tests {
     async fn the_handlers_can_ask_about_blocks() {
         let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
         assert!(super::handler_state(pool).block_check().is_some());
+    }
+
+    /// Without them, no push for something new goes out.
+    #[tokio::test]
+    async fn the_worker_can_read_a_list_of_notifications() {
+        let state = super::handler_state(PgPool::connect_lazy_with(PgConnectOptions::new()));
+        assert!(state.follow_graph().is_some());
+        assert!(state.published_comments().is_some());
+        assert!(state.acts_for().is_some());
+        assert!(state.open_invitations().is_some());
+        assert!(state.project_places().is_some());
+        assert!(state.collaboration_requests().is_some());
+        assert_eq!(state.pages().len(), 1);
     }
 }

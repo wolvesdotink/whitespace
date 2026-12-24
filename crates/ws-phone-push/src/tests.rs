@@ -15,7 +15,7 @@ use hyper::{HeaderMap, Request, Response, body::Incoming, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use serde_json::json;
-use ws_core::{PushProvider, Wake};
+use ws_core::{PushProvider, PushText, Wake};
 use ws_fetch::Http2Client;
 
 use super::*;
@@ -94,10 +94,11 @@ fn sender(settings: &Settings) -> Result<Option<ApplePush>, InvalidSetting> {
 async fn an_iphone_gets_a_signed_push_that_names_two_texts_and_nothing_else() {
     let (settings, key) = settings();
     let mut push = sender(&settings).unwrap().unwrap();
-    let (base, log) = service(vec![(200, Value::Null)]).await;
+    let (base, log) = service(vec![(200, Value::Null); 2]).await;
     push.client = Http2Client::new(&base);
-    assert_eq!(push.wake("00fc").await, Ok(Wake::Taken));
-    let (path, headers, body) = &log.lock().unwrap()[0];
+    assert_eq!(push.wake("00fc", PushText::SignIn).await, Ok(Wake::Taken));
+    assert_eq!(push.wake("00fc", PushText::News).await, Ok(Wake::Taken));
+    let (path, headers, body) = log.lock().unwrap()[0].clone();
     assert_eq!(path, "/3/device/00fc");
     let token = headers["authorization"].to_str().unwrap();
     let token = token.strip_prefix("bearer ").unwrap();
@@ -114,9 +115,12 @@ async fn an_iphone_gets_a_signed_push_that_names_two_texts_and_nothing_else() {
     ] {
         assert_eq!(headers[name], value, "{name}");
     }
-    let body: Value = serde_json::from_slice(body).unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
     let alert = json!({"title-loc-key": "push_title", "loc-key": "push_body"});
     assert_eq!(body, json!({"aps": {"alert": alert, "sound": "default"}}));
+    let news: Value = serde_json::from_slice(&log.lock().unwrap()[1].2).unwrap();
+    let alert = json!({"title-loc-key": "push_news_title", "loc-key": "push_news_body"});
+    assert_eq!(news, json!({"aps": {"alert": alert, "sound": "default"}}));
 
     // Apple takes a token for an hour, and a new one every 20 minutes. The
     // clock of the system was set back meanwhile.
@@ -151,7 +155,11 @@ async fn apple_ends_a_target_only_when_the_installation_is_gone() {
     for (status, word, kept) in cases {
         let kept = kept.map(|reason| Err(failed(format!("status {status}, {reason}"))));
         let expected = kept.unwrap_or(Ok(Wake::Gone));
-        assert_eq!(push.wake("00").await, expected, "{status} {word}");
+        assert_eq!(
+            push.wake("00", PushText::SignIn).await,
+            expected,
+            "{status} {word}"
+        );
     }
     assert!(push.accepts("00fc13ad"));
     for token in ["", "00FC", "00f", "00/../x"] {
@@ -210,13 +218,16 @@ async fn an_android_phone_gets_a_push_that_names_two_texts_and_nothing_else() {
     let answers = [200, 401, 200, 200].map(|status| (status, Value::Null));
     let (base, log) = service(answers.to_vec()).await;
     push.messages = Host::new(&base);
-    assert_eq!(push.wake("dQw4_9-x").await, Ok(Wake::Taken));
+    assert_eq!(
+        push.wake("dQw4_9-x", PushText::SignIn).await,
+        Ok(Wake::Taken)
+    );
     assert!(
-        push.wake("x").await.is_err(),
+        push.wake("x", PushText::SignIn).await.is_err(),
         "the access token was withdrawn"
     );
-    assert_eq!(push.wake("x").await, Ok(Wake::Taken));
-    assert_eq!(push.wake("x").await, Ok(Wake::Taken));
+    assert_eq!(push.wake("x", PushText::SignIn).await, Ok(Wake::Taken));
+    assert_eq!(push.wake("x", PushText::News).await, Ok(Wake::Taken));
 
     let asked = log.lock().unwrap();
     let used: Vec<_> = asked.iter().map(|(_, h, _)| &h["authorization"]).collect();
@@ -229,6 +240,10 @@ async fn an_android_phone_gets_a_push_that_names_two_texts_and_nothing_else() {
     });
     let message = json!({"fid": "dQw4_9-x", "android": android});
     assert_eq!(body, json!({"message": message}));
+    let news: Value = serde_json::from_slice(&asked[3].2).unwrap();
+    let texts = &news["message"]["android"]["notification"];
+    assert_eq!(texts["title_loc_key"], "push_news_title");
+    assert_eq!(texts["body_loc_key"], "push_news_body");
 
     let (path, _, form) = &granted.lock().unwrap()[0];
     assert_eq!(path, "/token");
@@ -267,13 +282,25 @@ async fn google_ends_a_target_only_when_the_installation_is_gone() {
     });
     push.messages = Host::new(&service(answers.to_vec()).await.0);
     let refused = Err(failed("status 404, invalid_grant"));
-    assert_eq!(push.wake("x").await, refused, "no access token");
+    assert_eq!(
+        push.wake("x", PushText::SignIn).await,
+        refused,
+        "no access token"
+    );
     let broken = Err(failed("no access token"));
-    assert_eq!(push.wake("x").await, broken, "not one a header takes");
+    assert_eq!(
+        push.wake("x", PushText::SignIn).await,
+        broken,
+        "not one a header takes"
+    );
     for (status, word, kept) in cases {
         let kept = kept.map(|reason| Err(failed(format!("status {status}, {reason}"))));
         let expected = kept.unwrap_or(Ok(Wake::Gone));
-        assert_eq!(push.wake("x").await, expected, "{status} {word}");
+        assert_eq!(
+            push.wake("x", PushText::SignIn).await,
+            expected,
+            "{status} {word}"
+        );
     }
     assert!(push.accepts("dQw4_9-x"));
     // The second is a registration token.

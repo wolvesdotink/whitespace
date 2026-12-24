@@ -3,6 +3,9 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex};
@@ -12,7 +15,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
     AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, PayoutFailed,
-    ProfileRemoved, ProjectAnnounced, SupportReceived, SupportWentBack, WebsiteUnproven,
+    ProfileRemoved, ProjectAnnounced, PushKind, PushProvider, PushText, SupportReceived,
+    SupportWentBack, Wake, WakeFuture, WebsiteUnproven,
 };
 use ws_identity::IdentityDirectory;
 
@@ -120,6 +124,67 @@ async fn a_follow_shows_while_it_stands_and_is_new_once(pool: PgPool) {
     let wren = setup.device().await;
     ok(&setup, &wren, "PUT", &follow).await;
     assert_eq!(told(&setup, &quill, 1).await.len(), 1);
+}
+
+/// A push service that counts the pushes it took.
+#[derive(Clone, Default)]
+struct Pushes(Arc<AtomicUsize>);
+
+impl PushProvider for Pushes {
+    fn kind(&self) -> PushKind {
+        PushKind::Web
+    }
+
+    fn public_key(&self) -> Option<&str> {
+        None
+    }
+
+    fn accepts(&self, _address: &str) -> bool {
+        true
+    }
+
+    fn wake<'a>(&'a self, _address: &'a str, _text: PushText) -> WakeFuture<'a> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { Ok(Wake::Taken) })
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_the_list_leaves_out_wakes_nobody(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let pushes = Pushes::default();
+    let hub = ws_api::app(
+        &ws_app::registry().unwrap_or_else(|err| panic!("{err}")),
+        setup.state.clone().with_push_provider(pushes.clone()),
+        ws_api::config::Limits::default(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let quill = setup.device().await;
+    for (path, body) in [
+        (
+            "/notifications/push",
+            json!({"kind": "web", "endpoint": "https://push.example/1"}),
+        ),
+        ("/notifications/push/news", json!({"when": "as_it_happens"})),
+    ] {
+        let request = setup.signed(&quill, "PUT", path, &body.to_string());
+        let reply = common::send(&hub, request).await;
+        assert!(reply.status.is_success(), "{path}: {:?}", reply.body);
+    }
+    // The worker's own state, which has to be able to ask every module.
+    let worker =
+        ws_app::handler_state(setup.state.pool().clone()).with_push_provider(pushes.clone());
+    let follow = on("following", &quill);
+    let (moss, wren) = (setup.device().await, setup.device().await);
+    ok(&setup, &moss, "PUT", &follow).await;
+    run_outbox(setup.state.pool()).await;
+    ok(&setup, &quill, "PUT", &on("blocks", &moss)).await;
+    assert!(ws_notifications::wake_due(&worker).await.is_ok());
+    assert_eq!(pushes.0.load(Ordering::Relaxed), 0);
+    ok(&setup, &wren, "PUT", &follow).await;
+    run_outbox(setup.state.pool()).await;
+    assert!(ws_notifications::wake_due(&worker).await.is_ok());
+    assert_eq!(pushes.0.load(Ordering::Relaxed), 1);
 }
 
 /// `device` creates something with `body` at `path`. Returns its id.

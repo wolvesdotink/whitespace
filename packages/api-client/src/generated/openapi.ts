@@ -2637,7 +2637,8 @@ export interface paths {
          *     waits for an answer also while a block stands between the caller and the
          *     other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
-         *     and reading writes nothing.
+         *     except for an account that chose pushes for news: then the first page
+         *     without `newer_than` notes the highest `id`, so that no push announces it.
          */
         get: operations["list_own"];
         put?: never;
@@ -2658,8 +2659,9 @@ export interface paths {
         /**
          * Whether the hub wakes the caller's device.
          * @description Says which kinds of push target the hub takes, the key a browser needs
-         *     to subscribe, and whether the device that signed has a target. A target
-         *     ends when its push service says so, so an app asks when it opens.
+         *     to subscribe, whether the device that signed has a target, and what the
+         *     account chose about pushes for news. A target ends when its push service
+         *     says so, so an app asks when it opens.
          */
         get: operations["read_push"];
         /**
@@ -2678,6 +2680,29 @@ export interface paths {
          * @description Answers 204 also when the device has none.
          */
         delete: operations["remove_push"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/push/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose when your devices are woken for something new in your list.
+         * @description For every device of the account that has a push target, also one that
+         *     registers later. The push says neither what is new nor how much. What was
+         *     in the list before the choice wakes nobody. With `off` the hub forgets the
+         *     choice and what it noted for it.
+         */
+        put: operations["choose_news"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -8349,6 +8374,25 @@ export interface components {
             /** @description Why, for the person who was suspended, by the rules of `explanation`. */
             reasons: string;
         };
+        /**
+         * @description When the hub wakes the account's devices for something new in its list.
+         *     `when` names the choice. Every account starts with `off`.
+         */
+        News: {
+            /** @enum {string} */
+            when: "off";
+        } | {
+            /** @enum {string} */
+            when: "as_it_happens";
+        } | {
+            /**
+             * Format: int32
+             * @description The hour of the day in UTC, 0 to 23.
+             */
+            hour: number;
+            /** @enum {string} */
+            when: "daily";
+        };
         NextPayout: {
             /**
              * Format: int64
@@ -9783,7 +9827,10 @@ export interface components {
              */
             published_by?: string | null;
         };
-        /** @description What the hub can wake, and whether it wakes the caller's device. */
+        /**
+         * @description What the hub can wake, whether it wakes the caller's device, and when for
+         *     something new.
+         */
         PushSettings: {
             /**
              * @description The key a browser needs for its subscription, in base64url without
@@ -9792,6 +9839,8 @@ export interface components {
             application_server_key?: string | null;
             /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
             kinds: string[];
+            /** @description When the account's devices are woken for something new in its list. */
+            news: components["schemas"]["News"];
             /**
              * @description The kind of the target of the device that signed, or null without
              *     one.
@@ -17978,6 +18027,51 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    choose_news: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["News"];
+            };
+        };
+        responses: {
+            /** @description The choice as the hub now holds it. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["News"];
+                };
+            };
+            /** @description `malformed`: the body is no choice, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `revoked`: the device was signed out meanwhile. */
+            409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

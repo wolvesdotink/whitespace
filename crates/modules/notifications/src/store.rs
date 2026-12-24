@@ -12,6 +12,7 @@ use ws_core::{AccountStanding, Standing, begin_write};
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
+use crate::news;
 
 /// How many notifications of decisions about an account, of projects that go
 /// public, of keys that new devices got and of requests to work together that
@@ -368,7 +369,7 @@ pub(crate) async fn add(
     .bind(account.as_bytes().as_slice())
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
+    let added = sqlx::query(
         "INSERT INTO notifications.notifications AS n (account, seq, kind, subject, made_at)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
@@ -386,6 +387,9 @@ pub(crate) async fn add(
     .bind(made_at)
     .execute(&mut *tx)
     .await?;
+    if added.rows_affected() > 0 {
+        news::added(&mut tx, account, seq).await?;
+    }
     let is_frequent = FREQUENT.contains(&subject.kind());
     sqlx::query(
         "DELETE FROM notifications.notifications WHERE account = $1 AND seq IN (
@@ -471,14 +475,15 @@ pub(crate) async fn export_page(
 }
 
 /// Removes every notification of `account`, those that name it as a
-/// follower, its last id, and the push targets of its devices, locked in
-/// device order like every step that takes several. A second run finds
+/// follower, its last id, its choice about pushes, and the push targets of
+/// its devices, locked in device order like every step that takes several. A second run finds
 /// nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for statement in [
         "DELETE FROM notifications.notifications WHERE account = $1",
         "DELETE FROM notifications.notifications WHERE kind = 'followed' AND subject = $1",
         "DELETE FROM notifications.last_ids WHERE account = $1",
+        "DELETE FROM notifications.push_choices WHERE account = $1",
         "DELETE FROM notifications.push_targets WHERE device = ANY(ARRAY(
              SELECT device FROM notifications.push_targets
              WHERE account = $1 ORDER BY device FOR UPDATE))",

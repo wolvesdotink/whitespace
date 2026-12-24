@@ -39,6 +39,17 @@ impl PushKind {
     }
 }
 
+/// Which text a phone shows for a wake-up. It follows from what the account
+/// chose, never from the cause, so a push service cannot tell a sign-in from
+/// something else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushText {
+    /// The account gets a push for its keys alone.
+    SignIn,
+    /// The account also gets pushes for something new in its list.
+    News,
+}
+
 /// What a push service said of a wake-up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wake {
@@ -61,7 +72,8 @@ pub type WakeFuture<'a> = Pin<Box<dyn Future<Output = Result<Wake, PushError>> +
 /// Sends wake-ups through the push services of one [`PushKind`].
 ///
 /// A wake-up carries nothing, so [`wake`](Self::wake) takes only the
-/// address: no caller can hand it a name, a time or a reason. The
+/// address and the text the phone shows: no caller can hand it a name, a time
+/// or a reason. The
 /// notifications module calls it outside any request and transaction,
 /// bounds its time by dropping the future, and may call it again for a
 /// wake-up the service took. A binary without a provider for a kind leaves
@@ -79,6 +91,7 @@ pub trait PushProvider: Any + Send + Sync + 'static {
     /// Whether the hub may send to `address`, which a client chose.
     fn accepts(&self, address: &str) -> bool;
 
-    /// Wakes the device at `address`.
-    fn wake<'a>(&'a self, address: &'a str) -> WakeFuture<'a>;
+    /// Wakes the device at `address`, which shows `text`. A browser has its
+    /// own texts, so its push carries none.
+    fn wake<'a>(&'a self, address: &'a str, text: PushText) -> WakeFuture<'a>;
 }

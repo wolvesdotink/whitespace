@@ -22,9 +22,9 @@ use ws_protocol::AccountId;
 
 use crate::activity::Known;
 use crate::error::{Failure, loggable};
-use crate::push;
 use crate::routes::view;
 use crate::store::{self, Subject};
+use crate::{news, push};
 
 fn handler_error(failure: &Failure) -> HandlerError {
     loggable(failure).into()
@@ -399,7 +399,8 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 /// notification the hub keeps, oldest first, as the route answers it, also
 /// one the route leaves out, but none that names a deleted follower, and
 /// one of kind `push_target` per device the hub wakes. That one leaves the
-/// address out: whoever has it could be the one to wake the device.
+/// address out: whoever has it could be the one to wake the device. An
+/// account that chose pushes for news has one of kind `push_choice` too.
 pub(crate) struct NotificationsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -444,6 +445,11 @@ async fn write(
     for (device, kind) in push::registered(conn, account).await? {
         let target = json!({"device_key_id": ws_core::hex(&device), "kind": kind});
         sink.record("push_target", &target).await?;
+    }
+    let choice = news::exported(conn, account).await.map_err(export_error)?;
+    if let Some((news, told)) = choice {
+        let choice = json!({"news": news, "told_up_to": told});
+        sink.record("push_choice", &choice).await?;
     }
     Ok(())
 }

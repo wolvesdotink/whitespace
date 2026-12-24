@@ -1422,7 +1422,7 @@ export function memoryApi(
     },
     dismissedStorage: () => dismissed.of(OWN),
     // A hub that sends no push. The push tests bring their own.
-    readPush: async () => ({ ok: true, value: { kinds: [] } }),
+    readPush: async () => ({ ok: true, value: { kinds: [], news: { when: "off" } } }),
     registerPush: async () => ({ ok: true, value: false }),
     removePush: async () => ({ ok: true, value: null }),
     pushChoice: () => pushChoice.of(OWN),
