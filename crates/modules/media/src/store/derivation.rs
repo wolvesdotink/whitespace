@@ -244,7 +244,7 @@ fn not_stored(absent: Vec<ContentId>) -> Failure {
     )
 }
 
-fn db_ids(ids: &[ContentId]) -> Vec<Vec<u8>> {
+pub(super) fn db_ids(ids: &[ContentId]) -> Vec<Vec<u8>> {
     ids.iter().map(|id| id.to_bytes().to_vec()).collect()
 }
 

@@ -18,7 +18,7 @@ A module that needs another module's records takes a trait from this crate, impl
 | `FollowGraph`, `BlockCheck` | The social module |
 | `ActsFor` | The organisations module |
 | `Pages` | The organisations and the projects module, each for its own pages |
-| `ManifestRecords`, `MediaDelisting`, `ConnectedNodes` | The media module |
+| `ManifestRecords`, `MediaDelisting`, `MessageAttachments`, `ConnectedNodes` | The media module |
 | `ManifestUsers`, `PublishedPosts` | The posts module |
 | `PublishedComments` | The comments module |
 | `HubDirectory` | The directory module |

@@ -196,6 +196,7 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
     let decided = statement.decided;
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
     let (suspended_until, account_closed) = decided.decision.ruling.sanction_columns();
+    let media_delisted = decided.delisted();
     Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
@@ -237,7 +238,7 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
         law: law.map(str::to_owned),
         rule,
         explanation: decided.decision.explanation,
-        media_delisted: decided.withheld.any && decided.decision.ruling.delists_media(),
+        media_delisted,
         terrorist: decided.decision.ruling.terrorist(),
         kept_until: statement.kept_until,
         complaint: statement.complaint,
@@ -273,6 +274,7 @@ fn statement_message(message: store::CaseMessage) -> StatementMessage {
     StatementMessage {
         received_at: message.received_at,
         text: message.text,
+        photo: message.photo.is_some(),
     }
 }
 
@@ -297,7 +299,8 @@ fn statement_message(message: store::CaseMessage) -> StatementMessage {
 /// moderator decided its appeal. A statement says which content, what was decided, how far it reaches
 /// and until when, when, what started the case and that a person decided, the
 /// ground with the law or the guideline rule, the moderator's explanation,
-/// whether the media of the post or the story was delisted, and whether the
+/// whether the media of the post or the story, or the photos of the messages,
+/// were delisted, and whether the
 /// platform takes a complaint about it. It never says who reported, how often,
 /// or what a report said, and never names the moderator. A decision of no
 /// action is not listed. Reading writes nothing. Pass `cursor` from the last

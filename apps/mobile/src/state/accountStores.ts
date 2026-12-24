@@ -311,7 +311,8 @@ export function storesFor(api: AccountApi): AccountStores {
  * session no longer hands `api` out: after a sign-out, a deletion, or
  * another account. What was seen and not reported is forgotten. The images stop downloading and release their bytes
  * and addresses, the draft stops publishing and frees its photos'
- * copies, and the story draft stops its request and drops its text. The rest is memory the page drops with the stores: the
+ * copies, the story draft stops its request and drops its text, and the
+ * conversations stop their upload and free the chosen photos. The rest is memory the page drops with the stores: the
  * likes hold no download and no address, and a like's answer that arrives
  * after the end lands in a store no screen reads.
  */
@@ -324,6 +325,7 @@ export function endStores(api: AccountApi): void {
   ended?.draft.end();
   ended?.keeper.end();
   ended?.storyDraft.end();
+  ended?.conversations.close();
   ended?.kept.end();
 }
 

@@ -413,7 +413,8 @@ function RemovedRequest({
 }
 
 /**
- * The messages a warning is about, with their times, or that the hub holds
+ * The messages a warning is about, with their times and whether they had a
+ * photo, never the photo, or that the hub holds
  * them no more. It names neither who got them nor a conversation, also where
  * this device could find them (moderation protocol section 6).
  */
@@ -427,10 +428,11 @@ function MessagesAtFault({ messages }: { messages: NonNullable<Statement["messag
       {messages.length === 0 && (
         <Text>{intl.formatMessage({ id: "statements.messagesGone" })}</Text>
       )}
-      {messages.map(({ received_at, text }, place) => (
+      {messages.map(({ received_at, text, photo }, place) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a decision never changes, so its messages keep their places.
         <View key={place} testID="statement-message">
-          <Text {...UNKNOWN_LANGUAGE}>{shownText(text)}</Text>
+          {text !== "" && <Text {...UNKNOWN_LANGUAGE}>{shownText(text)}</Text>}
+          {photo && <Text>{intl.formatMessage({ id: "statements.messagePhoto" })}</Text>}
           <Text variant="caption" tone="muted">
             {intl.formatMessage({ id: "statements.messageSent" }, { date: dateOf(received_at) })}
           </Text>

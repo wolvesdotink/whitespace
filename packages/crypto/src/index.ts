@@ -132,6 +132,7 @@ export {
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export type { MessagePhoto, PhotoHalt, PhotoResult } from "./messagePhotos.ts";
 export { MemoryMessageStore, type MessageStore, type RowChanges } from "./messageStore.ts";
 export {
   type Conversation,

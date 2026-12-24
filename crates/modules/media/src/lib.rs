@@ -220,10 +220,11 @@ pub use renditions::{
     CONVERSION_POLL_SECS, CONVERSIONS_PER_SERVER, InvalidAddress, Transcoders, convert_next_video,
 };
 pub use routes::{
-    BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE, NewManifest,
-    NodeView, ObjectView, OwnNodeView, PictureView, ReceiptView, ScanView,
+    AttachmentBody, BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE,
+    NewManifest, NodeView, ObjectView, OwnNodeView, PictureView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, Shown, scans};
+pub use store::attachments::attached_objects;
 pub use store::preserved::{Preserved, preserved};
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
@@ -377,6 +378,11 @@ impl Module for Media {
                 "known pictures of pages",
                 include_str!("../migrations/0023_known_pictures.sql"),
             ),
+            Migration::new(
+                24,
+                "attachments of private messages",
+                include_str!("../migrations/0024_attachments.sql"),
+            ),
         ]
     }
 
@@ -394,6 +400,7 @@ impl Module for Media {
             erasure::end_picture_of_project(),
             erasure::delist_on_removal(),
             erasure::delist_on_story_removal(),
+            erasure::delist_on_warning(),
             erasure::delete_on_release(),
             erasure::end_on_deletion(),
         ]
@@ -481,7 +488,7 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
             .await
             .map_err(failed)?;
     }
-    let report = store::renew_due(
+    let mut report = store::renew_due(
         state.pool(),
         directory,
         hosted,
@@ -491,6 +498,9 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     )
     .await
     .map_err(failed)?;
+    store::attachments::renew(state, hosted, RENEW_BATCH, &mut report)
+        .await
+        .map_err(failed)?;
     Ok(RenewReport {
         grants_reclaimed,
         ..report

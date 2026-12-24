@@ -35,7 +35,9 @@ use ws_imaging::MediaProcessor;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
-use ws_protocol::{AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
+use ws_protocol::{
+    AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
+};
 
 /// The provider id of the test provider. A test value.
 const PROVIDER: [u8; 32] = [0x70; 32];
@@ -382,6 +384,56 @@ async fn an_image_is_granted_uploaded_registered_read_and_deleted(pool: PgPool) 
         "manifest_not_found",
     );
     assert!(!world.hosted.stopped());
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_attachment_is_uploaded_and_read_and_goes_with_its_account(pool: PgPool) {
+    let world = World::start(pool, Limits::default()).await;
+    let [quill, wren] = [world.setup.device().await, world.setup.device().await];
+    let group = [0x77; 32];
+    sqlx::query("INSERT INTO messaging.groups (group_id, epoch, state) VALUES ($1, 1, '')")
+        .bind(&group[..])
+        .execute(&world.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let member =
+        "INSERT INTO messaging.members (group_id, device_key_id, account) VALUES ($1, $2, $3)";
+    sqlx::query(member)
+        .bind(&group[..])
+        .bind(&KeyId::of(quill.key.verifying_key()).as_bytes()[..])
+        .bind(&quill.account.as_bytes()[..])
+        .execute(&world.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let sealed = vec![0x5a; 5000];
+    let object = ContentId::of(&sealed);
+    let body = json!({"group_id": hex(&group), "content_id": object.to_text(), "size": 5000});
+    let ask = async |device: &Device| {
+        let body = body.to_string();
+        let request = world
+            .setup
+            .signed(device, "POST", "/media/attachments", &body);
+        world.setup.send(request).await
+    };
+    assert_refused(&ask(&wren).await, StatusCode::FORBIDDEN, "not_a_member");
+    let reply = ask(&quill).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    let grant = reply.json();
+    let grant = grant["grant"].as_str().unwrap_or_default();
+    let upload = world.upload(grant, &sealed).await;
+    assert_eq!(upload.status, StatusCode::NO_CONTENT, "{:?}", upload.body);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 5000);
+    assert_eq!(world.download(object).await.body.as_ref(), sealed);
+
+    // Its lease goes on after an ending, and ends with the account.
+    let path = format!("/media/attachments/{}", object.to_text());
+    let ended = world.setup.call(&quill, "DELETE", &path).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
+    assert_eq!(world.download(object).await.status, StatusCode::OK);
+    world.delete_account(&quill).await;
+    run_outbox(&world.pool).await;
+    assert_eq!(world.download(object).await.status, StatusCode::NOT_FOUND);
 }
 
 /// The provider's router is mounted outside the API's middleware, so the

@@ -193,6 +193,17 @@ it("brings photos through the hub's relay without a question, and directly only 
   expect(relayed.slice(3)).toEqual([`p2 of ${NODE}`]);
 });
 
+it("never asks the relay for the photo of a private message, which waits for a yes", async () => {
+  const relay = jest.fn<ReturnType<RelayImage>, Parameters<RelayImage>>(async () => null);
+  const { store, sent } = harness(undefined, relay);
+  const photo = { ...at("p1"), shownBy: null };
+  store.want(photo);
+  await settle();
+  expect(store.stateOf(photo)).toEqual({ kind: "asks", provider: NODE });
+  expect(relay).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
+});
+
 it("asks as before at a hub without a relay, and asks that hub for it once", async () => {
   const relay = jest.fn<ReturnType<RelayImage>, Parameters<RelayImage>>(async () => null);
   const { store, sent } = harness(undefined, relay);

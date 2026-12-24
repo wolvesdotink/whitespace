@@ -166,6 +166,7 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
   expect([shown.state, shown.topic, text]).toEqual(["published", "music", ["A post to report."]]);
   // The hub's refusal of an image is an answer with its status.
   expect((await owners.caseImage(caseId, post.postIdText)).status).toBe(404);
+  expect((await owners.caseMessagePhoto(caseId, "0".repeat(32))).status).toBe(404);
   // The same answer, read for a case that names another author, shows no post.
   expect(await readAs(reporter.session.accountText)).toEqual({
     state: "published",

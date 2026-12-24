@@ -30,8 +30,8 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
-import { openImage, openPicture } from "./images";
-import { type ImageFrames, type Open, PostImages } from "./PostImages";
+import { openImage, openPhoto, openPicture } from "./images";
+import { type ImageFrames, type Open, PhotoOfMessage, PostImages } from "./PostImages";
 import { PostRecording, type PostRecordingProps } from "./PostRecording";
 import {
   accountOf,
@@ -487,10 +487,20 @@ export function useMessages(
   hub: Hub,
   view: CaseView | null,
 ): CaseRead<MessagesShown> {
+  const caseId = view?.case_id ?? null;
   const turned = view !== null && closed(view);
-  return useCaseRead(hub, view, turned, async ({ case_id }, { signal }) =>
+  const read = useCaseRead(hub, view, turned, async ({ case_id }, { signal }) =>
     messagesShown(await staff.caseMessages(case_id, signal)),
   );
+  // Not by the content id of the read's own `open`: the hub opens a photo that it keeps sealed.
+  const open: Open | null =
+    caseId === null
+      ? null
+      : ({ original, mediaType }, signal) => {
+          const load = (stop: AbortSignal) => staff.caseMessagePhoto(caseId, original, stop);
+          return openPhoto(webDecoder, load, mediaType ?? "", signal);
+        };
+  return { ...read, open };
 }
 
 /**
@@ -712,16 +722,18 @@ function Words({ words }: { words: ProfileWords }) {
 
 /**
  * The reported messages as the hub's staff read gave them, by number: when
- * each was sent, its text and what it answers; then what the hub proved of
+ * each was sent, its text, its photo behind a press and what it answers; then what the hub proved of
  * them and what it cannot know. It names no conversation and nobody but who
  * wrote them. Or why it shows none.
  */
 export function ReportedMessages({
   view,
   messages: { shown, retry },
+  frames,
 }: {
   view: CaseView;
   messages: CaseRead<MessagesShown>;
+  frames: ImageFrames;
 }) {
   const t = useText();
   return (
@@ -734,12 +746,20 @@ export function ReportedMessages({
         {shown === null && <Text>{t("loading")}</Text>}
         {shown?.kind === "messages" && (
           <>
-            {shown.messages.map(({ message_id, received_at, text }, place) => {
+            {shown.messages.map(({ message_id, received_at, text, photo }, place) => {
               const answers = answersOf(shown.messages, place);
               const label = t("case.message", { number: place + 1, at: received_at * 1000 });
               return (
                 <View key={message_id}>
                   <Quoted label={label} text={text} />
+                  {photo != null && (
+                    <PhotoOfMessage
+                      id={message_id}
+                      mediaType={photo}
+                      number={place + 1}
+                      frames={frames}
+                    />
+                  )}
                   {answers !== null && <Text variant="caption">{t(...answers)}</Text>}
                 </View>
               );

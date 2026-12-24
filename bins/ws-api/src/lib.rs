@@ -463,6 +463,7 @@ pub fn state(
         .with_message_checker(franking_keys.clone())
         .with_message_tagger(franking_keys)
         .with_conversations(ws_messaging::ConversationRecords)
+        .with_message_attachments(MediaRecords)
 }
 
 /// The hub's keys as the settings give them, before they are checked.

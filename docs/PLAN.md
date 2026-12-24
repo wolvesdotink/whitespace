@@ -278,7 +278,7 @@ Direct and group messages, end-to-end encrypted from the first release.
 - Protocol: MLS, RFC 9420, with the pure post-quantum suite `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` from the IETF draft. MLS covers one-to-one chats, groups and multiple devices with one design. We do not write our own ratchet.
 - Implementation: OpenMLS with our `ws-crypto` as its crypto provider, running in the app through `ws-ffi`. A phase 1 spike confirms OpenMLS can run that suite. The fallback is to add the suite ourselves through its provider interface.
 - The server stores and forwards ciphertext. It knows who belongs to a conversation, and not what they say.
-- Attachments are encrypted on the device and stored as ordinary blobs, so they can live on a self-hosted node.
+- Attachments are encrypted on the device and stored as ordinary blobs in the hub's storage, also for a person who has a node: whoever opens the conversation would show that person's computer their address.
 - Backups are encrypted with a key derived from the recovery phrase.
 - Reporting abuse: the reporter's app sends the reported messages to moderation. Nothing else is readable by us.
 

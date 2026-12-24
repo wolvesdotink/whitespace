@@ -511,6 +511,8 @@ The content id is in text form. A path segment that is not 66 lowercase hex digi
 
 A download is not authenticated. A provider MUST NOT require credentials, cookies or any other identifying header for it, and MUST NOT set cookies. A client SHOULD send no cookies, no credentials and a `User-Agent` that names the app and its version only.
 
+A client MAY append the query `?attribution=none`. A provider that counts what it served then counts the bytes of this download for no account. The answer is the same. A client MUST append it for the attachment of a private message (messaging section 10), whose sender could otherwise read off their own usage that somebody opened it. The provider learns nothing new: an attachment is `application/octet-stream` there. The query protects a reader and proves nothing, so anyone can keep the bytes they load from the uploader's count. A provider MUST ignore every other query, and one that counts for no account can ignore this one too. Rejected: a header, which costs a browser a preflight for each photo.
+
 `HEAD` answers with the status and headers that a `GET` without a `Range` header would get, and no body. The app uses it after `grant_in_use` (section 5.5).
 
 A provider MUST send `Cache-Control: no-store` on every response from the object endpoint, including `HEAD` and 404 responses. A cache on the way could otherwise serve a 404, obtained while an upload was in progress, to every later `HEAD`, and the app would never see that its upload completed (section 8.5).

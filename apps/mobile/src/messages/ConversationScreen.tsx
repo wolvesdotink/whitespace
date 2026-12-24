@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useIntl } from "react-intl";
+import { type IntlShape, useIntl } from "react-intl";
 import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -32,9 +32,10 @@ import { dateOf } from "../statements/sentences";
 import { useStoriesOfBoth } from "../stories/useStories";
 import { namesIn } from "./group";
 import { type Among, LineView, stateOf } from "./lines";
-import { MessageField, useAction } from "./MessageField";
+import { useAction } from "./MessageField";
+import { MessageWriter } from "./MessagePhoto";
 import { MESSAGES_PATH, reportMessagesHref } from "./routes";
-import type { ConversationStore, Thread } from "./store";
+import type { ConversationStore, Thread, ThreadLine } from "./store";
 import { OpeningState, useConversations } from "./useConversations";
 
 /** How many lines show at first, and how many more each time. */
@@ -83,11 +84,15 @@ export function useThread(api: AccountApi, place: string, account: string | null
 
 /** The lines, with a button for older ones if there are any. */
 export function ThreadLines({
+  api,
+  page: { store, front, uploads },
   thread,
   earlier,
   among,
   stories,
 }: {
+  api: AccountApi;
+  page: ReturnType<typeof useConversations>;
   thread: Thread;
   earlier: () => void;
   among: Among;
@@ -103,7 +108,16 @@ export function ThreadLines({
       {thread.lines.length > 0 && (
         <View role="list" style={{ gap: theme.space.md }}>
           {thread.lines.map((line) => (
-            <LineView key={line.key} line={line} among={among} stories={stories} />
+            <LineView
+              key={line.key}
+              api={api}
+              store={store}
+              line={line}
+              among={among}
+              front={front}
+              upload={uploads.get(line.key)}
+              stories={stories}
+            />
           ))}
         </View>
       )}
@@ -154,6 +168,7 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
       scroll={scroll}
       actions={
         <Writer
+          api={api}
           store={store}
           account={account}
           name={name}
@@ -200,10 +215,25 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
           />
         </View>
       )}
-      <ThreadLines thread={thread} earlier={earlier} among={among} stories={stories} />
+      <ThreadLines
+        api={api}
+        page={page}
+        thread={thread}
+        earlier={earlier}
+        among={among}
+        stories={stories}
+      />
       <OpeningState store={store} phase={phase} problem={problem} />
     </ActionScreen>
   );
+}
+
+/** What is said of a message: its text, or that it is a photo, with its description. */
+function heardOf({ text, photo }: Extract<ThreadLine, { kind: "message" }>, intl: IntlShape) {
+  if (photo === undefined) return text ?? intl.formatMessage({ id: "messages.unreadable" });
+  return text
+    ? intl.formatMessage({ id: "messages.photoOf" }, { description: isolate(text) })
+    : intl.formatMessage({ id: "timeline.imageWithoutAlt" });
 }
 
 /**
@@ -232,7 +262,7 @@ export function useHeard(
     const heard: { readonly account: string; readonly texts: string[] }[] = [];
     for (const line of thread.lines.slice(from)) {
       if (line.kind !== "message" || line.account === api.account) continue;
-      const text = line.text ?? intl.formatMessage({ id: "messages.unreadable" });
+      const text = heardOf(line, intl);
       const last = heard.at(-1);
       if (last?.account === line.account) last.texts.push(text);
       else heard.push({ account: line.account, texts: [text] });
@@ -345,6 +375,7 @@ function EndQuestion({
  * conversation takes the place of each.
  */
 function Writer({
+  api,
   store,
   account,
   name,
@@ -352,6 +383,7 @@ function Writer({
   ending,
   blocked,
 }: {
+  api: AccountApi;
   store: ConversationStore;
   account: string;
   name: string;
@@ -364,7 +396,8 @@ function Writer({
   const field = useRef<FocusTarget>(null);
   // The field guards what stands in it itself.
   const away = open === null || ending.confirming;
-  useUnloadGuard(!blocked && away && store.draftOf(account).trim() !== "");
+  const began = store.draftOf(account).trim() !== "" || store.photoOf(account) !== null;
+  useUnloadGuard(!blocked && away && began);
   const start = useRef<FocusTarget>(null);
   // The button or the field that had the focus is gone.
   const was = useRef(open);
@@ -406,12 +439,6 @@ function Writer({
     );
   }
   return (
-    <MessageField
-      ref={field}
-      label={intl.formatMessage({ id: "messages.label" })}
-      draft={account}
-      store={store}
-      send={(text) => store.send(open, text)}
-    />
+    <MessageWriter ref={field} api={api} store={store} account={account} name={name} open={open} />
   );
 }

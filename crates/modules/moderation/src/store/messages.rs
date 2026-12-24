@@ -5,14 +5,22 @@ use std::fmt;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
-use ws_core::MessageChecker;
+use ws_core::{MessageAttachments, MessageChecker};
 use ws_crypto::SymmetricKey;
-use ws_protocol::message::{MessageContent, ReplyTo, read};
-use ws_protocol::{AccountId, ContentId, TaggedFields};
+use ws_protocol::message::{ATTACHMENT_SEAL_BYTES, Attachment, MessageContent, ReplyTo, read};
+use ws_protocol::{AccountId, ContentId, MediaType, TaggedFields};
 
 use super::cases::COMPLAINT_SECS;
 use super::{BATCH, id16};
 use crate::error::Failure;
+
+/// The columns of a message, as [`case_message`] reads them.
+macro_rules! columns {
+    () => {
+        "message_id, received_at, replies_to, replies_to_other, replies_to_story, text,
+         photo_type, photo, photo_key, photo_size"
+    };
+}
 
 /// A reported message as its case keeps it.
 #[derive(Clone, PartialEq, Eq)]
@@ -28,13 +36,49 @@ pub(crate) struct CaseMessage {
     /// Whether it answers a story. Its id is not kept either: nothing proves
     /// that there is such a story.
     pub(crate) replies_to_story: bool,
+    /// The text, or the caption of the photo, which can be empty.
     pub(crate) text: String,
+    pub(crate) photo: Option<CasePhoto>,
 }
 
 /// Leaves the text out: it is for a moderator alone.
 impl fmt::Debug for CaseMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CaseMessage(..)")
+    }
+}
+
+/// The photo of a reported message.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct CasePhoto {
+    /// An image type, as the sender said.
+    pub(crate) media_type: MediaType,
+    /// `None` when the sender uploaded no such bytes to the hub.
+    pub(crate) held: Option<HeldPhoto>,
+}
+
+/// Where the hub holds the bytes of a reported photo, and what opens them.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct HeldPhoto {
+    /// The content id of the sealed bytes.
+    pub(crate) object: ContentId,
+    key: [u8; 32],
+    size: u64,
+}
+
+impl HeldPhoto {
+    /// The size of the sealed bytes.
+    pub(crate) fn sealed_size(&self) -> u64 {
+        self.size.saturating_add(ATTACHMENT_SEAL_BYTES)
+    }
+
+    /// The photo in `sealed`, or `None` if its sender named another key or
+    /// size than those of the bytes they uploaded.
+    pub(crate) fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        let key = SymmetricKey::from_random_bytes(&self.key);
+        // The type decides nothing about the opening.
+        let of = Attachment::new(self.object, key, self.size, MediaType::Sealed, Vec::new());
+        of.ok()?.open(sealed).ok()
     }
 }
 
@@ -85,11 +129,22 @@ impl ShownMessages {
                 ));
             };
             let message = read(&one.plaintext).ok();
-            let Some((id, MessageContent::Text { text, reply_to })) =
-                message.map(|message| (*message.id.as_bytes(), message.content))
-            else {
+            let of = message.and_then(|message| {
+                let (text, reply_to, photo) = match message.content {
+                    MessageContent::Text { text, reply_to } => (text, reply_to, None),
+                    MessageContent::Attachment {
+                        attachment,
+                        caption,
+                    } if attachment.media_type().is_image() => {
+                        (caption, None, Some(case_photo(&attachment)))
+                    }
+                    _ => return None,
+                };
+                Some((*message.id.as_bytes(), text, reply_to, photo))
+            });
+            let Some((id, text, reply_to, photo)) = of else {
                 return Err(refused(
-                    "Only a text message or an answer to a story can be reported.",
+                    "Only a message with a text or a photo can be reported.",
                 ));
             };
             if messages.iter().any(|before| before.id == id) {
@@ -110,6 +165,7 @@ impl ShownMessages {
                 replies_to_other,
                 replies_to_story,
                 text: text.into(),
+                photo,
             });
         }
         // The hub took them in this order. The sort keeps that of the report
@@ -122,6 +178,45 @@ impl ShownMessages {
     }
 }
 
+fn case_photo(attachment: &Attachment) -> CasePhoto {
+    CasePhoto {
+        media_type: attachment.media_type(),
+        held: Some(HeldPhoto {
+            object: attachment.object(),
+            key: *attachment.key().export_bytes(),
+            size: attachment.size(),
+        }),
+    }
+}
+
+/// Leaves of the photos of `messages` only those that `sender` uploaded: a
+/// changed app can name the bytes of somebody else, which the hub would keep
+/// for the case and could delist.
+pub(super) async fn leave_foreign_photos(
+    conn: &mut PgConnection,
+    attachments: Option<&dyn MessageAttachments>,
+    sender: &AccountId,
+    messages: &mut [CaseMessage],
+) -> Result<(), Failure> {
+    let photos = messages.iter().filter_map(|message| message.photo.as_ref());
+    let named: Vec<ContentId> = photos
+        .filter_map(|photo| photo.held.as_ref())
+        .map(|held| held.object)
+        .collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    let attachments = attachments.ok_or(Failure::Internal("the app has no attachments"))?;
+    let uploaded = attachments.uploaded_by(conn, sender, &named).await?;
+    for photo in messages
+        .iter_mut()
+        .filter_map(|message| message.photo.as_mut())
+    {
+        photo.held.take_if(|held| !uploaded.contains(&held.object));
+    }
+    Ok(())
+}
+
 /// Keeps `messages` with the case `case_id`, whose row the caller locked. A
 /// case that a report joins has them already.
 pub(super) async fn keep(
@@ -130,12 +225,14 @@ pub(super) async fn keep(
     messages: &[CaseMessage],
 ) -> Result<(), Failure> {
     for (place, message) in (0_i16..).zip(messages) {
-        sqlx::query(
-            "INSERT INTO moderation.messages
-                 (case_id, place, message_id, received_at, replies_to, replies_to_other,
-                  replies_to_story, text)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
-        )
+        let photo = message.photo.as_ref();
+        let held = photo.and_then(|photo| photo.held.as_ref());
+        let size = held.map(|held| i64::try_from(held.size)).transpose();
+        sqlx::query(concat!(
+            "INSERT INTO moderation.messages (case_id, place, ",
+            columns!(),
+            ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING",
+        ))
         .bind(&case_id[..])
         .bind(place)
         .bind(&message.id[..])
@@ -144,6 +241,10 @@ pub(super) async fn keep(
         .bind(message.replies_to_other)
         .bind(message.replies_to_story)
         .bind(&message.text)
+        .bind(photo.map(|photo| i32::from(photo.media_type.code())))
+        .bind(held.map(|held| held.object.to_bytes().to_vec()))
+        .bind(held.map(|held| &held.key[..]))
+        .bind(size.map_err(|_| Failure::Internal("a photo of no size"))?)
         .execute(&mut *conn)
         .await?;
     }
@@ -156,12 +257,11 @@ pub(super) async fn of_case(
     conn: &mut PgConnection,
     case_id: [u8; 16],
 ) -> Result<Vec<CaseMessage>, Failure> {
-    let rows = sqlx::query(
-        "SELECT message_id, received_at, replies_to, replies_to_other,
-                  replies_to_story, text
-         FROM moderation.messages
-         WHERE case_id = $1 ORDER BY place",
-    )
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM moderation.messages WHERE case_id = $1 ORDER BY place",
+    ))
     .bind(&case_id[..])
     .fetch_all(conn)
     .await?;
@@ -177,7 +277,86 @@ fn case_message(row: &PgRow) -> Result<CaseMessage, Failure> {
         replies_to_other: row.try_get("replies_to_other")?,
         replies_to_story: row.try_get("replies_to_story")?,
         text: row.try_get("text")?,
+        photo: photo_of(row)?,
     })
+}
+
+fn photo_of(row: &PgRow) -> Result<Option<CasePhoto>, Failure> {
+    let inconsistent = || Failure::Internal("a stored photo is inconsistent");
+    let Some(code) = row.try_get::<Option<i32>, _>("photo_type")? else {
+        return Ok(None);
+    };
+    let media_type = u16::try_from(code).ok().map(MediaType::from_code);
+    let object: Option<Vec<u8>> = row.try_get("photo")?;
+    let held = object.map(|object| {
+        let key: Vec<u8> = row.try_get("photo_key")?;
+        let size: i64 = row.try_get("photo_size")?;
+        Ok::<_, Failure>(HeldPhoto {
+            object: ContentId::from_bytes(&object).map_err(|_| inconsistent())?,
+            key: key.try_into().map_err(|_| inconsistent())?,
+            size: u64::try_from(size).map_err(|_| inconsistent())?,
+        })
+    });
+    Ok(Some(CasePhoto {
+        media_type: media_type.and_then(Result::ok).ok_or_else(inconsistent)?,
+        held: held.transpose()?,
+    }))
+}
+
+/// Those of `ids` that a case needs as the photo of a reported message, for
+/// the hub's own storage, which deletes none of them. A plain read.
+pub(crate) async fn photos_needed(
+    conn: &mut PgConnection,
+    ids: &[ContentId],
+) -> Result<Vec<ContentId>, sqlx::Error> {
+    let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let needed: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT photo FROM moderation.messages WHERE photo = ANY($1)")
+            .bind(&keys)
+            .fetch_all(conn)
+            .await?;
+    let named = ids.iter().zip(&keys);
+    Ok(named
+        .filter(|(_, key)| needed.contains(key))
+        .map(|(id, _)| *id)
+        .collect())
+}
+
+/// Puts the photos of the messages at `places` of the case `case_id` on the
+/// hub's delist list, before the case row (step 4 of the module docs). Returns
+/// whether it listed any.
+pub(super) async fn delist(
+    conn: &mut PgConnection,
+    attachments: Option<&dyn MessageAttachments>,
+    case_id: [u8; 16],
+    places: &[i16],
+) -> Result<bool, Failure> {
+    let photos: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT photo FROM moderation.messages
+         WHERE case_id = $1 AND place = ANY($2) AND photo IS NOT NULL",
+    )
+    .bind(&case_id[..])
+    .bind(places)
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids = photos.iter().map(|photo| ContentId::from_bytes(photo));
+    let ids: Vec<ContentId> = ids
+        .collect::<Result<_, _>>()
+        .map_err(|_| Failure::Internal("a stored photo is inconsistent"))?;
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let attachments = attachments.ok_or(Failure::Internal("the app has no attachments"))?;
+    attachments.delist(conn, &ids).await?;
+    Ok(true)
+}
+
+/// The refusal, at `pointer`, of a warning that delists and found no photo.
+pub(super) fn nothing_to_delist(pointer: &'static str) -> Failure {
+    Failure::invalid_decision(
+        pointer,
+        "None of these messages has a photo that the hub holds.",
+    )
 }
 
 /// Drops the messages that `account` sent, in batches, each its own
@@ -230,14 +409,13 @@ pub(super) async fn copy(
         .bind(&to[..])
         .execute(&mut *conn)
         .await?;
-    sqlx::query(
-        "INSERT INTO moderation.messages
-             (case_id, place, message_id, received_at, replies_to, replies_to_other,
-                  replies_to_story, text)
-         SELECT $2, place, message_id, received_at, replies_to, replies_to_other,
-                  replies_to_story, text
-         FROM moderation.messages WHERE case_id = $1",
-    )
+    sqlx::query(concat!(
+        "INSERT INTO moderation.messages (case_id, place, ",
+        columns!(),
+        ") SELECT $2, place, ",
+        columns!(),
+        " FROM moderation.messages WHERE case_id = $1",
+    ))
     .bind(&from[..])
     .bind(&to[..])
     .execute(conn)
@@ -286,12 +464,15 @@ pub(super) async fn warned(
     conn: &mut PgConnection,
     case_ids: &[Vec<u8>],
 ) -> Result<HashMap<Vec<u8>, Vec<CaseMessage>>, Failure> {
-    let rows = sqlx::query(
-        "SELECT m.case_id, m.message_id, m.received_at, m.replies_to, m.replies_to_other,
-                m.replies_to_story, m.text
-         FROM moderation.messages m JOIN moderation.decisions d USING (case_id)
-         WHERE m.case_id = ANY($1) AND m.place = ANY(d.messages) ORDER BY m.case_id, m.place",
-    )
+    let rows = sqlx::query(concat!(
+        "SELECT case_id, ",
+        columns!(),
+        " FROM moderation.messages m
+         WHERE case_id = ANY($1)
+           AND place = ANY((SELECT messages FROM moderation.decisions d
+                            WHERE d.case_id = m.case_id)::smallint[])
+         ORDER BY case_id, place",
+    ))
     .bind(case_ids)
     .fetch_all(conn)
     .await?;

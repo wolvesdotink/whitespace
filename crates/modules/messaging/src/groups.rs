@@ -539,7 +539,7 @@ async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, s
     Ok(dropped.rows_affected() > 0)
 }
 
-/// Who is in a conversation, for a report of its messages.
+/// Who is in a conversation, for other modules.
 #[derive(Debug, Clone, Copy)]
 pub struct ConversationRecords;
 
@@ -558,6 +558,39 @@ impl Conversations for ConversationRecords {
             )
             .bind(&group_id[..])
             .bind(&account.as_bytes()[..])
+            .fetch_one(conn)
+            .await?)
+        })
+    }
+    fn can_send<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a GroupId,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM messaging.members WHERE group_id = $1
+                                AND device_key_id = $2 AND NOT revoked AND NOT leaving)",
+            )
+            .bind(&group_id[..])
+            .bind(&key_id.as_bytes()[..])
+            .fetch_one(conn)
+            .await?)
+        })
+    }
+
+    // Whatever takes the last such device deletes the group ([`drop_abandoned`]).
+    fn goes_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        group_id: &'a GroupId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM messaging.groups WHERE group_id = $1)",
+            )
+            .bind(&group_id[..])
             .fetch_one(conn)
             .await?)
         })

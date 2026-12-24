@@ -33,8 +33,8 @@ pub(super) enum Removed {
 
 /// Removes the content of a reversal as a decision of a case
 /// removes it, on `tx`, before the complaint row: withholds it through
-/// `with`; for a removal that withheld it and delists media, lists
-/// the media; then decides the content's open case with the removal, or
+/// `with`; for a removal that withheld it and delists media, or a warning that
+/// delists photos, lists them; then decides the content's open case with the removal, or
 /// a new case closed at once, which names the complaint. Content that is
 /// gone is withheld by nobody, and the removal stands with `withheld`
 /// false.
@@ -181,9 +181,18 @@ pub(super) async fn remove_on_reversal(
              removal is reversed, or uphold it.",
         ));
     }
-    let delisted = withheld.any && removal.ruling.delists_media();
-    if delisted && let Some(id) = content.content_id() {
-        with.delisting.delist_media(tx, &id).await?;
+    let mut delisted = removal.ruling.delists_media();
+    if matches!(content.named, Named::Messages(_)) {
+        // The open case has the same messages, but maybe not their places.
+        let places = &removal.messages;
+        if delisted && !messages::delist(tx, with.attachments, reversal.case_id, places).await? {
+            return Err(messages::nothing_to_delist("/removal/delist_media"));
+        }
+    } else {
+        delisted = delisted && withheld.any;
+        if delisted && let Some(id) = content.content_id() {
+            with.delisting.delist_media(tx, &id).await?;
+        }
     }
     // The case row: the open case read above, still open, or a new one
     // when there was none and still is none.

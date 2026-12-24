@@ -13,8 +13,8 @@ import { namesIn } from "../messages/group";
 import { NewGroupScreen } from "../messages/NewGroupScreen";
 import type { AccountApi } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
-import { NO_GROUPS } from "../testing/groups";
 import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import { noMessages } from "../testing/noMessages";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -64,19 +64,14 @@ async function open(
   const expel = jest.fn(async (): Promise<GroupResult> => refused);
   const end = jest.fn(async () => {});
   const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
-    ...NO_GROUPS,
+    ...noMessages,
     conversations,
     members: () => members,
     startGroup,
     invite,
     expel,
-    sync: async () => null,
-    seen: async () => {},
-    start: async () => ({ ok: false, error: "not_reachable" }),
-    send: async () => null,
     end,
     lines: async (_, from, to) => lines.slice(from - 1, to),
-    reported: () => null,
   };
   const api: AccountApi = { ...memory.api, openMessages: async () => messages };
   await renderScreens(

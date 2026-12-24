@@ -1,10 +1,10 @@
 //! The handlers of an account deletion, of a project's, of a moderator's
-//! removal that delists the media of a post or a story, and of a deletion that
-//! gives up a manifest.
+//! removal that delists the media of a post or a story, of a warning that
+//! delists the photos of messages, and of a deletion that gives up a manifest.
 
 use ws_core::{
-    AccountDeleted, AppState, Delivery, HandlerError, ManifestReleased, PostRemoved,
-    ProjectDeleted, StoryRemoved, Subscription,
+    AccountDeleted, AppState, Delivery, HandlerError, ManifestReleased, MessagesWarned,
+    PostRemoved, ProjectDeleted, StoryRemoved, Subscription,
 };
 use ws_protocol::ContentId;
 
@@ -98,6 +98,22 @@ pub(crate) fn delist_on_story_removal() -> Subscription {
     Subscription::new(
         "delist_removed_story_media",
         |state: AppState, delivery: Delivery<StoryRemoved>| async move {
+            if !delivery.event.delist_media {
+                return Ok(());
+            }
+            store::tell_provider(state.pool())
+                .await
+                .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `moderation.messages_warned`: for a decision with
+/// `delist_media`, [`store::tell_provider`].
+pub(crate) fn delist_on_warning() -> Subscription {
+    Subscription::new(
+        "delist_warned_photos",
+        |state: AppState, delivery: Delivery<MessagesWarned>| async move {
             if !delivery.event.delist_media {
                 return Ok(());
             }

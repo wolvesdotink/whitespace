@@ -25,6 +25,10 @@ use crate::{
     },
 };
 
+mod attachment;
+
+pub use attachment::{ATTACHMENT_SEAL_BYTES, Attachment, encode_attachment, seal_attachment};
+
 /// The plaintext version this crate reads and writes.
 pub const MESSAGE_VERSION: u8 = 1;
 
@@ -36,6 +40,9 @@ const STORY_REPLY: u8 = 2;
 
 /// The type code of the name of a group.
 const GROUP_NAME: u8 = 129;
+
+/// The type code of an attachment.
+const ATTACHMENT: u8 = 3;
 
 /// The length of the opening key at the end of the application data.
 const OPENING_KEY_LEN: usize = 32;
@@ -84,7 +91,7 @@ pub enum ReplyTo {
 }
 
 /// A message as its sender wrote it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Message {
     /// The id its sender gave it.
     pub id: MessageId,
@@ -93,7 +100,7 @@ pub struct Message {
 }
 
 /// What a message says. `Debug` leaves the text out.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub enum MessageContent {
     /// A text. A receiver shows it as plain text and cuts what is longer than
     /// the limits a sender keeps.
@@ -106,6 +113,13 @@ pub enum MessageContent {
     /// The name of the group from now on, never empty and in one line. Only
     /// that of the group's founder counts, which the app knows from the hub.
     GroupName(Box<str>),
+    /// A file that lies sealed at a provider.
+    Attachment {
+        /// Where it is and how to open it.
+        attachment: Attachment,
+        /// What its sender wrote about it, may be empty.
+        caption: Box<str>,
+    },
     /// A message of a type this version does not show, with its type code.
     /// The app keeps it and says so.
     Unsupported(u8),
@@ -116,6 +130,7 @@ impl fmt::Debug for MessageContent {
         match self {
             Self::Text { .. } => f.write_str("Text(..)"),
             Self::GroupName(_) => f.write_str("GroupName(..)"),
+            Self::Attachment { .. } => f.write_str("Attachment(..)"),
             Self::Unsupported(kind) => write!(f, "Unsupported({kind})"),
         }
     }
@@ -255,12 +270,13 @@ pub fn read(plaintext: &[u8]) -> Result<Message, Error> {
     let content = match kind {
         TEXT | STORY_REPLY => read_text_body(kind, body)?,
         GROUP_NAME => read_group_name(body)?,
+        ATTACHMENT => Attachment::read_body(body)?,
         _ => MessageContent::Unsupported(kind),
     };
     Ok(Message { id, content })
 }
 
-/// What a device keeps of a text it received, beside the sender, the group,
+/// What a device keeps of a message it received, beside the sender, the group,
 /// the time and the tag that the hub gave, to be able to report it (messaging
 /// section 12.2). `Debug` shows none of it: with the opening key the hub could
 /// test guesses of the text.
@@ -271,7 +287,8 @@ pub struct Evidence {
     /// The key that opens the commitment.
     pub opening_key: [u8; OPENING_KEY_LEN],
     /// The plaintext, if [`encode_text`] does not make it again from the
-    /// message: it is longer than a composer allows, or has an extension.
+    /// message: it is longer than a composer allows, has an extension or an
+    /// attachment.
     pub plaintext: Option<Box<[u8]>>,
 }
 
@@ -282,15 +299,19 @@ impl fmt::Debug for Evidence {
 }
 
 /// The evidence of `message`, which [`open`] read from `application_data` of
-/// `epoch`. `None` for a type that this version does not show: a person
-/// cannot report what they cannot read.
+/// `epoch`. `None` for a type that this version does not show, since a person
+/// cannot report what they cannot read, and for the name of a group, which is
+/// in no report.
 pub fn evidence(epoch: u64, application_data: &[u8], message: &Message) -> Option<Evidence> {
-    let MessageContent::Text { text, reply_to } = &message.content else {
-        return None;
-    };
     let (plaintext, opening_key) = application_data.split_last_chunk()?;
-    let again = encode_text(message.id, text, *reply_to);
-    let same = again.is_ok_and(|again| again == plaintext);
+    let same = match &message.content {
+        MessageContent::Text { text, reply_to } => {
+            let again = encode_text(message.id, text, *reply_to);
+            again.is_ok_and(|again| again == plaintext)
+        }
+        MessageContent::Attachment { .. } => false,
+        MessageContent::GroupName(_) | MessageContent::Unsupported(_) => return None,
+    };
     Some(Evidence {
         epoch,
         opening_key: *opening_key,

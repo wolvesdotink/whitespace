@@ -9,8 +9,8 @@ import { Text } from "react-native";
 import type { AccountApi, Story } from "../session/controller";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
-import { NO_GROUPS } from "../testing/groups";
 import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import { noMessages } from "../testing/noMessages";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../messages/offered", () => ({ MESSAGES_OFFERED: true }));
@@ -62,16 +62,12 @@ async function viewer(account = B, organisation: string | null = null) {
     unread: false,
   };
   const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
-    ...NO_GROUPS,
+    ...noMessages,
     conversations: [open],
-    sync: async () => null,
-    seen: async () => {},
     start: async () => ({ ok: true, id: "1" }),
     send: async (_, text, replyTo = null) =>
       sent.push({ kind: "message", id: "1", account: OWN, at: NOW, text, replyTo, state: "sent" }),
-    end: async () => {},
     lines: async (_, from, to) => sent.slice(from - 1, to),
-    reported: () => null,
   };
   const organisations = {
     ...memory.api.organisations,

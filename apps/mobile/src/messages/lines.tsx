@@ -4,10 +4,11 @@ import { Panel, Text } from "@whitespace/ui";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { isolate } from "../i18n/isolate";
-import type { Story } from "../session/controller";
+import type { AccountApi, Story } from "../session/controller";
 import { dateOf } from "../statements/sentences";
 import { type NameOf, shownName } from "./group";
-import type { OverState, ThreadLine } from "./store";
+import { LinePhoto, UploadState } from "./MessagePhoto";
+import type { ConversationStore, OverState, ThreadLine, Upload } from "./store";
 
 /** Whose lines they are, and what the people in them are called. */
 export type Among = {
@@ -57,10 +58,18 @@ const GROUP_OWN = {
   late: "messages.group.late",
 } as const satisfies Record<Written["state"], MessageId>;
 
+/** Those of a photo that never got to the storage: its message went nowhere. */
+const PHOTO_OWN = {
+  ...OWN,
+  refused: "messages.photo.refused",
+  late: "messages.photo.late",
+} as const satisfies Record<Written["state"], MessageId>;
+
 /** What stands under a message, and whose name is in it. */
 export function stateOf(line: Written, { own, other }: Among) {
   if (line.account !== own) return { id: "messages.line.received", whose: line.account } as const;
-  return { id: (other === null ? GROUP_OWN : OWN)[line.state], whose: other ?? own } as const;
+  const direct = line.photo?.locations.length === 0 ? PHOTO_OWN : OWN;
+  return { id: (other === null ? GROUP_OWN : direct)[line.state], whose: other ?? own } as const;
 }
 
 /** A sentence about what an account did, or what happened to it. */
@@ -150,18 +159,27 @@ function wordsOf(content: Story["content"], intl: IntlShape): string {
     const none = photo ? "timeline.imageWithoutAlt" : "recording.videoWithoutAlt";
     return intl.formatMessage({ id: none });
   }
-  const id = photo ? "messages.storyPhotoOf" : "messages.storyVideoOf";
+  const id = photo ? "messages.photoOf" : "messages.storyVideoOf";
   return intl.formatMessage({ id }, { description: isolate(altText) });
 }
 
 /** One line of a conversation: a message with whose it is, when it came and what became of it, or an event. */
 export function LineView({
+  api,
+  store,
   line,
   among,
+  front,
+  upload,
   stories,
 }: {
+  api: AccountApi;
+  store: ConversationStore;
   line: ThreadLine;
   among: Among;
+  /** Whether the page shows, so that its photos load. */
+  front: boolean;
+  upload: Upload | undefined;
   stories: readonly Story[];
 }) {
   const intl = useIntl();
@@ -172,16 +190,30 @@ export function LineView({
       <View
         role="listitem"
         testID="message"
-        style={{ alignSelf: line.account === own ? "flex-end" : "flex-start", maxWidth: "85%" }}
+        style={{
+          alignSelf: line.account === own ? "flex-end" : "flex-start",
+          maxWidth: "85%",
+          ...(line.picture !== undefined && { width: "85%" }),
+        }}
       >
         <Panel gap="xs" padding="lg">
           <Answered line={line} among={among} stories={stories} />
-          <Text tone={line.text === null ? "muted" : "default"}>
-            {line.text ?? intl.formatMessage({ id: "messages.unreadable" })}
-          </Text>
+          {line.picture !== undefined && (
+            <LinePhoto api={api} picture={line.picture} front={front} />
+          )}
+          {line.text !== "" && (
+            // A screen reader reads the words of a photo as its name.
+            <Text
+              tone={line.text === null ? "muted" : "default"}
+              aria-hidden={line.picture !== undefined}
+            >
+              {line.text ?? intl.formatMessage({ id: "messages.unreadable" })}
+            </Text>
+          )}
           <Text variant="caption" tone="muted">
             {intl.formatMessage({ id }, { name: nameOf(whose), date: dateOf(line.at) })}
           </Text>
+          <UploadState line={line} upload={upload} store={store} />
         </Panel>
       </View>
     );

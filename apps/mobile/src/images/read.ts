@@ -3,7 +3,14 @@
 // manifest, the header check, and the platform's decoder. Every road ends in
 // one `ImageRead`, so a screen never meets an error it has no words for.
 
-import type { DownloadResult, HubHints, ImageVersion, ProviderAddresses } from "@whitespace/crypto";
+import type {
+  DownloadOptions,
+  DownloadResult,
+  HubHints,
+  ImageVersion,
+  PhotoResult,
+  ProviderAddresses,
+} from "@whitespace/crypto";
 import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 
@@ -38,8 +45,15 @@ export type PostImage = {
   /**
    * The verified post or story that shows it, by whose rules the hub's relay
    * gives it out. `inProject` is the hub's word that a project shows the post.
+   * `null` for the photo of a private message: the relay gives none out, and
+   * asking it would tell the hub which message somebody reads.
    */
-  readonly shownBy: { readonly id: string; readonly inProject: boolean };
+  readonly shownBy: { readonly id: string; readonly inProject: boolean } | null;
+  /**
+   * How the photo of a private message comes: the bytes that its provider
+   * holds are sealed. `original` names those then, and `size` the photo.
+   */
+  readonly open?: (options: Omit<DownloadOptions, "image" | "crypto">) => Promise<PhotoResult>;
 };
 
 /** Why an image is not shown. `canRetry` says which can change on another try by the person. */
@@ -78,7 +92,10 @@ export type { DecodedImage, ImageDecoder };
 
 export type ReadImageDeps = {
   /** The client core's download (`downloadImage` of `@whitespace/crypto`). */
-  readonly download: (image: PostImage, signal: AbortSignal) => Promise<DownloadResult>;
+  readonly download: (
+    image: PostImage,
+    signal: AbortSignal,
+  ) => Promise<DownloadResult | PhotoResult>;
   readonly decode: ImageDecoder | undefined;
   /** The MIME types the hub scans (`hubImageTypes`). */
   readonly types: readonly string[];
@@ -121,12 +138,14 @@ async function readFile(
   if (mediaType === null || !deps.types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
   // No provider to ask: no try can find where the image is kept.
-  if (image.locations.length === 0) return failed("unlisted");
+  if (image.locations.length === 0 && image.open === undefined) return failed("unlisted");
   const result = await deps.download(image, signal);
   if (!result.ok) {
     switch (result.reason) {
       case "aborted":
         return { kind: "aborted" };
+      case "damaged":
+        return failed("undecodable");
       case "too_large":
         return failed("too_large");
       case "unsupported_platform":

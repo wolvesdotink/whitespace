@@ -3622,6 +3622,32 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Encrypts the reference to a photo that is at a provider, as
+ * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+ */
+    attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_attach(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(caption, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * The new bytes of a row of [`changes`](Self::changes), or `None` to
  * delete it.
  */
@@ -3737,6 +3763,35 @@ private constructor(pointer: UniffiHandle) {
     );
     try {
         return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals a photo for one conversation: the key, 32 bytes, and then what to
+ * upload. The photo was prepared as one of a post is.
+ *
+ * # Errors
+ *
+ * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+ * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+ * every receiver loads and shows it.
+ */
+    enclose(mediaType: string, photo: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_enclose(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(mediaType, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(photo, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -4087,6 +4142,36 @@ private constructor(pointer: UniffiHandle) {
     );
     try {
         return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The photo in `sealed`, as a provider served it for the reference `photo`
+ * of a message.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+ * message names. [`Malformed`](ErrorCode::Malformed) and
+ * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+ * key or size.
+ */
+    reveal(photo: string, sealed: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_reveal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -7199,6 +7284,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_answered() !== 1104) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_answered");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_attach() !== 38064) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_attach");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_change() !== 35340) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_change");
     }
@@ -7216,6 +7304,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_devices");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_enclose() !== 39564) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_enclose");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 60168) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt");
@@ -7261,6 +7352,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 45149) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_request");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_reveal() !== 33765) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_reveal");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_saved() !== 58752) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_saved");

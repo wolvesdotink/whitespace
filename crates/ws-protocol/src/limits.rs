@@ -305,6 +305,14 @@ pub const MAX_PROVIDER_ADDRESSES: usize = 4;
 /// Longest address in a provider entry, in bytes.
 pub const MAX_PROVIDER_ADDRESS_LEN: usize = 2048;
 
+/// Largest sealed attachment of a private message in bytes: 100 MiB
+/// (messaging section 13.2).
+pub const MAX_ATTACHMENT_SIZE: u64 = 100 * 1024 * 1024;
+
+/// How long a lease keeps a sealed attachment, in seconds: 30 days (messaging
+/// section 10.4).
+pub const ATTACHMENT_LEASE_SECS: u64 = 30 * 86_400;
+
 /// Largest part of a message backup, sealed, in bytes: 1 MiB (messaging
 /// section 13.2).
 pub const MAX_BACKUP_PART_SIZE: usize = 1024 * 1024;

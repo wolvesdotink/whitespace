@@ -103,7 +103,14 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
           />
         </View>
       )}
-      <ThreadLines thread={thread} earlier={earlier} among={among} stories={[]} />
+      <ThreadLines
+        api={api}
+        page={page}
+        thread={thread}
+        earlier={earlier}
+        among={among}
+        stories={[]}
+      />
       <OpeningState store={store} phase={phase} problem={problem} />
     </ActionScreen>
   );

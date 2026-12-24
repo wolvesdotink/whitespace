@@ -1414,6 +1414,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for an upload grant for an attachment of a private message.
+         * @description The caller sealed the file (section 10 of docs/protocol/messaging.md), and
+         *     its device is in the conversation. The grant names media type 32 and the
+         *     hub's own storage, also for an account that uploads to a storage node of
+         *     its own. The hub keeps the sealed bytes with leases of 30 days, which it
+         *     renews until `DELETE /media/attachments/{content_id}`, the end of the
+         *     conversation or the deletion of the account. They count as stored by the
+         *     account until the last lease ends. An account gets a first grant for at
+         *     most 200 attachments in 24 hours. The same request again gives a new grant
+         *     for the same attachment.
+         */
+        post: operations["post_attachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/attachments/{content_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End an attachment of a private message.
+         * @description The uploader's app asks for it, such as when the person deletes the message
+         *     for everybody. The hub renews its lease no more, and the bytes go when the
+         *     last one ends, at most 30 days later. Also after the account left the
+         *     conversation. Idempotent until the bytes are gone. An unknown attachment and
+         *     one of another account get the same 404.
+         */
+        delete: operations["delete_attachment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/grants": {
         parameters: {
             query?: never;
@@ -2212,14 +2264,40 @@ export interface paths {
         };
         /**
          * The messages a case is about. Requires `moderate`.
-         * @description The messages that the reporters handed over, each as its author sent it, in
-         *     the order in which the hub took them. The hub checked who sent them, what
+         * @description The messages that the reporters handed over, each as its author sent it and
+         *     without its photo, in the order in which the hub took them. The hub checked who sent them, what
          *     they say and when, and cannot see whether others lie between them. Empty
          *     once their author's account is deleted, or 184 days after the decision while
          *     no complaint is open. The staff log holds an entry `case_read` of this
          *     opening of the case before it answers.
          */
         get: operations["get_case_messages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/messages/{message_id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The photo of a message a case is about. Requires `moderate`.
+         * @description The hub opens the sealed bytes that the sender uploaded with the key that
+         *     the reported message holds, for this answer alone, and keeps no opened
+         *     copy. Only the hub's own storage is asked, never a place the sender names.
+         *     The bytes are those the message names, and no scan has seen them: the
+         *     caller checks that they are an image of the type the message gives. The
+         *     staff log holds an entry `case_read` of this opening of the case before it
+         *     answers.
+         */
+        get: operations["get_case_message_photo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2772,7 +2850,8 @@ export interface paths {
          *     moderator decided its appeal. A statement says which content, what was decided, how far it reaches
          *     and until when, when, what started the case and that a person decided, the
          *     ground with the law or the guideline rule, the moderator's explanation,
-         *     whether the media of the post or the story was delisted, and whether the
+         *     whether the media of the post or the story, or the photos of the messages,
+         *     were delisted, and whether the
          *     platform takes a complaint about it. It never says who reported, how often,
          *     or what a report said, and never names the moderator. A decision of no
          *     action is not listed. Reading writes nothing. Pass `cursor` from the last
@@ -6073,6 +6152,21 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description What a grant for an attachment is for. */
+        AttachmentBody: {
+            /** @description The content id of the sealed bytes, 66 lowercase hex digits. */
+            content_id: string;
+            /**
+             * @description The conversation it is for, 64 lowercase hex digits. The hub stores it
+             *     with the content id, to end the lease with the conversation.
+             */
+            group_id: string;
+            /**
+             * Format: int64
+             * @description The size of the sealed bytes, at most 100 MiB.
+             */
+            size: number;
+        };
         /**
          * @description The earlier decisions about the author of a case that stand and were made
          *     at or before its opening, as far as they count now. It names no other
@@ -6221,6 +6315,12 @@ export interface components {
             /** @description The id its sender gave it, 32 lowercase hex digits. */
             message_id: string;
             /**
+             * @description For a message with a photo, the MIME type its sender gave it. `GET
+             *     /moderation/cases/{case_id}/messages/{message_id}/photo` serves the
+             *     photo. Absent for a message without one.
+             */
+            photo?: string | null;
+            /**
              * Format: int64
              * @description When the hub took it, in seconds since the Unix epoch.
              */
@@ -6241,7 +6341,10 @@ export interface components {
              *     proves that there is such a story, or whose it is.
              */
             replies_to_story: boolean;
-            /** @description The text, exactly as sent. */
+            /**
+             * @description The text, exactly as sent, or the caption of the photo, which can be
+             *     empty.
+             */
             text: string;
         };
         /** @description The messages a case is about. */
@@ -7427,7 +7530,10 @@ export interface components {
              *     epoch.
              */
             decided_at: number;
-            /** @description Whether the moderator chose to delist the removed post's media. */
+            /**
+             * @description Whether the moderator chose to delist the removed post's media, or the
+             *     photos of the messages at fault.
+             */
             delist_media: boolean;
             /**
              * Format: int64
@@ -8700,7 +8806,9 @@ export interface components {
              *     post's media, at once and for good. The hosted provider stops
              *     serving the bytes and never stores them again, also for every
              *     other post that holds the same bytes, of any account. Version 1
-             *     cannot undo it. Absent means false.
+             *     cannot undo it. For `warned` it delists the photos of the messages it
+             *     names, of which one must have a photo that the hub holds: nobody loads
+             *     them again. Whoever saw one can still have it. Absent means false.
              */
             delist_media?: boolean;
             /**
@@ -8940,7 +9048,8 @@ export interface components {
         NewRemoval: {
             /**
              * @description For the ground `illegal` only: delist every object of the post's
-             *     media, as a case's removal does. Absent means false.
+             *     media, or the photos of the messages at fault, as a case's removal or
+             *     warning does. Absent means false.
              */
             delist_media?: boolean;
             /**
@@ -11550,7 +11659,8 @@ export interface components {
              *     grant for the bytes, in any post, and its provider stops serving
              *     them and never stores them again. Always false for a comment and a
              *     profile, which have no media, and for a post or a story that was gone
-             *     before the decision.
+             *     before the decision. For a warning, whether it delisted the photos of
+             *     the messages.
              */
             media_delisted: boolean;
             /**
@@ -11703,12 +11813,17 @@ export interface components {
         };
         /** @description A message that a warning is about. It names no conversation. */
         StatementMessage: {
+            /** @description Whether the message had a photo. The answer never holds the photo. */
+            photo: boolean;
             /**
              * Format: int64
              * @description When the hub took it, in seconds since the Unix epoch.
              */
             received_at: number;
-            /** @description The text, exactly as sent. */
+            /**
+             * @description The text, exactly as sent, or the caption of the photo, which can be
+             *     empty.
+             */
             text: string;
         };
         /**
@@ -16061,6 +16176,135 @@ export interface operations {
             };
         };
     };
+    post_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the grant is for. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachmentBody"];
+            };
+        };
+        responses: {
+            /** @description The grant. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["GrantView"];
+                };
+            };
+            /** @description `malformed`: the body does not parse, or the content id belongs to an attachment of another conversation. `over_limit`: more than 100 MiB. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`: the device is in no conversation with this id, or left it. `delisted`: the hub delisted this content id. `account_suspended`: the account may not send files. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `storage_full`: the attachment would take the account above the bytes it may store. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the account is at its limit of concurrent uploads, of unexpired grants or of attachments in 24 hours. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The content id of the sealed bytes, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub renews the lease no more. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the content id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `attachment_not_found`: the hub keeps no attachment of the caller with this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_grant: {
         parameters: {
             query?: {
@@ -18136,6 +18380,58 @@ export interface operations {
                 };
             };
             /** @description `case_not_found`: no case has this id. `messages_not_found`: the case names no messages. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_message_photo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+                /** @description The id of the message, 32 lowercase hex digits. */
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description `malformed`: the case id or the message id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -188,10 +188,10 @@ mod tests;
 extern crate self as ws_storage;
 
 pub use state::{
-    AccountEnded, BackendBinding, CandidatePage, ClaimMode, CompleteOutcome, Decision, DelistFeed,
-    EndedGrant, Fencer, HeldFence, Inventory, LeaseOutcome, LeaseRequest, MIGRATIONS, MissingCheck,
-    MissingOutcome, PgStateStore, RemovalOutcome, RenewedFuture, RenewedObjects, Reservation,
-    ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject, StateClaim, StateStore,
-    TryFencer, WithheldFuture, WithheldObject, delist_content, end_account, has_state, limit_hold,
-    object_file,
+    AccountEnded, AttachedObjects, BackendBinding, CandidatePage, ClaimMode, CompleteOutcome,
+    Decision, DelistFeed, EndedGrant, Fencer, HeldFence, Inventory, LeaseOutcome, LeaseRequest,
+    MIGRATIONS, MissingCheck, MissingOutcome, PgStateStore, RemovalOutcome, RenewedFuture,
+    RenewedObjects, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject,
+    StateClaim, StateStore, TryFencer, WithheldFuture, WithheldObject, delist_content, end_account,
+    has_state, limit_hold, object_file,
 };

@@ -332,6 +332,7 @@ impl Setup {
             .with_manifest_records(ws_media::MediaRecords)
             .with_connected_nodes(ws_media::MediaRecords)
             .with_page_pictures(ws_media::MediaRecords)
+            .with_message_attachments(ws_media::MediaRecords)
             .with_manifest_users(ws_stories::ChainedManifestUsers::new(
                 ws_posts::PostsManifests,
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),

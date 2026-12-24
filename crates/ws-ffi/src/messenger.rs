@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -32,14 +32,16 @@ use ws_mls::{
     StateError, Unsaved,
 };
 use ws_protocol::message::{
-    Evidence, MessageContent, MessageId, MessageRef, ReplyTo, encode_group_name, encode_text,
+    ATTACHMENT_SEAL_BYTES, Attachment, Evidence, MessageContent, MessageId, MessageRef, ReplyTo,
+    encode_group_name, encode_text, seal_attachment,
 };
 use ws_protocol::post::KeyStatus;
-use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, MediaType, ProviderId, UnixTime};
 
 use crate::Session;
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ClientError, ErrorCode, Result};
+use crate::media::{HUB_IMAGE_MAX_BYTES, hub_accepts_media_type, media_type_code, media_type_mime};
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm;
@@ -453,6 +455,65 @@ impl Messenger {
         )
     }
 
+    /// Seals a photo for one conversation: the key, 32 bytes, and then what to
+    /// upload. The photo was prepared as one of a post is.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+    /// [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+    /// every receiver loads and shows it.
+    pub fn enclose(&self, media_type: &str, photo: &[u8]) -> Result<Vec<u8>> {
+        if !media_type_code(media_type).is_some_and(hub_accepts_media_type) {
+            return Err(ErrorCode::MediaTypeNotSupported.into());
+        }
+        if photo.is_empty() {
+            return Err(ErrorCode::InvalidInput.into());
+        }
+        let size = u64::try_from(photo.len()).unwrap_or(u64::MAX);
+        if size > HUB_IMAGE_MAX_BYTES - ATTACHMENT_SEAL_BYTES {
+            return Err(ErrorCode::OverLimit.into());
+        }
+        let (key, sealed) = seal_attachment(photo)?;
+        Ok([key.export_bytes(), &sealed[..]].concat())
+    }
+
+    /// The photo in `sealed`, as a provider served it for the reference `photo`
+    /// of a message.
+    ///
+    /// # Errors
+    ///
+    /// [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+    /// message names. [`Malformed`](ErrorCode::Malformed) and
+    /// [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+    /// key or size.
+    pub fn reveal(&self, photo: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+        Ok(Photo::read(photo)?.open(sealed)?)
+    }
+
+    /// Encrypts the reference to a photo that is at a provider, as
+    /// [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+    pub fn attach(
+        &self,
+        conversation: &str,
+        message: &str,
+        photo: &str,
+        caption: &str,
+        now: u64,
+    ) -> Result<String> {
+        let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
+        let photo = Photo::read(photo)?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| {
+                let sent = engine.encrypt_attachment(&chat, message, &photo, caption, basis)?;
+                Ok((sent, None))
+            },
+            |sent| base64url(&sent).into(),
+        )
+    }
+
     /// The plaintext, in base64url, of a text message whose `evidence` came
     /// from [`process`](Self::process) with `plaintext` `null`: what a report of
     /// it shows the hub.
@@ -683,6 +744,44 @@ fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId,
     Some((entry, conversation, content))
 }
 
+/// The reference to a photo as a line holds it. Whoever has it can open the
+/// photo.
+#[derive(Deserialize, Serialize)]
+struct Photo {
+    content_id: String,
+    key: String,
+    size: u64,
+    media_type: Option<String>,
+    locations: Vec<String>,
+}
+
+impl Photo {
+    fn of(attachment: &Attachment) -> Self {
+        let hex_of = |provider: &ProviderId| hex(provider.as_bytes());
+        Self {
+            content_id: attachment.object().to_text(),
+            key: hex(attachment.key().export_bytes()),
+            size: attachment.size(),
+            media_type: media_type_mime(attachment.media_type().code()),
+            locations: attachment.locations().iter().map(hex_of).collect(),
+        }
+    }
+
+    fn read(photo: &str) -> Result<Attachment> {
+        let photo: Self = serde_json::from_str(photo).map_err(|_| ErrorCode::InvalidInput)?;
+        let code = photo.media_type.as_deref().and_then(media_type_code);
+        let provider = |text: &String| Ok(ProviderId::from_bytes(id(text)?));
+        let locations: Result<_> = photo.locations.iter().map(provider).collect();
+        Ok(Attachment::new(
+            ContentId::from_text(&photo.content_id).map_err(|_| ErrorCode::InvalidInput)?,
+            SymmetricKey::from_random_bytes(&id(&photo.key)?),
+            photo.size,
+            MediaType::from_code(code.ok_or(ErrorCode::UnknownMediaType)?)?,
+            locations?,
+        )?)
+    }
+}
+
 /// The `plaintext` is `null` if it can be made again from the message.
 fn proof(evidence: &Evidence, entry: &Entry) -> Option<Value> {
     let tag: [u8; 32] = id(entry.tag.as_ref()?).ok()?;
@@ -706,10 +805,20 @@ fn show(outcome: &Outcome, entry: &Entry) -> Value {
     match outcome {
         Outcome::Message(message, evidence) => {
             let id = hex(message.id.as_bytes());
+            let evidence = evidence.as_ref().and_then(|kept| proof(kept, entry));
             let (text, reply_to) = match &message.content {
                 MessageContent::Text { text, reply_to } => (text, reply_to),
+                MessageContent::Attachment {
+                    attachment,
+                    caption,
+                } if hub_accepts_media_type(attachment.media_type().code()) => {
+                    return json!({
+                        "kind": "message", "id": id, "text": caption, "reply_to": null,
+                        "evidence": evidence, "photo": Photo::of(attachment),
+                    });
+                }
                 MessageContent::GroupName(name) => return json!({ "kind": "name", "name": name }),
-                MessageContent::Unsupported(_) => {
+                MessageContent::Attachment { .. } | MessageContent::Unsupported(_) => {
                     return json!({ "kind": "message", "id": id, "text": null, "reply_to": null, "evidence": null });
                 }
             };
@@ -719,7 +828,6 @@ fn show(outcome: &Outcome, entry: &Entry) -> Value {
                 }
                 ReplyTo::Story(story) => json!({ "story": story.to_text() }),
             });
-            let evidence = evidence.as_ref().and_then(|kept| proof(kept, entry));
             json!({
                 "kind": "message", "id": id, "text": text, "reply_to": reply_to,
                 "evidence": evidence,

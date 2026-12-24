@@ -2,20 +2,29 @@
 // bindings: `test:hub` takes the WebAssembly module, `test:native` the
 // library of the phone app.
 
-import type { FetchFunction } from "@whitespace/api-client";
+import { readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
+  directoryAddresses,
   loadCrypto,
   MemoryMessageStore,
   type MessageLine,
+  type MessagePhoto,
   type MessageRef,
   type MessageStore,
   Messages,
+  type PhotoResult,
+  StaffClient,
   systemClock,
   unixSeconds,
+  type ViewerState,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { type Account, clientOf, newAccount, withSecondDevice } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
+import { png } from "./png.ts";
 import { problem } from "./world.ts";
 
 const HOUR = 3600;
@@ -48,19 +57,28 @@ class Device {
   readonly session: Account["session"];
   store: MessageStore = new MemoryMessageStore();
   fetch: FetchFunction | undefined;
+  /** The way to the storage, for an upload. */
+  storage: (input: string, init: RequestInit) => Promise<Response> = globalThis.fetch;
+  readonly viewer: ViewerState;
+  /** The addresses that a photo was asked for at. */
+  readonly asked: string[] = [];
   /** How far the device's clock is ahead. */
   ahead = 0;
+  readonly #hub: TestHub;
   #open: Messages | null = null;
 
-  constructor({ session }: Account) {
+  constructor({ session }: Account, on = hub) {
     this.session = session;
+    this.#hub = on;
+    this.viewer = crypto.createViewerState(on.rootKey);
   }
 
   tab(): Promise<Messages> {
-    const viewer = crypto.createViewerState(hub.rootKey);
-    const client = clientOf(hub, this.session, this.fetch);
+    const { session, viewer, store } = this;
+    const client = clientOf(this.#hub, session, this.fetch);
     const clock = () => unixSeconds(systemClock() + this.ahead);
-    return Messages.open({ client, session: this.session, viewer, store: this.store, clock });
+    const upload = (input: string, init: RequestInit) => this.storage(input, init);
+    return Messages.open({ crypto, client, fetch: upload, session, viewer, store, clock });
   }
 
   async messages(): Promise<Messages> {
@@ -93,8 +111,38 @@ class Device {
     await this.sync();
   }
 
+  /** Reports `lines` that `account` sent. */
+  async report(id: string, account: string, lines: readonly MessageLine[]) {
+    const messages = (await this.messages()).reported(lines) ?? [];
+    expect(messages).toHaveLength(lines.length);
+    const body = {
+      ...({
+        account,
+        group_id: id,
+        messages,
+        category: "harassment",
+        ground: "guideline",
+      } as const),
+      explanation: "They follow me.",
+    };
+    return clientOf(this.#hub, this.session).post("/moderation/reports", { body });
+  }
+
   async lines(id: string): Promise<MessageLine[]> {
     return (await this.messages()).lines(id, 1, 1000);
+  }
+
+  /** The photo of line `number`, with what of its reference `change` says. */
+  async photo(id: string, number: number, change?: Partial<MessagePhoto>): Promise<PhotoResult> {
+    const line = (await this.lines(id))[number - 1];
+    if (line?.kind !== "message" || line.photo === undefined) throw new Error("no photo");
+    const addresses = directoryAddresses(createApiClient({ baseUrl: this.#hub.url }), this.viewer);
+    const fetch = (input: string, init: RequestInit) => {
+      this.asked.push(input);
+      return globalThis.fetch(input, init);
+    };
+    const options = { addresses, fetch };
+    return (await this.messages()).openPhoto({ ...line.photo, ...change }, options);
   }
 
   /** The lines as `name: text`, or what the devices of the conversation did. */
@@ -168,19 +216,131 @@ test("two accounts write to each other, and the second device of one reads along
   expect(messages.reported(lines)).toBeNull();
   const endless = lines.slice(0, 1).map((line) => ({ ...line, text: "a".repeat(100_000) }));
   expect(messages.reported(endless)).toBeNull();
-  const theirs = messages.reported(lines.filter((_, place) => place !== 1)) ?? [];
-  expect(theirs).toHaveLength(2);
-  const report = await clientOf(hub, phone.session).post("/moderation/reports", {
-    body: {
-      account: alice.session.accountText,
-      group_id: id,
-      messages: theirs,
-      category: "harassment",
-      ground: "guideline",
-      explanation: "They follow me.",
-    },
+  const theirs = lines.filter((_, place) => place !== 1);
+  expect(await phone.report(id, alice.session.accountText, theirs)).toMatchObject({ ok: true });
+});
+
+test("a photo reaches every device of the conversation, and its storage holds it sealed", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second } = await withSecondDevice(crypto, hub);
+  const [phone, laptop] = [new Device(first), new Device(second)];
+  for (const device of [phone, laptop]) await device.sync();
+  const id = await alice.start(phone.session.accountText);
+  const [bytes, mediaType] = [png(40, 30, 7), "image/png"];
+  const garden = { ok: true, bytes, mediaType };
+  await (await alice.messages()).sendPhoto(id, { bytes, mediaType }, "The garden.");
+
+  // It waits for a way to the storage, also through a restart, and holds up no text.
+  alice.stop();
+  alice.storage = async () => Promise.reject(new TypeError("no network"));
+  const halts = await (await alice.messages()).uploadPhotos();
+  alice.storage = globalThis.fetch;
+  expect(halts).toEqual([{ id, line: 1, reason: "network" }]);
+  await alice.say(id, "Did you get it?");
+  expect(await alice.shown(id)).toEqual(["waiting: The garden.", "sent: Did you get it?"]);
+  expect(await alice.photo(id, 1)).toEqual(garden);
+
+  const started: number[] = [];
+  const onStart = (_: string, line: number) => started.push(line);
+  for (const _ of [1, 2]) {
+    expect(await (await alice.messages()).uploadPhotos({ onStart })).toEqual([]);
+    await alice.sync();
+  }
+  expect(started).toEqual([1]);
+  expect(await alice.shown(id)).toContain("sent: The garden.");
+  expect(await alice.photo(id, 1)).toEqual(garden);
+  // The device keeps no copy of its own.
+  expect(await alice.photo(id, 1, { locations: [] })).toMatchObject({ reason: "not_served" });
+  for (const device of [phone, laptop]) {
+    await device.sync();
+    expect(await device.shown(id)).toEqual(["received: Did you get it?", "received: The garden."]);
+    expect(await device.photo(id, 2)).toEqual(garden);
+  }
+  // The sender does not learn of it: the storage counts the load for no account.
+  expect(phone.asked).toEqual([expect.stringMatching(/\?attribution=none$/)]);
+  // What the device kept of the message proves the photo to the hub.
+  const [line] = (await phone.lines(id)).slice(1);
+  if (line === undefined) throw new Error("no message");
+  const report = await phone.report(id, alice.session.accountText, [line]);
+  expect(report).toMatchObject({ ok: true });
+  const wrong = await phone.photo(id, 2, { key: "00".repeat(32) });
+  expect(wrong).toEqual({ ok: false, reason: "damaged" });
+
+  const folder = join(tmpdir(), `${hub.database}_storage`, "objects");
+  const files = readdirSync(folder).map((name) => readFileSync(join(folder, name)));
+  expect(files.map((file) => file.length)).toEqual([bytes.length + 40]);
+  expect(files.some((file) => file.includes(Buffer.from(bytes.subarray(0, 8))))).toBe(false);
+});
+
+// `test:native` leaves it out by its name: the library of the phone has no staff key.
+test("a moderator opens the photo of a reported message", async () => {
+  const key = crypto.generateStaffKey();
+  const env = { WS_STAFF_FIRST_OWNER_KEY: key.verifyingKeyText };
+  const staffed = await startHub({ ...withHandlers, env });
+  const { rootKey: hubRootKey, firstOwner, url: baseUrl } = staffed;
+  const signer = key.staffSigner({ hubRootKey, staffId: firstOwner ?? "" });
+  const moderator = new StaffClient({ baseUrl, signer, allowCleartextSigning: true });
+  const alice = new Device(await newAccount(crypto, staffed), staffed);
+  const bob = new Device(await newAccount(crypto, staffed), staffed);
+  await bob.sync();
+  const id = await alice.start(bob.session.accountText);
+  const [bytes, mediaType] = [png(40, 30, 7), "image/png"];
+  await (await alice.messages()).sendPhoto(id, { bytes, mediaType }, "The garden.");
+  expect(await (await alice.messages()).uploadPhotos()).toEqual([]);
+  await alice.sync();
+  await bob.sync();
+  const [line] = await bob.lines(id);
+  if (line?.kind !== "message" || line.id === null) throw new Error("no message");
+  await bob.report(id, alice.session.accountText, [line]);
+
+  const cases = await moderator.cases();
+  const caseId = (cases.ok && cases.data.cases[0]?.case_id) || "";
+  expect(await moderator.caseMessages(caseId)).toMatchObject({
+    data: { messages: [{ text: "The garden.", photo: mediaType }] },
   });
-  expect(report.ok).toBe(true);
+  const opened = await moderator.caseMessagePhoto(caseId, line.id);
+  expect(new Uint8Array(await opened.arrayBuffer())).toEqual(bytes);
+});
+
+test("a photo that nobody gets is not kept", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const bob = await newAccount(crypto, hub);
+  await new Device(bob).sync();
+  const ended: string[] = [];
+  alice.fetch = (input, init) => {
+    const [, attachment] = String(input).split("/media/attachments/");
+    if (init.method === "DELETE" && attachment !== undefined) ended.push(attachment);
+    return globalThis.fetch(input, init);
+  };
+  const id = await alice.start(bob.session.accountText);
+  const messages = await alice.messages();
+  const send = (seed: number) =>
+    messages.sendPhoto(id, { bytes: png(4, 4, seed), mediaType: "image/png" });
+
+  await send(1);
+  alice.storage = async () => problem(403, "delisted");
+  const halts = await messages.uploadPhotos();
+  alice.storage = globalThis.fetch;
+  expect(halts).toEqual([{ id, line: 1, reason: "delisted" }]);
+
+  // A block comes between the upload and the message.
+  await send(2);
+  expect(await messages.uploadPhotos()).toEqual([]);
+  const path = { account: alice.session.accountText };
+  expect((await bob.client.put("/social/blocks/{account}", { path })).ok).toBe(true);
+  await alice.sync();
+  const refused = (await alice.lines(id))[1];
+  const photo = refused?.kind === "message" ? refused.photo : undefined;
+  expect(ended).toEqual([photo?.content_id]);
+
+  await send(3);
+  await messages.end(id);
+  await alice.sync();
+  expect(await messages.uploadPhotos()).toEqual([]);
+  expect(await alice.shown(id)).toEqual(["refused: ", "refused: ", "late: "]);
+  for (const line of [1, 3]) {
+    expect(await alice.photo(id, line)).toMatchObject({ reason: "not_served" });
+  }
 });
 
 test("an answer to a story names the story to the author, and to nobody else", async () => {

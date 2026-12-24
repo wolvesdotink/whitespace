@@ -87,6 +87,52 @@ export class Messenger {
         }
     }
     /**
+     * Encrypts the reference to a photo that is at a provider, as
+     * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+     * @param {string} conversation
+     * @param {string} message
+     * @param {string} photo
+     * @param {string} caption
+     * @param {bigint} now
+     * @returns {string}
+     */
+    attach(conversation, message, photo, caption, now) {
+        let deferred7_0;
+        let deferred7_1;
+        try {
+            const val5 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+            try {
+                ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passStringToWasm0(photo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = passStringToWasm0(caption, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len3 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_attach(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5);
+            var ptr6 = ret[0];
+            var len6 = ret[1];
+            if (ret[3]) {
+                ptr6 = 0; len6 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred7_0 = ptr6;
+            deferred7_1 = len6;
+            return getStringFromWasm0(ptr6, len6);
+        } finally {
+            wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
+        }
+    }
+    /**
      * The new bytes of a row of [`changes`](Self::changes), or `None` to
      * delete it.
      * @param {string} name
@@ -198,6 +244,39 @@ export class Messenger {
         var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v2;
+    }
+    /**
+     * Seals a photo for one conversation: the key, 32 bytes, and then what to
+     * upload. The photo was prepared as one of a post is.
+     *
+     * # Errors
+     *
+     * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+     * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+     * every receiver loads and shows it.
+     * @param {string} media_type
+     * @param {Uint8Array | number[]} photo
+     * @returns {Uint8Array}
+     */
+    enclose(media_type, photo) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(media_type, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(photo, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.messenger_enclose(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
     }
     /**
      * Encrypts the name of a group under the id `message`, as
@@ -712,6 +791,40 @@ export class Messenger {
         } finally {
             wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
+    }
+    /**
+     * The photo in `sealed`, as a provider served it for the reference `photo`
+     * of a message.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * message names. [`Malformed`](ErrorCode::Malformed) and
+     * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+     * key or size.
+     * @param {string} photo
+     * @param {Uint8Array | number[]} sealed
+     * @returns {Uint8Array}
+     */
+    reveal(photo, sealed) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(photo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.messenger_reveal(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
     }
     /**
      * Says that the changes are on disk, and gives the result of the operation

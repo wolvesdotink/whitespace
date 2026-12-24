@@ -213,9 +213,17 @@ it.each([
     const { api } = await signedIn(OTHER);
     const image = firstImage(await api.readPostsOf(AUTHOR, null));
     expect(image.account).toBe(AUTHOR);
-    const gate = jest.fn(open);
-    await api.readImage({ ...image, locations: [PROVIDER_ID] }, new AbortController().signal, gate);
-    expect(gate.mock.calls).toEqual([[PROVIDER_ID, node, expect.anything()]]);
+    const stored = { ...image, locations: [PROVIDER_ID] };
+    const sealed: PostImage = {
+      ...stored,
+      open: (options) => downloadImage({ ...options, crypto, image: stored }),
+    };
+    // The photo of a post and that of a private message.
+    for (const one of [stored, sealed]) {
+      const gate = jest.fn(open);
+      expect(await api.readImage(one, new AbortController().signal, gate)).toMatchObject(SHOWN);
+      expect(gate.mock.calls).toEqual([[PROVIDER_ID, node, expect.anything()]]);
+    }
   },
 );
 
@@ -356,13 +364,15 @@ describe("a photo through the hub's relay", () => {
     );
     const image = firstImage(await api.readPostsOf(AUTHOR, null));
     const original = crypto.contentIdText(JPEG);
+    const { shownBy } = image;
+    if (shownBy === null) throw new Error("no post shows it");
     const read = await api.relayImage(
       {
         ...image,
         original,
         size: JPEG.length,
         mediaType: "image/jpeg",
-        shownBy: { ...image.shownBy, inProject },
+        shownBy: { ...shownBy, inProject },
       },
       PROVIDER_ID,
       new AbortController().signal,

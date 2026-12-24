@@ -3,18 +3,25 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, hex, request};
 use common::hub::franking_keys;
 use common::reports::{Site, id, removal, removed, reversed, text};
+use common::staff::staff_reply;
+use common::storage::{PROVIDER, TempDir, upload};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::MessageTagger;
 use ws_crypto::SymmetricKey;
-use ws_protocol::message::{MessageId, MessageRef, ReplyTo, encode_text, frank};
-use ws_protocol::{ContentId, KeyId, TaggedFields, UnixTime};
+use ws_protocol::message::{
+    Attachment, MessageId, MessageRef, ReplyTo, encode_attachment, encode_text, frank,
+    seal_attachment,
+};
+use ws_protocol::{ContentId, KeyId, MediaType, ProviderId, TaggedFields, UnixTime};
 
 const GROUP: [u8; 32] = [0x77; 32];
 
@@ -38,6 +45,20 @@ fn kept(sender: &Device, plaintext: &[u8], at: u64) -> Value {
 
 fn plaintext(number: u8, text: &str, replies_to: Option<ReplyTo>) -> Vec<u8> {
     encode_text(MessageId::from_bytes([number; 16]), text, replies_to)
+        .unwrap_or_else(|err| panic!("{err:?}"))
+}
+
+/// `file` as a message names it, and its sealed bytes.
+fn sealed(file: &[u8], media_type: MediaType) -> (Attachment, Vec<u8>) {
+    let (key, sealed) = seal_attachment(file).unwrap_or_else(|err| panic!("{err}"));
+    let size = u64::try_from(file.len()).unwrap_or(0);
+    let at = vec![ProviderId::from_bytes(PROVIDER)];
+    let attachment = Attachment::new(ContentId::of(&sealed), key, size, media_type, at);
+    (attachment.unwrap_or_else(|err| panic!("{err}")), sealed)
+}
+
+fn with_attachment(number: u8, attachment: &Attachment, caption: &str) -> Vec<u8> {
+    encode_attachment(MessageId::from_bytes([number; 16]), attachment, caption)
         .unwrap_or_else(|err| panic!("{err:?}"))
 }
 
@@ -77,6 +98,65 @@ impl Site {
         self.case_of(named(&self.owner, messages), content).await
     }
 
+    /// Puts the owner, the reporter and `third` into a group.
+    async fn group(&self, third: &Device) {
+        sqlx::query("INSERT INTO messaging.groups (group_id, epoch, state) VALUES ($1, 5, '')")
+            .bind(&GROUP[..])
+            .execute(self.setup.state.pool())
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        for one in [&self.owner, &self.reporter, third] {
+            self.joins(one).await;
+        }
+    }
+
+    async fn joins(&self, one: &Device) {
+        sqlx::query(
+            "INSERT INTO messaging.members (group_id, device_key_id, account)
+             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        )
+        .bind(&GROUP[..])
+        .bind(&KeyId::of(one.key.verifying_key()).as_bytes()[..])
+        .bind(&one.account.as_bytes()[..])
+        .execute(self.setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Uploads `photo` sealed for the chat, as an app does before it sends it.
+    async fn attach(&self, by: &Device, photo: &[u8]) -> Attachment {
+        self.joins(by).await;
+        let (attachment, bytes) = sealed(photo, MediaType::Png);
+        let object = attachment.object().to_text();
+        let body = json!({"group_id": hex(&GROUP), "content_id": object, "size": bytes.len()});
+        let granted = self.send(by, "POST", "/media/attachments", &body).await;
+        assert_eq!(granted.status, StatusCode::OK, "{:?}", granted.body);
+        upload(&self.setup, &text(&granted.json()["grant"]), &bytes).await;
+        attachment
+    }
+
+    /// The photo of the message `number` of the case, as a moderator gets it.
+    async fn photo(&self, case_id: &str, number: u8) -> Option<Vec<u8>> {
+        let message = hex(&[number; 16]);
+        let path = format!("/moderation/cases/{case_id}/messages/{message}/photo");
+        let by = (&self.moderator, self.moderator_id.as_str());
+        let reply = staff_reply(&self.setup, by, "GET", &path, None).await;
+        if reply.status != StatusCode::OK {
+            let refused = reply.assert_problem(StatusCode::NOT_FOUND);
+            assert_eq!(refused["code"], "image_not_found");
+            return None;
+        }
+        assert_eq!(reply.header("x-content-type-options"), "nosniff");
+        Some(reply.body.to_vec())
+    }
+
+    /// Whether the hub's storage serves the sealed bytes.
+    async fn is_served(&self, attachment: &Attachment) -> bool {
+        let id = attachment.object().to_text();
+        let object = common::get(&format!("/hosted-storage/v1/objects/{id}"));
+        self.setup.send(object).await.status == StatusCode::OK
+    }
+
     /// The member that the hub refuses the decision for.
     async fn refused(&self, case_id: &str, decision: Value) -> Value {
         let path = format!("/moderation/cases/{case_id}/decision");
@@ -93,6 +173,18 @@ impl Site {
     async fn read(&self, case_id: &str) -> Value {
         let path = format!("/moderation/cases/{case_id}/messages");
         self.staff("GET", &path, None).await
+    }
+
+    /// Every row that the module holds of messages, cases and reports.
+    async fn stored(&self) -> String {
+        sqlx::query_scalar(
+            "SELECT concat((SELECT string_agg(m::text, ' ') FROM moderation.messages m),
+                           (SELECT string_agg(c::text, ' ') FROM moderation.cases c),
+                           (SELECT string_agg(r::text, ' ') FROM moderation.reports r))",
+        )
+        .fetch_one(self.setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
     }
 
     /// How many messages the hub holds for all cases together.
@@ -115,7 +207,7 @@ impl Site {
 
 #[sqlx::test(migrations = false)]
 async fn a_moderator_reads_what_the_tags_prove_and_the_hub_keeps_no_more(pool: PgPool) {
-    let site = Site::start(pool.clone()).await;
+    let site = Site::start(pool).await;
     site.chat().await;
     // The reporter's client can give its message the id of the first one here.
     let to = |sender: &Device| {
@@ -159,14 +251,7 @@ async fn a_moderator_reads_what_the_tags_prove_and_the_hub_keeps_no_more(pool: P
     assert_ne!(site.messages_case(vec![first.clone()]).await, case_id);
 
     // Nothing of the evidence and the conversation stays.
-    let stored: String = sqlx::query_scalar(
-        "SELECT concat((SELECT string_agg(m::text, ' ') FROM moderation.messages m),
-                       (SELECT string_agg(c::text, ' ') FROM moderation.cases c),
-                       (SELECT string_agg(r::text, ' ') FROM moderation.reports r))",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
+    let stored = site.stored().await;
     assert!(stored.contains("I know where you live."), "{stored}");
     for gone in [
         hex(&GROUP),
@@ -185,6 +270,34 @@ async fn a_moderator_reads_what_the_tags_prove_and_the_hub_keeps_no_more(pool: P
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_case_from_a_group_names_the_reported_account_and_no_other_member(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let third = site.setup.device().await;
+    site.group(&third).await;
+    let to_third = MessageRef {
+        id: MessageId::from_bytes([1; 16]),
+        sender: third.account,
+    };
+    let answer = plaintext(2, "Yes, all of them.", Some(ReplyTo::Message(to_third)));
+    let case_id = site
+        .messages_case(vec![kept(&site.owner, &answer, 1_767_225_060)])
+        .await;
+    let read = site.read(&case_id).await;
+    assert_eq!(read["account"], json!(id(&site.owner)));
+    assert_eq!(read["messages"][0]["replies_to_other"], json!(true));
+
+    let case = format!("/moderation/cases/{case_id}");
+    let case = site.staff("GET", &case, None).await;
+    let shown = format!("{read} {case}");
+    let stored = site.stored().await;
+    assert!(stored.contains(&id(&site.owner)), "{stored}");
+    assert!(!shown.contains(&id(&site.reporter)), "{shown}");
+    for everywhere in [shown, stored] {
+        assert!(!everywhere.contains(&id(&third)), "{everywhere}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_report_with_one_message_the_hub_cannot_prove_stores_nothing(pool: PgPool) {
     let site = Site::start(pool).await;
     site.chat().await;
@@ -200,6 +313,7 @@ async fn a_report_with_one_message_the_hub_cannot_prove_stores_nothing(pool: PgP
     // The same plaintext with the type of a message this version cannot show.
     let mut unknown = plaintext(2, "Look outside again.", None);
     unknown[17] = 0x7e;
+    let video = with_attachment(2, &sealed(b"a video", MediaType::Mp4).0, "");
     let many = |count: u8| (1..=count).map(|n| message(owner, n, "Moss.", 1_767_225_000));
     let mut elsewhere = named(owner, vec![good.clone()]);
     elsewhere["group_id"] = json!("66".repeat(32));
@@ -253,6 +367,16 @@ async fn a_report_with_one_message_the_hub_cannot_prove_stores_nothing(pool: PgP
             named(
                 owner,
                 vec![good.clone(), kept(owner, &unknown, 1_767_225_001)],
+            ),
+            422,
+            place,
+        ),
+        (
+            "a video",
+            reporter,
+            named(
+                owner,
+                vec![good.clone(), kept(owner, &video, 1_767_225_001)],
             ),
             422,
             place,
@@ -446,7 +570,8 @@ async fn a_warned_person_reads_the_messages_at_fault_and_nothing_else_of_the_rep
         (
             &json!("warned"),
             &json!("report"),
-            &json!([{"received_at": 1_767_225_003, "text": "I know where you live."}])
+            &json!([{"received_at": 1_767_225_003, "text": "I know where you live.",
+                     "photo": false}])
         )
     );
     site.run_outbox().await;
@@ -578,4 +703,151 @@ async fn two_warnings_suspend_for_a_message_sent_after_them(pool: PgPool) {
     let decided = site.decide(&case_id, suspending(1)).await;
     assert_eq!(decided["counted_removals"], 2);
     assert_eq!(site.warnings().await[0]["suspended_until"], now + 7 * DAY);
+}
+
+/// Waits until the sweep left `count` files in the hub's storage.
+async fn left(dir: &TempDir, count: usize) {
+    let files = || std::fs::read_dir(dir.0.join("objects")).map_or(0, Iterator::count);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while files() != count {
+        assert!(Instant::now() < deadline, "{} files, not {count}", files());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reported_photo_stays_for_moderators_alone_while_its_case_needs_it(pool: PgPool) {
+    let (site, _hosted, dir) = Site::start_hosted(&pool).await;
+    site.chat().await;
+    let owner = &site.owner;
+    let file = common::images::png(1000, 1);
+    let photo = site.attach(owner, &file).await;
+    let foreign = site.attach(&site.reporter, b"of the reporter").await;
+    let report = vec![
+        kept(owner, &with_attachment(1, &photo, ""), 1_767_225_000),
+        // A changed app names the bytes of somebody else.
+        kept(owner, &with_attachment(2, &foreign, "Look."), 1_767_225_001),
+    ];
+    let case_id = site.messages_case(report).await;
+    let read = site.read(&case_id).await;
+    let shown = |place: usize| {
+        (
+            &read["messages"][place]["text"],
+            &read["messages"][place]["photo"],
+        )
+    };
+    assert_eq!(shown(0), (&json!(""), &json!("image/png")));
+    assert_eq!(shown(1), (&json!("Look."), &json!("image/png")));
+    assert_eq!(site.photo(&case_id, 1).await.as_ref(), Some(&file));
+    assert_eq!(site.photo(&case_id, 2).await, None);
+
+    // Both are taken back, and their leases end.
+    for (by, attachment) in [(owner, &photo), (&site.reporter, &foreign)] {
+        let path = format!("/media/attachments/{}", attachment.object().to_text());
+        let ended = site.setup.call(by, "DELETE", &path).await;
+        assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
+    }
+    // The sweep decides the reported one first.
+    for sql in [
+        "UPDATE storage.account_holds SET retain_until = retain_until - 40 * 86400
+         WHERE $1 <> ''::bytea",
+        "UPDATE storage.objects SET retain_until = retain_until - 86400 *
+             CASE content_id WHEN $1 THEN 41 ELSE 40 END",
+    ] {
+        sqlx::query(sql)
+            .bind(&photo.object().to_bytes()[..])
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    left(&dir, 1).await;
+    assert!(!site.is_served(&photo).await);
+    assert_eq!(site.photo(&case_id, 1).await.as_ref(), Some(&file));
+
+    // Those of somebody else are not the sender's to lose.
+    let warning = json!({"outcome": "warned", "ground": "illegal", "law": "§ 201a StGB",
+                         "explanation": "It shows a home.", "messages": [1],
+                         "delist_media": true});
+    let path = format!("/moderation/cases/{case_id}/decision");
+    let (_, refused) = site.try_staff("POST", &path, Some(warning)).await;
+    assert_eq!(refused["pointer"], "/delist_media", "{refused}");
+
+    let decision = json!({"outcome": "no_action", "explanation": "It shows a garden."});
+    site.decide(&case_id, decision).await;
+    sqlx::query("UPDATE moderation.decisions SET decided_at = decided_at - 184 * 86400")
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let cleared = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    assert_eq!(cleared, Ok(0));
+    left(&dir, 0).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_warning_delists_the_photos_at_fault_and_says_so(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    site.chat().await;
+    let owner = &site.owner;
+    let mut photos = Vec::new();
+    let mut report = vec![message(owner, 1, "Look outside.", 1_767_225_000)];
+    for number in 2..=4 {
+        let photo = site.attach(owner, &[number; 100]).await;
+        let plaintext = with_attachment(number, &photo, "Your house.");
+        report.push(kept(owner, &plaintext, 1_767_225_000 + u64::from(number)));
+        photos.push(photo);
+    }
+    let served = async || {
+        let mut served = Vec::new();
+        for photo in &photos {
+            served.push(site.is_served(photo).await);
+        }
+        served
+    };
+    let delisting = |place: i16| {
+        json!({"ground": "illegal", "law": "§ 201a StGB",
+               "explanation": "It shows a home.", "messages": [place], "delist_media": true})
+    };
+
+    // A complaint of the reporter ends in the same warning.
+    let case_id = site.messages_case(report.clone()).await;
+    let decision = json!({"outcome": "no_action", "explanation": "It is a joke between friends."});
+    site.decide(&case_id, decision).await;
+    let of = json!({"report_id": site.decided().await["report_id"]});
+    let path = site.contest(&site.reporter, of).await;
+    let mut warning = delisting(0);
+    let answer = Some(reversed(Some(warning.clone())));
+    let (_, refused) = site.try_staff("POST", &path, answer).await;
+    assert_eq!(refused["pointer"], "/removal/delist_media", "{refused}");
+    warning["messages"] = json!([1]);
+    let decided = site
+        .staff("POST", &path, Some(reversed(Some(warning))))
+        .await;
+    site.run_outbox().await;
+    assert_eq!(served().await, [false, true, true], "{decided}");
+    let warned = text(&decided["removal_case_id"]);
+    assert_ne!(warned, case_id);
+    assert_eq!(site.photo(&warned, 2).await, None);
+    assert_eq!(site.photo(&warned, 3).await, Some(vec![3; 100]));
+
+    let case_id = site.messages_case(report.split_off(1)).await;
+    assert_eq!(site.photo(&case_id, 4).await, Some(vec![4; 100]));
+    let mut warning = delisting(2);
+    warning["outcome"] = json!("warned");
+    assert_eq!(site.decide(&case_id, warning).await["delist_media"], true);
+    // At once, before the storage has heard of it.
+    assert_eq!(site.photo(&case_id, 4).await, None);
+    site.run_outbox().await;
+    assert_eq!(served().await, [false, true, false]);
+    // The two warnings can be of one second, whose order no one promises.
+    let warnings = site.warnings().await;
+    let mut last = warnings.as_array().into_iter().flatten();
+    let last = last.find(|warning| warning["case_id"] == json!(case_id));
+    let last = last.unwrap_or_else(|| panic!("{warnings}"));
+    assert_eq!(last["media_delisted"], true);
+    assert_eq!(
+        last["messages"],
+        json!([{"received_at": 1_767_225_004, "text": "Your house.", "photo": true}])
+    );
+    let bundle = site.export(owner).await;
+    assert!(bundle.contains(r#""photo":true"#), "{bundle}");
 }

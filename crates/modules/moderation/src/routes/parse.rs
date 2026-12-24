@@ -458,7 +458,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
     if body.delist_media && !ruling.delists_media() {
         return Err(Failure::invalid_decision(
             "/delist_media",
-            "Only a removal of illegal content delists its media.",
+            "Only a removal or a warning for illegal content delists its media.",
         ));
     }
     if body.terrorist && !ruling.terrorist() {

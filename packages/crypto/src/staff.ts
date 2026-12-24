@@ -80,6 +80,15 @@ export type CaseStoryRead =
   | { readonly ok: false; readonly error: ApiError };
 
 /** The answer of the generated client for one staff route. */
+/** An answer of bytes as a `fetch` gives it: a refusal with the hub's status. Throws where none came. */
+function responseOf(
+  answer: { readonly ok: true; readonly data: Response } | { ok: false; error: ApiError },
+): Response {
+  if (answer.ok) return answer.data;
+  if (answer.error.kind !== "problem") throw answer.error;
+  return new Response(null, { status: answer.error.status });
+}
+
 type Answer<M extends HttpMethod, P extends PathsWith<M>> = Promise<ApiResult<Operation<P, M>>>;
 
 /** What a staff client is made from. */
@@ -340,9 +349,7 @@ export class StaffClient {
       ...(known && { query: { known } }),
       ...withSignal(signal),
     });
-    if (answer.ok) return answer.data;
-    if (answer.error.kind !== "problem") throw answer.error;
-    return new Response(null, { status: answer.error.status });
+    return responseOf(answer);
   }
 
   /**
@@ -542,6 +549,20 @@ export class StaffClient {
       path: { case_id: caseId },
       ...withSignal(signal),
     });
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}/messages/{message_id}/photo`: the photo
+   * of a message a case is about, which the hub opens for this answer. Nothing
+   * says that the bytes are an image: check that before a decoder gets them.
+   * It answers and rejects, and the staff log holds it, as `caseImage`.
+   */
+  async caseMessagePhoto(caseId: string, message: string, signal?: AbortSignal): Promise<Response> {
+    const answer = await this.#client.get(
+      "/moderation/cases/{case_id}/messages/{message_id}/photo",
+      { path: { case_id: caseId, message_id: message }, ...withSignal(signal) },
+    );
+    return responseOf(answer);
   }
 
   /**

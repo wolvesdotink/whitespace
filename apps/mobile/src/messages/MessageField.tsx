@@ -43,6 +43,7 @@ export function MessageField({
   store,
   send,
   ready = true,
+  mayBeEmpty = false,
   beside,
   refused,
 }: {
@@ -53,6 +54,8 @@ export function MessageField({
   send: (text: string) => Promise<Problem | "not_reachable" | "over" | null>;
   /** Whether a text can go already. */
   ready?: boolean;
+  /** Whether something else goes with the text, which can stand alone. */
+  mayBeEmpty?: boolean;
   /** Another button, before the one that sends. `busy`: the text is on its way. */
   beside?: (busy: boolean) => ReactNode;
   /** What to say of `not_reachable`. */
@@ -86,7 +89,7 @@ export function MessageField({
       // the next conversation if this one is over, and for a field that opened
       // meanwhile in the place of this one.
       const since = draftNow();
-      if (answer !== null) write(since === "" ? text : `${text}\n${since}`);
+      if (answer !== null) write([text, since].filter((part) => part !== "").join("\n"));
       return answer === "over" ? null : answer;
     });
   const problem = failed === "not_reachable" ? null : failed;
@@ -120,7 +123,9 @@ export function MessageField({
         <PillButton
           variant="primary"
           label={intl.formatMessage({ id: busy ? "messages.sending" : "messages.send" })}
-          disabled={busy || !ready || room.kind === "empty" || room.kind === "over"}
+          disabled={
+            busy || !ready || (room.kind === "empty" && !mayBeEmpty) || room.kind === "over"
+          }
           onPress={() => void press()}
         />
       </View>

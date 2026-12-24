@@ -544,6 +544,20 @@ impl ContentCases for Cases {
     }
 }
 
+/// Those of `ids` that a case still needs as the sealed photo of a reported
+/// message. The hub's own storage keeps them, for nobody but the moderators,
+/// also when the lease of their sender ended. A plain read on `conn`.
+///
+/// # Errors
+///
+/// The error of the database.
+pub async fn photos_needed(
+    conn: &mut PgConnection,
+    ids: &[ContentId],
+) -> Result<Vec<ContentId>, sqlx::Error> {
+    store::photos_needed(conn, ids).await
+}
+
 /// How long the hub keeps the name and email address of a report of illegal
 /// content after the last decision about it. The worker sets it in the app's
 /// state, and without one the default holds.
@@ -873,6 +887,11 @@ impl Module for Moderation {
                 45,
                 "message answers story",
                 include_str!("../migrations/0045_message_answers_story.sql"),
+            ),
+            Migration::new(
+                46,
+                "photos of reported messages",
+                include_str!("../migrations/0046_message_photos.sql"),
             ),
         ]
     }

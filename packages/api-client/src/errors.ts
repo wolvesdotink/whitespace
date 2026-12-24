@@ -467,9 +467,11 @@ export const mediaProblemCodes = [
   "video_not_clean_copy",
   "picture_dimensions",
   "picture_removed",
+  "not_a_member",
+  "attachment_not_found",
 ] as const;
 
-/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes` and the relay. */
+/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes`, `/media/attachments` and the relay. */
 export type MediaProblemCode = (typeof mediaProblemCodes)[number];
 
 /**

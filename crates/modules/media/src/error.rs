@@ -190,11 +190,17 @@ pub enum Code {
     /// `picture_removed`: a moderation decision removed these bytes from this
     /// page.
     PictureRemoved,
+    /// `not_a_member`: the device is in no conversation with this id, or left
+    /// it. The code of the messaging module.
+    NotAMember,
+    /// `attachment_not_found`: the hub keeps no attachment of the caller with
+    /// this id.
+    AttachmentNotFound,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 59] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -252,6 +258,8 @@ impl Code {
         Self::VideoNotCleanCopy,
         Self::PictureDimensions,
         Self::PictureRemoved,
+        Self::NotAMember,
+        Self::AttachmentNotFound,
     ];
 
     /// The codes of a scan's refusal, which the store keeps as verdicts:
@@ -345,6 +353,8 @@ impl Code {
             Self::VideoNotCleanCopy => "video_not_clean_copy",
             Self::PictureDimensions => "picture_dimensions",
             Self::PictureRemoved => "picture_removed",
+            Self::NotAMember => "not_a_member",
+            Self::AttachmentNotFound => "attachment_not_found",
         }
     }
 
@@ -352,15 +362,15 @@ impl Code {
     ///
     /// Bytes that do not parse are 400. A manifest whose signer, signature
     /// or account does not hold up is 403, and so is a grant for a
-    /// delisted content id. A manifest that verifies but
+    /// delisted content id or for a conversation the device is not in. A manifest that verifies but
     /// that the hub may not accept, by its clock or by what the hosted
     /// provider holds, is 422, and so are objects that do not match their
     /// entries or that the scan refuses, and a node that does not pass its
     /// check. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes, and so does a scan that has not ended. Too many
-    /// uploads at once is 429, an unknown manifest, scan, delist list or relayed
-    /// photo 404, and so is a hub without the relay, a
+    /// uploads at once is 429, an unknown manifest, scan, attachment, delist list
+    /// or relayed photo 404, and so is a hub without the relay, a
     /// hub without hosted storage or a provider that is not ready 503, as is a
     /// scan the hub gave up, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
@@ -377,7 +387,8 @@ impl Code {
             | Self::BadSignature
             | Self::WrongAudience
             | Self::WrongAccount
-            | Self::Delisted => StatusCode::FORBIDDEN,
+            | Self::Delisted
+            | Self::NotAMember => StatusCode::FORBIDDEN,
             Self::NotYetValid
             | Self::Expired
             | Self::SizeMismatch
@@ -414,9 +425,11 @@ impl Code {
             | Self::PictureRemoved
             | Self::ScanPending => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::ManifestNotFound | Self::ScanNotFound | Self::NotFound | Self::RelayOff => {
-                StatusCode::NOT_FOUND
-            }
+            Self::ManifestNotFound
+            | Self::ScanNotFound
+            | Self::NotFound
+            | Self::RelayOff
+            | Self::AttachmentNotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable | Self::ScanFailed => {
                 StatusCode::SERVICE_UNAVAILABLE
             }

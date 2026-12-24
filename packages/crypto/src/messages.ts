@@ -18,10 +18,20 @@ import {
   type Session,
   systemClock,
   type ViewerState,
+  type WhitespaceCrypto,
 } from "./core.ts";
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
+import type { DownloadOptions } from "./download.ts";
 import { CryptoError, call } from "./errors.ts";
 import { loadMessenger } from "./loadMessenger.ts";
+import {
+  downloadSealed,
+  isFinal,
+  type MessagePhoto,
+  type PhotoHalt,
+  type PhotoResult,
+  uploadSealed,
+} from "./messagePhotos.ts";
 import { HEAD, MESSAGE, type MessageStore, sameHead } from "./messageStore.ts";
 
 type Schemas = components["schemas"];
@@ -65,8 +75,9 @@ export type MessageLine =
       readonly account: string;
       /** When the hub received it, or for one of this device when it was written. */
       readonly at: number;
-      /** `null` for a message that this version cannot show. */
+      /** `null` for a message that this version cannot show. With a photo its caption, or empty. */
       readonly text: string | null;
+      readonly photo?: MessagePhoto;
       /** What it answers. */
       readonly replyTo: MessageRef | StoryRef | null;
       /** Without it nobody can report the message, such as one that came before devices kept it. */
@@ -98,6 +109,8 @@ export type MessageLine =
    * more in a row. What it wrote is not kept, also for the time after an unblock.
    */
   | { readonly kind: "hidden"; readonly at: number; readonly account: string };
+
+type MessageOf = Extract<MessageLine, { kind: "message" }>;
 
 /**
  * - `new`: the hub has not confirmed it. Messages wait.
@@ -193,6 +206,8 @@ interface Index {
 interface Rows {
   readonly index?: Index;
   readonly lines?: readonly (readonly [name: string, line: MessageLine])[];
+  /** A sealed photo that waits, or `null` once it does no more. */
+  readonly sealed?: readonly [name: string, bytes: Uint8Array | null];
 }
 
 /** What `Messenger.process` says of an entry of the queue. */
@@ -201,6 +216,7 @@ type Outcome =
       kind: "message";
       id: string | null;
       text: string | null;
+      photo?: MessagePhoto;
       reply_to: MessageRef | StoryRef | null;
       evidence: Evidence | null;
     }
@@ -222,8 +238,11 @@ type Request =
   | null;
 
 export interface MessagesOptions {
+  readonly crypto: WhitespaceCrypto;
   /** Signs with `session`. */
   readonly client: ApiClient;
+  /** Uploads the photos. Defaults to `globalThis.fetch`. */
+  readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly session: Session;
   /** Verifies the directory's answers. The caller stores it afterwards. */
   readonly viewer: ViewerState;
@@ -282,6 +301,8 @@ const PACKAGES = 10;
 const FEW_PACKAGES = 5;
 /** How often one call starts over because the devices of a conversation changed meanwhile. */
 const ROUNDS = 5;
+/** The key in front of a sealed photo. */
+const KEY_BYTES = 32;
 /** A conversation before its first line. */
 const EMPTY = { lines: 0, at: null, unread: false, waiting: [] } as const;
 const LIVE: readonly ConversationState[] = ["new", "open"];
@@ -528,22 +549,174 @@ export class Messages {
     return this.#alone(async () => {
       await this.#refresh();
       call(() => this.#messenger.check(text));
-      const message = newMessage();
-      const [kind, account, at] = ["message", this.#own, this.#clock()] as const;
-      const line = { kind, id: message, account, at, text, replyTo, state: "waiting" } as const;
-      let number: number | null = null;
-      await this.#update(id, (entry) => {
-        number = LIVE.includes(entry.state) ? entry.lines + 1 : null;
-        if (number === null) return {};
-        return this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
-      });
-      return number;
+      return this.#say(id, { text, replyTo });
     });
   }
 
   /**
+   * Seals a photo and writes it down with its caption, which can be empty, for
+   * the next `uploadPhotos`. Answers and fails as `send` does, and with
+   * `media_type_not_supported` and `over_limit` by the limits of a post. The
+   * photo has to be prepared as one of a post is: nothing here takes the place
+   * or the camera out of it.
+   */
+  sendPhoto(
+    id: string,
+    { bytes, mediaType }: { readonly bytes: Uint8Array; readonly mediaType: string },
+    caption = "",
+  ): Promise<number | null> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      if (caption !== "") call(() => this.#messenger.check(caption));
+      const made = call(() => this.#messenger.enclose(mediaType, bytes));
+      const sealed = made.slice(KEY_BYTES);
+      const photo = {
+        content_id: this.#options.crypto.contentIdText(sealed),
+        key: toHex(made.subarray(0, KEY_BYTES)),
+        size: bytes.length,
+        media_type: mediaType,
+        locations: [],
+      };
+      return this.#say(id, { text: caption, replyTo: null, photo }, sealed);
+    });
+  }
+
+  async #say(
+    id: string,
+    said: Pick<MessageOf, "text" | "replyTo" | "photo">,
+    sealed?: Uint8Array,
+  ): Promise<number | null> {
+    const message = newMessage();
+    const [kind, account, at] = ["message", this.#own, this.#clock()] as const;
+    const line = { kind, id: message, account, at, ...said, state: "waiting" } as const;
+    let number: number | null = null;
+    await this.#update(id, (entry) => {
+      number = LIVE.includes(entry.state) ? entry.lines + 1 : null;
+      if (number === null) return {};
+      const rows = this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
+      if (said.photo === undefined || sealed === undefined) return rows;
+      return { ...rows, sealed: [this.#photoName(said.photo), sealed] };
+    });
+    return number;
+  }
+
+  /**
+   * Brings the photos that wait in open conversations to the hub's storage, one
+   * after the other, and gives the ones that did not get there. The next `sync`
+   * sends the messages. A photo that the hub or its storage refused is a
+   * `refused` line then. Any other keeps waiting, and the next call tries it
+   * again. Other calls go on meanwhile, but call it once at a time.
+   */
+  async uploadPhotos(
+    options: Pick<DownloadOptions, "signal"> & {
+      /** Called as each one starts. */
+      readonly onStart?: (id: string, line: number) => void;
+    } = {},
+  ): Promise<PhotoHalt[]> {
+    const { onStart, ...rest } = options;
+    const { crypto, client, store, fetch } = this.#options;
+    const halts: PhotoHalt[] = [];
+    for (const { id, number, photo, over } of await this.#alone(() => this.#photosWaiting())) {
+      if (over) {
+        await this.#alone(() => this.#uploaded(id, number, { state: "late" }));
+        continue;
+      }
+      const row = this.#photoName(photo);
+      const [sealed] = await store.read(this.#device, [row]);
+      // Another tab was faster.
+      if (sealed == null) continue;
+      onStart?.(id, number);
+      const sends = fetch !== undefined && { fetch };
+      const access = { ...rest, ...sends, crypto, client, clock: this.#clock };
+      const there = await uploadSealed(access, id, photo.content_id, sealed);
+      if (typeof there === "string") {
+        await this.#alone(() => this.#uploaded(id, number, { location: there }));
+        continue;
+      }
+      if (there.kind === "aborted") break;
+      if (isFinal(there)) {
+        await this.#alone(() => this.#uploaded(id, number, { state: "refused" }));
+      }
+      const reason = there.kind === "retry" ? there.reason : there.refusal.code;
+      halts.push({ id, line: number, reason });
+    }
+    return halts;
+  }
+
+  async #photosWaiting() {
+    await this.#refresh();
+    const all: { id: string; number: number; photo: MessagePhoto; over: boolean }[] = [];
+    for (const [place, { id, state, waiting }] of this.#index.conversations.entries()) {
+      const over = !LIVE.includes(state);
+      if (state !== "open" && !over) continue;
+      const lines = await this.#read(waiting.map((number) => this.#lineName(place, number)));
+      for (const [i, number] of waiting.entries()) {
+        const line = lines[i];
+        const photo = line?.kind === "message" ? line.photo : undefined;
+        if (photo?.locations.length === 0) all.push({ id, number, photo, over });
+      }
+    }
+    return all;
+  }
+
+  /** Writes down where the photo of a line lies, or why it goes nowhere, and drops the sealed bytes. */
+  async #uploaded(
+    id: string,
+    number: number,
+    now: { readonly location: string } | { readonly state: "refused" | "late" },
+  ): Promise<void> {
+    await this.#refresh();
+    const name = this.#lineName(this.#find(id).place, number);
+    const [line] = await this.#read([name]);
+    if (line?.kind !== "message" || line.photo === undefined) return;
+    const { photo } = line;
+    await this.#update(id, (entry) => {
+      // Another tab sent it meanwhile.
+      if (!entry.waiting.includes(number)) return {};
+      const sealed = [this.#photoName(photo), null] as const;
+      if ("location" in now) {
+        const lies = { ...photo, locations: [now.location] };
+        return { sealed, lines: [[name, { ...line, photo: lies }]] };
+      }
+      const waiting = entry.waiting.filter((n) => n !== number);
+      const index = this.#with({ ...entry, waiting });
+      return { sealed, index, lines: [[name, { ...line, ...now }]] };
+    });
+  }
+
+  /**
+   * The photo of a line, checked against what its sender signed. It is nowhere
+   * but in the answer: whoever shows it writes it to no cache. One that waits
+   * for its upload comes from the store. Any other is asked for at the
+   * providers that the sender named, which see the address of this device: ask
+   * the person first where the provider can be somebody's own computer.
+   */
+  async openPhoto(
+    photo: MessagePhoto,
+    options: Omit<DownloadOptions, "image" | "crypto">,
+  ): Promise<PhotoResult> {
+    let sealed: Uint8Array | null | undefined;
+    if (photo.locations.length === 0) {
+      [sealed] = await this.#options.store.read(this.#device, [this.#photoName(photo)]);
+      if (sealed == null) return { ok: false, reason: "not_served", attempts: [] };
+    } else {
+      const { crypto } = this.#options;
+      const got = await downloadSealed(photo, { ...options, crypto });
+      if (!got.ok) return got;
+      sealed = got.bytes;
+    }
+    try {
+      const bytes = this.#messenger.reveal(JSON.stringify(photo), sealed);
+      return { ok: true, bytes, mediaType: photo.media_type };
+    } catch {
+      return { ok: false, reason: "damaged" };
+    }
+  }
+
+  /**
    * `lines` of a conversation as a report names them to the hub (moderation
-   * protocol, section 1.3), and nothing else of the conversation. `null` if
+   * protocol, section 1.3), and nothing else of the conversation. That of a
+   * photo holds the key that opens it at its provider. `null` if
    * nobody can report one of them, see `evidence`.
    */
   reported(lines: readonly MessageLine[]): Schemas["ReportedMessage"][] | null {
@@ -1004,7 +1177,10 @@ export class Messages {
     return done !== null;
   }
 
-  /** Sends what waits. Says whether some still does and the queue has to be read again. */
+  /**
+   * Sends what waits, but for a photo that is not uploaded yet. Says whether
+   * some still does and the queue has to be read again.
+   */
   async #transmit(id: string): Promise<boolean> {
     const { place, entry } = this.#find(id);
     if (entry.state !== "open") return false;
@@ -1022,12 +1198,24 @@ export class Messages {
       const row = this.#lineName(place, number);
       const [line] = await this.#read([row]);
       if (line?.kind !== "message") continue;
-      const { id: message, text, replyTo } = line;
+      const { id: message, text, replyTo, photo } = line;
+      if (photo?.locations.length === 0) continue;
       const to = answered(replyTo);
       const state = await this.#hand(id, (messenger, now) =>
-        messenger.encrypt(id, message ?? "", text ?? "", to?.id, to?.account, now),
+        photo === undefined
+          ? messenger.encrypt(id, message ?? "", text ?? "", to?.id, to?.account, now)
+          : messenger.attach(id, message ?? "", JSON.stringify(photo), text ?? "", now),
       );
       if (typeof state === "boolean") return state;
+      if (state === "refused" && photo !== undefined) {
+        // Nobody will see it, so the hub need not keep it.
+        const path = { content_id: photo.content_id };
+        const { client } = this.#options;
+        need(
+          await client.delete("/media/attachments/{content_id}", { path }),
+          "attachment_not_found",
+        );
+      }
       await this.#update(id, (now) => ({
         index: this.#with({ ...now, waiting: now.waiting.filter((n) => n !== number) }),
         lines: [[row, { ...line, state }]],
@@ -1148,6 +1336,11 @@ export class Messages {
     return MESSAGE + this.#messenger.hide(`${place}-${line}`);
   }
 
+  /** Sorts among the lines, so no tab loads it with its start. */
+  #photoName(photo: MessagePhoto): string {
+    return MESSAGE + this.#messenger.hide(`photo-${photo.content_id}`);
+  }
+
   /** The index with `entry` in the place of its conversation, or as the last one. */
   #with(entry: Entry): Index {
     const all = [...this.#index.conversations];
@@ -1216,7 +1409,7 @@ export class Messages {
   async #write(
     expected: Uint8Array | null,
     changes: Map<string, Uint8Array | null>,
-    { index, lines = [] }: Rows,
+    { index, lines = [], sealed }: Rows,
   ): Promise<boolean> {
     const put = (name: string, value: unknown) =>
       changes.set(
@@ -1224,6 +1417,7 @@ export class Messages {
         call(() => this.#messenger.seal(name, JSON.stringify(value))),
       );
     for (const [name, line] of lines) put(name, line);
+    if (sealed !== undefined) changes.set(...sealed);
     if (index !== undefined) put(INDEX, index);
     if (changes.size === 0) return true;
     const head = globalThis.crypto.getRandomValues(new Uint8Array(16));

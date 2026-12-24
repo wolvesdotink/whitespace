@@ -578,7 +578,7 @@ A device MUST NOT let the hub see which story a message answers: not in the requ
 | text length | `u16` | 0 to 65535 |
 | text | `bytes[text length]` | an optional caption, UTF-8, by the format rule of posts section 9.1 |
 
-The key is inside the encrypted MLS application message, so only group members can decrypt the attachment. Section 10 defines how the blob is created and stored. The nonce is not carried separately: `SymmetricKey::seal` writes it in front of the sealed bytes, and the receiver reads it from there. The locations list the providers where the blob can be fetched, as a media manifest's entries list their locations (storage section 7.3), so a receiver on a self-hosted node can find the bytes.
+The key is inside the encrypted MLS application message, so only group members can decrypt the attachment. Section 10 defines how the blob is created and stored. The nonce is not carried separately: `SymmetricKey::seal` writes it in front of the sealed bytes, and the receiver reads it from there. The locations list the providers where the blob can be fetched, as a media manifest's entries list their locations (storage section 7.3). In this version that is the hub's own provider (section 10.2).
 
 ### 9.6 Deletion (type 128)
 
@@ -632,17 +632,21 @@ Decision: media type code 32 for `application/octet-stream`, used for encrypted 
 
 No manifest is needed: the reference inside the conversation carries everything a recipient needs, and leases keep the blob (section 10.4).
 
+Decision: the grant names the hub's own provider, also for an account that uploads to a storage node of its own. Rejected alternative: the account's node. Whoever opens the conversation would show that person's computer their network address, and could not see the attachment while it is off. The hub's relay hides that address, but serves only what a post or a story names, and not every hub has it.
+
+What the hub learns from an attachment: the account that uploads it, the conversation, the content id, the size of the sealed blob, when it was granted and when the uploader ended it. It knows the uploading device for as long as it keeps the grant's row, and until the next metering step how many bytes of the content id it served, which it then adds to a total of all objects. It does not learn what the attachment is or which message names it, unless a member reports that message. Its provider sees the network address of whoever downloads a content id, as for any object.
+
 ### 10.3 Scanning
 
 Decision: the hub does not scan messaging attachments, because it cannot decrypt them. It scans public media at publication (storage section 8). The only moderation path for messages is reporting (section 12).
 
-A reported message carries the attachment's key, so a moderator can decrypt and view it. If it is illegal, the hub delists the content id (storage section 16), and providers that follow the delist feed stop serving it. The same file sealed under another key has another content id, so delisting does not catch it. The moderation protocol ties `delist_media` to a post's manifest and needs a change (section 18, item 3).
+A reported message carries the attachment's key, so a moderator can decrypt and view it. If it is illegal, the hub delists the content id (storage section 16), and providers that follow the delist feed stop serving it. The same file sealed under another key has another content id, so delisting does not catch it. Sections 1.3, 3.7 and 5 of [moderation](moderation.md) have how.
 
 ### 10.4 Lifetime and deletion
 
 The hub signs leases for an attachment's blob, as it does for any object (storage section 10.4). The lease names the uploader's account, which the hub knows from the grant request, and the blob counts in that account's footprint. The hub sends the first lease when it signs the grant, since the upload hold ends after six hours and the hub cannot see whether a message ever names the blob.
 
-Decision: attachment leases last 90 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 90 days later: no lease ends early (storage section 10.4). Rejected alternative: permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
+Decision: attachment leases last 30 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 30 days later, or once no case needs a reported message with them any more: no lease ends early, or a sender could take an attachment away from a moderator right after a report. 30 days is also how long a queue keeps a message (section 8.3), so every device that still gets the message can load its attachment, unless the hub deleted the uploader's account or delisted the content id. A conversation has members while a device in it can send. A blob that was never uploaded gets no second lease. Rejected alternatives: 90 days, which would keep a photo that was deleted for everyone for three months. Permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
 
 When an account is deleted, its leases are not renewed, and the hosted provider drops its bytes at once (storage section 10.4). What a receiver saved on its device stays there.
 
@@ -899,17 +903,17 @@ Before the first step it asks whether the reporter is a member (section 12.3), a
 
 1. It recomputes the commitment from the opening key and the plaintext in the report: `BLAKE3_keyed(opening_key, plaintext)`. The report carries no commitment of its own.
 2. It recomputes the tag from the franking key, the tagged fields and that commitment. It compares in constant time, and does so with every franking key it accepts. If none gives the tag in the report, the hub refuses the report: the plaintext is not the one the sender committed to, a tagged field was changed, or the key of that time is gone.
-3. It reads the plaintext by section 9.2, and refuses anything but a text.
+3. It reads the plaintext by section 9.2, and refuses anything but a text or a photo.
 
 If all three hold, the plaintext is what the account and device in the tag sent to the group at that time.
 
 What the check cannot tell, such as whether messages are missing between the reported ones, stands in section 3.8 of [moderation](moderation.md).
 
-Decision: the hub keeps the text and the time, and drops the evidence once the check passed. Rejected alternative: to keep the evidence for a second check, which would need the old franking keys for as long as a case stays and would hold the conversation's id beside it.
+Decision: the hub keeps the text, the time and what the message says of its photo, and drops the evidence once the check passed. Rejected alternative: to keep the evidence for a second check, which would need the old franking keys for as long as a case stays and would hold the conversation's id beside it.
 
 ### 12.5 What the reported person is told
 
-The statement of reasons of moderation section 6: the messages the decision is about with their times, the reasons, and that a report led to it, never who reported or in which conversation. The hub can warn the person, and suspend or close the account. It cannot delete the message from the members' devices. To delist an attachment by its content id comes with attachments (section 10).
+The statement of reasons of moderation section 6: the messages the decision is about with their times, the reasons, and that a report led to it, never who reported or in which conversation. The hub can warn the person, and suspend or close the account. It cannot delete the message from the members' devices. It can delist the photos of these messages by their content ids (section 10.3), and the statement says so.
 
 ## 13. Limits and abuse
 
@@ -923,6 +927,7 @@ The statement of reasons of moderation section 6: the messages the decision is a
 | Fetching key packages | 50 requests per hour per account; 2 packages per day per source account per target device (section 6.4) |
 | The queue | 240 requests per minute per account, fetches, trees and acknowledgements of all its devices together |
 | Creating groups | 10 per hour per account |
+| Attachments | a grant for at most 200 new ones in 24 hours per account |
 
 ### 13.2 Size limits
 
@@ -1054,11 +1059,11 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 These are changes in other protocol documents that this document assumes but does not make. Each is a task for a separate change.
 
-1. **Storage protocol, section 7.1.** Media type code 32 for `application/octet-stream` is not in the table, and a grant with an unknown code is refused. The storage protocol must add it.
+1. **Storage protocol, section 7.1.** Done: media type code 32 for `application/octet-stream`.
 
-2. **Storage protocol, section 10.4.** A lease's reference is `bytes[33]`: the algorithm byte and the manifest id of the manifest the lease serves. A messaging attachment has no manifest. The provider does not check the reference, so the storage protocol only has to say what it holds here. Recommendation: the content id of the attachment, which fits the field and tells the provider nothing new. The alternative, the group id, would tell a provider which attachments belong to one conversation, which section 3 rules out.
+2. **Storage protocol, section 10.4.** Done: the reference of the lease of an attachment is its content id. Rejected alternative: the group id, which would tell a provider which attachments belong to one conversation, and section 3 rules that out.
 
-3. **Moderation protocol, section 5.** `delist_media` must work without a manifest, for the attachment of a reported message. The report of messages itself is there (moderation section 1.3).
+3. **Moderation protocol, section 5.** Done: `delist_media` works without a manifest, for the photo of a reported message. Rejected alternative: a manifest for each attachment, which would tell the hub what a sealed file is before anybody reports it.
 
 4. **`crates/ws-crypto`: keyed BLAKE3.** Done: `keyed_hash`, for the franking commitment.
 
@@ -1081,7 +1086,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 6. **A conversation of two.** Needs: steps 4 and 5. In two halves:
 
-   1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it writes and reads a text and a story reply (step 10), and reads an attachment and a deletion as types it does not know.
+   1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it writes and reads a text, a story reply (step 10) and an attachment (step 9), and reads a deletion as a type it does not know.
    2. **When the devices change.** Done. `ws_mls::Messenger` marks a leaf by section 5.3, in a commit, in a tree it joins, and after the notice of a revoked device or a deleted account (section 5.5), and sends nothing until the leaf is gone. `change` makes the commit that removes the marked leaves and adds the devices whose key packages it gets (section 7.7), or the leave that a person asked for with `leave` (section 7.8). `request` gives the bytes to send, the same ones after a restart, and `answered` takes the hub's answer. Of two commits for one epoch the one in the queue counts, and the other is made again. `devices` says who is in the conversation, so that the app can compare it with the directory. Not built: the hub does not tell the members that a device waits to be added (step 13). A device that fell behind keeps its leaf, so no member asks for a package of it and it does not come back; `change` takes its package and replaces the leaf once a member asks. A person's only device that was revoked comes back only if the other account is online (section 17, question 11).
 
    The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys` there makes the check of section 12.4 for a report (step 12). A device keeps with each message it receives what a report needs: `Messages` of `packages/crypto` stores it in the sealed row of the message, on the web and on phones.
@@ -1098,7 +1103,7 @@ Each step is small enough for one change and states what it needs from the ones 
    3. **The screens.** Done, behind the constant of step 7.
    4. **The way out of a broken group** (section 17, question 11). Not built.
 
-9. **Attachments.** Encrypted attachment upload and download, the attachment reference message type, leases for attachment blobs and their end. Needs: step 6 and the storage protocol's changes (section 18, items 1 and 2).
+9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).
 
 10. **Story replies.** Done, in `ws_protocol::message`, `Messages.send` and the story viewer of the app, behind the constant of step 7. Needs: step 7.
 

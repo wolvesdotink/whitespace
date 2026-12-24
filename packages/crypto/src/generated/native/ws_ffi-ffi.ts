@@ -422,6 +422,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_attach": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_change": {
       args: [FfiType.Handle, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -449,6 +454,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_ffi_fn_method_messenger_devices": {
       args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_messenger_enclose": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -524,6 +534,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_ffi_fn_method_messenger_request": {
       args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_messenger_reveal": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -992,6 +1007,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_attach": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_change": {
       args: [],
       ret: FfiType.UInt16,
@@ -1018,6 +1038,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_messenger_devices": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_enclose": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1093,6 +1118,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_messenger_request": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_reveal": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1588,12 +1618,14 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_constructor_messenger_open(session: bigint, names: Uint8Array, values: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_messenger_accounts(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_answered(uniffiSelf: bigint, conversation: Uint8Array, refusal: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_attach(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, photo: Uint8Array, caption: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_change(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_changes(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_check(uniffiSelf: bigint, text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_check_name(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_create(uniffiSelf: bigint, accounts: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_devices(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_enclose(uniffiSelf: bigint, mediaType: Uint8Array, photo: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_encrypt(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, text: Uint8Array, replyTo: Uint8Array, replyAccount: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_encrypt_name(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, name: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_expel(uniffiSelf: bigint, conversation: Uint8Array, account: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1609,6 +1641,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_messenger_refresh(uniffiSelf: bigint, conversation: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_replaced(uniffiSelf: bigint, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_request(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_reveal(uniffiSelf: bigint, photo: Uint8Array, sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_saved(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_seal(uniffiSelf: bigint, name: Uint8Array, text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_unseal(uniffiSelf: bigint, name: Uint8Array, sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1702,12 +1735,14 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_constructor_messenger_open(): number;
     uniffi_ws_ffi_checksum_method_messenger_accounts(): number;
     uniffi_ws_ffi_checksum_method_messenger_answered(): number;
+    uniffi_ws_ffi_checksum_method_messenger_attach(): number;
     uniffi_ws_ffi_checksum_method_messenger_change(): number;
     uniffi_ws_ffi_checksum_method_messenger_changes(): number;
     uniffi_ws_ffi_checksum_method_messenger_check(): number;
     uniffi_ws_ffi_checksum_method_messenger_check_name(): number;
     uniffi_ws_ffi_checksum_method_messenger_create(): number;
     uniffi_ws_ffi_checksum_method_messenger_devices(): number;
+    uniffi_ws_ffi_checksum_method_messenger_enclose(): number;
     uniffi_ws_ffi_checksum_method_messenger_encrypt(): number;
     uniffi_ws_ffi_checksum_method_messenger_encrypt_name(): number;
     uniffi_ws_ffi_checksum_method_messenger_expel(): number;
@@ -1723,6 +1758,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_messenger_refresh(): number;
     uniffi_ws_ffi_checksum_method_messenger_replaced(): number;
     uniffi_ws_ffi_checksum_method_messenger_request(): number;
+    uniffi_ws_ffi_checksum_method_messenger_reveal(): number;
     uniffi_ws_ffi_checksum_method_messenger_saved(): number;
     uniffi_ws_ffi_checksum_method_messenger_seal(): number;
     uniffi_ws_ffi_checksum_method_messenger_unseal(): number;

@@ -668,8 +668,14 @@ pub struct CaseMessage {
     /// Whether it answers a story. Which one, the hub does not say: nothing
     /// proves that there is such a story, or whose it is.
     pub replies_to_story: bool,
-    /// The text, exactly as sent.
+    /// The text, exactly as sent, or the caption of the photo, which can be
+    /// empty.
     pub text: String,
+    /// For a message with a photo, the MIME type its sender gave it. `GET
+    /// /moderation/cases/{case_id}/messages/{message_id}/photo` serves the
+    /// photo. Absent for a message without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
 }
 
 impl std::fmt::Debug for CaseMessage {
@@ -913,7 +919,8 @@ pub struct NewRemoval {
     /// characters but line feed and tab.
     pub explanation: String,
     /// For the ground `illegal` only: delist every object of the post's
-    /// media, as a case's removal does. Absent means false.
+    /// media, or the photos of the messages at fault, as a case's removal or
+    /// warning does. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
     /// For the ground `illegal` only: it is terrorist content, as in a case's
@@ -1009,7 +1016,9 @@ pub struct NewDecision {
     /// post's media, at once and for good. The hosted provider stops
     /// serving the bytes and never stores them again, also for every
     /// other post that holds the same bytes, of any account. Version 1
-    /// cannot undo it. Absent means false.
+    /// cannot undo it. For `warned` it delists the photos of the messages it
+    /// names, of which one must have a photo that the hub holds: nobody loads
+    /// them again. Whoever saw one can still have it. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
     /// For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of
@@ -1089,7 +1098,8 @@ pub struct DecisionView {
     pub law: Option<String>,
     /// For the ground `guideline`, the rule; otherwise null.
     pub rule: Option<Category>,
-    /// Whether the moderator chose to delist the removed post's media.
+    /// Whether the moderator chose to delist the removed post's media, or the
+    /// photos of the messages at fault.
     pub delist_media: bool,
     /// Whether the moderator removed it as terrorist content.
     pub terrorist: bool,
@@ -1284,7 +1294,8 @@ pub struct Statement {
     /// grant for the bytes, in any post, and its provider stops serving
     /// them and never stores them again. Always false for a comment and a
     /// profile, which have no media, and for a post or a story that was gone
-    /// before the decision.
+    /// before the decision. For a warning, whether it delisted the photos of
+    /// the messages.
     pub media_delisted: bool,
     /// Whether the content was removed as terrorist content, a kind of illegal
     /// content. Absent when it was not.
@@ -1392,8 +1403,11 @@ pub struct StatementList {
 pub struct StatementMessage {
     /// When the hub took it, in seconds since the Unix epoch.
     pub received_at: i64,
-    /// The text, exactly as sent.
+    /// The text, exactly as sent, or the caption of the photo, which can be
+    /// empty.
     pub text: String,
+    /// Whether the message had a photo. The answer never holds the photo.
+    pub photo: bool,
 }
 
 impl std::fmt::Debug for StatementMessage {
