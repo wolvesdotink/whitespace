@@ -2,6 +2,7 @@ import { Panel, Text, useTheme } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { organisationPageHref } from "../organisations/routes";
 import { LikeControl, useShownPosts } from "../page/LikeControl";
 import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
@@ -62,8 +63,11 @@ function WholePost({
   const { post } = entry;
   // An author without a profile has the stand-in name here, as in the feed.
   const named = entry.byline.kind === "none" ? ({ kind: "unknown" } as const) : entry.byline;
-  const byline = bylineOf(named, intl, (handle) =>
-    linkTo(pageHref(handle, post.kind === "text" ? post.author : undefined)),
+  const byline = bylineOf(
+    named,
+    intl,
+    (handle) => linkTo(pageHref(handle, post.kind === "text" ? post.author : undefined)),
+    (id) => linkTo(organisationPageHref(id)),
   );
   const other = post.kind === "text" && post.author !== api?.account;
   const membersOnly = post.kind === "text" && post.readers === "project";

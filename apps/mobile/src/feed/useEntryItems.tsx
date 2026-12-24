@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useIntl } from "react-intl";
 import { CommentsLink } from "../comments/CommentsLink";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { organisationPageHref } from "../organisations/routes";
 import { LikeControl, useShownPosts } from "../page/LikeControl";
 import { postItem } from "../page/lists";
 import type { TimelineItem } from "../page/Timeline";
@@ -45,7 +46,12 @@ export function useEntryItems(
         if (post.kind !== "text") return postItem(post, intl);
         // An author without a profile has the stand-in name here, not the lists' "no profile".
         const named = author.kind === "none" ? ({ kind: "unknown" } as const) : author;
-        const byline = bylineOf(named, intl, (handle) => linkTo(pageHref(handle, post.author)));
+        const byline = bylineOf(
+          named,
+          intl,
+          (handle) => linkTo(pageHref(handle, post.author)),
+          (id) => linkTo(organisationPageHref(id)),
+        );
         const own = post.author === api.account;
         return postItem(post, intl, {
           byline,
