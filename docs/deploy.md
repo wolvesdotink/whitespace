@@ -487,7 +487,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 
 ## Decisions
 
-- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys and the reviewer's token. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env` and `site.env` to it.
+- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys and the reviewer's token. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
 - **systemd units, not containers.** Five programs on two servers, and a sixth on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.

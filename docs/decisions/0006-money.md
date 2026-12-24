@@ -204,7 +204,7 @@ The app reads the payment's state with a signed request. It can be "pending" for
 - **Another commission** is told within a day and before the charge it applies to, except a change in the last five minutes before it, or in the last hour while Stripe tries a failed month again. It needs no yes, since the supporter pays the same.
 - **A charge that fails.** Stripe retries up to 8 times within 2 weeks by default (docs.stripe.com/billing/revenue-recovery/smart-retries). The supporter is told once that the month was not charged, and once more that the support ended when Stripe gives up. The hub does not ask them to come back, and the recipient learns nothing of it.
 
-**Before anybody can switch it on:** the worker needs the texts of the terms, which only `ws-api` reads today, step 17 has to show what it says below, and the lawyer has to answer question 11.
+**Before anybody can switch it on:** step 17 has to show what it says below, and the lawyer has to answer question 11.
 
 **A goal.** A target amount with a description. Payments to it are tagged, and the bar shows their total less what was given back. No deadline.
 

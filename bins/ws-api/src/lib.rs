@@ -140,7 +140,7 @@ pub mod cors;
 mod franking_keys;
 mod health;
 pub mod hosted;
-pub mod legal;
+mod legal;
 mod media_key;
 pub mod metering;
 pub mod middleware;
@@ -215,7 +215,7 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                        in `other`.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
-    components(schemas(Problem, legal::LegalDocument)),
+    components(schemas(Problem, ws_app::legal::LegalDocument)),
     modifiers(&SecuritySchemes),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
@@ -1101,7 +1101,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         None => warn!(
             "this hub publishes no legal texts and records no acceptance: set {} before it opens \
              to people",
-            legal::LEGAL_TEXTS_DIR
+            ws_app::legal::LEGAL_TEXTS_DIR
         ),
     }
     let mut converting = 0;

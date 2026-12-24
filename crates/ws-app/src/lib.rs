@@ -19,11 +19,14 @@
 //! ever runs against a schema older than its code.
 
 pub mod config;
+pub mod legal;
 
 pub use ws_process::{connect, init_logging, listen_for_shutdown};
 
 use sqlx::PgPool;
 use ws_core::{AppState, ModuleRegistry};
+
+use crate::legal::LegalTexts;
 
 /// Builds the registry with every module of the product.
 ///
@@ -109,6 +112,18 @@ pub fn handler_state(pool: PgPool) -> AppState {
             ws_identity::IdentityDirectory::new(),
         )))
         .with_published_projects(ws_projects::PlaceRecords)
+}
+
+/// [`handler_state`] with what the settings of both processes hold: the
+/// operator's legal texts. Without them the worker asks for no month of a
+/// monthly support, since it cannot know whether its giver agreed to the terms
+/// of now.
+pub fn worker_state(pool: PgPool, texts: Option<LegalTexts>) -> AppState {
+    let state = handler_state(pool);
+    match texts {
+        Some(texts) => texts.publish(state),
+        None => state,
+    }
 }
 
 /// The posts module's published posts, which asks the pages of organisations

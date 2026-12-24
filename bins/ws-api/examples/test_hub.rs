@@ -482,7 +482,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         None => state,
     };
     let vars = ws_app::config::Vars::from_process();
-    let state = match ws_api::legal::LegalTexts::from_vars(&vars)? {
+    let state = match ws_app::legal::LegalTexts::from_vars(&vars)? {
         Some(texts) => texts.publish(state),
         None => state,
     };

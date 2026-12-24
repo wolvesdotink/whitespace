@@ -6948,16 +6948,20 @@ export interface components {
         LegalBlock: {
             /** @enum {string} */
             kind: "heading";
+            /** @description The line without the mark. */
             text: string;
         } | {
             /** @enum {string} */
             kind: "subheading";
+            /** @description The line without the mark. */
             text: string;
         } | {
             /** @enum {string} */
             kind: "paragraph";
+            /** @description The text, split at its links. */
             runs: components["schemas"]["LegalRun"][];
         } | {
+            /** @description Each item's text, split at its links. */
             items: components["schemas"]["LegalRun"][][];
             /** @enum {string} */
             kind: "list";
@@ -6997,6 +7001,7 @@ export interface components {
              *     or null for text that is no link.
              */
             href?: string | null;
+            /** @description The words. */
             text: string;
         };
         /** @description One document in one language. */
