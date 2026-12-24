@@ -2005,8 +2005,9 @@ export interface paths {
          *     after, also when the author's account is deleted in between. A comment and a
          *     profile have no media, and `delist_media` on their cases is refused. A
          *     removal of a profile names in `fields` what is at fault. A removed display
-         *     name, bio, goal or title and removed links are shown to their owner alone, with the handle in
-         *     place of the name, and with a removed handle the whole profile is, until its owner saves
+         *     name, bio, goal, title or legal notice and removed links are shown to their
+         *     owner alone, with the handle in place of the name, and with a removed handle
+         *     the whole profile is, until its owner saves
          *     another value. A removal of content its author or the account deletion
          *     removed before, of a story that ended, or of fields that say other words
          *     than the case is about still decides the case, and answers `withheld`
@@ -2025,7 +2026,7 @@ export interface paths {
          *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
          *     `account_close` or, as grave, `account_close_grave`, and one
          *     of a profile `handle_remove`, `display_name_remove`, `bio_remove`,
-         *     `goal_remove`, `links_remove` or `title_remove` for each
+         *     `goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each
          *     field it withheld. A decision of no action can call reports manifestly
          *     unfounded, with what follows for their reporters, and one that sets their
          *     reports aside writes `reports_set_aside`. The same moderator sending the same decision again
@@ -5787,6 +5788,8 @@ export interface components {
             goal?: string | null;
             /** @description The handle, in lowercase. */
             handle: string;
+            /** @description The legal notice. Absent when there is none. */
+            legal_notice?: string | null;
             /** @description The links, one to a line. Absent when there are none. */
             links?: string | null;
             /** @description What the person says they are. Absent when they say nothing. */
@@ -6818,8 +6821,8 @@ export interface components {
             explanation: string;
             /**
              * @description For the removal of a profile only: the fields it names, in the order
-             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`. Absent for every
-             *     other decision.
+             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`,
+             *     `legal_notice`. Absent for every other decision.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -8000,7 +8003,7 @@ export interface components {
              * @description For the removal of a profile only, and then required: the fields at
              *     fault. The hub withholds each that still says what the case is about,
              *     and with the handle the whole profile. A profile without a bio, a goal,
-             *     links or a title has none to name.
+             *     links, a title or a legal notice has none to name.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -8890,6 +8893,8 @@ export interface components {
              *     end of their hold.
              */
             held_handles: components["schemas"]["HeldHandleView"][];
+            /** @description The legal notice. Absent when there is none. */
+            legal_notice?: string | null;
             /** @description The links, in the order of their owner. Absent when there are none. */
             links?: string[];
             /**
@@ -8900,8 +8905,8 @@ export interface components {
             next_handle_change_at?: number | null;
             /**
              * @description The fields whose value a moderation decision removed, in the order
-             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`. Only this account
-             *     reads such a value, and with a removed handle the whole profile. Another
+             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`.
+             *     Only this account reads such a value, and with a removed handle the whole profile. Another
              *     value saved in its place is shown at once. The words of a goal are no
              *     member here: `/payments/goal` answers and replaces them.
              */
@@ -9408,7 +9413,7 @@ export interface components {
          *     takes away. The order is the one in which lists of fields name them.
          * @enum {string}
          */
-        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links" | "title";
+        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links" | "title" | "legal_notice";
         /**
          * @description A profile, as the caller wants it to be.
          *
@@ -9444,6 +9449,13 @@ export interface components {
              * @example quill.fern
              */
             handle?: string;
+            /**
+             * @description The legal notice: who answers for what the person publishes and
+             *     receives money for, and how to reach them. Plain text of at most 900
+             *     characters and 15 line breaks. The hub does not ask for one and checks
+             *     nothing of it. Null or empty means none.
+             */
+            legal_notice?: string | null;
             /**
              * @description The links: at most 5, each an https address of at most 200 characters
              *     with a host name and no user name or password. The hub stores the ASCII
@@ -9501,6 +9513,12 @@ export interface components {
              * @example quill.fern
              */
             handle: string;
+            /**
+             * @description The legal notice as the person wrote it, in NFC with LF line breaks.
+             *     Nobody checked it. Absent when there is none, and in a search, which
+             *     would otherwise list the addresses of many people at once.
+             */
+            legal_notice?: string | null;
             /**
              * @description The links, in the order of their owner. Absent when there are none.
              *     Show each address itself, so that a reader knows where it leads.
@@ -10513,7 +10531,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -22239,7 +22257,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name, bio or title, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`. */
+            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. `handle_removed`: a moderation decision removed the caller's profile with this handle. `value_removed`: a moderation decision removed this display name, bio, title or legal notice, or these links, from the caller's profile. The `pointer` member names the field: `/handle`, `/display_name`, `/bio`, `/links`, `/title` or `/legal_notice`. */
             409: {
                 headers: {
                     /** @description With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date. */
@@ -22262,7 +22280,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`. */
+            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links`, `/title` or `/legal_notice`. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

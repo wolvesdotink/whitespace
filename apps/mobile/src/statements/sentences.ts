@@ -292,7 +292,15 @@ export function statementText(statement: Statement): StatementText {
       }
     } else if (removedSome) {
       for (const field of parts) {
-        const named = ["handle", "display_name", "bio", "goal", "links", "title"].includes(field);
+        const named = [
+          "handle",
+          "display_name",
+          "bio",
+          "goal",
+          "links",
+          "title",
+          "legal_notice",
+        ].includes(field);
         known.push(named);
         if (named) decision.push({ id: "statements.removedField", values: { date, field } });
       }

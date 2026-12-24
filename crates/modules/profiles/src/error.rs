@@ -19,8 +19,8 @@ pub enum Code {
     TooLong,
     /// `invalid_characters`: a field holds a character it does not allow.
     InvalidCharacters,
-    /// `check_mark`: a display name or a title holds a check mark or a
-    /// symbol that looks like a seal.
+    /// `check_mark`: a display name, a title or a legal notice holds a check
+    /// mark or a symbol that looks like a seal.
     CheckMark,
     /// `invalid_format`: a handle starts or ends with `_` or `.`, or has
     /// two full stops in a row, or a link breaks a rule.
@@ -43,8 +43,8 @@ pub enum Code {
     /// `handle_removed`: a moderation decision removed the caller's profile
     /// with this handle.
     HandleRemoved,
-    /// `value_removed`: a moderation decision removed this display name or
-    /// bio or title, or these links, from the caller's profile.
+    /// `value_removed`: a moderation decision removed this display name,
+    /// bio, title or legal notice, or these links, from the caller's profile.
     ValueRemoved,
     /// `profile_not_found`: no profile matches.
     ProfileNotFound,

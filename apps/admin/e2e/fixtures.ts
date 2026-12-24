@@ -50,7 +50,7 @@ import type { ContentRef, ProfileWords } from "../src/moderation/words";
 const appDir = join(__dirname, "..");
 
 /** What the owner of a reported profile saves. */
-type SavedWords = Omit<ProfileWords, "links" | "title">;
+type SavedWords = Omit<ProfileWords, "links" | "title" | "legal_notice">;
 
 export interface Admin {
   /** The first owner, signing in the test's process as an owner's own device would. */

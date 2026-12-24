@@ -25,8 +25,8 @@
 //!
 //! Every refusal is an RFC 9457 problem with a `code` member, see
 //! [`Code`]. A refusal of one field also has a `pointer` member, the JSON
-//! Pointer to it: `/handle`, `/display_name`, `/bio`, `/links` or
-//! `/title`.
+//! Pointer to it: `/handle`, `/display_name`, `/bio`, `/links`, `/title`
+//! or `/legal_notice`.
 //!
 //! | Code | Status |
 //! |---|---|
@@ -71,8 +71,8 @@
 //! The moderation module withholds fields of a profile through
 //! [`ProfileRecords`]. The record of a removal is a row with the field, the
 //! value and the case id. While the profile has a removed handle, no public read shows
-//! it, search included. While it has a removed display name, bio, links or title,
-//! they show the handle or nothing in its place. The owner reads each with its
+//! it, search included. While it has a removed display name, bio, links, title
+//! or legal notice, they show the handle or nothing in its place. The owner reads each with its
 //! case in `removed_fields` and cannot save the value again. A reversal
 //! shows each value again that the profile still has, and holds a handle it
 //! no longer has for its owner for 30 days.
@@ -270,6 +270,11 @@ impl Module for Profiles {
                 8,
                 "the title of a person",
                 include_str!("../migrations/0008_title.sql"),
+            ),
+            Migration::new(
+                9,
+                "the legal notice of a person",
+                include_str!("../migrations/0009_legal_notice.sql"),
             ),
         ]
     }

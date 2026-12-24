@@ -159,7 +159,13 @@ pub(super) async fn search_profiles(
     )
     .await?;
     Ok(Json(SearchPage {
-        profiles: profiles.into_iter().map(profile_view).collect(),
+        profiles: profiles
+            .into_iter()
+            .map(|profile| ProfileView {
+                legal_notice: None,
+                ..profile_view(profile)
+            })
+            .collect(),
         next_cursor: next.map(|cursor| cursor.encode()),
         rule: match sort {
             SearchSort::Newest => "Newest profile first.",

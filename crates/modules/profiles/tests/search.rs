@@ -338,7 +338,8 @@ async fn search_answer_matches_lookup_answer(pool: PgPool) {
         &serde_json::json!({
             "handle": "quill.fern",
             "display_name": "Quill Fern",
-            "bio": "Grows moss."
+            "bio": "Grows moss.",
+            "legal_notice": "Quill Fern, 1 Moss Lane"
         }),
     )
     .await
@@ -357,5 +358,7 @@ async fn search_answer_matches_lookup_answer(pool: PgPool) {
     assert_eq!(search_profile["bio"], lookup_body["bio"]);
     assert_eq!(search_profile["created_at"], lookup_body["created_at"]);
     assert!(search_profile.get("updated_at").is_none());
+    assert_eq!(lookup_body["legal_notice"], "Quill Fern, 1 Moss Lane");
+    assert!(search_profile.get("legal_notice").is_none());
     assert_no_count_keys(search_body);
 }

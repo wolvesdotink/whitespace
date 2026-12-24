@@ -234,6 +234,7 @@ fn words_view(words: ProfileWords) -> CaseProfileWords {
         goal: words.goal,
         links: words.links,
         title: words.title,
+        legal_notice: words.legal_notice,
     }
 }
 

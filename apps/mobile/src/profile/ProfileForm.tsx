@@ -7,7 +7,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { LinksField, linesOf, linksFrom } from "../page/links";
 import type { AccountApi, OwnProfile } from "../session/controller";
-import { messageOf, type Problem, type ProfileField } from "../session/problems";
+import { messageOf, type Problem, type ProfileField as Refusable } from "../session/problems";
 import { checkProfile, normalizeHandle } from "./rules";
 
 export type ProfileFormProps = {
@@ -27,6 +27,8 @@ export type ProfileFormProps = {
   testID?: string;
 };
 
+/** The legal notice has its form where a person sets up to receive money. */
+type ProfileField = Exclude<Refusable, "legal_notice">;
 type Errors = Partial<Record<ProfileField, Problem>>;
 
 /** The hint at a field whose value a moderation decision removed. */

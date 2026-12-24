@@ -138,6 +138,12 @@ test.each([
     `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} den Titel entfernt.`,
   ],
   [
+    "legal_notice_remove",
+    A,
+    `A decision of member ${A} removed the legal notice in case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} das Impressum entfernt.`,
+  ],
+  [
     "complaint_decide",
     A,
     `Member ${A} decided a complaint about case ${R}.`,

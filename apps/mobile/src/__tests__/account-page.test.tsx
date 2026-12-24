@@ -101,6 +101,16 @@ describe("a found page", () => {
     expect(opened.mock.calls).toEqual([["https://example.org/moss?a=1"]]);
   });
 
+  it("shows the legal notice once it is asked for", async () => {
+    const legal_notice = "Noa Reed\n1 Moss Lane";
+    const profile = { ...profileOf(C, "noa", "Noa"), legal_notice };
+    await openPage(memoryApi({ profiles: new Map([[C, profile]]) }), "/u/noa");
+    const button = await screen.findByRole("button", { name: en["organisation.notice"] });
+    expect(screen.queryByText(legal_notice)).toBeNull();
+    await fireEvent.press(button);
+    expect(screen.getByText(legal_notice)).toBeOnTheScreen();
+  });
+
   it("leads to the organisations the person shows, and names none they hide", async () => {
     const page = { description: "", invitations: [], website: "https://a.example", verifiedAt: 1 };
     const member = { account: C, role: "member" as const };

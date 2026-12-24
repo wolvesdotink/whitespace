@@ -835,13 +835,14 @@ const shows = /everyone could see the profile/;
 const hides =
   /^Removing hides what you choose at once .+ The account, its posts and its comments stay\./;
 const goneHint = /^The profile is gone, so removing hides nothing/;
-const [handle, name, bio, goal, links, title] = [
+const [handle, name, bio, goal, links, title, noticed] = [
   { ...old, handle: "fern" },
   { ...old, display_name: "Fern" },
   { ...old, bio: null },
   { ...old, goal: "A saddle." },
   { ...old, links: "https://example.org/" },
   { ...old, title: "Saddler" },
+  { ...old, legal_notice: "Quill, 1 Moss Lane" },
 ];
 const failed: ProfileRead = { ok: false, error: new ApiNetworkError(false) };
 test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
@@ -852,6 +853,7 @@ test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   ["with a goal", profile("shown", goal), shows, goal, hides, false],
   ["with links", profile("shown", links), shows, links, hides, false],
   ["with a title", profile("shown", title), shows, title, hides, false],
+  ["with a legal notice", profile("shown", noticed), shows, noticed, hides, false],
   [
     "reported by its handle alone",
     profile("shown", old, name, ["display_name"]),

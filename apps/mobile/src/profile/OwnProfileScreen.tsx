@@ -248,12 +248,15 @@ export function OwnProfileScreen({
         {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
         links={profile.links}
         title={profile.title}
+        notice={profile.legal_notice}
         ownerOnly={
           <View style={{ gap: theme.space.xs }} testID="profile-own-numbers">
             {profile.removed_fields.map(({ field }) => (
               <Text key={field}>{intl.formatMessage({ id: "ownProfile.removed" }, { field })}</Text>
             ))}
-            {profile.removed_fields.some(({ field }) => field !== "goal") && (
+            {profile.removed_fields.some(
+              ({ field }) => field !== "goal" && field !== "legal_notice",
+            ) && (
               <View style={{ alignItems: "flex-start" }}>
                 <PillButton
                   {...linkTo("/edit-profile")}
@@ -266,6 +269,14 @@ export function OwnProfileScreen({
                 <PillButton
                   {...linkTo(RECEIVE_PATH)}
                   label={intl.formatMessage({ id: "money.goal.change" })}
+                />
+              </View>
+            )}
+            {profile.legal_notice != null && (
+              <View style={{ alignItems: "flex-start" }}>
+                <PillButton
+                  {...linkTo(RECEIVE_PATH)}
+                  label={intl.formatMessage({ id: "organisation.changeNotice" })}
                 />
               </View>
             )}
