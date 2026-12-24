@@ -14,6 +14,7 @@ import type {
 } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
+import type { Speaker } from "../compose/voices";
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
 import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
@@ -156,6 +157,13 @@ export type Draft = {
   readonly unread: PageIds;
   /** Whose comments the post takes. The person chooses it anew for each post. */
   readonly commentsFrom: CommentsFrom;
+  /**
+   * The organisation the post is by, or `null` for the person. They choose it
+   * anew for each post. Such a post stands on its page, so `pages` are none.
+   */
+  readonly voice: Speaker | null;
+  /** The id of the one chosen before the app ended. Until it is set again, nothing is published. */
+  readonly unreadVoice: string | null;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
   /** At most one: an upload has to end within the time of a grant, and each fills up to 1 GiB. */
@@ -230,6 +238,8 @@ const EMPTY: Omit<Draft, "pending"> = {
   pages: NO_PAGES,
   unread: { organisation: null, project: null },
   commentsFrom: "everyone",
+  voice: null,
+  unreadVoice: null,
   photos: [],
   recording: null,
   refused: [],
@@ -283,8 +293,16 @@ export class DraftStore {
     this.#kept = kept;
     const words = kept.read("post");
     const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
-    const { commentsFrom = EMPTY.commentsFrom } = words;
-    this.#draft = { ...this.#draft, text, language, paidPartnership, unread, commentsFrom };
+    const { commentsFrom = EMPTY.commentsFrom, voice: unreadVoice = null } = words;
+    this.#draft = {
+      ...this.#draft,
+      text,
+      language,
+      paidPartnership,
+      unread,
+      commentsFrom,
+      unreadVoice,
+    };
     this.#recording = new RecordingFiles({
       kit: api.recordings,
       get: () => (this.#open() ? this.#draft.recording : null),
@@ -322,7 +340,8 @@ export class DraftStore {
     const signed = pending === "signed" || pending === "abandoning_signed";
     const settled = publishing.kind === "open" || publishing.kind === "published";
     const sent = settled ? null : signed ? "maybe" : "no";
-    const words = { text, language, paidPartnership, pages, commentsFrom };
+    const voice = next.voice?.id ?? next.unreadVoice;
+    const words = { text, language, paidPartnership, pages, commentsFrom, voice };
     this.#kept.keep("post", { ...words, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
@@ -359,9 +378,16 @@ export class DraftStore {
   }
 
   setPage(kind: PageKind, page: PlacePage | null): void {
-    if (!this.#open()) return;
+    if (!this.#open() || this.#draft.voice !== null) return;
     const { pages, unread } = this.#draft;
     this.#edit({ pages: { ...pages, [kind]: page }, unread: { ...unread, [kind]: null } });
+  }
+
+  /** Whom the post is by. The language chosen for another author does not count for this one. */
+  setVoice(voice: Speaker | null): void {
+    if (!this.#open()) return;
+    const placed = voice === null ? {} : { pages: NO_PAGES, unread: EMPTY.unread };
+    this.#edit({ ...placed, voice, unreadVoice: null, language: undefined });
   }
 
   setAltText(key: string, altText: string): void {
@@ -610,7 +636,8 @@ export class DraftStore {
       case "open":
       case "published": {
         if (!this.#open()) return false;
-        const { photos, recording, pages, unread } = this.#draft;
+        const { photos, recording, pages, unread, voice, unreadVoice } = this.#draft;
+        if (unreadVoice !== null) return false;
         if (unread.organisation !== null || unread.project !== null) return false;
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
         if (recording !== null && !recordingReady(recording)) return false;
@@ -626,6 +653,7 @@ export class DraftStore {
             recording: recording && this.#recording.composed(recording.words),
             places: placesOfNew(pages),
             commentsFrom,
+            organisation: voice?.id ?? null,
           },
           from,
         );
@@ -796,14 +824,15 @@ export class DraftStore {
     this.#cancelTimer = null;
   }
 
-  /** Empties the draft and frees every copy, keeping the language the person chose. */
+  /** Empties the draft and frees every copy, keeping the language the person chose for their own posts. */
   #clear(): void {
     this.#pending.clear();
     this.#recording.drop();
     for (const key of this.#copies.keys()) this.#release(key);
     for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();
-    this.#set({ ...EMPTY, language: this.#draft.language });
+    const { language, voice } = this.#draft;
+    this.#set({ ...EMPTY, language: voice === null ? language : undefined });
   }
 
   #published(): void {

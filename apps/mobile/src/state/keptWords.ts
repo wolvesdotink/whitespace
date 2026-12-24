@@ -16,6 +16,8 @@ export type Words = {
   readonly pages?: PageIds;
   /** Whose comments a post takes, for the same reason. */
   readonly commentsFrom?: CommentsFrom;
+  /** The id of the organisation a post is by, without which it would come back as the person's own. */
+  readonly voice?: string | null;
   /** How many photos were with the text. They are not kept. */
   readonly photos: number;
   /** While a send is not settled: whether the hub may have it. */
@@ -39,6 +41,7 @@ function wordsIn(value: unknown): Words {
     paidPartnership,
     pages,
     commentsFrom,
+    voice,
     photos,
     sent,
   }: Partial<Record<keyof Words, unknown>> = Object(value);
@@ -53,6 +56,7 @@ function wordsIn(value: unknown): Words {
     },
     commentsFrom:
       commentsFrom === "followers" || commentsFrom === "nobody" ? commentsFrom : "everyone",
+    voice: typeof voice === "string" ? voice : null,
     photos: typeof photos === "number" ? photos : 0,
     sent: sent === "no" || sent === "maybe" ? sent : null,
   };

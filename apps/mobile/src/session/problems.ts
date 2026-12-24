@@ -381,6 +381,11 @@ export type Problem =
   | { readonly kind: "not_placed"; readonly why: "no_member" | "not_public" }
   /** The hub publishes no new post for a page, for the reasons of `not_placed`. */
   | { readonly kind: "not_published"; readonly why: "no_member" | "not_public" }
+  /**
+   * The account may not post as the organisation, this device holds no key
+   * for it that works, or its page is not public.
+   */
+  | { readonly kind: "voice"; readonly why: "role" | "key" | "not_public" }
   /** The account neither owns nor administers the page it takes a post off (404 `page_not_found`). */
   | { readonly kind: "not_taken_off" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */
@@ -946,6 +951,8 @@ export function messageOf(problem: Problem): {
       return {
         id: problem.why === "no_member" ? "compose.error.noMember" : "compose.error.notPublic",
       };
+    case "voice":
+      return { id: `compose.error.voice.${problem.why}` };
     case "not_taken_off":
       return { id: "pagePost.notAllowed" };
     case "organisation_gone":

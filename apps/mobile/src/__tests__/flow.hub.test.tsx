@@ -298,6 +298,7 @@ it("publishes the same signed post once, however often it is sent, and never aft
       recording: null,
       places: ON_PROFILE,
       commentsFrom: "everyone",
+      organisation: null,
     },
     null,
   );

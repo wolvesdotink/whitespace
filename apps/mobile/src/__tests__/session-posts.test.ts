@@ -383,6 +383,15 @@ describe("posts of other accounts", () => {
   );
 });
 
+const none = {
+  language: null,
+  paidPartnership: false,
+  photos: [],
+  recording: null,
+  organisation: null,
+  commentsFrom: "everyone" as const,
+};
+
 describe("where an own post shows", () => {
   it("comes from the list of the own posts, and a hub without one is asked for the public one", async () => {
     const { hub, api } = await signedIn();
@@ -417,7 +426,6 @@ describe("where an own post shows", () => {
 
   it("goes with a new post as whose comments it takes does, and a post without either names none", async () => {
     const { api } = await signedIn();
-    const none = { language: null, paidPartnership: false, photos: [], recording: null };
     const pending = (places: PostPlaces, commentsFrom: CommentsFrom) => {
       const prepared = api.preparePost({ ...none, text: "Dusk", places, commentsFrom }, null);
       return prepared.ok ? prepared.pending : null;
@@ -429,6 +437,23 @@ describe("where an own post shows", () => {
       comments: "followers",
     });
     expect(pending(ON_PROFILE, "everyone")).toMatchObject({ pages: null, comments: null });
+  });
+});
+
+describe("a post by an organisation", () => {
+  it("goes out only with the key that the hub shares with this device", async () => {
+    const { api } = await signedIn();
+    const at = { organisation: null, project: null, onTimeline: true };
+    const prepared = api.preparePost({ ...none, text: "Dusk", places: at, organisation: B }, null);
+    if (!prepared.ok) throw new Error(prepared.fault.code);
+    const store = api.pendingStore();
+    const pending = store.put(prepared.pending);
+    const bytes = () => Promise.reject(new Error("it has no file"));
+    expect(await api.publishPost({ pending, bytes, save: store.save })).toMatchObject({
+      kind: "refused",
+      refusal: { code: "voice_key_ended" },
+      pending: { organisation: B, post: null },
+    });
   });
 });
 

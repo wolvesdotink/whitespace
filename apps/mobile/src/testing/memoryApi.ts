@@ -1237,7 +1237,7 @@ export function memoryApi(
         paidPartnership: post.paidPartnership,
         pages: pagesOf(post.places),
         comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
-        organisation: null,
+        organisation: post.organisation,
         provider: null,
         uploads: from?.uploads ?? {},
         manifest: null,
@@ -1321,7 +1321,8 @@ export function memoryApi(
       if (post === null) return aborted();
       progress("publishing");
       const pages = pending.pages === null ? "" : ` ${JSON.stringify(pending.pages)}`;
-      requests.push(`PUT /posts/${post.id}${pages}`);
+      const author = pending.organisation ?? OWN;
+      requests.push(`PUT /posts/${post.id}${pages}${author === OWN ? "" : ` by ${author}`}`);
       publications.push(post.id);
       if (step?.kind === "retry") {
         return { kind: "retry", pending, reason: step.reason, after: step.after };
@@ -1335,7 +1336,7 @@ export function memoryApi(
       // As the hub: a deleted id is never published again, and the same
       // signed post sent again is answered with the first record.
       if (deletedPosts.has(post.id)) return refusal("post_deleted", [], null);
-      const own = state.posts.get(OWN) ?? [];
+      const own = state.posts.get(author) ?? [];
       if (!own.some((existing) => existing.id === post.id)) {
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
         const parts = pending.blocks.flatMap((block) => {
@@ -1345,8 +1346,8 @@ export function memoryApi(
           return photo(contentId, width / height, altText);
         });
         const { paidPartnership } = pending;
-        const stored = { ...imagePost(post.id, OWN, parts, newest), paidPartnership };
-        state.posts.set(OWN, [stored, ...own]);
+        const stored = { ...imagePost(post.id, author, parts, newest), paidPartnership };
+        state.posts.set(author, [stored, ...own]);
         if (pending.comments !== null) state.commentsFrom.set(post.id, pending.comments);
       }
       if (step?.kind === "stored_then_lost") {

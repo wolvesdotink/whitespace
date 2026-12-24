@@ -90,6 +90,8 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   media_refused: { kind: "refused" },
   page_not_found: { kind: "not_published", why: "no_member" },
   page_not_public: { kind: "not_published", why: "not_public" },
+  wrong_account: { kind: "voice", why: "role" },
+  voice_key_ended: { kind: "voice", why: "key" },
 };
 
 function isTextCode(code: string): code is PostTextCode {

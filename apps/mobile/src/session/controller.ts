@@ -484,6 +484,8 @@ export type ComposedPost = {
   readonly places: PostPlaces;
   /** Whose comments it takes from its publication on. */
   readonly commentsFrom: CommentsFrom;
+  /** The organisation it is by, or `null` for the person. */
+  readonly organisation: string | null;
 };
 
 /** A video or a sound of a post as the composer holds it: its clean copy, described. */
@@ -3274,6 +3276,7 @@ export class SessionController {
           ...(post.language !== null && { language: post.language }),
           pages: pagesOf(post.places),
           comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
+          organisation: post.organisation,
         };
         try {
           const prepared =
@@ -3304,6 +3307,7 @@ export class SessionController {
           client: hub,
           fetch: env.fetch,
           clock: this.#clock(env),
+          voice: async (organisation) => (await organisationKeys())?.voice(organisation) ?? null,
         });
       },
       abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),
