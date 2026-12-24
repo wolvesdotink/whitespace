@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, PillButton, Text, useSurface, useTheme } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { type LayoutChangeEvent, Linking, View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
@@ -41,9 +41,10 @@ import type { CostSnapshot, CostStore } from "./store";
  * months. On a hub that takes payments the commission rate and the
  * numbers that produced it stand above the months. A month shows its total,
  * its categories, its payments and its accounts at close; its entries and
- * corrections, per day they were entered, open on request.
+ * corrections, per day they were entered, open on request. `support` is the
+ * way to give the platform money, for whoever can.
  */
-export function CostsScreen({ store }: { store: CostStore }) {
+export function CostsScreen({ store, support }: { store: CostStore; support?: ReactNode }) {
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
@@ -89,6 +90,7 @@ export function CostsScreen({ store }: { store: CostStore }) {
             <Text>{intl.formatMessage({ id: "costs.intro" })}</Text>
             <Text tone="muted">{intl.formatMessage({ id: "costs.months" })}</Text>
             {!commission && <Text tone="muted">{intl.formatMessage({ id: "costs.notYet" })}</Text>}
+            {support}
             {hosting && <HostingPanel hosting={hosting} />}
             {commission && <CommissionPanel commission={commission} />}
             {commission && <Text tone="muted">{intl.formatMessage({ id: "costs.waits" })}</Text>}

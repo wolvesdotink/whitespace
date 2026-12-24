@@ -14,7 +14,11 @@ const reason = (intl: IntlShape, { gone_back }: GivenPayment | ReceivedPayment) 
 export function givenState(intl: IntlShape, payment: GivenPayment, over = isOver(payment)): string {
   const { state, gone_back, expires_at } = payment;
   const back = state === "paid" && gone_back != null;
-  const id = back ? "money.payment.goingBack" : (`money.payment.${over ? "over" : state}` as const);
+  const id = back
+    ? "money.payment.goingBack"
+    : state === "paid" && payment.platform
+      ? "money.platform.paid"
+      : (`money.payment.${over ? "over" : state}` as const);
   return intl.formatMessage({ id }, { until: dateOf(expires_at) }) + reason(intl, payment);
 }
 

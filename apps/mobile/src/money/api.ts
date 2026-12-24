@@ -3,6 +3,7 @@
 // opens its pages.
 
 import type { ApiClient, ApiFailure, components } from "@whitespace/api-client";
+import { Platform } from "react-native";
 import type { LegalText } from "../legal/useLegalText";
 import type { ExportFile } from "../session/accountExport";
 import type { Outcome } from "../session/controller";
@@ -36,8 +37,8 @@ export type Visibility = components["schemas"]["Visibility"];
 export type Payment = {
   /** The id the app made, 32 lowercase hex digits. */
   readonly id: string;
-  /** The account that gets it. */
-  readonly recipient: string;
+  /** The account that gets it, or `null` if that is the platform itself. */
+  readonly recipient: string | null;
   /** In euro cents. */
   readonly amount: number;
   readonly visibility: Visibility;
@@ -83,8 +84,12 @@ export interface MoneyApi extends Device {
   /** A new page of the provider, for somebody who made the statement. */
   continueReceiving(): Promise<Outcome<string>>;
   readPayouts(): Promise<Outcome<Payouts>>;
-  /** The terms on which this account can support `account`, or `null` if it cannot. */
-  readTerms(account: string): Promise<Outcome<Terms | null>>;
+  /**
+   * The terms on which this account can support `account`, or the platform
+   * itself for `null`. Answers `null` if it cannot. The phone app never offers
+   * the platform: section 11 of decision 0006 says why.
+   */
+  readTerms(account: string | null): Promise<Outcome<Terms | null>>;
   /**
    * Asks for `payment` and answers the provider's page to pay it on, for a
    * repeat the same one. From here on it is the one under way.
@@ -187,23 +192,33 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
         : failed(problemOf(answer.error, "payment"));
     },
     readTerms: async (account) => {
-      const answer = await hub.get("/payments/recipients/{account}", { path: { account } });
-      if (!answer.ok) {
-        const { error } = answer;
-        return error.kind === "problem" && error.is("payments_off")
+      const off = (error: ApiFailure["error"]): Outcome<null> =>
+        error.kind === "problem" && error.is("payments_off")
           ? { ok: true, value: null }
           : failed(problemOf(error, "payment"));
+      if (account === null) {
+        if (Platform.OS !== "web") return { ok: true, value: null };
+        const answer = await hub.get("/payments/platform");
+        if (!answer.ok) return off(answer.error);
+        return { ok: true, value: { ...answer.data, commission: 0, monthly: false } };
       }
+      const answer = await hub.get("/payments/recipients/{account}", { path: { account } });
+      if (!answer.ok) return off(answer.error);
       const { can_receive, minimum, maximum, commission_basis_points, monthly } = answer.data;
       const terms = { minimum, maximum, commission: commission_basis_points, monthly };
       return { ok: true, value: can_receive ? terms : null };
     },
-    pay: async (payment) => {
+    pay: async ({ recipient, ...payment }) => {
       const earlier = kept.read();
       // Before the request: the tab can close at any time after it.
       kept.write(payment.id);
       const answer = await hub.post("/payments/support", {
-        body: { ...payment, adult: true, words: WORDS },
+        body: {
+          ...payment,
+          ...(recipient === null ? { platform: true } : { recipient }),
+          adult: true,
+          words: WORDS,
+        },
       });
       if (answer.ok) return pageOf(answer.data.url);
       const problem = problemOf(answer.error, "payment");
