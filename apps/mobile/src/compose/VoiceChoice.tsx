@@ -13,8 +13,10 @@ import type { DraftPhoto } from "../state/draft";
 import type { ListSnapshot } from "../state/pagedList";
 import { readSpeaker, type Speaker } from "./voices";
 
+const NO_PHOTOS: readonly DraftPhoto[] = [];
+
 /**
- * Who the post being written is from: the person, or an organisation in which
+ * Who the post or the story being written is from: the person, or an organisation in which
  * they are an editor or more. Under it stands who learns that they published
  * it, before anything is sent, and which of its photos can give them away.
  * Shows nothing for a member of none.
@@ -23,29 +25,33 @@ export function VoiceChoice({
   api,
   voice,
   unread,
-  photos,
+  means,
+  photos = NO_PHOTOS,
   editable,
-  onOpen,
+  onPick,
   onChoose,
   blockRef,
 }: {
   api: AccountApi;
   voice: Speaker | null;
-  /** The id of the organisation chosen before the app ended, until it is read again. */
+  /** The id of the organisation picked, now or before the app ended, until it is read. */
   unread: string | null;
-  photos: readonly DraftPhoto[];
+  /** Who reads it as whose, and who learns who published it. */
+  means: "compose.voiceMeans" | "storyWriter.voiceMeans";
+  /** Those of a post. The copy for a story is cut anew, so it is no photo posted before. */
+  photos?: readonly DraftPhoto[];
   editable: boolean;
-  onOpen: (open: boolean) => void;
+  onPick: (id: string) => void;
   onChoose: (voice: Speaker | null) => void;
-  blockRef: (view: FocusTarget | null) => void;
+  blockRef?: (view: FocusTarget | null) => void;
 }) {
   const intl = useIntl();
   const { organisations, ownPosts } = storesFor(api);
   const own = useSnapshot<ListSnapshot<Post>>(ownPosts).items;
-  const speaks = voice !== null;
+  const compares = voice !== null && photos.length > 0;
   useEffect(() => {
-    if (speaks) void ownPosts.load();
-  }, [speaks, ownPosts]);
+    if (compares) void ownPosts.load();
+  }, [compares, ownPosts]);
   const say = (id: MessageId, values?: Record<string, string>) =>
     intl.formatMessage({ id }, values);
   const posted = photos.flatMap(({ copy }, index) =>
@@ -68,15 +74,15 @@ export function VoiceChoice({
       needed={false}
       read={(id) => readSpeaker(api, id)}
       editable={editable}
-      onOpen={onOpen}
+      onOpen={(id) => id !== null && onPick(id)}
       onChoose={onChoose}
       testID="choose-voice"
-      blockRef={blockRef}
+      {...(blockRef && { blockRef })}
     >
       {voice !== null && (
         <View testID="meaning-voice" aria-live="polite">
           <Text variant="caption" tone="muted">
-            {say("compose.voiceMeans", { name: isolate(voice.name) })}
+            {say(means, { name: isolate(voice.name) })}
           </Text>
           {posted.length > 0 && (
             <Text variant="caption">

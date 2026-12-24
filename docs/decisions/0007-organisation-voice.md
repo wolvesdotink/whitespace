@@ -175,7 +175,7 @@ Identity section 20.6 and directory section 8.7 hold the formats and the rules. 
 | `created at` beside the hub's receipt time shows a device's clock error | The app corrects by the hub's time and rounds down to the minute, for posts and manifests. A story needs the correction most, because it must reach the hub less than 300 seconds after its `created at` |
 | The language tag | Default to the organisation's language, not the device's |
 | The way a photo was encoded can show the platform | Accept it. The app already removes the photo's metadata **[text]** |
-| The same photo on a member's own profile has the same content id | The app warns when it knows. The hub cannot prevent it |
+| The same photo on a member's own profile has the same content id | The app warns when it knows, of a photo and not yet of a video or a sound. The hub cannot prevent it |
 | A manifest can name a member's own storage node | Refuse it. The organisation has its own upload target |
 | Only one visible member may publish | Accept it. The app says so to the member |
 
@@ -225,7 +225,7 @@ Built in step 8:
 - The member who published reads the statement about a removal of that post at `GET /moderation/statements?organisation=…`, and the post at `GET /posts/withheld/{post_id}`, while they are a member. They do not complain. No other member below admin learns that there is a statement.
 - A post counts for the budget of the member and of the organisation. A deletion counts for the member alone, so that a flood keeps nobody from taking posts down.
 
-Step 18 names the organisation as the account of the post and shows owners and admins who published it. **Built** in the app: the choice of who a post is from, with the sentence of who learns that the member published it, behind `EXPO_PUBLIC_VOICES`. The device gets the current voice key from the hub for each post. After a `wrong_signer` it asks once more and signs again, but not a post whose first copy may have arrived, which would be a second one. Lists, posts and the story viewer name an organisation by its public page. That read is signed, so on the page of a single post it tells the hub who opened it. **`VoicesOpen` stays off until** the hub answers the public part of the page without a signature, as it answers a profile. Rejected: the name in every answer with a post, for which every read of posts would ask the organisations module.
+Step 18 names the organisation as the account of the post and shows owners and admins who published it. **Built** in the app: the choice of who a post is from, with the sentence of who learns that the member published it, behind `EXPO_PUBLIC_VOICES`. The device gets the current voice key from the hub for each post. After a `wrong_signer` it asks once more and signs again, but not a post whose first copy may have arrived, which would be a second one. Lists, posts and the story viewer name an organisation by its public page, to people who are signed in. That read is signed, so in Explore and on the page of a single post it tells the hub who reads. **`VoicesOpen` stays off until** the hub answers the public part of the page without a signature, as it answers a profile. Rejected: the name in every answer with a post, for which every read of posts would ask the organisations module.
 
 The hub knows no language of an organisation, so the app takes that of its newest post. Rejected: a field for it on the page, which an owner would have to fill in and keep right for the sake of a default.
 
@@ -236,6 +236,7 @@ Built in step 9, as posts are, with these differences:
 - Nobody is served a story of an organisation whose page is not public. Rejected: showing it to the members, as section 3 says for posts, because the read would need a signature and the story ends within a day.
 - `GET /stories/{story_id}/publisher` answers until the story ends or is deleted, and the member's export names the story for as long. For a story that a moderator removed, owners and admins read who published it for as long as its case keeps the story, since they decide whether to complain. Nothing of who published stays after that.
 - The member who published has no read of a removed story as `GET /posts/withheld/{post_id}` is for a post, only the statement.
+- Step 18, **built** in the app behind the same switch: the choice above a story, made anew for each. The photos of a story are not compared with the member's posts: the copy for a story is cut anew, so its bytes differ.
 - Editors, admins and owners read how often a story was viewed, as question 9 recommends, and nobody reads who viewed it.
 
 ### Reading and acting for an organisation

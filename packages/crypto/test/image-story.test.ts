@@ -7,12 +7,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApiClient } from "@whitespace/api-client";
 import {
+  fromBase64,
+  fromHex,
   type ImageStoryOptions,
   loadCrypto,
   type MediaStoryResult,
   publishImageStory,
   publishVideoStory,
   type Session,
+  toHex,
   unixSeconds,
   type VideoStoryOptions,
   type WhitespaceCrypto,
@@ -366,4 +369,76 @@ test("a value of another image or device key is ignored", async () => {
     expect((await publish(world, { ...over, resumable: lost })).kind).toBe("published");
     expect(world.sent(PUBLISH)[1]?.url).not.toBe(world.sent(PUBLISH)[0]?.url);
   }
+});
+
+describe("a story by an organisation", () => {
+  const organisation = "0e".repeat(16);
+  /** A device to which the hub shares another voice key at each question, with the hub's time. */
+  const speaking = (world: World) => {
+    const keyIds: string[] = [];
+    const voice = async () => {
+      const key = crypto.generateVoiceKey(fromHex(organisation));
+      keyIds.push(toHex(key.keyId));
+      return { session: key.session(session), createdAt: unixSeconds(world.now - 40) };
+    };
+    return { keyIds, over: { organisation, voice } };
+  };
+  /** The key and the time that each signed value names. */
+  const signed = (world: World, match: string, field: "manifest" | "story") =>
+    world.sent(match).map(({ body }) => {
+      const sent: Record<string, string> = JSON.parse(new TextDecoder().decode(body ?? undefined));
+      return toHex(fromBase64(sent[field] ?? ""));
+    });
+
+  test("is signed by its key at the hub's time, and its account takes the upload", async () => {
+    const world = new StoryWorld(START);
+    const { keyIds, over } = speaking(world);
+    expect((await publish(world, over)).kind).toBe("published");
+    expect(keyIds).toHaveLength(1);
+    const [manifest] = signed(world, REGISTER, "manifest");
+    const [story] = signed(world, PUBLISH, "story");
+    for (const envelope of [manifest, story]) {
+      expect(envelope).toContain(keyIds[0]);
+      expect(envelope).toContain(organisation);
+      expect(envelope).toContain((START - 40).toString(16).padStart(16, "0"));
+    }
+    const media = world.requests.filter(({ url }) => url.startsWith("/media/"));
+    expect(media).toHaveLength(2);
+    for (const { url } of media) expect(url).toContain(`?organisation=${organisation}`);
+  });
+
+  test.each([REGISTER, PUBLISH])(
+    "after a key that ended, %s goes again with the one that took its place",
+    async (match) => {
+      const world = new StoryWorld(START);
+      const { keyIds, over } = speaking(world);
+      world.once(match, () => problem(403, "wrong_signer"));
+      expect((await publish(world, over)).kind).toBe("published");
+      expect(signed(world, REGISTER, "manifest").at(-1)).toContain(keyIds[1]);
+      expect(signed(world, PUBLISH, "story").at(-1)).toContain(keyIds[1]);
+      expect(world.sent(UPLOAD)).toHaveLength(1);
+    },
+  );
+
+  test("goes on with a new key over a manifest of its own", async () => {
+    const world = new StoryWorld(START);
+    const { keyIds, over } = speaking(world);
+    world.once(REGISTER, () => problem(409, "scan_pending"));
+    const checked = await publish(world, over);
+    const next = await publish(world, { ...over, resumable: resumable(checked) });
+    expect(next.kind).toBe("published");
+    expect(signed(world, REGISTER, "manifest").at(-1)).toContain(keyIds[1]);
+    expect(world.sent(UPLOAD)).toHaveLength(1);
+  });
+
+  test("a key that the hub refuses twice, or that the device lacks, stops it", async () => {
+    const twice = new StoryWorld(START);
+    for (let i = 0; i < 2; i += 1) twice.once(PUBLISH, () => problem(403, "wrong_signer"));
+    const refused = await publish(twice, speaking(twice).over);
+    const none = await publish(new StoryWorld(START), { organisation, voice: async () => null });
+    for (const result of [refused, none]) {
+      expect(outcome(result)).toBe("voice_key_ended");
+      expect(resumable(result).story).toBeNull();
+    }
+  });
 });

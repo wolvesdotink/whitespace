@@ -95,7 +95,7 @@ export function PageChoice({
     needed: stands,
     read,
     editable,
-    onOpen,
+    onOpen: (id: string | null) => onOpen(id !== null),
     onChoose,
     testID: `choose-${kind}`,
     ...(blockRef && { blockRef }),

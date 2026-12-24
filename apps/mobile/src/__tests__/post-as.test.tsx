@@ -83,6 +83,7 @@ const sent = ({ memory }: Awaited<ReturnType<typeof open>>) =>
 it("is by the organisation, on its page alone and in its language, once the composer said who sees who published it", async () => {
   const opened = await open();
   await write();
+  opened.draft.setLanguage("de");
   expect(screen.getByRole("button", { name: en["places.changeOrganisation"] })).toBeOnTheScreen();
   await choose("Studio North");
   expect(await screen.findByTestId("meaning-voice")).toHaveTextContent(
@@ -91,6 +92,7 @@ it("is by the organisation, on its page alone and in its language, once the comp
   expect(screen.queryByRole("button", { name: en["places.changeOrganisation"] })).toBeNull();
   expect(screen.getByText(/Language: French/)).toBeOnTheScreen();
   expect(sent(opened)).toEqual([]);
+  expect(opened.memory.count(`GET /organisations/${NORTH}`)).toBe(1);
   await press(POST_AS);
   expect(await screen.findByText("page of the organisation")).toBeOnTheScreen();
   expect(sent(opened)).toEqual([`PUT /posts/post-1 by ${NORTH}`]);
@@ -161,7 +163,7 @@ it("stays a draft for the organisation after the hub refused the key of this dev
 
 it("comes back after the phone ended the app for the same organisation, and goes out only once that is read", async () => {
   const kept = storedWords(memoryStorage()).of(OWN);
-  kept.write({ post: { ...NO_WORDS, text: "Dusk", voice: NORTH } });
+  kept.write({ post: { ...NO_WORDS, text: "Dusk", language: "de", voice: NORTH } });
   const opened = await open({ kept, problem: { kind: "unreachable" } });
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: en["compose.post"] })).toBeDisabled();
@@ -171,6 +173,17 @@ it("comes back after the phone ended the app for the same organisation, and goes
   await press(POST_AS);
   expect(await screen.findByText("page of the organisation")).toBeOnTheScreen();
   expect(sent(opened)).toEqual([`PUT /posts/post-1 by ${NORTH}`]);
+  // The language they chose, not that of the organisation's posts.
+  expect(opened.memory.prepared.at(-1)?.language).toBe("de");
+});
+
+it("is kept for the organisation that was picked and could not be read, not as the person's own", async () => {
+  const kept = storedWords(memoryStorage()).of(OWN);
+  await open({ kept, problem: { kind: "unreachable" } });
+  await write();
+  await choose("Studio North");
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(kept.read()?.["post"]).toMatchObject({ text: "Dawn", voice: NORTH });
 });
 
 it("names the photo that the person already posted as themselves", async () => {

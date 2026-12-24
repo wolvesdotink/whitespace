@@ -8,18 +8,23 @@ import {
   loadCrypto,
   MemorySecretStore,
   OrganisationKeys,
+  preparePost,
+  publishPost,
   type SecretStore,
+  systemClock,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { type Account, clientOf, withSecondDevice } from "./accounts.ts";
+import { Drafts } from "./drafts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
+import { png } from "./png.ts";
 
 let crypto: WhitespaceCrypto;
 let hub: TestHub;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
-  hub = await startHub({ env: { WS_TEST_HUB_VOICES: "yes" } });
+  hub = await startHub({ env: { WS_TEST_HUB_VOICES: "yes", WS_TEST_HUB_PROVES_WEBSITES: "yes" } });
 });
 
 afterAll(stopAllHubs);
@@ -27,6 +32,7 @@ afterAll(stopAllHubs);
 interface Person {
   readonly account: string;
   readonly code: string;
+  readonly session: Account["session"];
   readonly client: Account["client"];
   readonly store: SecretStore;
   /** The keys as a start of the app finds them, on the first device or the second. */
@@ -43,6 +49,7 @@ async function person(): Promise<Person> {
   return {
     account: accountText,
     code: compareCode(crypto, rootKey),
+    session: first.session,
     client: first.client,
     store,
     keys: (fetch, { session } = first, kept = store) =>
@@ -173,6 +180,59 @@ test("a member's device gets the key once an owner compared the code, and others
   expect([await keys.holdsRootKey(), await editor.keys().holdsRootKey()]).toEqual([true, false]);
   expect(await keys.holdsRootKey(org)).toBe(true);
   expect(await keys.holdsRootKey("0".repeat(32))).toBe(false);
+}, 60_000);
+
+test("an editor's device publishes a photo with the voice of the organisation", async () => {
+  const [owner, editor] = [await person(), await person()];
+  const org = await organisation(owner, editor, "editor");
+  // Only an organisation with a public page publishes.
+  const path = { id: org };
+  const legal_notice = { entity: "North", address: "1 Hill Road", contact: "mail@north.example" };
+  const website = `https://n${org.slice(0, 8)}.example`;
+  done(await owner.client.put("/organisations/{id}/legal-notice", { path, body: legal_notice }));
+  done(await owner.client.put("/organisations/{id}/website", { path, body: { website } }));
+  const keys = owner.keys();
+  await keys.setUp(org);
+  await keys.confirm(org, editor.account, editor.code, "voice");
+  // Their device says here which key it receives with.
+  await editor.keys().receive(org);
+  const devices = (await keys.members(org)).flatMap((member) => member.devices);
+  expect(await keys.share(org, "voice", devices)).toBe("shared");
+
+  const bytes = png(16, 16, 91);
+  const image = {
+    contentId: crypto.contentId(bytes),
+    size: bytes.length,
+    mediaType: "image/png",
+    width: 16,
+    height: 16,
+    aspectRatio: 1,
+    altText: "A square.",
+  } as const;
+  const draft = preparePost(crypto, {
+    organisation: org,
+    blocks: [
+      { kind: "text", text: "North opens." },
+      { kind: "image", image },
+    ],
+    language: "en",
+  });
+  if (!draft.ok) throw new Error(draft.fault.code);
+  const drafts = new Drafts();
+  const result = await publishPost({
+    crypto,
+    session: editor.session,
+    client: editor.client,
+    voice: (id) => editor.keys().voice(id),
+    clock: systemClock,
+    pending: drafts.put(draft.pending),
+    bytes: async () => bytes,
+    save: drafts.save,
+  });
+  expect(result).toMatchObject({ kind: "published" });
+  const read = { path: { account: org } };
+  const { posts } = done(await owner.client.get("/posts/by-account/{account}", read));
+  expect(posts).toHaveLength(1);
 }, 60_000);
 
 test("somebody who left and came back is confirmed anew", async () => {

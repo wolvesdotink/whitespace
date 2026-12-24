@@ -54,11 +54,12 @@ export function PagePick<E extends Entry<string>, T extends { readonly name: str
   read: (id: string) => Promise<Outcome<T>>;
   editable: boolean;
   /**
-   * Hears whether a pick is open: until its page is chosen, or another
+   * Hears the page of an open pick, or null: until it is chosen, or another
    * choice is made, `page` is not what the person asked for. A pick that
-   * failed or was refused stays open.
+   * failed or was refused stays open. One kept as `unread` meanwhile is not
+   * read twice.
    */
-  onOpen: (open: boolean) => void;
+  onOpen: (id: string | null) => void;
   onChoose: (page: T | null) => void;
   testID: string;
   blockRef?: (view: FocusTarget | null) => void;
@@ -84,18 +85,18 @@ export function PagePick<E extends Entry<string>, T extends { readonly name: str
     const own = picks.current;
     last.current = id;
     setPicked(id === null ? null : "reading");
-    onOpen(id !== null);
+    onOpen(id);
     if (id === null) return onChoose(null);
     const answer = await read(id);
     if (own !== picks.current) return;
     if (!answer.ok) return setPicked(answer.problem);
     setPicked(null);
-    onOpen(false);
+    onOpen(null);
     onChoose(answer.value);
   };
   const readAgain = useEffectEvent((id: string) => void pick(id));
   useEffect(() => {
-    if (unread !== null) readAgain(unread);
+    if (unread !== null && unread !== last.current) readAgain(unread);
   }, [unread]);
 
   const failed = first.kind === "error" ? first : more.kind === "error" ? more : null;

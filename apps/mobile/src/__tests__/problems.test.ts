@@ -186,6 +186,9 @@ describe("publishing a story", () => {
     [429, "rate_limited", { kind: "rate_limited" }],
     [503, "busy", { kind: "server" }],
     [503, "hub_key_unusable", { kind: "server" }],
+    [403, "wrong_account", { kind: "voice", why: "role" }],
+    [404, "organisation_not_found", { kind: "voice", why: "role" }],
+    [409, "page_not_public", { kind: "voice", why: "not_public" }],
     [409, "story_deleted", { kind: "refused" }],
     [422, "lasting_manifest", { kind: "refused" }],
     [403, "bad_signature", { kind: "refused" }],
@@ -220,6 +223,8 @@ describe("publishing a photo story", () => {
     ["device_paused", { kind: "device_paused" }],
     ["bytes_altered", { kind: "bytes_altered" }],
     ["unknown_source", { kind: "unexpected" }],
+    ["voice_key_ended", { kind: "voice", why: "key" }],
+    ["page_not_public", { kind: "voice", why: "not_public" }],
   ])("reads the refusal %s to a sentence about a story", (code, expected) => {
     const found = problemOfMediaStory(code, false, "photo");
     expect(found).toEqual(expected);

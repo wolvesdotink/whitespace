@@ -5,6 +5,7 @@
 // language, the advertising label, what a retry needs, and the requests that publish the story.
 
 import type { MediaStoryResumable, PublishProgress, SignedStory } from "@whitespace/crypto";
+import type { Speaker } from "../compose/voices";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { PickedRecording } from "../recordings/prepare";
 import type { AccountApi, MediaStoryOutcome } from "../session/controller";
@@ -15,7 +16,9 @@ import {
   type DraftClock,
   type PickRefusal,
   type Publishing,
+  picking,
   platformClock,
+  speaking,
 } from "./draft";
 import { KeptWords } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
@@ -45,6 +48,10 @@ type Shared = {
   readonly language: string | null | undefined;
   /** Whether the story says it is advertising. The person says so anew for each story. */
   readonly paidPartnership: boolean;
+  /** The organisation it is by, or `null` for the person. They choose it anew for each story. */
+  readonly voice: Speaker | null;
+  /** The id of the one picked, now or before the app ended. Until it is read and set, nothing is published. */
+  readonly unreadVoice: string | null;
   /**
    * The last story sent may be published: a send of it ended without an
    * answer, and no answer since said the hub does not hold it. With a
@@ -99,6 +106,8 @@ const EMPTY: TextStory = {
   text: "",
   language: undefined,
   paidPartnership: false,
+  voice: null,
+  unreadVoice: null,
   status: OPEN,
   kept: null,
   unanswered: false,
@@ -139,15 +148,17 @@ export function makingOf(draft: StoryDraft): boolean {
 }
 
 /** The draft with its photo or its video gone: the text as the person left it. */
-function withoutMedia({ text, language, paidPartnership, unanswered }: MediaStory): TextStory {
-  return { ...EMPTY, text, language, paidPartnership, unanswered };
+function withoutMedia(draft: MediaStory): TextStory {
+  const { text, language, paidPartnership, voice, unreadVoice, unanswered } = draft;
+  return { ...EMPTY, text, language, paidPartnership, voice, unreadVoice, unanswered };
 }
 
 /**
  * Whether the signed story is kept for the next press. It is dropped only
  * after a refusal that holds for these bytes whatever the hub holds: its
  * text rules, a story signed too long ago or ahead of the hub's clock, a
- * deleted account, a device the hub no longer accepts. After anything
+ * deleted account, a device or a voice key the hub no longer accepts, a page
+ * of an organisation that is not public. After anything
  * else it is kept, also after a refusal of the request alone, such as a
  * clock the hub refuses: an earlier try may have reached the hub, and
  * signing anew would then make a second story.
@@ -164,6 +175,9 @@ function keepsStory(problem: Problem): boolean {
     case "account_deleted":
     case "device_not_accepted":
       return false;
+    case "voice":
+      // The hub asks for the role before it looks for an earlier copy.
+      return problem.why === "role";
     default:
       return true;
   }
@@ -228,8 +242,8 @@ export class StoryDraftStore {
     this.#announcer = announcer;
     this.#clock = clock;
     this.#kept = kept;
-    const { text, language, paidPartnership } = kept.read("story");
-    this.#draft = { ...EMPTY, text, language, paidPartnership };
+    const { text, language, paidPartnership, voice: unreadVoice = null } = kept.read("story");
+    this.#draft = { ...EMPTY, text, language, paidPartnership, unreadVoice };
     const show = (recording: DraftRecording) => {
       const draft = this.#draft;
       if (draft.kind === "video") this.#set({ ...draft, recording });
@@ -262,7 +276,8 @@ export class StoryDraftStore {
     const { kind } = status;
     const sent = unanswered || kind === "sending" ? "maybe" : kind === "waiting" ? "no" : null;
     const photos = next.kind === "photo" ? 1 : 0;
-    this.#kept.keep("story", { text, language, paidPartnership, photos, sent });
+    const voice = next.voice?.id ?? next.unreadVoice;
+    this.#kept.keep("story", { text, language, paidPartnership, voice, photos, sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -299,6 +314,16 @@ export class StoryDraftStore {
 
   setPaidPartnership(paidPartnership: boolean): void {
     if (this.#open()) this.#edit({ ...this.#draft, paidPartnership });
+  }
+
+  /** Whom the story is to be by, as `DraftStore.pickVoice`. */
+  pickVoice(id: string): void {
+    if (this.#open()) this.#edit({ ...this.#draft, ...picking(this.#draft, id) });
+  }
+
+  /** Whom the story is by. */
+  setVoice(voice: Speaker | null): void {
+    if (this.#open()) this.#edit({ ...this.#draft, ...speaking(this.#draft, voice) });
   }
 
   /** The description of the photo or of the video. */
@@ -403,7 +428,7 @@ export class StoryDraftStore {
    */
   async publish(language: string | null, published: { set(): void }): Promise<boolean> {
     const draft = this.#draft;
-    if (!this.#open() || makingOf(draft)) return false;
+    if (!this.#open() || makingOf(draft) || draft.unreadVoice !== null) return false;
     const took =
       draft.kind === "text"
         ? await this.#publishText(draft, language)
@@ -417,8 +442,11 @@ export class StoryDraftStore {
   async #publishText(draft: TextStory, language: string | null): Promise<boolean> {
     let story = draft.kept;
     let mayHold = draft.unanswered;
+    const by = draft.voice?.id ?? null;
+    this.#set({ ...draft, status: SENDING });
     if (story === null) {
-      const signed = this.#api.signStory(draft.text, language, draft.paidPartnership);
+      const signed = await this.#api.signStory(draft.text, language, draft.paidPartnership, by);
+      if (this.#stop.signal.aborted) return false;
       if (!signed.ok) {
         return this.#fail({ ...draft, kept: null, unanswered: mayHold }, signed.problem);
       }
@@ -426,11 +454,14 @@ export class StoryDraftStore {
       // The person read the sentence about a second story and pressed.
       mayHold = false;
     }
-    this.#set({ ...draft, status: SENDING });
-    const answer = await this.#api.publishStory(story, this.#stop.signal);
+    const answer = await this.#api.publishStory(story, by, this.#stop.signal);
     if (this.#stop.signal.aborted) return false;
     if (!answer.ok) {
       const { problem } = answer;
+      if (problem.kind === "voice" && problem.why === "key" && draft.kept !== null) {
+        // The key ended since it was signed, so the hub never published it.
+        return this.#publishText({ ...draft, kept: null, unanswered: false }, language);
+      }
       const kept = keepsStory(problem) ? story : null;
       mayHold = kept !== null && (mayHold || unanswered(problem));
       return this.#fail({ ...draft, kept, unanswered: mayHold }, problem);
@@ -472,8 +503,14 @@ export class StoryDraftStore {
           return false;
         case "published":
           this.#release(draft);
-          // The text was not published, so it stays. The label was the photo's or the video's.
-          this.#set({ ...withoutMedia(draft), paidPartnership: false, unanswered: false });
+          // The text was not published, so it stays. The label and the author were
+          // the photo's or the video's.
+          this.#set({
+            ...withoutMedia(draft),
+            ...(draft.voice !== null && { voice: null, language: undefined }),
+            paidPartnership: false,
+            unanswered: false,
+          });
           return true;
         case "refused": {
           const { problem } = answer;
@@ -514,8 +551,9 @@ export class StoryDraftStore {
     signal: AbortSignal,
     onProgress: (progress: PublishProgress) => void,
   ): Promise<MediaStoryOutcome> {
-    const { paidPartnership, resumable } = draft;
-    const run = { language, paidPartnership, resumable, signal, onProgress };
+    const { paidPartnership, voice, resumable } = draft;
+    const organisation = voice?.id ?? null;
+    const run = { language, paidPartnership, organisation, resumable, signal, onProgress };
     if (draft.kind === "photo") {
       const { photo, altText } = draft;
       return this.#api.publishImageStory({ ...run, photo, altText });

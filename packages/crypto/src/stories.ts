@@ -31,6 +31,7 @@ import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import { headerSize, withinScanLimit } from "./imageHeader.ts";
 import {
+  Author,
   type GrantProvider,
   type Halt,
   hubHalt,
@@ -314,7 +315,7 @@ const MAX_SKEW = 300;
 export interface MediaStoryResumable {
   /** Of each original, hex, joined. A value of other files is ignored. */
   readonly contentId: string;
-  /** The device key that signs, hex. A value of another key is ignored. */
+  /** The device key that signs or the organisation it is by, hex. A value of another one is ignored. */
   readonly signer: string;
   /** By the content id of each original, hex. */
   readonly uploads: Readonly<Record<string, UploadState>>;
@@ -324,6 +325,8 @@ export interface MediaStoryResumable {
     readonly id: string;
     readonly envelope: string;
     readonly registered: boolean;
+    /** The key that signed it, hex: a story goes out only over a manifest of its own key. */
+    readonly signer: string;
   } | null;
   /**
    * The signed story, until an answer proves that the hub did not publish
@@ -353,8 +356,10 @@ export type MediaStoryResult =
 interface MediaStoryOptions
   extends Pick<
     PublishOptions,
-    "crypto" | "session" | "client" | "fetch" | "clock" | "signal" | "onProgress"
+    "crypto" | "session" | "client" | "fetch" | "clock" | "voice" | "signal" | "onProgress"
   > {
+  /** The organisation it is by, which `voice` answers for, or `null` for the person. */
+  readonly organisation?: string | null;
   readonly language?: string;
   readonly paidPartnership?: boolean;
   /** What the call before returned. Its signed story, if set, goes out as it is. */
@@ -390,8 +395,13 @@ interface StoryMedia {
     readonly width: number;
     readonly height: number;
   };
-  readonly manifest: (provider: Uint8Array, createdAt: UnixSeconds) => SignedManifest;
+  readonly manifest: (
+    session: Session,
+    provider: Uint8Array,
+    createdAt: UnixSeconds,
+  ) => SignedManifest;
   readonly story: (
+    session: Session,
     manifest: Uint8Array,
     options: Parameters<Session["signImageStory"]>[2],
   ) => SignedStory;
@@ -404,7 +414,7 @@ interface StoryMedia {
  * ("Stories") states the time rule and what a retry sends again.
  */
 export async function publishImageStory(options: ImageStoryOptions): Promise<MediaStoryResult> {
-  const { session, image } = options;
+  const { image } = options;
   const original = { ...image, contentId: toHex(image.contentId) };
   return publishMedia(options, {
     block: { kind: "image", image },
@@ -412,14 +422,14 @@ export async function publishImageStory(options: ImageStoryOptions): Promise<Med
     bytes: options.bytes,
     originals: [original],
     picture: original,
-    manifest: (...at) => session.signStoryManifest(image, ...at),
-    story: (...named) => session.signImageStory(image, ...named),
+    manifest: (session, ...at) => session.signStoryManifest(image, ...at),
+    story: (session, ...named) => session.signImageStory(image, ...named),
   });
 }
 
 /** Publishes a video story with its poster, as `publishImageStory` does an image story. */
 export async function publishVideoStory(options: VideoStoryOptions): Promise<MediaStoryResult> {
-  const { session, video } = options;
+  const { video } = options;
   const { size, width, height, posterSize } = video;
   const poster = { contentId: toHex(video.poster), mediaType: "image/jpeg" };
   return publishMedia(options, {
@@ -432,8 +442,8 @@ export async function publishVideoStory(options: VideoStoryOptions): Promise<Med
       { ...poster, size: posterSize },
     ],
     picture: { ...poster, width, height },
-    manifest: (...at) => session.signVideoStoryManifest(video, ...at),
-    story: (...named) => session.signVideoStory(video, ...named),
+    manifest: (session, ...at) => session.signVideoStoryManifest(video, ...at),
+    story: (session, ...named) => session.signVideoStory(video, ...named),
   });
 }
 
@@ -441,10 +451,24 @@ async function publishMedia(
   options: MediaStoryOptions,
   media: StoryMedia,
 ): Promise<MediaStoryResult> {
-  const { crypto, session, client, clock, language, paidPartnership, signal, onProgress } = options;
+  const author = new Author(options, options.organisation ?? null);
+  try {
+    return await runMedia(options, media, author);
+  } finally {
+    author.dispose();
+  }
+}
+
+async function runMedia(
+  options: MediaStoryOptions,
+  media: StoryMedia,
+  author: Author,
+): Promise<MediaStoryResult> {
+  const { crypto, client, clock, language, paidPartnership, signal, onProgress } = options;
+  const organisation = options.organisation ?? null;
   const { originals, picture } = media;
   const contentId = originals.map((original) => original.contentId).join("");
-  const signer = toHex(session.deviceKeyId);
+  const signer = organisation ?? toHex(options.session.deviceKeyId);
   const earlier = options.resumable;
   const uploads = Object.freeze(
     Object.fromEntries(
@@ -476,10 +500,17 @@ async function publishMedia(
     set({ manifest: null, story: null });
     if (renewed) return end(refused("expired"));
     renewed = true;
+    // The voice names the time to sign, which passed with it.
+    author.dispose();
     return null;
   };
   /** After a failed registration or publication: null to go on from the new state. */
   const failed = (error: ApiError): MediaStoryResult | null => {
+    // The hub answers a story it published before its key ended with the record.
+    if (author.lostKey(error)) {
+      set({ manifest: null, story: null });
+      return null;
+    }
     const named = lostOriginals(error);
     const lost = Object.entries(uploads).filter(([id]) => named.includes(id));
     if (lost.length > 0 && !uploadedAgain) {
@@ -555,14 +586,17 @@ async function publishMedia(
     let manifest = state.manifest;
     if (manifest === null) {
       if (state.provider === null) return end(refused("unexpected"));
-      const signed = media.manifest(fromHex(state.provider.id), clock());
+      const by = await author.signer();
+      if ("kind" in by) return end(by);
+      const signed = media.manifest(by.session, fromHex(state.provider.id), by.createdAt);
       const envelope = toBase64Url(signed.envelope);
-      manifest = { id: signed.manifestIdText, envelope, registered: false };
+      const key = toHex(by.session.deviceKeyId);
+      manifest = { id: signed.manifestIdText, envelope, registered: false, signer: key };
       set({ manifest });
     }
     if (!manifest.registered) {
       report("registering");
-      const answer = await registerManifest(client, manifest, signal);
+      const answer = await registerManifest(client, { ...manifest, organisation }, signal);
       if (!answer.ok) {
         const result = failed(answer.error);
         if (result !== null) return result;
@@ -572,9 +606,15 @@ async function publishMedia(
     }
     let story = state.story;
     if (story === null) {
-      const createdAt = clock();
+      const by = await author.signer();
+      if ("kind" in by) return end(by);
+      if (manifest.signer !== toHex(by.session.deviceKeyId)) {
+        set({ manifest: null });
+        continue;
+      }
+      const { createdAt } = by;
       try {
-        const signed = media.story(fromBase64(manifest.envelope), {
+        const signed = media.story(by.session, fromBase64(manifest.envelope), {
           ...(language !== undefined && { language }),
           ...(paidPartnership !== undefined && { paidPartnership }),
           createdAt,

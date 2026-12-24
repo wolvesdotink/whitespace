@@ -697,8 +697,13 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         if (error.status === 422 && isPostTextCode(code)) return { kind: "post_text", code };
         if (error.status === 409 && code === "post_deleted") return { kind: "post_deleted" };
       }
-      if (context === "story" && error.status === 422 && isPostTextCode(code)) {
-        return { kind: "story_text", code };
+      if (context === "story") {
+        if (error.status === 422 && isPostTextCode(code)) return { kind: "story_text", code };
+        // The person may not publish for the organisation any more.
+        if (code === "wrong_account" || code === "organisation_not_found") {
+          return { kind: "voice", why: "role" };
+        }
+        if (code === "page_not_public") return { kind: "voice", why: "not_public" };
       }
       if (context === "comment" || context === "story") {
         // A comment and a story are signed twice, as a post is.
