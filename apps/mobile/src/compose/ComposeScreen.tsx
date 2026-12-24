@@ -14,6 +14,8 @@ import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { usePhotoMaxHeight } from "../page/PostImages";
 import { PUBLISH_SHORT_SIDE } from "../photos/plan";
+import { PageChoice } from "../places/PageChoice";
+import { hidesElsewhere, PAGE_KINDS } from "../places/pages";
 import { MAX_SECONDS, type RecordingUse } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { messageOf, postTextMessage } from "../session/problems";
@@ -191,7 +193,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
-  // "advertising" for the block of that choice,
+  // "advertising", "organisation" and "project" for the blocks of those choices,
   // "add", "addRecording", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
   // sentence above its buttons, and "<photo key>:<control>", with
@@ -266,7 +268,10 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Until the person chooses, the post carries the device's first language.
   const language = state.language === undefined ? (offered[0] ?? null) : state.language;
   const room = roomOf(state.text);
-  const { publishing, photos, recording } = state;
+  const { publishing, photos, recording, pages, unread } = state;
+  // Which picks of a page are open.
+  const [pickingPage, setPickingPage] = useState({ organisation: false, project: false });
+  const hidden = hidesElsewhere(pages.project);
   const editable = publishing.kind === "open" || publishing.kind === "published";
   const making = photos.some((photo) => photo.copy.kind === "making");
   const copying = recording?.copy.kind === "making";
@@ -294,7 +299,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                 ? "compose.blocked.over"
                 : words === "title"
                   ? "compose.blocked.title"
-                  : null;
+                  : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
+                    ? "compose.blocked.pages"
+                    : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -633,6 +640,25 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
+        {PAGE_KINDS.map((kind) => (
+          <PageChoice
+            key={kind}
+            api={api}
+            kind={kind}
+            page={pages[kind]}
+            unread={unread[kind]}
+            hidden={hidden && kind === "organisation"}
+            editable={editable}
+            onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
+            onChoose={(page) => draft.setPage(kind, page)}
+            blockRef={focusRef(kind)}
+          />
+        ))}
+        {!hidden && (pages.organisation !== null || pages.project !== null) && (
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "compose.alsoProfile" })}
+          </Text>
+        )}
         {(state.refused.length > 0 || state.leftOut > 0) && (
           // Above what the post holds, where a person looks after a pick,
           // however many photos there are. One calm alert for the whole pick,

@@ -4,12 +4,16 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { ComposeScreen } from "../compose/ComposeScreen";
 import { PostPlacesScreen } from "../places/PostPlacesScreen";
 import { ProjectPostsScreen } from "../places/ProjectPostsScreen";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
-import type { AccountApi, PostPlaces } from "../session/controller";
+import type { AccountApi, Post, PostPlaces } from "../session/controller";
+import type { AccountValue } from "../session/deviceValue";
 import { storesFor } from "../state/accountStores";
+import { type Kept, NO_WORDS, storedWords } from "../state/keptWords";
 import { deferred, memoryApi, OWN, refused, textPost } from "../testing/memoryApi";
+import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../members/offered", () => ({ PROJECTS_OFFERED: true, VOICES_OFFERED: true }));
@@ -21,10 +25,15 @@ const SHIFT = "b1".repeat(16);
 const PROFILE: PostPlaces = { organisation: null, project: null, onTimeline: true };
 
 /** An own post at `places`, a verified organisation and a private project the account is in. */
-function hub(places = PROFILE) {
-  const memory = memoryApi({
-    posts: new Map([[OWN, [{ ...textPost(POST, OWN, "Dusk", 1), places }]]]),
-  });
+function hub(
+  places = PROFILE,
+  readers: Extract<Post, { kind: "text" }>["readers"] = null,
+  kept?: AccountValue<Kept>,
+) {
+  const memory = memoryApi(
+    { posts: new Map([[OWN, [{ ...textPost(POST, OWN, "Dusk", 1), places, readers }]]]) },
+    kept && { kept },
+  );
   const shared = { description: "", invitations: [] };
   const studio = {
     ...shared,
@@ -58,26 +67,33 @@ const sent = ({ memory }: ReturnType<typeof hub>) =>
 const put = (places: PostPlaces) => `PUT /posts/${POST}/pages ${JSON.stringify(places)}`;
 
 it.each([
-  [PROFILE, null],
-  [{ ...PROFILE, organisation: STUDIO }, "Attached to an organisation's page and on your profile."],
-  // A private project hides the post on the profile, and the list does not know which one is private.
-  [{ ...PROFILE, project: SHIFT }, /^In a project\.$/],
-  [{ ...PROFILE, onTimeline: false }, en["places.nowhere"]],
-])(
-  "says on the profile tab where a post at %j shows, and leads to the choice",
-  async (at, said) => {
-    const { api } = hub(at).memory;
+  [PROFILE, "everyone", null, { comments: 1, likers: 1 }],
+  [
+    { ...PROFILE, organisation: STUDIO },
+    "everyone",
+    "Attached to an organisation's page and on your profile.",
+    { comments: 1, likers: 1 },
+  ],
+  // A private project hides the post on the profile. Its members can like it.
+  [
+    { ...PROFILE, project: SHIFT },
+    "project",
+    "In a project. Only its members see the post.",
+    { comments: 0, likers: 1 },
+  ],
+  [{ ...PROFILE, onTimeline: false }, null, en["places.nowhere"], { comments: 0, likers: 0 }],
+] as const)(
+  "says on the profile tab where a post at %j shows and that %s reads it, and leads to the choice",
+  async (at, readers, said, under) => {
+    const { api } = hub(at, readers).memory;
     await renderScreens(api, { index: () => <OwnProfileScreen api={api} /> });
     await press(en["postMenu.label"]);
     expect(screen.getByRole("link", { name: en["places.title"] })).toBeOnTheScreen();
     const line = screen.queryByTestId("post-places");
     if (said === null) expect(line).toBeNull();
     else expect(line).toHaveTextContent(said);
-    // The hub serves nothing under a post that nobody else reads.
-    for (const under of ["likers.open", "comments.open"] as const)
-      expect(screen.queryAllByRole("link", { name: en[under] })).toHaveLength(
-        said === en["places.nowhere"] ? 0 : 1,
-      );
+    for (const kind of ["comments", "likers"] as const)
+      expect(screen.queryAllByRole("link", { name: en[`${kind}.open`] })).toHaveLength(under[kind]);
   },
 );
 
@@ -177,7 +193,11 @@ it("saves nothing while a picked page is still being read", async () => {
   await press(en["places.changeProject"]);
   await press("Night Shift");
   expect(screen.getByRole("button", { name: en["places.save"] })).toBeDisabled();
+  // Nor what stood there before, once that failed.
   await act(async () => read.resolve(refused({ kind: "unreachable" })));
+  expect(screen.getByRole("button", { name: en["places.save"] })).toBeDisabled();
+  await press(en["places.changeProject"]);
+  await press(en["places.none"]);
   expect(screen.getByRole("button", { name: en["places.save"] })).toBeEnabled();
 });
 
@@ -261,6 +281,109 @@ it("reads again after a failed read, and says when the post is gone", async () =
   await press(en["common.tryAgain"]);
   expect(await screen.findByText(en["problem.postGone"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+describe("a new post", () => {
+  const compose = async ({ memory }: ReturnType<typeof hub>) => {
+    await renderScreens(memory.api, { index: () => <ComposeScreen api={memory.api} /> });
+    await fireEvent.changeText(screen.getByTestId("compose-text"), "Dawn");
+  };
+  const post = () => screen.getByRole("button", { name: en["compose.post"] });
+  const published = (id: string, pages: object) => `PUT /posts/${id} ${JSON.stringify(pages)}`;
+
+  it("for a private project says that its members alone see it and what follows if it opens, and names it as it is published", async () => {
+    const world = hub();
+    Object.assign(world.shift, { publicAt: null });
+    await compose(world);
+    const read = deferred<Awaited<ReturnType<AccountApi["projects"]["read"]>>>();
+    const project = await world.memory.api.projects.read(SHIFT);
+    world.memory.queue("projects.read", read.promise);
+    await press(en["places.changeProject"]);
+    await press("Night Shift");
+    expect(post()).toBeDisabled();
+    expect(screen.getByText(en["compose.blocked.pages"])).toBeOnTheScreen();
+    await act(async () => read.resolve(project));
+    expect(await meaning("project")).toHaveTextContent(
+      /Only the members.*nobody sees it anywhere else.*you hear of it 7 days before/,
+    );
+    expect(screen.queryByText(en["compose.alsoProfile"])).toBeNull();
+    await fireEvent.press(post());
+    const pages = { organisation: null, project: SHIFT, on_timeline: false };
+    await waitFor(() => expect(sent(world)).toEqual([published("post-1", pages)]));
+    // The next one is for everyone again, unless the person says so.
+    expect(storesFor(world.memory.api).draft.getSnapshot().pages.project).toBeNull();
+  });
+
+  it("does not go out for everyone after the read of a picked project failed, until that is read or none is chosen", async () => {
+    const world = hub();
+    await compose(world);
+    world.memory.queue("projects.read", refused({ kind: "unreachable" }));
+    await press(en["places.changeProject"]);
+    await press("Night Shift");
+    await screen.findByText(en["problem.unreachable"]);
+    expect(post()).toBeDisabled();
+    expect(screen.getByText(en["compose.blocked.pages"])).toBeOnTheScreen();
+    await press(en["places.changeProject"]);
+    await press(en["places.none"]);
+    expect(post()).toBeEnabled();
+    world.memory.queue("projects.read", refused({ kind: "unreachable" }));
+    await press(en["places.changeProject"]);
+    await press("Night Shift");
+    await press(en["common.tryAgain"]);
+    await meaning("project");
+    expect(post()).toBeEnabled();
+  });
+
+  it("does not go out for everyone after a picked project turned out to take no posts, until another choice is made", async () => {
+    const world = hub();
+    await compose(world);
+    await press(en["places.changeProject"]);
+    // Meanwhile it was archived, and the list of the projects says so too.
+    Object.assign(world.shift, { archived: true });
+    await press("Night Shift");
+    expect(await screen.findByText(en["places.error.member"])).toBeOnTheScreen();
+    expect(post()).toBeDisabled();
+    await act(async () => storesFor(world.memory.api).projects.refresh());
+    await press(en["places.changeProject"]);
+    expect(screen.queryByRole("button", { name: "Night Shift" })).toBeNull();
+    await press(en["places.none"]);
+    expect(post()).toBeEnabled();
+  });
+
+  it("for a public page also shows on the profile, says so, and stays a draft if the hub refuses the page", async () => {
+    const world = hub();
+    await compose(world);
+    await press(en["places.changeOrganisation"]);
+    await press("Studio North");
+    expect(await screen.findByText(en["compose.alsoProfile"])).toBeOnTheScreen();
+    world.memory.publishSteps({ kind: "refused", code: "page_not_public" });
+    await fireEvent.press(post());
+    expect(await screen.findByText(en["compose.error.notPublic"])).toBeOnTheScreen();
+    await fireEvent.press(post());
+    const pages = { organisation: STUDIO, project: null, on_timeline: true };
+    await waitFor(() =>
+      expect(sent(world)).toEqual([published("post-1", pages), published("post-2", pages)]),
+    );
+  });
+
+  it("comes back after the phone ended the app for the same project, and goes out only once that is read", async () => {
+    const kept = storedWords(memoryStorage()).of(OWN);
+    const pages = { organisation: null, project: SHIFT };
+    kept.write({ post: { ...NO_WORDS, text: "Dusk", pages } });
+    const world = hub(PROFILE, null, kept);
+    world.memory.queue("projects.read", refused({ kind: "unreachable" }));
+    await compose(world);
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(post()).toBeDisabled();
+    world.shift.members = [];
+    await press(en["common.tryAgain"]);
+    expect(await screen.findByText(en["places.error.member"])).toBeOnTheScreen();
+    expect(post()).toBeDisabled();
+    expect(await storesFor(world.memory.api).draft.publish("en")).toBe(false);
+    await press(en["places.changeProject"]);
+    await press(en["places.none"]);
+    expect(post()).toBeEnabled();
+  });
 });
 
 describe("the own posts in a project", () => {

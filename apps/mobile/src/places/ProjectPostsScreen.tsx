@@ -72,7 +72,9 @@ function Posts({
     const takeOut = async () => {
       const answer = await api.placePost(post.id, places);
       if (!answer.ok) return answer;
-      ownPosts.update(post.id, (now) => (now.kind === "text" ? { ...now, places } : now));
+      ownPosts.update(post.id, (now) =>
+        now.kind === "text" ? { ...now, places, readers: null } : now,
+      );
       // The focused menu left with its post.
       focus(start.current);
       announcer.say("projectPosts.takenOut");

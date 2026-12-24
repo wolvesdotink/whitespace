@@ -7,7 +7,7 @@
 import * as core from "@whitespace/crypto";
 import { loadCrypto, type PostBlock, ViewerState, type WhitespaceCrypto } from "@whitespace/crypto";
 import { readReportsPage } from "../reports/reports";
-import { OWN_COMMENTS_PAGES, type SessionState } from "../session/controller";
+import { OWN_COMMENTS_PAGES, type PostPlaces, type SessionState } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { readStatementsPage } from "../statements/read";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
@@ -336,13 +336,35 @@ describe("where an own post shows", () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
     const page = signedPage();
-    const posts = page.posts.map((post) => ({ ...post, organisation: B, on_timeline: false }));
+    const at = { organisation: B, on_timeline: false, readers: "author" as const };
+    const posts = page.posts.map((post) => ({ ...post, ...at }));
     hub.pages.set("feed", { ...page, posts });
     expect(await api.readFeed(null)).toMatchObject({
       value: {
-        posts: [{ kind: "text", places: { organisation: B, project: null, onTimeline: false } }],
+        posts: [
+          {
+            kind: "text",
+            places: { organisation: B, project: null, onTimeline: false },
+            readers: "author",
+          },
+        ],
       },
     });
+  });
+
+  it("goes with a new post, and a post on no page names none", async () => {
+    const { api } = await signedIn();
+    const none = { language: null, paidPartnership: false, photos: [], recording: null };
+    const pagesAt = (places: PostPlaces) => {
+      const prepared = api.preparePost({ ...none, text: "Dusk", places }, null);
+      return prepared.ok && prepared.pending.pages;
+    };
+    expect(pagesAt({ organisation: null, project: B, onTimeline: false })).toEqual({
+      organisation: null,
+      project: B,
+      on_timeline: false,
+    });
+    expect(pagesAt({ organisation: null, project: null, onTimeline: true })).toBeNull();
   });
 });
 

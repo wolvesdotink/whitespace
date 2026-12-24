@@ -88,6 +88,8 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   bytes_altered: { kind: "bytes_altered" },
   delisted: { kind: "refused" },
   media_refused: { kind: "refused" },
+  page_not_found: { kind: "not_published", why: "no_member" },
+  page_not_public: { kind: "not_published", why: "not_public" },
 };
 
 function isTextCode(code: string): code is PostTextCode {

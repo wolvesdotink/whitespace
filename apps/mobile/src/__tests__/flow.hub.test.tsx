@@ -27,6 +27,7 @@ import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { nodeFetch } from "../testing/nodeFetch";
 import { confirmSignOut, typePhrase } from "../testing/phrase";
+import { ON_PROFILE } from "../testing/publish";
 import { ROUTES } from "../testing/routes";
 
 // This project runs with the native preset, which would pick
@@ -295,6 +296,7 @@ it("publishes the same signed post once, however often it is sent, and never aft
       paidPartnership: false,
       photos: [],
       recording: null,
+      places: ON_PROFILE,
     },
     null,
   );

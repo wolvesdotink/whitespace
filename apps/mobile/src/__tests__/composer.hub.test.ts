@@ -18,7 +18,7 @@ import { storesFor } from "../state/accountStores";
 import type { ImageState } from "../state/images";
 import { nodeFetch } from "../testing/nodeFetch";
 import { hasApp1, nodePhotoEncoder } from "../testing/nodePhotos";
-import { CORE_PROGRESS, publishThrough } from "../testing/publish";
+import { CORE_PROGRESS, ON_PROFILE, publishThrough } from "../testing/publish";
 
 // This project runs with the native preset, which would pick
 // environment.native.ts. The web build's file is named in full.
@@ -131,6 +131,7 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
       language: null,
       paidPartnership: false,
       recording: null,
+      places: ON_PROFILE,
       photos: [
         {
           contentId: crypto.contentIdText(WITH_LOCATION),

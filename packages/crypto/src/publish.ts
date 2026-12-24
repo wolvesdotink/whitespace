@@ -30,6 +30,7 @@ import type {
   DraftFault,
   DraftSound,
   DraftVideo,
+  NewPostBody,
   PostDraft,
   Session,
   UnixSeconds,
@@ -232,6 +233,11 @@ export interface PendingPost {
   readonly blocks: readonly PendingBlock[];
   readonly language: string | null;
   readonly paidPartnership: boolean;
+  /**
+   * Where the hub shows the post from its publication on, or null for the
+   * author's profile alone. No signature covers it.
+   */
+  readonly pages: PostPages | null;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -251,6 +257,12 @@ export interface PendingPost {
    */
   readonly retired: readonly PendingManifest[];
 }
+
+/** The pages a post shows on, as `PUT /posts/{post_id}` takes them. */
+export type PostPages = NonNullable<NewPostBody["pages"]>;
+
+/** What a person means to publish, and where. Without `pages`, on their profile alone. */
+export type PlacedDraft = PostDraft & { readonly pages?: PostPages | null };
 
 /** What `preparePost` and `revisePost` return. */
 export type Prepared =
@@ -353,7 +365,7 @@ function sameOriginals(a: readonly Original[], b: readonly Original[]): boolean 
  * fault comes back before anything is uploaded. The image bytes stay with
  * the caller, who gives them to `publishPost` by content id.
  */
-export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepared {
+export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepared {
   const fault = crypto.checkPostDraft(draft);
   if (fault !== null) return { ok: false, fault };
   const blocks = Object.freeze(draft.blocks.map(pendingBlock));
@@ -369,6 +381,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
       blocks,
       language: draft.language ?? null,
       paidPartnership: draft.paidPartnership ?? false,
+      pages: draft.pages ?? null,
       provider: null,
       uploads: Object.freeze(uploads),
       manifest: null,
@@ -381,8 +394,8 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
 /**
  * `pending` with `draft` as what the person means to publish now.
  *
- * Text, alt text, language and label may change at any step before the post is
- * signed: the manifest stays. A change of the files keeps the uploads of
+ * Text, alt text, language, label and pages may change at any step before the
+ * post is signed: the manifest stays. A change of the files keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
  * or the next `publishPost` deletes at the hub. Once the post is signed it
  * may be published, so a revision fails with `post_signed` until an answer
@@ -393,7 +406,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
 export function revisePost(
   crypto: WhitespaceCrypto,
   pending: PendingPost,
-  draft: PostDraft,
+  draft: PlacedDraft,
 ): Prepared {
   if (pending.abandoned) return { ok: false, fault: { code: "abandoned" } };
   if (pending.post !== null) return { ok: false, fault: { code: "post_signed" } };
@@ -409,6 +422,7 @@ export function revisePost(
         blocks: next.blocks,
         language: next.language,
         paidPartnership: next.paidPartnership,
+        pages: next.pages,
       }),
     };
   }
@@ -424,6 +438,7 @@ export function revisePost(
       blocks: next.blocks,
       language: next.language,
       paidPartnership: next.paidPartnership,
+      pages: next.pages,
       uploads: Object.freeze(uploads),
       manifest: null,
       retired: retire(pending),
@@ -1613,7 +1628,10 @@ class Run {
       await this.sending((sentAt) => ({ post: Object.freeze({ ...post, sentAt }) }));
       const answer = await this.#o.client.put("/posts/{post_id}", {
         path: { post_id: post.id },
-        body: { post: post.envelope },
+        body: {
+          post: post.envelope,
+          ...(this.pending.pages !== null && { pages: this.pending.pages }),
+        },
         ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
       });
       if (answer.ok) {
@@ -1733,11 +1751,31 @@ export interface AbandonOptions {
   readonly signal?: AbortSignal;
 }
 
+/** Whether the signed list of the account's own posts holds the post `id`. */
+async function inOwnList(
+  { client, signal }: AbandonOptions,
+  id: string,
+): Promise<{ readonly held: boolean } | { readonly error: ApiError }> {
+  let cursor: string | null | undefined;
+  do {
+    const answer = await client.get("/posts/own", {
+      query: { limit: 50, ...(cursor && { cursor }) },
+      ...(signal !== undefined && { signal }),
+    });
+    if (!answer.ok) return { error: answer.error };
+    if (answer.data.posts.some((post) => post.post_id === id)) return { held: true };
+    cursor = answer.data.next_cursor;
+  } while (cursor);
+  return { held: false };
+}
+
 /**
  * Gives up a pending post. It takes the value first (`abandoned`, one
  * revision on), so a run of `publishPost` on it sends nothing more and no
  * later run publishes it. Then, if a post was signed, it asks the hub for
- * it with the public `GET /posts/{post_id}`. A post the hub serves answers
+ * it with the public `GET /posts/{post_id}`, which serves no post that
+ * only some may read: for a post with `pages` a 404 there says nothing
+ * yet, and the author's own list decides. A post the hub holds answers
  * `published`. A post it deleted is not served, so the abandon goes on and
  * deletes the manifests. A text post that may still be on its way answers
  * `in_flight` until the `Date` of the hub's 404 is `POST_SETTLED_SECS`
@@ -1777,6 +1815,11 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
     const error = answer.error;
     if (!(error instanceof ApiProblem && error.status === 404 && error.is("post_not_found"))) {
       return { kind: "retry", pending: left, error };
+    }
+    if (left.pages !== null) {
+      const own = await inOwnList(options, post.id);
+      if ("error" in own) return failed(own.error);
+      if (own.held) return { kind: "published", postId: post.id };
     }
     // A text post names no manifest whose deletion would stop a late copy:
     // only the hub's clock shows that none can come.

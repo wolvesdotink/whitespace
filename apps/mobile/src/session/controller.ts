@@ -137,6 +137,19 @@ export type PostPlaces = {
   readonly onTimeline: boolean;
 };
 
+const placesBody = ({ organisation, project, onTimeline }: PostPlaces) => ({
+  organisation,
+  project,
+  on_timeline: onTimeline,
+});
+
+/** The pages of a new post, or null for one on its author's profile alone: a hub without pages takes no other. */
+export const pagesOf = (places: PostPlaces) => (onProfileAlone(places) ? null : placesBody(places));
+
+/** Whether a post shows where every post did before there were pages. */
+export const onProfileAlone = ({ organisation, project, onTimeline }: PostPlaces) =>
+  organisation === null && project === null && onTimeline;
+
 /** A post, after the client core verified it. `author` is the account id that signed it. */
 export type Post =
   | {
@@ -152,6 +165,8 @@ export type Post =
       readonly publishedAt: number;
       /** Only of an own post, from the hub's list of those, which says it also of a page nobody reads now. */
       readonly places?: PostPlaces;
+      /** Who reads it, with `places`. Null while the hub has not said it of where the post shows now. */
+      readonly readers?: components["schemas"]["PostReaders"] | null;
     }
   /** A post that did not verify. The app shows that, and none of its content. */
   | { readonly id: string; readonly kind: "unverified" };
@@ -462,6 +477,8 @@ export type ComposedPost = {
   readonly photos: readonly ComposedPhoto[];
   /** The video or the sound, which comes first in the post, or `null`. */
   readonly recording: ComposedRecording | null;
+  /** Where it shows from its publication on. */
+  readonly places: PostPlaces;
 };
 
 /** A video or a sound of a post as the composer holds it: its clean copy, described. */
@@ -3181,6 +3198,7 @@ export class SessionController {
           blocks,
           paidPartnership: post.paidPartnership,
           ...(post.language !== null && { language: post.language }),
+          pages: pagesOf(post.places),
         };
         try {
           const prepared =
@@ -3346,10 +3364,10 @@ export class SessionController {
       pushChoice: () => whileLive(env.pushChoice.of(account)),
       keptWords: () => (env.kept === undefined ? null : whileLive(env.kept.of(account))),
       push: env.push ?? NO_PUSH,
-      placePost: async (postId, { organisation, project, onTimeline }) => {
+      placePost: async (postId, places) => {
         const answer = await hub.put("/posts/{post_id}/pages", {
           path: { post_id: postId },
-          body: { organisation, project, on_timeline: onTimeline },
+          body: placesBody(places),
         });
         return answer.ok
           ? { ok: true, value: null }
@@ -4141,6 +4159,7 @@ function verifyPage(
             project: view.project ?? null,
             onTimeline: view.on_timeline,
           },
+          readers: view.readers ?? null,
         }),
       };
     } catch (error: unknown) {
