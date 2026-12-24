@@ -25,18 +25,43 @@ pub(crate) struct Places {
     pub(crate) project: Option<AccountId>,
     /// Whether it is on its author's timeline.
     pub(crate) on_timeline: bool,
+    /// Whether its author left the project while it was private.
+    pub(crate) author_left: bool,
 }
 
 /// The columns of [`Places`].
-pub(crate) type DbPlaces = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
+pub(crate) type DbPlaces = (Option<Vec<u8>>, Option<Vec<u8>>, bool, bool);
+
+/// Who reads a page: everyone as its `standing` says, and somebody whom a read
+/// is for as a `member`.
+#[derive(Debug, Clone, Copy)]
+struct Readers {
+    standing: PageStanding,
+    member: bool,
+}
+
+impl Readers {
+    fn shown(self) -> bool {
+        self.member || self.standing == PageStanding::Shown
+    }
+
+    fn is_private(self) -> bool {
+        self.standing == PageStanding::Unverified
+    }
+}
+
+type Standings = HashMap<AccountId, Readers>;
 
 impl Places {
-    pub(crate) fn from_db((organisation, project, on_timeline): DbPlaces) -> Result<Self, Failure> {
+    pub(crate) fn from_db(
+        (organisation, project, on_timeline, author_left): DbPlaces,
+    ) -> Result<Self, Failure> {
         let page = |id: Option<Vec<u8>>| id.map(|id| text::account_from_db(&id)).transpose();
         Ok(Self {
             organisation: page(organisation)?,
             project: page(project)?,
             on_timeline,
+            author_left,
         })
     }
 
@@ -44,60 +69,63 @@ impl Places {
     /// the `standings` of the pages among them. `None` if there is none, for
     /// a post in the voice of an organisation whose page is not shown, and
     /// for every post in a private project, wherever else it stands.
-    fn shown(
-        self,
-        account: &AccountId,
-        standings: &HashMap<AccountId, PageStanding>,
-    ) -> Option<Self> {
-        let shown = |page: &AccountId| standings.get(page) == Some(&PageStanding::Shown);
+    fn shown(self, account: &AccountId, standings: &Standings) -> Option<Self> {
+        let shown = |page: &AccountId| standings.get(page).is_some_and(|page| page.shown());
         if (standings.contains_key(account) && !shown(account)) || self.is_closed(standings) {
             return None;
         }
         let public = Self {
             organisation: self.organisation.filter(shown),
             project: self.project.filter(shown),
-            on_timeline: self.on_timeline,
+            ..self
         };
         (public.on_timeline || public.organisation.is_some() || public.project.is_some())
             .then_some(public)
     }
 
-    /// Whether the project is neither public nor one whose members' reader the
-    /// `standings` are for.
-    fn is_closed(self, standings: &HashMap<AccountId, PageStanding>) -> bool {
+    /// Whether nobody whom the `standings` are for reads the post, wherever it
+    /// stands: its project is private and they are no member, or it went public
+    /// after the author left.
+    fn is_closed(self, standings: &Standings) -> bool {
         self.project.is_some_and(|project| {
-            !matches!(
-                standings.get(&project),
-                Some(PageStanding::Shown | PageStanding::Withheld)
-            )
+            standings.get(&project).is_none_or(|project| {
+                if project.is_private() {
+                    !project.member
+                } else {
+                    self.author_left
+                }
+            })
         })
     }
 }
 
-/// Who reads the pages among `ids`. A person's id is not among the answers. A
-/// project that `member` reads as one of its members is shown to them, whoever
-/// else reads it.
+/// Who reads the pages among `ids`, everyone and `member`. A person's id is not
+/// among the answers.
 async fn standings(
     conn: &mut PgConnection,
     pages: &[&dyn Pages],
     member: Option<&AccountId>,
     ids: &[AccountId],
-) -> Result<HashMap<AccountId, PageStanding>, Failure> {
-    let mut found = HashMap::new();
+) -> Result<Standings, Failure> {
+    let mut found = Standings::new();
     if !ids.is_empty() {
         for pages in pages {
-            found.extend(pages.known(conn, ids).await?);
-            if let Some(member) = member {
-                let read = pages.read_by(conn, ids, member).await?;
-                found.extend(read.into_iter().map(|page| (page, PageStanding::Shown)));
-            }
+            let read = match member {
+                Some(member) => pages.read_by(conn, ids, member).await?,
+                None => Vec::new(),
+            };
+            let known = pages.known(conn, ids).await?.into_iter();
+            found.extend(known.map(|(page, standing)| {
+                let member = read.contains(&page);
+                (page, Readers { standing, member })
+            }));
         }
     }
     Ok(found)
 }
 
-/// Those of `posts` in a project that is not public and that `person` does not
-/// read as a member, see [`ws_core::PublishedPosts::closed_to`].
+/// Those of `posts` that are closed to `person` for the project they stand in,
+/// see [`ws_core::PublishedPosts::closed_to`].
 pub(crate) async fn closed_to(
     conn: &mut PgConnection,
     pages: &[&dyn Pages],
@@ -105,16 +133,16 @@ pub(crate) async fn closed_to(
     posts: &[ContentId],
 ) -> Result<Vec<ContentId>, Failure> {
     let ids: Vec<Vec<u8>> = posts.iter().map(|id| id.to_bytes().to_vec()).collect();
-    let rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT post_id, project FROM posts.posts
+    let rows: Vec<(Vec<u8>, Option<Vec<u8>>, bool)> = sqlx::query_as(
+        "SELECT post_id, project, author_left FROM posts.posts
          WHERE post_id = ANY($1) AND project IS NOT NULL",
     )
     .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
     let mut posts = Vec::with_capacity(rows.len());
-    for (post, project) in rows {
-        let places = Places::from_db((None, project, false))?;
+    for (post, project, author_left) in rows {
+        let places = Places::from_db((None, project, false, author_left))?;
         posts.push((text::post_id_from_db(&post)?, places));
     }
     let projects: Vec<AccountId> = posts.iter().filter_map(|(_, at)| at.project).collect();
@@ -147,12 +175,12 @@ pub(super) async fn readers(
     let ids: Vec<AccountId> = posts.iter().flat_map(ids).collect();
     let standings = standings(conn, pages, None, &ids).await?;
     let readers = |(account, places): &(AccountId, Places)| {
-        let speaks = standings
-            .get(account)
-            .is_none_or(|page| *page == PageStanding::Shown);
+        let speaks = standings.get(account).is_none_or(|page| page.shown());
+        let project = places.project.and_then(|project| standings.get(&project));
+        let of_project = project.is_some_and(|project| project.is_private() || !places.author_left);
         if places.shown(account, &standings).is_some() {
             PostReaders::Everyone
-        } else if places.project.is_some() && speaks {
+        } else if of_project && speaks {
             PostReaders::Project
         } else {
             PostReaders::Author
@@ -195,7 +223,7 @@ impl Audience<'_> {
     ) -> Result<bool, Failure> {
         let ids = std::slice::from_ref(id);
         let standings = standings(conn, &self.pages, self.member.as_ref(), ids).await?;
-        Ok(standings.values().all(|s| *s == PageStanding::Shown))
+        Ok(standings.values().all(|page| page.shown()))
     }
 
     /// Those of `rows` that this audience reads, each with its public places
@@ -273,16 +301,18 @@ pub(super) async fn lock_standing(
 /// member of each page that is new, whatever their role: of an organisation
 /// whose page is public, and of a project that is not archived. An owner or
 /// admin of an organisation that they act for ([`acting_account`]) says it for
-/// a post in its voice, and then the organisation is the member.
+/// a post in its voice, and then the organisation is the member. Said by somebody
+/// who left the project, it counts once the project is public.
 ///
 /// Locks the post id, the standing of the caller and of that organisation, the
-/// post's row, then the rows of the organisation and of the project, shared.
+/// rows of the organisation and of the project, shared, then the post's row:
+/// [`author_left`] takes the last two in this order.
 ///
 /// # Errors
 ///
 /// `post_not_found` unless the account is the author of a post that is neither
 /// deleted nor removed. `page_not_found` for a page the caller is no member
-/// of, and `page_not_public` for an organisation they are one of.
+/// of or that ended meanwhile, and `page_not_public` for an organisation they are one of.
 pub(crate) async fn place(
     state: &AppState,
     signed: &SignedRequest,
@@ -295,9 +325,8 @@ pub(crate) async fn place(
     let caller = signed.caller().account();
     lock_standing(state, &mut tx, &caller).await?;
     let now: Option<DbPlaces> = sqlx::query_as(
-        "SELECT organisation, project, on_timeline FROM posts.posts
-         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL
-         FOR UPDATE",
+        "SELECT organisation, project, on_timeline, author_left FROM posts.posts
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&author.as_bytes()[..])
@@ -310,6 +339,11 @@ pub(crate) async fn place(
         return Err(page_not_found());
     }
     lock_new(state, &mut tx, &author, wanted, Some(now)).await?;
+    let stays = |page: Option<AccountId>, now| page.filter(|_| page == now);
+    let project = stays(wanted.project, now.project);
+    let known: Vec<AccountId> = project.into_iter().collect();
+    let known = standings(&mut tx, &state.pages(), None, &known).await?;
+    let is_private = known.values().any(|project| project.is_private());
     // Of an organisation's post the hub does not keep who placed it: they may
     // delete their account, and the post stays.
     let request = (author == caller).then(|| {
@@ -324,19 +358,51 @@ pub(crate) async fn place(
         })
         .to_string()
     });
-    sqlx::query(
+    // The post id's lock keeps everything off the row but the end of a page and
+    // of a membership.
+    let moved = sqlx::query(
         "UPDATE posts.posts
-         SET organisation = $2, project = $3, on_timeline = $4, placed_with = $5
-         WHERE post_id = $1",
+         SET organisation = $2, project = $3, on_timeline = $4, placed_with = $5,
+             author_left = author_left AND $8
+         WHERE post_id = $1 AND ($6 IS NULL OR organisation = $6)
+             AND ($7 IS NULL OR project = $7)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(wanted.organisation.map(|page| page.as_bytes().to_vec()))
     .bind(wanted.project.map(|page| page.as_bytes().to_vec()))
     .bind(wanted.on_timeline)
     .bind(request)
+    .bind(stays(wanted.organisation, now.organisation).map(|page| page.as_bytes().to_vec()))
+    .bind(project.map(|page| page.as_bytes().to_vec()))
+    .bind(is_private)
     .execute(&mut *tx)
     .await?;
+    if moved.rows_affected() == 0 {
+        return Err(page_not_found());
+    }
     tx.commit().await?;
+    Ok(())
+}
+
+/// See [`ws_core::PublishedPosts::author_left`].
+pub(crate) async fn author_left(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    author: &AccountId,
+    left: bool,
+) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE posts.posts SET author_left = $3
+         WHERE post_id IN (
+             SELECT post_id FROM posts.posts
+             WHERE project = $1 AND account = $2 AND author_left <> $3
+             ORDER BY seq DESC FOR UPDATE)",
+    )
+    .bind(&project[..])
+    .bind(&author.as_bytes()[..])
+    .bind(left)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -383,7 +449,8 @@ pub(super) async fn lock_new(
 /// Takes the post `post_id` off `page`, which the caller of `signed` owns or
 /// is an admin of, and changes nothing if it is not there. So does the caller
 /// off a project of the organisation that they act for ([`acting_account`]).
-/// Off a private project it shows nowhere: only its author makes it public.
+/// Off a private project, or one its author left while it was private, it shows
+/// nowhere: only its author makes it public.
 ///
 /// Locks as [`place`], but the post's row last, and with the caller's standing
 /// that of the organisation they act for.
@@ -418,16 +485,17 @@ pub(crate) async fn detach(
         manages = projects.manages(&mut tx, &member, page.as_bytes()).await?;
         // Read under the lock: the project stays private until the commit.
         let known = standings(&mut tx, &[pages], None, &[*page]).await?;
-        private = known.get(page) == Some(&PageStanding::Unverified);
+        private = known.get(page).is_some_and(|page| page.is_private());
     }
     if !manages {
         return Err(page_not_found());
     }
     sqlx::query(
         "UPDATE posts.posts
-         SET organisation = CASE WHEN organisation = $2 OR $3 THEN NULL ELSE organisation END,
+         SET organisation = CASE WHEN organisation = $2 OR $3 OR author_left AND project = $2
+                                 THEN NULL ELSE organisation END,
              project = CASE WHEN project = $2 THEN NULL ELSE project END,
-             on_timeline = on_timeline AND NOT $3
+             on_timeline = on_timeline AND NOT ($3 OR author_left AND project IS NOT DISTINCT FROM $2)
          WHERE post_id = $1 AND (organisation = $2 OR project = $2)",
     )
     .bind(&post_id.to_bytes()[..])
@@ -440,15 +508,17 @@ pub(crate) async fn detach(
 }
 
 /// Takes every post off `project`, which is deleted. As in [`detach`], those
-/// of one that `was_public` stay where else they stand, and the others show
-/// nowhere.
+/// of one that `was_public` stay where else they stand, unless their author
+/// left it before, and the others show nowhere.
 pub(crate) async fn leave_project(
     pool: &PgPool,
     project: &AccountId,
     was_public: bool,
 ) -> Result<(), Failure> {
     let sql = if was_public {
-        "UPDATE posts.posts SET project = NULL
+        "UPDATE posts.posts SET project = NULL,
+             organisation = CASE WHEN NOT author_left THEN organisation END,
+             on_timeline = on_timeline AND NOT author_left
          WHERE post_id IN (
              SELECT post_id FROM posts.posts WHERE project = $1
              ORDER BY seq DESC LIMIT $2 FOR UPDATE)"

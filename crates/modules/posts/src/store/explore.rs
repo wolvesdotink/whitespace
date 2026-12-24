@@ -210,7 +210,7 @@ pub(crate) async fn draw_explore(
 /// The query of a page: the columns of a [`DbRow`], then the position.
 const PAGE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
             p.envelope, p.signer_key_id, p.record, p.manifest_id, p.organisation, p.project,
-            p.on_timeline, s.position
+            p.on_timeline, p.author_left, s.position
      FROM posts.explore_sample s
      JOIN posts.posts p ON p.post_id = s.post_id
         AND NOT p.deleted AND p.withheld_by IS NULL

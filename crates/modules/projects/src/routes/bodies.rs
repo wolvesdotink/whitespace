@@ -86,6 +86,18 @@ pub struct ProjectViewResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub role: Option<String>,
+    /// The owner, or null when an archived project has none, and for somebody
+    /// who is no member while the owner's account is closed.
+    pub owner: Option<ProjectOwner>,
+}
+
+/// The owner of a project.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectOwner {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// Whether the owner is a `person` or an `organisation`.
+    pub kind: PageKind,
 }
 
 /// One project in a list.

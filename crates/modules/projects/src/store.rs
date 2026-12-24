@@ -463,6 +463,9 @@ pub(crate) struct Project {
     pub(crate) archived_at: Option<OffsetDateTime>,
     /// The caller's role, if they are a member.
     pub(crate) role: Option<i16>,
+    /// The owner and its kind. An archived project may have none, and who is no
+    /// member is not shown one that is deleted or closed.
+    pub(crate) owner: Option<(AccountId, i16)>,
 }
 
 /// Creates a project with the caller as its owner. Returns it, and whether
@@ -547,6 +550,7 @@ pub(crate) async fn create(
         removed_by: Vec::new(),
         archived_at: None,
         role: Some(ROLE_OWNER),
+        owner: Some((*caller, kind)),
     };
     Ok((created, true))
 }
@@ -619,6 +623,8 @@ type Row = (
     Vec<Vec<u8>>,
     Option<OffsetDateTime>,
     Option<i16>,
+    Option<[u8; 16]>,
+    Option<i16>,
 );
 
 /// The project, if `caller` is a member, or if it is public and no moderator
@@ -631,18 +637,24 @@ pub(crate) async fn read(
     let row: Option<Row> = sqlx::query_as(
         "SELECT p.name, p.description, p.links, p.created_at,
                 coalesce(p.public_at > now(), TRUE) OR p.removed_by <> '{}',
-                p.public_at, p.removed_by, p.archived_at, m.role
+                p.public_at, p.removed_by, p.archived_at, m.role, o.member, o.member_kind
          FROM projects.projects p
          LEFT JOIN projects.members m
              ON m.project = p.id AND m.member = $2
+         LEFT JOIN projects.members o
+             ON o.project = p.id AND o.role = $3
          WHERE p.id = $1 AND (m.member IS NOT NULL OR p.public_at <= now() AND p.removed_by = '{}')",
     )
     .bind(&project[..])
     .bind(id(caller))
+    .bind(ROLE_OWNER)
     .fetch_optional(conn)
     .await?;
-    Ok(row.map(
-        |(
+    Ok(row.map(|row| {
+        let (name, description, links, created_at, is_private, public_at, ..) = row;
+        let (.., removed_by, archived_at, role, owner, owner_kind) = row;
+        Project {
+            id: *project,
             name,
             description,
             links,
@@ -652,29 +664,22 @@ pub(crate) async fn read(
             removed_by,
             archived_at,
             role,
-        )| {
-            Project {
-                id: *project,
-                name,
-                description,
-                links,
-                created_at,
-                is_private,
-                public_at,
-                removed_by,
-                archived_at,
-                role,
-            }
-        },
-    ))
+            owner: owner.map(AccountId::from_bytes).zip(owner_kind),
+        }
+    }))
 }
 
 /// Reads one project for whom [`read`] shows it.
 pub(crate) async fn get(acting: &Acting<'_>, project: &[u8; 16]) -> Result<Project, Failure> {
     let (mut tx, ref caller) = acting.begin_read().await?;
-    read(&mut tx, caller, project)
-        .await?
-        .ok_or_else(not_a_member)
+    let found = read(&mut tx, caller, project).await?;
+    let mut found = found.ok_or_else(not_a_member)?;
+    if let (None, Some((owner, _))) = (found.role, found.owner)
+        && !acting.standing.hidden(&mut tx, &[owner]).await?.is_empty()
+    {
+        found.owner = None;
+    }
+    Ok(found)
 }
 
 /// One membership of an account: the project's id and name, the role, when

@@ -2396,6 +2396,9 @@ async fn place(
 
 const PUBLIC: &str = "UPDATE projects.projects SET public_at = now()";
 const PRIVATE: &str = "UPDATE projects.projects SET public_at = NULL";
+/// The projects go public after the authors of their posts left.
+const LEFT_BEHIND: &str = "WITH posts AS (UPDATE posts.posts SET author_left = true)
+                           UPDATE projects.projects SET public_at = now()";
 
 /// The operations that name a post and show nobody one of somebody else. A new
 /// operation belongs here only if one of the reasons holds for it, and otherwise
@@ -2525,6 +2528,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         (PRIVATE, &editor, false),
         (PRIVATE, &former, false),
         (PRIVATE, follower, false),
+        (LEFT_BEHIND, &member, false),
     ] {
         run(site.setup.state.pool(), sql).await;
         let comment = comment(by, &post, "And mine.");
@@ -2583,14 +2587,18 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         }
         // What a member writes there is published for the others.
         review(setup).await;
-        let written = comments_of(&site, &member, &in_project).await;
-        let last = comment.replace("/comments/", "");
-        assert_eq!(
-            sql == PRIVATE && written.contains(&last),
-            sql == PRIVATE && reads
-        );
+        if sql == PRIVATE {
+            let written = comments_of(&site, &member, &in_project).await;
+            assert_eq!(written.contains(&comment.replace("/comments/", "")), reads);
+        }
     }
     assert!(!site.export(owner).await.contains(&post));
+    run(
+        site.setup.state.pool(),
+        "UPDATE posts.posts SET author_left = false",
+    )
+    .await;
+    run(site.setup.state.pool(), PRIVATE).await;
 
     // Its author reads who likes it and who wrote under it until they leave.
     let likers = format!("{like}/likers");
@@ -2633,6 +2641,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         assert_eq!(explore["posts"], json!([]), "{sql}");
     }
     // A page that a moderator took down takes no post with it.
+    place(setup, &author, &post, pages, true).await;
     let read = async || setup.send(get(&format!("/posts/{post}"))).await.json();
     assert_eq!(read().await["project"], json!(project));
     run(
@@ -2811,6 +2820,20 @@ async fn a_post_that_moves_while_its_page_ends_stays_where_it_moved(pool: PgPool
             .unwrap();
         assert_eq!([stands.0.as_deref(), stands.1.as_deref()], to);
     }
+
+    // Nor does a request that keeps a page bring back one that ends.
+    let post = post_of(setup, owner, owner).await;
+    place(setup, owner, &post, [None, Some(&*private)], true).await;
+    let mut ending = begin_write(&pool).await.unwrap();
+    let ends = sqlx::query("UPDATE posts.posts SET project = NULL");
+    ends.execute(&mut *ending).await.unwrap();
+    let path = format!("/posts/{post}/pages");
+    let kept = json!({"organisation": null, "project": private, "on_timeline": true});
+    let (kept, ()) = tokio::join!(tell(setup, owner, "PUT", &path, &kept), async {
+        lock_waiters(&pool, 1).await;
+        ending.commit().await.unwrap();
+    });
+    refused(&kept, 404, "page_not_found");
 }
 
 /// The posts of the list at `path` as `by` reads it, one page each, and where
@@ -3468,6 +3491,72 @@ async fn a_post_shows_where_its_publication_says_and_nowhere_before(pool: PgPool
     let mut entries = bundle.lines().filter(|line| line.contains("\"places\""));
     let entry: Value = serde_json::from_str(entries.next().unwrap()).unwrap();
     assert_eq!(entry["data"]["places"]["project"], json!(project));
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_posts_of_its_members_go_public_with_a_project(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let project = project(&site, "02").await;
+    let path = format!("/projects/{project}");
+    let mut people = Vec::new();
+    let mut posts = Vec::new();
+    for _ in 0..6 {
+        let person = setup.device().await;
+        join(setup, owner, &person, &path, "contributor").await;
+        let post = post_by(setup, &person, &person, "Moss.");
+        let created = put(setup, &person, &at(&post, [None, Some(&project)])).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+        let post = post.0.replace("/posts/", "");
+        place(setup, &person, &post, [None, Some(&project)], true).await;
+        posts.push(post);
+        people.push(person);
+    }
+    let [stays, leaves, removed, returns, later, silent] = &people[..] else {
+        unreachable!("six joined")
+    };
+    let leave = format!("{path}/leave");
+    for by in [leaves, returns, silent] {
+        worked(&setup.call(by, "POST", &leave).await);
+    }
+    let member = format!("{path}/members/{}", id(removed));
+    worked(&setup.call(owner, "DELETE", &member).await);
+    join(setup, owner, returns, &path, "contributor").await;
+    // Said while the project is private, it does not count.
+    let there = [None, Some(&*project)];
+    place(setup, leaves, &posts[1], there, true).await;
+
+    let list = format!("/posts/by-project/{project}?");
+    let public = format!("/posts/by-account/{project}?");
+    let shown = async |by: &Device, path: &str| -> Vec<usize> {
+        let found = placed(&site, by, path).await.into_iter();
+        let place = |(id, _)| posts.iter().position(|post| *post == id).unwrap();
+        found.map(place).collect()
+    };
+    assert_eq!(shown(stays, &list).await, [5, 4, 3, 2, 1, 0]);
+    run(site.setup.state.pool(), PUBLIC).await;
+    worked(&setup.call(later, "POST", &leave).await);
+    for path in [&list, &public] {
+        assert_eq!(shown(stays, path).await, [4, 3, 0], "{path}");
+    }
+    let timeline = |of: &Device| format!("/posts/by-account/{}?", id(of));
+    assert_eq!(shown(stays, &timeline(leaves)).await, [0; 0]);
+    assert_eq!(readers(&site, leaves, "/posts/own").await, ["author"]);
+    place(setup, leaves, &posts[1], there, true).await;
+    assert_eq!(shown(stays, &public).await, [4, 3, 1, 0]);
+    assert_eq!(shown(stays, &timeline(leaves)).await, [1]);
+
+    // Nor does it show elsewhere once it is off the project, or that ends.
+    let off = format!("/posts/{}/pages/{project}", posts[2]);
+    worked(&setup.call(owner, "DELETE", &off).await);
+    worked(&setup.call(owner, "POST", &format!("{path}/archive")).await);
+    for by in [stays, returns, owner] {
+        worked(&setup.call(by, "POST", &leave).await);
+    }
+    site.run_outbox().await;
+    for (of, posts) in [(removed, &[][..]), (silent, &[]), (stays, &[0])] {
+        assert_eq!(shown(stays, &timeline(of)).await, posts);
+    }
 }
 
 #[sqlx::test(migrations = false)]

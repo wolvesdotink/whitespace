@@ -129,6 +129,10 @@ fn view(project: store::Project) -> ProjectViewResponse {
         removed_by_cases: project.removed_by.iter().map(|case| hex(case)).collect(),
         archived_at: project.archived_at.map(OffsetDateTime::unix_timestamp),
         role: project.role.map(|role| store::role_name(role).to_owned()),
+        owner: project.owner.map(|(account, owner_kind)| ProjectOwner {
+            account: hex(account.as_bytes()),
+            kind: kind(owner_kind),
+        }),
     }
 }
 
