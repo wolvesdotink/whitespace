@@ -21,6 +21,7 @@ import { text } from "../support/messages";
 test.use({
   hubEnv: { WS_WEB_PUSH_KEY: "11".repeat(32), WS_WEB_PUSH_CONTACT: "https://example.org" },
   serviceWorkers: "allow",
+  messages: true,
 });
 
 test("a browser that turned pushes on shows one for a sign-in elsewhere, and it leads to the devices", async ({
@@ -110,13 +111,16 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
 
   await page.getByRole("button", { name: text("common.back") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
-  await page.getByRole("link", { name: text("news.link") }).click();
+  await page.getByRole("link", { name: text("messagePush.link") }).click();
   await expect(page.getByTestId("news-choice-now")).toHaveText(text("news.offNow"));
   await page.getByRole("button", { name: text("news.daily") }).click();
   await expect(page.getByTestId("news-choice-now")).toHaveText(text("news.dailyNow"));
   await page.getByRole("button", { name: text("news.changeHour") }).click();
   await expect(page.getByTestId("news-hours").getByRole("button")).toHaveCount(24);
-  await check("news once a day, with its hours");
+  await expect(page.getByTestId("message-push-choice-now")).toHaveText(text("messagePush.offNow"));
+  await page.getByRole("button", { name: text("messagePush.on"), exact: true }).click();
+  await expect(page.getByTestId("message-push-choice-now")).toHaveText(text("messagePush.onNow"));
+  await check("news once a day, with its hours, and messages");
   await page.getByRole("button", { name: text("common.back") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
   const removed = page.waitForResponse(

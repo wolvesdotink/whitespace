@@ -181,7 +181,11 @@ pub fn encode_attachment(
     write(id, attachment, caption).map_err(|_| PublishCode::TooLong)
 }
 
-fn write(id: MessageId, attachment: &Attachment, caption: &str) -> Result<Vec<u8>, Error> {
+pub(super) fn write(
+    id: MessageId,
+    attachment: &Attachment,
+    caption: &str,
+) -> Result<Vec<u8>, Error> {
     let mut body = Writer::new();
     attachment.object.write(&mut body);
     body.bytes(attachment.key.export_bytes());

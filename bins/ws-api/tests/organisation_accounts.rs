@@ -19,17 +19,18 @@ use common::reports::{Site, id, removal, removed, reversed, text};
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, set_picture, upload};
 use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, relay, run_outbox, stories};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
 use ws_api::hosted::Hosted;
 use ws_api::metering::OutboxSink;
 use ws_app::config::Vars;
 use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
-use ws_core::payment_double::InMemoryProvider;
+use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId,
-    CheckoutId, CheckoutState, ConnectedAccountId, Currency, FixedRate, LimitClass, Money,
-    OrganisationAccounts, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId,
+    AccountStatus, AccountSuspended, AgreedParts, Agreements, AppState, BalanceOwner,
+    BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, ConnectedAccountId,
+    Currency, FixedRate, LimitClass, LookupFuture, Money, OrganisationAccounts, PaidWorkOpen,
+    PartName, PartToPay, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId,
     SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
@@ -37,8 +38,8 @@ use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, payout_step, refund_step,
-    transfer_step,
+    PartStage, PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, move_part,
+    part_step, payout_step, refund_step, transfer_step,
 };
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
@@ -2576,8 +2577,16 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "PUT /posts/{post_id}",
     "PUT /posts/{post_id}/pages",
     "PUT /posts/{post_id}/topic",
+    // The figures of a post in a request to work together: everyone read it when
+    // its author attached them, as the test below asks.
+    "GET /collaborations/requests/received",
+    "GET /collaborations/requests/sent",
+    "POST /collaborations/requests",
     // A highlight stands in no project.
     "GET /posts/highlights/{account}",
+    // A draft that nobody published, for the two sides of its request.
+    "GET /collaborations/requests/{id}/drafts/{draft}",
+    "POST /collaborations/requests/{id}/drafts",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -2774,7 +2783,33 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         "UPDATE posts.posts SET author_left = false",
     )
     .await;
-    run(site.setup.state.pool(), PRIVATE).await;
+    // Its author attaches its figures to a request while everyone reads it.
+    let from = json!({"requests_from": "everyone"});
+    worked(
+        &tell(
+            setup,
+            &member,
+            "PUT",
+            "/collaborations/requests-from",
+            &from,
+        )
+        .await,
+    );
+    let asked = json!({"account": id(&member), "title": "Moss", "brief": "Ten photos.",
+                       "creation_key": "0a".repeat(16), "figures": {"post_ids": [post]}});
+    for (sql, status) in [
+        (PUBLIC, StatusCode::CREATED),
+        (PRIVATE, StatusCode::NOT_FOUND),
+    ] {
+        run(
+            site.setup.state.pool(),
+            "DELETE FROM collaborations.requests",
+        )
+        .await;
+        run(site.setup.state.pool(), sql).await;
+        let sent = tell(setup, &author, "POST", "/collaborations/requests", &asked).await;
+        assert_eq!(sent.status, status, "{:?}", sent.body);
+    }
 
     // Its author reads who likes it and who wrote under it until they leave.
     let likers = format!("{like}/likers");
@@ -3497,7 +3532,14 @@ async fn refused_to(
             let body = body.as_deref().unwrap_or_default();
             for by in others {
                 let request = site.setup.signed(by, &method.to_uppercase(), &at, body);
-                not_acting(&site.setup.send(request).await);
+                let reply = site.setup.send(request).await;
+                // The directory lists people, so nothing in it takes an
+                // organisation.
+                if route.starts_with("/collaborations/directory") {
+                    refused(&reply, 400, "malformed");
+                } else {
+                    not_acting(&reply);
+                }
             }
             asked += 1;
         }
@@ -3631,20 +3673,27 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     join(setup, owner, &admin, &path(&org), "admin").await;
     join(setup, owner, &editor, &path(&org), "editor").await;
     let requests = "/collaborations/requests";
+    let (unread, draft) = post_by(setup, &org, person, "The door.");
+    let draft: Value = serde_json::from_str(&draft).unwrap();
     let words = |to: &Device| {
         json!({
+            "part": 0, "post": draft["post"],
             "account": id(to), "title": "A walk", "brief": "Come alone.",
             "creation_key": "0a".repeat(16), "requests_from": "everyone",
             "number": 1, "owner": "first", "answer_days": 7, "change_rounds": 2,
-            "public_days": 90, "shares_figures": false, "agreed": "", "note": "",
+            "public_days": 90, "shares_figures": false, "agreed": "", "note": "Later.",
             "parts": [{"kind": "post", "by": "first", "shows": "The door.", "last_day": 20_833}],
         })
     };
     let (theirs, unknown) = (id(person), "0e".repeat(16));
-    let filled = [("{account}", theirs.as_str()), ("{id}", &unknown)];
+    let filled = [
+        ("{account}", theirs.as_str()),
+        ("{id}", &unknown),
+        ("{draft}", unread.trim_start_matches("/posts/")),
+    ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 12);
+    assert_eq!(asked, 21);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.
@@ -4821,12 +4870,15 @@ impl Till {
     }
 
     async fn hear(&self, event: WebhookEvent) {
-        let (payload, signature) = self.provider.webhook_payload(&event);
+        assert_eq!(self.tell(&event).await, StatusCode::NO_CONTENT);
+    }
+
+    async fn tell(&self, event: &WebhookEvent) -> StatusCode {
+        let (payload, signature) = self.provider.webhook_payload(event);
         let request = Request::post("/payments/webhook")
             .header("stripe-signature", signature)
             .body(Body::from(payload));
-        let heard = self.site.setup.send(request.unwrap()).await;
-        assert_eq!(heard.status, StatusCode::NO_CONTENT);
+        self.site.setup.send(request.unwrap()).await.status
     }
 
     /// What the worker does `after` seconds after the start.
@@ -4834,7 +4886,8 @@ impl Till {
         let (pool, service) = (self.site.setup.state.pool(), &self.service);
         self.provider.set_time(self.now + after);
         let now = UnixTime::from_secs((self.now + after).unsigned_abs());
-        while closing_step(pool, service, now).await.unwrap() {}
+        while closing_step(&self.state, service, now).await.unwrap() {}
+        while part_step(pool, now).await.unwrap() {}
         while transfer_step(pool, service, now).await.unwrap() {}
         while refund_step(pool, service, now).await.unwrap() {}
         while payout_step(pool, service, now).await.unwrap() {}
@@ -5708,4 +5761,509 @@ async fn an_organisation_and_a_project_show_who_supports_them_by_their_owners_wo
     assert_eq!(read().await["accounts"], json!([]));
     run(&pool, "UPDATE projects.projects SET public_at = NULL").await;
     assert_eq!(read().await["code"], "nothing_shown");
+}
+
+/// The parts of the terms of one request, which the organisation pays and the
+/// reporter delivers. The collaborations module will answer from what both
+/// signed.
+struct Terms {
+    payer: AccountId,
+    delivers: Mutex<AccountId>,
+    /// The version that holds, with the price of each part and the commission.
+    /// None holds while it is 0.
+    holds: Mutex<(i32, u32, u16)>,
+}
+
+const REQUEST: [u8; 16] = [0x0e; 16];
+
+impl AgreedParts for Terms {
+    fn delivered_by<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        part: &'a PartName,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        let known = part.request == REQUEST && part.index < 9;
+        Box::pin(async move { Ok(known.then_some(*self.delivers.lock().unwrap())) })
+    }
+
+    fn to_pay<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        payer: &'a AccountId,
+        part: &'a PartName,
+    ) -> LookupFuture<'a, Option<PartToPay>> {
+        let (version, price, commission) = *self.holds.lock().unwrap();
+        let to_pay = PartToPay {
+            key: [u8::try_from(part.index).unwrap(); 32],
+            price,
+            commission: BasisPoints::new(commission).unwrap(),
+        };
+        let holds = part.version == version && *payer == self.payer;
+        Box::pin(async move { Ok(holds.then_some(to_pay)) })
+    }
+
+    fn still_to_pay<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        payer: &'a AccountId,
+        request: &'a [u8; 16],
+        key: &'a [u8; 32],
+    ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>> {
+        let (version, ..) = *self.holds.lock().unwrap();
+        let (request, index) = (*request, key[0].into());
+        Box::pin(async move {
+            let part = PartName {
+                request,
+                version,
+                index,
+            };
+            let to_pay = self.to_pay(conn, payer, &part).await?;
+            let to_pay = to_pay.filter(|_| version > 0);
+            Ok(to_pay.map(|part| (*self.delivers.lock().unwrap(), part)))
+        })
+    }
+}
+
+const PARTS: &str = "/payments/parts";
+
+impl Till {
+    /// The same on a hub that is open for paid work: the organisation pays the
+    /// reporter 100.00 euros for each part, with 10 percent commission.
+    async fn paid_work(pool: PgPool) -> (Self, Arc<Terms>) {
+        let mut till = Self::start(pool).await;
+        let terms = Arc::new(Terms {
+            payer: till.org.account,
+            delivers: Mutex::new(till.site.reporter.account),
+            holds: Mutex::new((1, 10_000, 1000)),
+        });
+        till.state = (till.state.clone())
+            .with_extension(PaidWorkOpen)
+            .with_extension(Agreements(terms.clone()));
+        till.opens(&[]);
+        let set_up = till.set_up(&till.site.reporter, ONBOARDING, false).await;
+        assert_eq!(set_up.status, StatusCode::OK, "{:?}", set_up.body);
+        till.enable().await;
+        (till, terms)
+    }
+
+    /// `by` pays for the part `index` of the terms `version`.
+    async fn pay_part(&self, by: &Device, version: i32, index: u16) -> Reply {
+        let part = json!({"request": hex(&REQUEST), "version": version, "index": index});
+        self.site.send(by, "POST", &self.of_org(PARTS), &part).await
+    }
+
+    /// The session in which the owner can pay for the part.
+    async fn part(&self, version: i32, index: u16) -> CheckoutId {
+        let reply = self.pay_part(&self.site.owner, version, index).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let url = reply.json()["url"].as_str().unwrap().to_owned();
+        CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+
+    async fn is_open(&self, session: &CheckoutId) -> bool {
+        let read = self.provider.read_checkout(session).await.unwrap();
+        matches!(read.state, CheckoutState::Open { .. })
+    }
+
+    /// Has the part `index` moved to `stage`, as the collaborations module does.
+    async fn move_part(&self, index: u8, stage: PartStage) -> bool {
+        let (part, now) = ([index; 32], UnixTime::from_secs(self.now.unsigned_abs()));
+        let mut tx = begin_write(self.site.setup.state.pool()).await.unwrap();
+        let moved = move_part(&mut tx, (&REQUEST, &part), stage, now).await;
+        tx.commit().await.unwrap();
+        moved.unwrap()
+    }
+
+    /// What the provider gave back, by the charge.
+    async fn given_back(&self) -> Vec<ChargeId> {
+        let refunds = self.provider.list_refunds(0).await.unwrap().into_iter();
+        refunds.map(|refund| refund.charge_id).collect()
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_owner_pays_for_a_part_once_and_the_money_waits(pool: PgPool) {
+    let (mut till, terms) = Till::paid_work(pool).await;
+    let known = (till.site.setup.state.clone()).with_extension(Agreements(terms));
+    let open = std::mem::replace(&mut till.state, known);
+    till.opens(&[]);
+    let closed = till.pay_part(&till.site.owner, 1, 0).await;
+    refused(&closed, 403, "paid_work_closed");
+    till.state = open;
+    till.opens(&[]);
+
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let (admin, partner) = (setup.device().await, setup.device().await);
+    join(setup, owner, &admin, &path(&till.org), "admin").await;
+    join(setup, owner, &partner, &path(&till.org), "owner").await;
+    for other in [&admin, &site.reporter] {
+        not_acting(&till.pay_part(other, 1, 0).await);
+    }
+    let new = setup.second_device(owner).await;
+    refused(&till.pay_part(&new, 1, 0).await, 403, "device_too_new");
+    let part = json!({"request": hex(&REQUEST), "version": 1, "index": 0});
+    let as_person = site.send(owner, "POST", PARTS, &part).await;
+    refused(&as_person, 400, "malformed");
+    for (version, index) in [(2, 0), (1, 9)] {
+        let unknown = till.pay_part(owner, version, index).await;
+        refused(&unknown, 404, "part_not_found");
+    }
+
+    // Both owners get the same page, also at once.
+    let (one, two) = tokio::join!(till.pay_part(owner, 1, 0), till.pay_part(&partner, 1, 0));
+    assert_eq!(one.status, StatusCode::OK, "{:?}", one.body);
+    assert_eq!(one.json(), two.json());
+    till.pay(&till.part(1, 0).await).await;
+    refused(&till.pay_part(&partner, 1, 0).await, 409, "part_paid");
+
+    // It is no support, and stays on the platform's balance.
+    till.work(60 * ONE_DAY).await;
+    let payment = uuid::Uuid::parse_str(one.json()["id"].as_str().unwrap());
+    let group = payment.unwrap().to_string();
+    let sent = till.provider.list_transfers(&group).await;
+    assert_eq!(sent.unwrap(), []);
+    assert_eq!(till.given_back().await, []);
+    assert_eq!(
+        till.received(&site.reporter, RECEIVED).await,
+        [Value::Null; 0]
+    );
+    site.run_outbox().await;
+    assert_eq!(told(site, &site.reporter, NOTIFICATIONS).await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_part_that_cannot_be_paid_does_not_say_why(pool: PgPool) {
+    let (till, terms) = Till::paid_work(pool.clone()).await;
+    let (site, owner) = (&till.site, &till.site.owner);
+    let cannot = async |cause: &str| {
+        let reply = till.pay_part(owner, 1, 0).await;
+        let problem = reply.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "cannot_receive", "{cause}");
+        problem["detail"].clone()
+    };
+    let mut answers = Vec::new();
+    for (cause, undo) in [
+        ("DELETE FROM organisations.verified_websites", None),
+        (
+            "UPDATE payments.payees SET suspended = true",
+            Some("UPDATE payments.payees SET suspended = false"),
+        ),
+        (
+            "UPDATE payments.payees SET state = 'disabled'",
+            Some("UPDATE payments.payees SET state = 'enabled'"),
+        ),
+        (
+            "INSERT INTO identity.suspensions SELECT account, account, NULL FROM payments.payees \
+                 WHERE stated_at IS NOT NULL",
+            Some("DELETE FROM identity.suspensions"),
+        ),
+    ] {
+        run(&pool, cause).await;
+        answers.push(cannot(cause).await);
+        match undo {
+            Some(undo) => run(&pool, undo).await,
+            None => verify(&site.setup, &till.org).await,
+        }
+    }
+    let session = till.part(1, 1).await;
+    till.pay(&session).await;
+    let block = format!("/social/blocks/{}", id(&till.org));
+    let blocked = site.setup.call(&site.reporter, "PUT", &block).await;
+    assert!(blocked.status.is_success(), "{:?}", blocked.body);
+    answers.push(cannot("a block").await);
+    let again = till.pay_part(owner, 1, 1).await;
+    refused(&again, 409, "part_paid");
+    answers.dedup();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    till.work(ONE_DAY).await;
+    assert_eq!(till.given_back().await, [], "a block takes no money back");
+    till.provider.set_time(till.now);
+    let blocked = site.setup.call(&site.reporter, "DELETE", &block).await;
+    assert!(blocked.status.is_success(), "{:?}", blocked.body);
+
+    // 100.00 euros are paid. Four parts of 2000.00 euros fit below 10,000.00,
+    // and one that never got a page takes no room.
+    *terms.holds.lock().unwrap() = (1, 200_000, 1000);
+    till.provider.fail_next(Fault::NotBegun);
+    let none = till.pay_part(owner, 1, 8).await;
+    refused(&none, 503, "provider_unavailable");
+    run(
+        &pool,
+        "UPDATE payments.parts SET expires_at = 0 WHERE checkout_id IS NULL",
+    )
+    .await;
+    let mut last = session;
+    for index in 2..6 {
+        last = till.part(1, index).await;
+    }
+    for index in [6, 8] {
+        let full = till.pay_part(owner, 1, index).await;
+        refused(&full, 409, "parts_limit_reached");
+    }
+    till.provider.expire_checkout(&last).await.unwrap();
+    till.hear(WebhookEvent::CheckoutChanged(last)).await;
+    let paid = till.pay(&till.part(1, 6).await).await;
+    refused(
+        &till.pay_part(owner, 1, 7).await,
+        409,
+        "parts_limit_reached",
+    );
+    let refund = till.provider.create_refund(&paid, "key").await.unwrap();
+    till.hear(WebhookEvent::RefundChanged(refund.id)).await;
+    let paid = till.part(1, 7).await;
+    refused(
+        &till.pay_part(owner, 1, 8).await,
+        409,
+        "parts_limit_reached",
+    );
+    till.pay(&paid).await;
+    assert!(till.move_part(7, PartStage::Live).await && till.move_part(7, PartStage::Done).await);
+    till.part(1, 8).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_part_that_ends_or_loses_who_delivers_gives_its_money_back_at_once(pool: PgPool) {
+    let (till, _) = Till::paid_work(pool).await;
+    let paid = till.pay(&till.part(1, 0).await).await;
+    let ends = till.pay(&till.part(1, 3).await).await;
+    // Of the two that nobody paid yet one was paid before its page ended.
+    let (open, late) = (till.part(1, 1).await, till.part(1, 2).await);
+    let charge = till.provider.complete_checkout(&late).unwrap();
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge, fee).unwrap();
+    assert!(!till.move_part(1, PartStage::Live).await, "nobody paid");
+    // The worker has just looked at the paid ones.
+    till.work(0).await;
+    for index in [1, 2, 3] {
+        assert!(till.move_part(index, PartStage::Back).await);
+    }
+    till.work(0).await;
+    assert!(!till.is_open(&open).await);
+    assert_eq!(till.given_back().await, [ends.clone(), charge.clone()]);
+
+    till.site.delete_account(&till.site.reporter).await;
+    till.site.run_outbox().await;
+    till.work(0).await;
+    assert_eq!(till.given_back().await, [ends, charge, paid]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_part_has_one_page_at_a_time_with_the_price_that_holds(pool: PgPool) {
+    let (till, terms) = Till::paid_work(pool.clone()).await;
+    let first = till.part(1, 0).await;
+    // The hub has not heard that it ran out.
+    till.provider.expire_checkout(&first).await.unwrap();
+    let second = till.part(1, 0).await;
+    assert_ne!(first, second);
+
+    *terms.holds.lock().unwrap() = (2, 20_000, 500);
+    let third = till.part(2, 0).await;
+    assert!(!till.is_open(&second).await, "it asks for the old price");
+    let charged = async |session: &CheckoutId| {
+        let charge = till.pay(session).await;
+        till.provider.read_charge(&charge).await.unwrap().amount
+    };
+    assert_eq!(charged(&third).await, Money::new(20_000, Currency::Eur));
+
+    // The provider answered no page, and the terms changed meanwhile.
+    till.provider.fail_next(Fault::NotBegun);
+    let none = till.pay_part(&till.site.owner, 2, 1).await;
+    refused(&none, 503, "provider_unavailable");
+    *terms.holds.lock().unwrap() = (3, 30_000, 500);
+    let fourth = till.part(3, 1).await;
+    assert_eq!(charged(&fourth).await, Money::new(30_000, Currency::Eur));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_charge_in_a_page_that_is_out_of_date_goes_back_and_the_part_can_be_paid(pool: PgPool) {
+    let (till, terms) = Till::paid_work(pool.clone()).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let holds = |now| *terms.holds.lock().unwrap() = now;
+    let block = format!("/social/blocks/{}", id(&till.org));
+
+    // Another price, while the provider does not end the page.
+    let page = till.part(1, 0).await;
+    holds((2, 20_000, 1000));
+    till.provider.fail_next(Fault::Refused);
+    let not_old = till.pay_part(owner, 2, 0).await;
+    refused(&not_old, 503, "provider_unavailable");
+    let mut back = vec![till.pay(&page).await];
+    // The part is in the terms no more.
+    let page = till.part(2, 1).await;
+    holds((0, 0, 0));
+    back.push(till.pay(&page).await);
+    holds((3, 30_000, 1000));
+    let page = till.part(3, 2).await;
+    let blocked = setup.call(&site.reporter, "PUT", &block).await;
+    assert!(blocked.status.is_success(), "{:?}", blocked.body);
+    back.push(till.pay(&page).await);
+    let blocked = setup.call(&site.reporter, "DELETE", &block).await;
+    assert!(blocked.status.is_success(), "{:?}", blocked.body);
+    let page = till.part(3, 4).await;
+    *terms.delivers.lock().unwrap() = owner.account;
+    back.push(till.pay(&page).await);
+    *terms.delivers.lock().unwrap() = site.reporter.account;
+    let page = till.part(3, 3).await;
+    run(&pool, "DELETE FROM organisations.verified_websites").await;
+    back.push(till.pay(&page).await);
+    verify(setup, &till.org).await;
+    till.work(0).await;
+    let given_back = async || {
+        let given = till.given_back().await;
+        assert!(back.iter().all(|charge| given.contains(charge)));
+        given.len()
+    };
+    assert_eq!(given_back().await, back.len());
+
+    // Another version with the same price is no reason.
+    let page = till.part(3, 5).await;
+    holds((4, 30_000, 1000));
+    till.pay(&page).await;
+    for index in 0..5 {
+        till.pay(&till.part(4, index).await).await;
+    }
+    till.work(ONE_DAY).await;
+    assert_eq!(given_back().await, back.len());
+    let read = site.own(&site.reporter, PARTS).await;
+    let read = read["payments"].as_array().unwrap().iter();
+    let states: Vec<_> = read.map(|part| part["state"].clone()).collect();
+    assert_eq!(states, ["paid"; 6], "no charge that went straight back");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_hub_that_cannot_ask_the_terms_takes_no_charge_for_a_part(pool: PgPool) {
+    let (mut till, _) = Till::paid_work(pool).await;
+    let page = till.part(1, 0).await;
+    let charge = till.provider.complete_checkout(&page).unwrap();
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge, fee).unwrap();
+    let without = till.site.setup.state.clone();
+    let open = std::mem::replace(&mut till.state, without);
+    till.opens(&[]);
+    let paid = WebhookEvent::CheckoutChanged(page);
+    let told = till.tell(&paid).await;
+    assert_eq!(told, StatusCode::SERVICE_UNAVAILABLE);
+    till.state = open;
+    till.opens(&[]);
+    till.hear(paid).await;
+    till.work(ONE_DAY).await;
+    assert_eq!(till.given_back().await, []);
+    let again = till.pay_part(&till.site.owner, 1, 0).await;
+    refused(&again, 409, "part_paid");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_side_that_goes_before_a_part_is_paid_ends_its_page(pool: PgPool) {
+    let (till, _) = Till::paid_work(pool.clone()).await;
+    let (site, reporter) = (&till.site, &till.site.reporter);
+    let (open, paid) = (till.part(1, 0).await, till.part(1, 2).await);
+    let fee = Money::new(50, Currency::Eur);
+    let early = till.provider.complete_checkout(&paid).unwrap();
+    till.provider.settle_charge(&early, fee).unwrap();
+    let close = "INSERT INTO identity.suspensions SELECT account, account, NULL \
+                 FROM payments.payees WHERE stated_at IS NOT NULL";
+    run(&pool, close).await;
+    let event = AccountSuspended {
+        case_id: id(reporter),
+        account: id(reporter),
+        closed: true,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    ws_core::publish(&mut tx, &event).await.unwrap();
+    tx.commit().await.unwrap();
+    site.run_outbox().await;
+    till.work(0).await;
+    assert!(!till.is_open(&open).await);
+    run(&pool, "DELETE FROM identity.suspensions").await;
+
+    // The closing found that one page was paid. The part can be paid again.
+    assert_eq!(till.given_back().await, std::slice::from_ref(&early));
+    till.part(1, 2).await;
+
+    // Whoever delivers leaves: one page ends, and one was just paid in.
+    let (open, late) = (till.part(1, 0).await, till.part(1, 1).await);
+    let charge = till.provider.complete_checkout(&late).unwrap();
+    site.delete_account(reporter).await;
+    site.run_outbox().await;
+    till.provider.settle_charge(&charge, fee).unwrap();
+    till.hear(WebhookEvent::CheckoutChanged(late)).await;
+    till.work(0).await;
+    assert!(!till.is_open(&open).await);
+    assert_eq!(till.given_back().await, [early, charge]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_payer_that_ends_leaves_a_paid_part_and_no_open_page(pool: PgPool) {
+    let (till, _) = Till::paid_work(pool.clone()).await;
+    let (site, setup) = (&till.site, &till.site.setup);
+    till.pay(&till.part(1, 0).await).await;
+    let (open, late) = (till.part(1, 1).await, till.part(1, 2).await);
+    let charge = till.provider.complete_checkout(&late).unwrap();
+    let ended = setup.call(&site.owner, "DELETE", &path(&till.org)).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
+    site.run_outbox().await;
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge, fee).unwrap();
+    till.hear(WebhookEvent::CheckoutChanged(late)).await;
+    till.work(ONE_DAY).await;
+    assert!(!till.is_open(&open).await);
+    assert_eq!(till.given_back().await, [charge], "not the first one");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_payment_for_a_part_is_read_by_who_delivers_and_the_owners_who_pay(pool: PgPool) {
+    let (till, _) = Till::paid_work(pool).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let (admin, partner) = (setup.device().await, setup.device().await);
+    join(setup, owner, &admin, &path(&till.org), "admin").await;
+    join(setup, owner, &partner, &path(&till.org), "owner").await;
+    let mine = till.of_org(PARTS);
+    for other in [&admin, &site.reporter] {
+        not_acting(&setup.call(other, "GET", &mine).await);
+    }
+    let parts = async |by: &Device, list: &str| site.own(by, list).await["payments"].clone();
+    let session = till.part(1, 0).await;
+    assert_eq!(
+        parts(&site.reporter, PARTS).await,
+        json!([]),
+        "not yet paid"
+    );
+    assert_eq!(parts(&partner, &mine).await[0]["state"], "open");
+    let charge = till.pay(&session).await;
+
+    let mut read = parts(&site.reporter, PARTS).await[0].clone();
+    let paid = json!({"pays": false, "other": id(&till.org), "amount": 10_000, "fee": 50,
+                      "commission": 1000, "state": "paid", "request": hex(&REQUEST)});
+    for (member, value) in paid.as_object().unwrap() {
+        assert_eq!(&read[member], value, "{read}");
+    }
+    assert!(
+        site.export(&site.reporter)
+            .await
+            .contains(&read.to_string())
+    );
+    let year = site.own(&site.reporter, "/payments/received/years").await;
+    let total = &year["years"][0]["total"];
+    let came = (&total["received"], &total["work"], &total["given_back"]);
+    assert_eq!(came, (&json!(0), &json!(10_000), &json!(0)));
+    (read["pays"], read["other"], read["fee"]) =
+        (json!(true), json!(id(&site.reporter)), Value::Null);
+    assert_eq!(parts(&partner, &mine).await, json!([read]));
+    let (_, export) = setup.export_for(owner, Some(till.org.account)).await;
+    let export = String::from_utf8(export.unwrap()).unwrap();
+    assert!(export.contains(&read.to_string()));
+
+    // They read that the money went back, and no reason.
+    let refund = till.provider.create_refund(&charge, "key").await;
+    let refund = WebhookEvent::RefundChanged(refund.unwrap().id);
+    till.hear(refund).await;
+    (read["pays"], read["other"], read["fee"], read["state"]) = (
+        json!(false),
+        json!(id(&till.org)),
+        json!(50),
+        json!("given_back"),
+    );
+    assert_eq!(parts(&site.reporter, PARTS).await, json!([read]));
+    site.delete_account(&site.reporter).await;
+    assert_eq!(parts(owner, &mine).await[0]["other"], Value::Null);
 }

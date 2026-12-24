@@ -273,6 +273,7 @@ const COLLABORATION_MESSAGES = {
   invalid_note: "collaborations.error.text",
   not_reachable: "collaborations.error.notReachable",
   invalid_brief: "collaborations.error.text",
+  post_not_found: "collaborations.error.postGone",
   request_open: "collaborations.error.requestOpen",
   asked_recently: "collaborations.error.askedRecently",
   open_request_limit_reached: "collaborations.error.openLimit",
@@ -500,6 +501,8 @@ export type Problem =
    * seconds since the Unix epoch, by the device clock.
    */
   | { readonly kind: "post_settling"; readonly retryAt: number }
+  /** The messages that came last are in no backup. `last`: when the hub got the last one, if there is one. */
+  | { readonly kind: "backup"; readonly last: number | null }
   /** The text of a post breaks a rule of the posts protocol. */
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** The text of a comment breaks a rule of the comments protocol. */
@@ -1094,6 +1097,10 @@ export function messageOf(problem: Problem): {
         id: "problem.postSettling",
         values: { minutes: Math.max(1, Math.ceil((problem.retryAt * 1000 - Date.now()) / 60_000)) },
       };
+    case "backup":
+      return problem.last === null
+        ? { id: "problem.backup" }
+        : { id: "problem.backupSince", values: { date: new Date(problem.last * 1000) } };
     case "post_text":
       return postTextMessage(problem.code);
     case "comment_text":

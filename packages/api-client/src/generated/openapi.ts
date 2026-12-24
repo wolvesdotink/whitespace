@@ -2,6 +2,53 @@
 // Run `pnpm --filter @whitespace/api-client generate` after the spec changes.
 
 export interface paths {
+    "/collaborations/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the directory of people who are open to work together.
+         * @description The order is shuffled anew each day, in UTC, and is the same for every
+         *     reader. Without people who take requests from nobody, who are behind a
+         *     block, of whom the hub shows no profile, or whose account a moderator closed
+         *     or suspended. People who take requests, but not from the caller, stay in it
+         *     with `reachable` false.
+         */
+        get: operations["read_directory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/directory/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read your entry in the directory. */
+        get: operations["read_own_directory_entry"];
+        /**
+         * Join the directory, or change what you say there.
+         * @description The directory lists people, so this takes no `organisation`. A change does
+         *     not take the band again.
+         */
+        put: operations["join_directory"];
+        post?: never;
+        /** Leave the directory. */
+        delete: operations["leave_directory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaborations/reach/{account}": {
         parameters: {
             query?: never;
@@ -165,6 +212,112 @@ export interface paths {
         put?: never;
         /** Decline a request you received. */
         post: operations["decline_collaboration_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a draft of a part.
+         * @description A draft is the signed post that would go live. The hub checks it as it checks
+         *     a publication, publishes nothing, and keeps it for the two sides. A retry
+         *     with the same post finds the draft.
+         */
+        post: operations["submit_collaboration_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/drafts/{draft}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a draft.
+         * @description The signed post, for the two sides alone. No record of the hub stands beside
+         *     it, because nobody published it.
+         */
+        get: operations["read_collaboration_draft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/drafts/{draft}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a draft.
+         * @description A yes to this very post, which names it by its id: the side that submitted it
+         *     may publish it, and nothing else. It cannot be taken back. A repeat changes
+         *     nothing.
+         */
+        post: operations["approve_collaboration_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/drafts/{draft}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for changes to a draft.
+         * @description The side that submitted it reads the note and submits another draft. The
+         *     terms say how often a part goes back this way.
+         */
+        post: operations["ask_for_draft_changes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the parts of a request stand.
+         * @description The drafts of the terms that hold, for the two sides alone.
+         */
+        get: operations["read_collaboration_parts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1434,6 +1587,10 @@ export interface paths {
          *     account until the last lease ends. An account gets a first grant for at
          *     most 200 attachments in 24 hours. The same request again gives a new grant
          *     for the same attachment.
+         *
+         *     A part of a backup has no `group_id`. The hub renews its leases while a
+         *     backup of the account names it, and signs a first grant for at most 500 in
+         *     24 hours.
          */
         post: operations["post_attachment"];
         delete?: never;
@@ -1461,6 +1618,67 @@ export interface paths {
          *     one of another account get the same 404.
          */
         delete: operations["delete_attachment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the backups of the account. */
+        get: operations["list_backups"];
+        /**
+         * Bring the backup of this device.
+         * @description It takes the place of the last one of the device (section 11 of
+         *     docs/protocol/messaging.md). The app uploaded the parts before, each under
+         *     a grant of `POST /media/attachments` without a conversation. The hub
+         *     cannot open the index, so the app names the parts beside it. The hub renews
+         *     their leases while an index of the account names them. The bytes of a part
+         *     that none names any more go with its last lease, at most 30 days later.
+         */
+        put: operations["put_backup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/backups/{device_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the sealed index of a backup of the account.
+         * @description Any device of the account can. Only the recovery phrase opens it.
+         */
+        get: operations["get_backup"];
+        /**
+         * Seal the backup of a device of the account to another key.
+         * @description The app does so when a person replaces the recovery phrase: with both
+         *     phrases it opens each index and seals it to the new one, signed as it was,
+         *     also that of a device that is gone. The hub cannot tell whether the index
+         *     says the same. Its parts and its time stay. A device that signed in less
+         *     than 14 days ago seals its own backup alone. Idempotent.
+         */
+        put: operations["reseal_backup"];
+        post?: never;
+        /**
+         * Delete the backup of a device of the account.
+         * @description The index is gone at once, and with it the keys of the parts that no other
+         *     index names. Their bytes go with their last leases, at most 30 days later.
+         *     A device that signed in less than 14 days ago deletes its own backup alone.
+         *     Idempotent.
+         */
+        delete: operations["delete_backup"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2195,6 +2413,12 @@ export interface paths {
          *     complaint reverses the decision, which gives it back unless the post has
          *     another by then.
          *
+         *     `marked_as_ad` leaves a post or a story and marks it as an advertisement
+         *     without its author's label, by the rule `unlabelled_ad`. Every read of it says
+         *     so, as the platform's word. It answers `withheld` false, warns nobody and
+         *     does nothing to the account. A complaint that reverses the decision takes the
+         *     mark off.
+         *
          *     A case of messages takes `warned` in place of `removed`: the hub cannot take
          *     a message back, and tells its author which of them, those named in
          *     `messages`, broke the law or a rule. A warning suspends, closes and counts
@@ -2781,7 +3005,7 @@ export interface paths {
          *     the comment and the post it stands under, the story, the account whose
          *     profile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
-         *     action, removed or only its topic taken off, for a removal whether as illegal or as against the
+         *     action, removed, only its topic taken off or marked as an advertisement, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
          *     complaint about it. It never names the author of a post, a comment or a
          *     story, the words a profile or an organisation had, another report
@@ -2930,16 +3154,17 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
-         *     `picture_removed`, `topic_removed`, `messages_warned`, `account_suspended`, `account_closed`,
+         *     `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_announced`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
-         *     `terms_signed`, `support_received`, `support_given_back`,
+         *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
+         *     `draft_answer_due`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
-         *     Those from `comment_not_published` to `terms_signed` are left out while the
+         *     Those from `comment_not_published` to `draft_answer_due` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
          *     role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
@@ -2988,6 +3213,30 @@ export interface paths {
          * @description Answers 204 also when the device has none.
          */
         delete: operations["remove_push"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/push/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose whether your devices are woken when somebody writes to you.
+         * @description For every device of the account that has a push target, also one that
+         *     registers later. The push says neither who wrote nor what, and is the same
+         *     as for anything else. A device gets the first at once and the next only
+         *     after it read its queue, or after an hour. With `false` the hub forgets the
+         *     choice and what it noted for it.
+         */
+        put: operations["choose_messages"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3702,6 +3951,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The payments for parts that the caller delivers, or that an organisation of
+         *     theirs pays for or delivers. Who delivers reads one once it is paid, but not
+         *     one that went straight back because the part was not to be paid any more.
+         */
+        get: operations["list_parts"];
+        put?: never;
+        /**
+         * Pay for a part of signed terms.
+         * @description An owner does it for the organisation that pays, on a device that is not
+         *     new. Answers the provider's page to pay on, to every owner and at each
+         *     repeat the same one, so nobody pays twice. The platform holds the money
+         *     until the part is done.
+         */
+        post: operations["pay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/payouts": {
         parameters: {
             query?: never;
@@ -4378,7 +4655,8 @@ export interface paths {
          *     4. For a post that names another account than the request: `wrong_account`
          *        unless it is an organisation the caller may publish for, then the rate
          *        limit its members share, and for a new post `page_not_public`. Then for a
-         *        new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.
+         *        new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,
+         *        and `draft_not_approved`.
          *     5. Steps 4 to 11 of section 11 with the hub's own receipt times for
          *        the post and its manifest, its record of each signing key's
          *        standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -5860,6 +6138,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "marked_as_ad";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "messages_warned";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -6019,6 +6302,26 @@ export interface components {
             request: string;
         } | {
             /** @enum {string} */
+            kind: "draft_submitted";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "draft_approved";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "draft_changes_asked";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "draft_answer_due";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
             kind: "website_unproven";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
@@ -6158,12 +6461,14 @@ export interface components {
             content_id: string;
             /**
              * @description The conversation it is for, 64 lowercase hex digits. The hub stores it
-             *     with the content id, to end the lease with the conversation.
+             *     with the content id, to end the lease with the conversation. Without
+             *     one the bytes are a part of a backup, see `PUT /media/backups`.
              */
-            group_id: string;
+            group_id?: string | null;
             /**
              * Format: int64
-             * @description The size of the sealed bytes, at most 100 MiB.
+             * @description The size of the sealed bytes, at most 100 MiB, and for a part of a
+             *     backup 1 MiB.
              */
             size: number;
         };
@@ -6204,6 +6509,34 @@ export interface components {
          * @enum {string}
          */
         BackReason: "account_deleted" | "no_owner" | "not_received" | "operator" | "bank";
+        /** @description What a device backs up. */
+        BackupBody: {
+            /**
+             * @description The sealed index of section 11.3 of docs/protocol/messaging.md, in
+             *     base64url without padding.
+             */
+            index: string;
+            /**
+             * @description The content ids of the parts that the index names, 66 lowercase hex
+             *     digits each. The hub keeps them as long as an index names them.
+             */
+            parts: string[];
+        };
+        /** @description The sealed index of a backup. */
+        BackupIndexView: {
+            /** @description As the device brought it, in base64url without padding. */
+            index: string;
+            /**
+             * @description The provider that serves the parts, 64 lowercase hex digits. Null while
+             *     the hub runs without storage of its own.
+             */
+            provider_id?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub got it, by the hub clock, in seconds since the Unix epoch.
+             */
+            written_at: number;
+        };
         /** @description The backup key of the caller's account. */
         BackupKeyView: {
             /**
@@ -6213,6 +6546,42 @@ export interface components {
              *     replaced root key signed.
              */
             statement?: string | null;
+        };
+        /** @description The backups of an account. */
+        BackupList: {
+            /** @description The last one first. */
+            backups: components["schemas"]["BackupView"][];
+        };
+        /** @description When the hub got a backup. */
+        BackupReceipt: {
+            /**
+             * Format: int64
+             * @description By the hub clock, in seconds since the Unix epoch.
+             */
+            written_at: number;
+        };
+        /** @description A backup of the account, without its index. */
+        BackupView: {
+            /**
+             * @description The device that wrote it, by device key id, 64 lowercase hex digits. It
+             *     can be signed out.
+             */
+            device_key_id: string;
+            /**
+             * @description The hash of the backup key that it is sealed to, 64 lowercase hex
+             *     digits.
+             */
+            recipient: string;
+            /**
+             * Format: int64
+             * @description The size of the sealed index in bytes.
+             */
+            size: number;
+            /**
+             * Format: int64
+             * @description When the hub got it, by the hub clock, in seconds since the Unix epoch.
+             */
+            written_at: number;
         };
         /** @description Whether the caller blocks an account. */
         BlockView: {
@@ -6425,6 +6794,8 @@ export interface components {
              *     padding, null for one without and when gone.
              */
             manifest?: string | null;
+            /** @description `true` if it has the hub's mark of `marked_as_ad`. Absent otherwise. */
+            marked_as_ad?: boolean;
             /** @description The post envelope in base64url without padding, null when gone. */
             post?: string | null;
             /** @description The publication record in base64url without padding, null when gone. */
@@ -6558,6 +6929,8 @@ export interface components {
              *     padding, null for a text story and when gone.
              */
             manifest?: string | null;
+            /** @description As in `CasePost`. */
+            marked_as_ad?: boolean;
             /**
              * @description The opening of the story's mention in base64url without padding, as
              *     `GET /stories/by-account/{account}` serves it. Absent for a story
@@ -6695,6 +7068,115 @@ export interface components {
          * @enum {string}
          */
         Closing: "after_suspension" | "grave";
+        /**
+         * @description The answer to a draft.
+         * @enum {string}
+         */
+        CollaborationAnswer: "approved" | "approved_by_silence" | "changes";
+        /** @description The body of `POST /collaborations/requests/{id}/drafts/{draft}/changes`. */
+        CollaborationChangesInput: {
+            /** @description What to change: 1 to 500 characters. */
+            note: string;
+        };
+        /** @description A draft of a part. */
+        CollaborationDraft: {
+            answer?: components["schemas"]["CollaborationAnswer"] | null;
+            /**
+             * Format: int64
+             * @description Until when the other side answers it. Then its silence is a yes. The
+             *     reminder comes at least a day before.
+             */
+            answer_by: number;
+            /**
+             * Format: int64
+             * @description When it said so, in seconds since the Unix epoch.
+             */
+            answered_at?: number | null;
+            /** @description The post id, 66 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the post went live, in seconds since the Unix epoch. It is read
+             *     at `GET /posts/{post_id}` from then on.
+             */
+            live_at?: number | null;
+            /**
+             * @description What it would have changed. Null for any other answer, and once its
+             *     account is deleted.
+             */
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description When it was submitted, in seconds since the Unix epoch.
+             */
+            submitted_at: number;
+        };
+        /** @description The directory answers that a viewer verifies a draft with. */
+        CollaborationDraftDirectory: {
+            /**
+             * @description The hub key certificate envelopes (structure type 48) of the hub
+             *     directory key, in base64url without padding.
+             */
+            hub_key_certificates: string[];
+            /**
+             * @description The key standing envelopes (structure type 49 of
+             *     docs/protocol/directory.md) of the device keys that signed the post and
+             *     its manifest, in base64url without padding.
+             */
+            key_standings: string[];
+        };
+        /** @description The body of `POST /collaborations/requests/{id}/drafts`. */
+        CollaborationDraftInput: {
+            /**
+             * Format: int32
+             * @description The number of the version of the terms that holds.
+             */
+            number: number;
+            /** @description Which part of it, from 0. It is a post that the caller delivers. */
+            part: number;
+            /**
+             * @description The signed post as `PUT /posts/{post_id}` takes it, in base64url without
+             *     padding.
+             */
+            post: string;
+        };
+        /**
+         * @description A draft as a side reads it, with what verifies it: section 10 of
+         *     docs/protocol/collaborations.md.
+         */
+        CollaborationDraftPost: {
+            /**
+             * @description The content ids, 66 lowercase hex digits each, of the manifest's objects
+             *     that nobody shows, as in `GET /posts/{post_id}`.
+             */
+            delisted: string[];
+            /** @description The answers that verify the post and its manifest. */
+            directory: components["schemas"]["CollaborationDraftDirectory"];
+            /**
+             * @description The media manifest envelope that the post names, in base64url without
+             *     padding. Null for a post without media.
+             */
+            manifest?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub received the manifest, in seconds since the Unix epoch.
+             *     Null for a post without media.
+             */
+            manifest_received_at?: number | null;
+            /** @description The post envelope, in base64url without padding. */
+            post: string;
+            /**
+             * Format: int64
+             * @description When the hub received it, in seconds since the Unix epoch. No record of
+             *     the hub signs this.
+             */
+            submitted_at: number;
+        };
+        /** @description Where a part stands. */
+        CollaborationPart: {
+            /** @description Its drafts, the newest first. */
+            drafts: components["schemas"]["CollaborationDraft"][];
+        };
         /** @description One part of the terms. */
         CollaborationPartInput: {
             /** @description Who delivers it. */
@@ -6716,6 +7198,19 @@ export interface components {
          * @enum {string}
          */
         CollaborationPartKind: "post" | "story";
+        /** @description Where the parts of the terms that hold stand. */
+        CollaborationParts: {
+            /**
+             * Format: int32
+             * @description The number of the version that holds. Null while there is none.
+             */
+            holds?: number | null;
+            /**
+             * @description Its parts in their order, whose words are in the terms. Without drafts
+             *     after a moderator removed the request.
+             */
+            parts: components["schemas"]["CollaborationPart"][];
+        };
         /** @description Whether the caller may send an account a request. */
         CollaborationReach: {
             /** @description Whether it may. */
@@ -6740,6 +7235,7 @@ export interface components {
              * @description When it expires if nobody answers.
              */
             expires_at: number;
+            figures?: components["schemas"]["RequestFigures"] | null;
             /** @description The id, 32 lowercase hex digits. */
             id: string;
             /** @description Whether the other side is an organisation. Absent when false. */
@@ -6773,6 +7269,7 @@ export interface components {
             brief: string;
             /** @description 32 lowercase hex digits the client drew at random. */
             creation_key: string;
+            figures?: components["schemas"]["RequestFiguresInput"] | null;
             /** @description 1 to 100 grapheme clusters, by the rules of a display name. */
             title: string;
         };
@@ -7741,6 +8238,49 @@ export interface components {
              */
             key_standings: string[];
         };
+        /** @description A page of the directory. */
+        DirectoryPage: {
+            /**
+             * @description Pass it as `cursor` for the next page. Null on the last one. It holds
+             *     until the end of the next day, in UTC.
+             */
+            next_cursor?: string | null;
+            /** @description The people, in the order of the day. */
+            people: components["schemas"]["DirectoryPerson"][];
+        };
+        /** @description One person in the directory. */
+        DirectoryPerson: components["schemas"]["DirectoryWords"] & {
+            /** @description The account, 32 lowercase hexadecimal digits. */
+            account: string;
+            /** @description The band of their followers, taken once a month. */
+            band: components["schemas"]["FollowerBand"];
+            /**
+             * @description Whether the caller may send them a request, as
+             *     `GET /collaborations/reach/{account}` answers. False for the caller.
+             */
+            reachable: boolean;
+        };
+        /** @description What a person says of themselves in the directory. */
+        DirectoryWords: {
+            /**
+             * @description 1 to 5 languages they work in, each once: a code of 2 or 3 lowercase
+             *     letters, such as `de`.
+             * @example [
+             *       "de",
+             *       "en"
+             *     ]
+             */
+            languages: string[];
+            /** @description 1 to 3 topics, each once. */
+            topics: components["schemas"]["Topic"][];
+            /** @description Which work they look for. */
+            work: components["schemas"]["DirectoryWork"];
+        };
+        /**
+         * @description Which work somebody in the directory looks for.
+         * @enum {string}
+         */
+        DirectoryWork: "paid" | "unpaid" | "both";
         /**
          * @description The hub's display hints for one image (section 10.4 of
          *     docs/protocol/posts.md). Hub data: the creator did not sign them.
@@ -7912,6 +8452,13 @@ export interface components {
              */
             newest_story_id: string;
         };
+        /**
+         * @description How many accounts follow somebody, in five steps. In the directory of the
+         *     collaborations module others see it of whoever chose to stand there, and
+         *     nowhere else.
+         * @enum {string}
+         */
+        FollowerBand: "under_1000" | "from_1000" | "from_10000" | "from_100000" | "from_1000000";
         /** @description The account of a root key. */
         FoundAccount: {
             /**
@@ -8556,6 +9103,14 @@ export interface components {
             /** @description Whether the caller hides their membership. */
             hidden: boolean;
         };
+        /**
+         * @description Whether the account's devices are woken when somebody writes to it. Every
+         *     account starts with `false`.
+         */
+        MessageChoice: {
+            /** @description Whether they are. */
+            on: boolean;
+        };
         /** @description The body of `POST /messaging/groups/{group}/messages`. */
         MessageInput: {
             /**
@@ -9104,8 +9659,9 @@ export interface components {
              * @description For a report of what the other side wrote in a request to work together:
              *     the id of the request, 32 lowercase hex digits. Only the two sides
              *     report it. The report is about the title and the brief, if that side
-             *     sent the request, and about the newest terms it wrote, as they are when
-             *     the hub takes it.
+             *     sent the request, about the newest terms it wrote, and about the words of
+             *     its unpublished drafts and its answers to those of the other side, as they
+             *     are when the hub takes it.
              */
             collaboration_request_id?: string | null;
             /**
@@ -9664,7 +10220,7 @@ export interface components {
          *     closing their account, is a part of a removal.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed" | "topic_removed" | "warned" | "appeal_upheld" | "appeal_rejected";
+        Outcome: "no_action" | "removed" | "topic_removed" | "marked_as_ad" | "warned" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
             appeal?: components["schemas"]["Appeal"] | null;
@@ -9697,6 +10253,15 @@ export interface components {
             replaces?: string | null;
             /** @description Where the comment is in its review. */
             state: components["schemas"]["CommentState"];
+        };
+        /** @description The caller's own part of the directory. */
+        OwnDirectoryEntry: {
+            /**
+             * @description The band of their followers that others read there, taken once a month,
+             *     or that they would read if the caller joined now.
+             */
+            band: components["schemas"]["FollowerBand"];
+            entry?: components["schemas"]["DirectoryWords"] | null;
         };
         OwnGoal: {
             /**
@@ -10040,6 +10605,92 @@ export interface components {
             /** @description The website, an https origin, or null. */
             website?: string | null;
         };
+        PartCheckout: {
+            /**
+             * Format: int64
+             * @description Until when they can pay, in Unix seconds.
+             */
+            expires_at: number;
+            /** @description The payment, 32 lowercase hex digits. */
+            id: string;
+            /** @description The provider's page to pay on, to open in a browser. */
+            url: string;
+        };
+        /** @description The part to pay for, as the payer reads it in the terms. */
+        PartInput: {
+            /**
+             * Format: int32
+             * @description The place of the part in it, from 0.
+             */
+            index: number;
+            /** @description The request that the terms belong to, 32 lowercase hex digits. */
+            request: string;
+            /**
+             * Format: int32
+             * @description The version of the terms that both sides signed.
+             */
+            version: number;
+        };
+        PartPaymentList: {
+            /** @description The cursor of the next page, or `null` on the last one. */
+            next_cursor?: string | null;
+            /** @description The payments, the newest first. */
+            payments: components["schemas"]["PartPaymentView"][];
+        };
+        /** @description A payment for a part as either side reads it. */
+        PartPaymentView: {
+            /**
+             * Format: int64
+             * @description The price in euro cents.
+             */
+            amount: number;
+            /**
+             * Format: int64
+             * @description The platform's commission, in euro cents. `null` until it is paid.
+             */
+            commission?: number | null;
+            /**
+             * Format: int64
+             * @description Until when they can or could pay, in Unix seconds.
+             */
+            expires_at: number;
+            /**
+             * Format: int64
+             * @description The provider's fee, in euro cents, for whoever delivers.
+             */
+            fee?: number | null;
+            /** @description The payment, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the payer asked for the page, in Unix seconds.
+             */
+            opened_at: number;
+            /**
+             * @description The account on the other side, 32 lowercase hex digits. `null` if it is
+             *     deleted.
+             */
+            other?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub entered the payment, in Unix seconds.
+             */
+            paid_at?: number | null;
+            /**
+             * @description Which part it is, 64 lowercase hex digits, the same in each version of
+             *     the terms.
+             */
+            part: string;
+            /** @description Whether the reader pays. Otherwise they deliver the part. */
+            pays: boolean;
+            /** @description The request whose terms name the part, 32 lowercase hex digits. */
+            request: string;
+            /**
+             * @description Neither side reads why money went back. Both read `disputed` while the
+             *     payer's bank asks for it.
+             */
+            state: components["schemas"]["SupportState"];
+        };
         /**
          * @description Who lodged a complaint against a decision.
          * @enum {string}
@@ -10209,6 +10860,21 @@ export interface components {
              */
             directory: components["schemas"]["DirectoryAnswers"];
         };
+        /** @description How often one post was liked and viewed. */
+        PostFigures: {
+            /**
+             * Format: int64
+             * @description How many accounts liked it.
+             */
+            likes: number;
+            /** @description The post, 66 lowercase hex digits. Its author may have deleted it since. */
+            post_id: string;
+            /**
+             * Format: int64
+             * @description How often it was viewed.
+             */
+            views: number;
+        };
         /** @description One page of a creator's posts. */
         PostPage: {
             /** @description The directory answers for every post of the page. */
@@ -10291,6 +10957,13 @@ export interface components {
              *     manifest receipt time of the publication record.
              */
             manifest?: string | null;
+            /**
+             * @description Hub data, outside every signature: `true` if a moderator found that the
+             *     post is an advertisement without its author's label. A viewer shows it
+             *     as the platform's word, never as the author's. Absent for every other
+             *     post.
+             */
+            marked_as_ad?: boolean;
             /**
              * @description Whether the post is on its author's timeline. Only `GET /posts/own`
              *     says so.
@@ -10802,6 +11475,8 @@ export interface components {
             application_server_key?: string | null;
             /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
             kinds: string[];
+            /** @description Whether they are woken when somebody writes to the account. */
+            messages: boolean;
             /** @description When the account's devices are woken for something new in its list. */
             news: components["schemas"]["News"];
             /**
@@ -11010,10 +11685,10 @@ export interface components {
          */
         ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back" | "no_part";
         /**
-         * @description What moved for a recipient in a time, in euro cents. What came in, less the
-         *     four others, is what the hub still owes them of it. Each can be below
-         *     zero, for example the commission of a month in which more came back than was
-         *     kept.
+         * @description What moved for a recipient in a time, in euro cents. `received` and `work`
+         *     came in. Less the four others, they are what the hub still owes them of it.
+         *     Each can be below zero, for example the commission of a month in which more
+         *     came back than was kept.
          */
         ReceivedSums: {
             /**
@@ -11023,12 +11698,12 @@ export interface components {
             commission: number;
             /**
              * Format: int64
-             * @description The provider's fees for it.
+             * @description The provider's fees for both.
              */
             fees: number;
             /**
              * Format: int64
-             * @description What went back to supporters.
+             * @description What went back to those who paid.
              */
             given_back: number;
             /**
@@ -11043,6 +11718,11 @@ export interface components {
              *     back from there.
              */
             transferred: number;
+            /**
+             * Format: int64
+             * @description What organisations paid for parts of signed terms that they deliver.
+             */
+            work: number;
         };
         /** @description A calendar year in which something moved. */
         ReceivedYear: {
@@ -11156,7 +11836,7 @@ export interface components {
          *     may change, see the README.
          * @enum {string}
          */
-        ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "other";
+        ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "unlabelled_ad" | "other";
         /** @description The code of a report without an account. */
         ReportCode: {
             /** @description The code, 32 lowercase hex digits, as the confirmation gave it. */
@@ -11252,6 +11932,29 @@ export interface components {
             unfounded: number;
         };
         /**
+         * @description The figures of the side that sent the request, as they were when it did. The
+         *     hub wrote them.
+         */
+        RequestFigures: {
+            /**
+             * Format: int64
+             * @description How many accounts followed it. Absent if it did not attach that.
+             */
+            followers?: number | null;
+            /** @description The posts it chose, in its order. */
+            posts: components["schemas"]["PostFigures"][];
+        };
+        /** @description Which figures the caller attaches to a request. */
+        RequestFiguresInput: {
+            /** @description Whether to attach how many accounts follow the caller. */
+            followers?: boolean;
+            /**
+             * @description Up to 3 posts of the caller that everyone reads, each once. How often
+             *     each was liked and viewed goes with the request.
+             */
+            post_ids?: string[];
+        };
+        /**
          * @description Where a request stands.
          * @enum {string}
          */
@@ -11277,8 +11980,18 @@ export interface components {
          *     about it keeps. The hub vouches for them, since the sender signs none.
          */
         RequestWords: {
+            /**
+             * @description What this side said to drafts of the other one, the oldest first. Absent
+             *     without a word.
+             */
+            answers?: string[];
             /** @description The brief. Empty like the title. */
             brief: string;
+            /**
+             * @description The words of each draft of this side that the hub keeps and nobody
+             *     published, the oldest first. Absent without one.
+             */
+            drafts?: string[];
             terms?: components["schemas"]["RequestTermsWords"] | null;
             /** @description The title. Empty if the other side sent the request. */
             title: string;
@@ -11292,6 +12005,16 @@ export interface components {
         RequestsFromSetting: {
             /** @description Who may. */
             requests_from: components["schemas"]["RequestsFrom"];
+        };
+        /** @description A backup that the hub has, sealed to another key. */
+        ResealedBackup: {
+            /** @description The same index, sealed anew, in base64url without padding. */
+            index: string;
+            /**
+             * Format: int64
+             * @description The `written_at` with which the hub served the index.
+             */
+            written_at: number;
         };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
@@ -11992,6 +12715,12 @@ export interface components {
              */
             manifest?: string | null;
             /**
+             * @description Hub data, outside every signature: `true` if a moderator found that the
+             *     story is an advertisement without its author's label. A viewer shows it
+             *     as the platform's word, never as the author's. Absent for every other.
+             */
+            marked_as_ad?: boolean;
+            /**
              * @description The opening of the story's mention, as the author's app sent it. Absent
              *     for a story without one, and once the name was taken out of it: a viewer
              *     says nothing about either.
@@ -12294,8 +13023,8 @@ export interface components {
             version: string;
         };
         /**
-         * @description What a post is about, as its author says: at most one of this fixed list.
-         *     No signature covers it.
+         * @description What a post is about, as its author says, or what somebody works on, as
+         *     they say in the directory. No signature covers it.
          * @enum {string}
          */
         Topic: "art" | "photography" | "music" | "film" | "books" | "games" | "science" | "nature" | "food" | "sport" | "travel" | "society";
@@ -12664,6 +13393,209 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    read_directory: {
+        parameters: {
+            query?: {
+                /** @description Only people who name this topic. */
+                topic?: components["schemas"]["Topic"];
+                /** @description Only people who work in this language, a code of 2 or 3 lowercase letters. */
+                language?: string;
+                /** @description `paid` or `unpaid`: only people who look for it, or for both. */
+                work?: string;
+                /** @description Only people in this band. */
+                band?: components["schemas"]["FollowerBand"];
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["DirectoryPage"];
+                };
+            };
+            /** @description `malformed`, `invalid_cursor` or `invalid_limit`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_own_directory_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry, if there is one, and the band. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["OwnDirectoryEntry"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    join_directory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryWords"];
+            };
+        };
+        responses: {
+            /** @description The entry holds. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["OwnDirectoryEntry"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leave_directory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller is not in the directory. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_reach: {
         parameters: {
             query?: {
@@ -12763,7 +13695,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`. */
+            /** @description `organisation_not_found`, `post_not_found`. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -13277,6 +14209,375 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    submit_collaboration_draft: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The draft was submitted before. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description The draft waits for the other side. The parts as they stand now. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`, and what `PUT /posts/{post_id}` answers with this status. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature of the request is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_account`: the post names another account than the side that submits it. And what `PUT /posts/{post_id}` answers with this status. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such post by the terms that hold. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`, `post_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`, `last_day_passed`, and what `PUT /posts/{post_id}` answers with this status. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The hub cannot check the post now. Ask again. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_collaboration_draft: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+                /** @description The post id of the draft, 66 lowercase hex digits. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationDraftPost"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `draft_not_found`: the request has no such draft, or a moderator removed the request. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The hub cannot answer for a key now. Ask again. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approve_collaboration_draft: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+                /** @description The post id of the draft, 66 lowercase hex digits. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft is approved. The parts as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `draft_changed`: the caller asked for changes already, or the terms that hold have its part no more. `terms_changed`: no version holds. `request_removed`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_for_draft_changes: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+                /** @description The post id of the draft, 66 lowercase hex digits. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationChangesInput"];
+            };
+        };
+        responses: {
+            /** @description The other side reads the note. The parts as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`, `invalid_note`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `draft_changed`: the draft was answered already, also by silence, or the terms that hold have its part no more. `no_rounds_left`: the part went back as often as the terms say. `terms_changed`: no version holds. `request_removed`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_collaboration_parts: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The parts. None while no version holds. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16196,7 +17497,7 @@ export interface operations {
                     "application/json": components["schemas"]["GrantView"];
                 };
             };
-            /** @description `malformed`: the body does not parse, or the content id belongs to an attachment of another conversation. `over_limit`: more than 100 MiB. Or the signature header does not parse. */
+            /** @description `malformed`: the body does not parse, or the content id belongs to an attachment of another conversation or to a part of a backup. `over_limit`: more than 100 MiB, or 1 MiB for a part. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16232,7 +17533,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the account is at its limit of concurrent uploads, of unexpired grants or of attachments in 24 hours. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the account is at its limit of concurrent uploads, of unexpired grants or of attachments or parts in 24 hours. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     /** @description Seconds to wait before asking again. */
@@ -16281,6 +17582,274 @@ export interface operations {
             };
             /** @description `attachment_not_found`: the hub keeps no attachment of the caller with this id. */
             404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_backups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backups, of signed-out devices too. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupList"];
+                };
+            };
+            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The sealed index and what it names. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupBody"];
+            };
+        };
+        responses: {
+            /** @description The hub keeps the backup. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupReceipt"];
+                };
+            };
+            /** @description `malformed`: the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large, or the account keeps the backups of 20 other devices. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objects_missing`: the hub keeps no part of the caller with these content ids, in `objects`. The last backup stays. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any backup. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device that wrote it, 64 lowercase hex digits. */
+                device_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The index. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupIndexView"];
+                };
+            };
+            /** @description `malformed`: the device key id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup_not_found`: the account keeps no backup of this device. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reseal_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device that wrote it, 64 lowercase hex digits. */
+                device_key_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The index, and which one it is. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResealedBackup"];
+            };
+        };
+        responses: {
+            /** @description The hub keeps the index as it is sealed now. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the device key id, the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`: the backup is of another device, and this one signed in less than 14 days ago. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup_not_found`: the account keeps no backup of this device, or one that the device wrote since. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any backup. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device that wrote it, 64 lowercase hex digits. */
+                device_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account keeps no backup of this device. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the device key id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`: the backup is of another device, and this one signed in less than 14 days ago. */
+            403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18268,7 +19837,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19954,6 +21523,51 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    choose_messages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageChoice"];
+            };
+        };
+        responses: {
+            /** @description The choice as the hub now holds it. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MessageChoice"];
+                };
+            };
+            /** @description `malformed`: the body is no choice, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `revoked`: the device was signed out meanwhile. */
+            409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -22357,6 +23971,153 @@ export interface operations {
             };
         };
     };
+    list_parts: {
+        parameters: {
+            query?: {
+                /** @description An organisation the caller owns, whose list to read, 32 lowercase hex digits. */
+                organisation?: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many payments at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the payments. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PartPaymentList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pay: {
+        parameters: {
+            query: {
+                /** @description The organisation that pays, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartInput"];
+            };
+        };
+        responses: {
+            /** @description The page to pay on. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PartCheckout"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `paid_work_closed`: the hub is not open for paid work. `device_too_new`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `part_not_found`: the organisation has no such part to pay now. `organisation_not_found`: the caller owns no such organisation. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `part_paid`: it was paid, also if the money went back. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `support_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_payouts: {
         parameters: {
             query?: {
@@ -24194,7 +25955,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -25368,6 +27129,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `part_open`: a part of the project's collaboration is open. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
                 content: {
@@ -25724,7 +27491,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `last_owner`: the caller is the owner of a project that is not archived. */
+            /** @description `last_owner`: the caller is the owner of a project that is not archived. `part_open`: the caller is a side of the project's collaboration, and a part of it is open. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -25941,7 +27708,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. */
+            /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. `part_open`: the account is a side of the project's collaboration, and a part of it is open. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

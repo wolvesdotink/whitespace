@@ -91,6 +91,7 @@ function decided(outcome: string) {
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
 const TOPIC = { outcome: "topic_removed", topic: "music", media_delisted: false };
+const MARK = { outcome: "marked_as_ad", media_delisted: false };
 const GUIDELINE = { ground: "guideline", law: null, rule: "hate" };
 const COMMENT = `01${"4".repeat(64)}`;
 const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
@@ -190,6 +191,25 @@ describe("the sentences of a statement", () => {
       "statements.topicReversed",
       "statements.topicRemoved",
       "statements.rule.other",
+    ]);
+  });
+
+  it("say of a marked story that it stays with the mark and can come again with the label, until it was reversed", () => {
+    const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
+    const marked = statement({ ...MARK, ...GUIDELINE, rule: "unlabelled_ad", content: STORY_REF });
+    const text = statementText(marked);
+    expect(text.decision.map((line) => intl.formatMessage({ id: line.id }, line.values))).toEqual([
+      "Whitespace marked your story as advertising on January 15, 2027, because the label was missing.",
+      expect.stringMatching(/^The story itself stays visible, .+ Published again with the label, /),
+      en["statements.topicReach"],
+      "The decision says the story breaks the platform's guidelines on labelling advertising.",
+    ]);
+    expect(text.complete).toBe(true);
+    expect(ids(inVoice(text).decision)[0]).toBe("statements.voice.markedAsAd");
+    expect(ids(statementText({ ...marked, reversed_at: DECIDED }).decision)).toEqual([
+      "statements.markReversed",
+      "statements.markedAsAd",
+      "statements.rule.unlabelled_ad",
     ]);
   });
 
@@ -490,6 +510,14 @@ describe("the page", () => {
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
     expect(await screen.findByText("Topic: Music")).toBeOnTheScreen();
     expect(screen.getByRole("link", { name: en["reports.openPost"] })).toBeOnTheScreen();
+  });
+
+  it("leads to a marked post, which stays, and does not show it as removed", async () => {
+    const marked = statement({ ...MARK, ...GUIDELINE, rule: "unlabelled_ad" });
+    const memory = memoryApi({ statements: [marked] });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    expect(await screen.findByRole("link", { name: en["reports.openPost"] })).toBeOnTheScreen();
+    expect(screen.queryByText(en["statements.postTitle"])).toBeNull();
   });
 
   it.each<[string, Change, boolean]>([

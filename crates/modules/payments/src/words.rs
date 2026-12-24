@@ -177,6 +177,23 @@ pub(crate) enum SupportState {
     Disputed,
 }
 
+/// How far a part of signed terms is, as far as its money is concerned:
+/// section 6 of `docs/decisions/0011-collaborations.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartStage {
+    /// Nothing is public yet. The money goes back if the recipient's account is
+    /// deleted, and 62 days after the charge.
+    Waits,
+    /// It is public, and a side can object or staff decide. The money goes back
+    /// 83 days after the charge.
+    Live,
+    /// The money goes to the recipient, also if their account was deleted.
+    Done,
+    /// The money goes back, also if it is paid only after this.
+    Back,
+}
+
 /// Why money of a payment goes or went back to its giver, in words that both
 /// sides may read. The reason staff write stays with staff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

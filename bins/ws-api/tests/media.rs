@@ -31,6 +31,7 @@ use sqlx::postgres::PgPoolOptions;
 use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
 use ws_core::{Dispatcher, DispatcherConfig};
+use ws_crypto::{DecapsulationKey, KemAlgorithm};
 use ws_imaging::MediaProcessor;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
@@ -779,4 +780,45 @@ async fn a_post_naming_a_refused_manifest_is_refused(pool: PgPool) {
         StatusCode::CONFLICT,
         "manifest_mismatch",
     );
+}
+
+/// Somebody who found the 24 words signs in on a new device.
+#[sqlx::test(migrations = false)]
+async fn a_new_device_deletes_no_backup_but_its_own(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let owner = setup.device().await;
+    let new = setup.second_device(&owner).await;
+    let key = DecapsulationKey::from_random_seed(KemAlgorithm::MlKem1024, &[7; 64]);
+    let (ciphertext, _) = key.encapsulation_key().encapsulate().unwrap();
+    let index = [&b"wsbi\x01"[..], &[7; 32], ciphertext.as_bytes(), &[7; 50]];
+    let index = URL_SAFE_NO_PAD.encode(index.concat());
+    let body = json!({"index": index, "parts": []}).to_string();
+    for device in [&owner, &new] {
+        let put = setup.signed(device, "PUT", "/media/backups", &body);
+        let put = setup.send(put).await;
+        assert_eq!(put.status, StatusCode::OK, "{:?}", put.body);
+    }
+    let backup = |device: &Device| {
+        let id = KeyId::of(device.key.verifying_key());
+        format!("/media/backups/{}", hex(id.as_bytes()))
+    };
+    let resealed = json!({"index": index, "written_at": setup.now().as_secs()}).to_string();
+    let requests = [("DELETE", ""), ("PUT", &resealed)];
+    for (method, body) in requests {
+        let request = setup.signed(&new, method, &backup(&owner), body);
+        let refused = setup.send(request).await;
+        let refused = refused.assert_problem(StatusCode::FORBIDDEN);
+        assert_eq!(refused["code"], "device_too_new", "{method}");
+    }
+    let kept = setup.call(&owner, "GET", &backup(&owner)).await;
+    assert_eq!(kept.status, StatusCode::OK);
+    let own = setup.call(&new, "DELETE", &backup(&new)).await;
+    assert_eq!(own.status, StatusCode::NO_CONTENT);
+    // The device that made the account is never new.
+    let put = setup.signed(&new, "PUT", "/media/backups", &body);
+    assert_eq!(setup.send(put).await.status, StatusCode::OK);
+    let other = setup.call(&owner, "DELETE", &backup(&new)).await;
+    assert_eq!(other.status, StatusCode::NO_CONTENT);
+    let gone = setup.call(&owner, "GET", &backup(&new)).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }

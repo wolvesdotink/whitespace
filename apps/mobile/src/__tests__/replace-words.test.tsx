@@ -14,7 +14,13 @@ import { Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Device, noticesOf, replacedId } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
-import { answerOf, type ReplacementApi, type Settled } from "../devices/replacement";
+import {
+  answerOf,
+  type BothWords,
+  type ReplacementApi,
+  type Resealed,
+  type Settled,
+} from "../devices/replacement";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { memoryApi } from "../testing/memoryApi";
@@ -23,7 +29,11 @@ import { typePhrase } from "../testing/phrase";
 import { renderScreens } from "../testing/screens";
 import { systemBack } from "../testing/systemBack";
 
+jest.mock("../messages/offered", () => ({ MESSAGES_OFFERED: true }));
+
 const en = MESSAGES.en;
+/** No backup of messages is left that the old words open. */
+const backups = { behind: 0, unverified: 0 };
 const AT = 1_800_000_000;
 const device = (id: string, more: Partial<Device> = {}): Device => ({
   id,
@@ -60,7 +70,7 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
     resume: async () => stored,
     replace: async (change) => {
       changes.push(change);
-      const result = sent.shift() ?? { ok: true, at: AT };
+      const result = sent.shift() ?? { ok: true, at: AT, backups };
       const answer = answerOf(result);
       const wrong = !result.ok && result.step === "other_root_key" ? result.which : null;
       if (wrong === "old") counts = stored === null ? "theirs" : change.fresh;
@@ -77,6 +87,7 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
 const routes = (api: AccountApi) => ({
   index: () => <AccountNotices api={api} onShown={() => {}} onStopped={() => {}} />,
   "signed-in-devices": () => <Text>devices</Text>,
+  "message-backup": () => <Text>backup</Text>,
   "new-recovery-words": () => <ReplaceWords api={api} leave={() => router.back()} />,
 });
 const open = (api: AccountApi) => renderScreens(api, routes(api), "/new-recovery-words");
@@ -156,6 +167,30 @@ it("asks on every way back while words on paper were not sent", async () => {
   }
   await press("common.tryAgain");
   expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
+});
+
+it("keeps the old paper while a backup opens only with it, and tries again to change that", async () => {
+  const answers: Resealed[] = [{ which: null, problem: { kind: "unreachable" } }, { behind: true }];
+  const asked: BothWords[] = [];
+  const reseal = async (both: BothWords) => {
+    asked.push(both);
+    return answers.shift() ?? { behind: false };
+  };
+  const left = { ok: true, at: AT, backups: { behind: 1, unverified: 0 } } as const;
+  const { api } = account([left], { reseal });
+  await open(api);
+  await walk();
+  expect(await screen.findByText(en["replace.behindHelp"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["replace.replacedHelp"])).toBeNull();
+  await press("replace.reseal");
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  await press("replace.reseal");
+  expect(await screen.findByText(en["replace.stillBehind"])).toBeOnTheScreen();
+  expect(asked).toEqual(Array(2).fill({ old: "old", fresh: words("newer") }));
+  // The app let go of both, so the page of the backup asks for them.
+  await press("replace.reseal");
+  await waitFor(() => expect(screen).toHavePathname("/message-backup"));
+  expect(asked).toHaveLength(2);
 });
 
 const offline: HubError = new ApiNetworkError(false);
@@ -296,16 +331,31 @@ it("says that the new words count when another window sent the refused change ag
   const { api } = account([{ ...no, step: "waiting", error: revoked }, moved]);
   await open(api);
   await walk();
+  const reseal = jest.fn(async (_: BothWords): Promise<Resealed> => ({ behind: false }));
+  Object.assign(api.replacement, { reseal });
   await press("replace.typeAgain");
   await retype();
   expect(await outcome("replace.replaced")).toBeOnTheScreen();
+  // What that window left behind is not known here, until the hub says none.
+  expect(screen.getByText(en["replace.behindHelp"])).toBeOnTheScreen();
+  await press("replace.reseal");
+  expect(await outcome("replace.replacedHelp")).toBeOnTheScreen();
+  expect(reseal.mock.calls).toEqual([[{ old: "old", fresh: words("newer") }]]);
+});
+
+it("keeps the old paper when the page finds an earlier change recorded", async () => {
+  const prepare = async () => answerOf({ ...no, step: "replaced_here", at: AT });
+  const { api } = account([], { prepare: prepare as ReplacementApi["prepare"] });
+  await open(api);
+  expect(await outcome("replace.behindHelp")).toBeOnTheScreen();
+  expect(screen.queryByText(en["replace.replacedHelp"])).toBeNull();
 });
 
 it("says at the next start which words count, and then no more of the own replacement", async () => {
   let answered = false;
   const resume = async () =>
     answered
-      ? answerOf({ ok: true, at: AT })
+      ? answerOf({ ok: true, at: AT, backups })
       : answerOf({ ...no, step: "waiting", error: offline });
   const { api, memory } = account([], { resume });
   memory.world.devices = [device("own")];

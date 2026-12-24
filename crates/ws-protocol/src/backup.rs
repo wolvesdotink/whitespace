@@ -20,6 +20,7 @@ use crate::{
     identity::BACKUP_KEY_ALGORITHM,
     ids::check_not_future,
     limits::MAX_SEALED_BACKUP_INDEX_LEN,
+    message::read_name,
     object::{read_extensions, write_extensions},
 };
 
@@ -48,18 +49,82 @@ const OPEN_LEN: usize = 4 + 1 + 32 + CIPHERTEXT_LEN;
 /// `ws-crypto` tag byte of an ML-KEM-1024 ciphertext.
 const ML_KEM_1024_CIPHERTEXT_TAG: u8 = 0x22;
 
+/// The kinds of a conversation in an index.
+const DIRECT: u8 = 0;
+const GROUP: u8 = 1;
+
 /// A conversation that a backup holds lines of.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BackupConversation {
     /// The MLS group id.
     pub group_id: [u8; 32],
-    /// The other accounts in it, as the device last knew them. At most 255.
-    pub others: Vec<AccountId>,
+    /// Who is in it, as the device last knew.
+    pub members: BackupMembers,
+}
+
+/// What kind of conversation it is, and who is in it beside the account.
+#[derive(Clone, PartialEq, Eq)]
+pub enum BackupMembers {
+    /// A direct chat with this account.
+    Direct(AccountId),
+    /// A group. It stays one with a single other account left in it.
+    Group {
+        /// Its name, by the rules of
+        /// [`MessageContent::GroupName`](crate::message::MessageContent::GroupName).
+        name: Option<Box<str>>,
+        /// The other accounts. At most 255.
+        others: Vec<AccountId>,
+    },
 }
 
 impl fmt::Debug for BackupConversation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("BackupConversation(..)")
+    }
+}
+
+impl fmt::Debug for BackupMembers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("BackupMembers(..)")
+    }
+}
+
+impl BackupMembers {
+    fn write(&self, w: &mut Writer) -> Result<(), Error> {
+        match self {
+            Self::Direct(other) => {
+                w.u8(DIRECT);
+                w.bytes(other.as_bytes());
+            }
+            Self::Group { name, others } => {
+                w.u8(GROUP);
+                let name = name.as_deref().unwrap_or_default();
+                w.u16(narrow(name.len())?);
+                w.bytes(name.as_bytes());
+                w.u8(narrow(others.len())?);
+                for other in others {
+                    w.bytes(other.as_bytes());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        match r.u8()? {
+            DIRECT => Ok(Self::Direct(AccountId::from_bytes(r.array()?))),
+            GROUP => {
+                let len = usize::from(r.u16()?);
+                let name = r.bytes(len)?;
+                let name = (len > 0).then(|| read_name(name)).transpose()?;
+                let mut others = Vec::new();
+                for _ in 0..r.u8()? {
+                    others.push(AccountId::from_bytes(r.array()?));
+                }
+                Ok(Self::Group { name, others })
+            }
+            _ => Err(Error::Malformed),
+        }
     }
 }
 
@@ -85,7 +150,8 @@ impl BackupIndex {
     ///
     /// # Errors
     ///
-    /// [`Error::Malformed`] for a conversation named twice.
+    /// [`Error::Malformed`] for a conversation named twice, and for a name
+    /// that no group can have.
     pub fn new(
         account: AccountId,
         written_at: UnixTime,
@@ -98,6 +164,14 @@ impl BackupIndex {
             .any(|[a, b]| a.group_id == b.group_id)
         {
             return Err(Error::Malformed);
+        }
+        for conversation in &conversations {
+            if let BackupMembers::Group {
+                name: Some(name), ..
+            } = &conversation.members
+            {
+                read_name(name.as_bytes())?;
+            }
         }
         Ok(Self {
             account,
@@ -175,10 +249,7 @@ impl Codec for BackupIndex {
         w.u16(narrow(self.conversations.len())?);
         for conversation in &self.conversations {
             w.bytes(&conversation.group_id);
-            w.u8(narrow(conversation.others.len())?);
-            for other in &conversation.others {
-                w.bytes(other.as_bytes());
-            }
+            conversation.members.write(w)?;
             write_extensions(&[], w)?;
         }
         w.u16(narrow(self.parts.len())?);
@@ -204,12 +275,9 @@ impl Codec for BackupIndex {
             {
                 return Err(Error::Malformed);
             }
-            let mut others = Vec::new();
-            for _ in 0..r.u8()? {
-                others.push(AccountId::from_bytes(r.array()?));
-            }
+            let members = BackupMembers::read(&mut r)?;
             read_extensions(&mut r)?;
-            conversations.push(BackupConversation { group_id, others });
+            conversations.push(BackupConversation { group_id, members });
         }
         let mut parts = Vec::new();
         for _ in 0..r.u16()? {

@@ -7,6 +7,34 @@
  * body is bytes, and which success statuses carry a JSON body.
  */
 export const operationTable = {
+  "/collaborations/directory": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/directory/entry": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/collaborations/reach/{account}": {
     "get": {
       "signed": true,
@@ -83,6 +111,47 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/drafts": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/drafts/{draft}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/drafts/{draft}/approval": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/drafts/{draft}/changes": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/parts": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },
@@ -499,6 +568,40 @@ export const operationTable = {
     }
   },
   "/media/attachments/{content_id}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/media/backups": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/media/backups/{device_key_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
     "delete": {
       "signed": true,
       "success": {
@@ -996,6 +1099,14 @@ export const operationTable = {
       }
     }
   },
+  "/notifications/push/messages": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/notifications/push/news": {
     "put": {
       "signed": true,
@@ -1282,6 +1393,20 @@ export const operationTable = {
     }
   },
   "/payments/onboarding/link": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/parts": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
     "post": {
       "signed": true,
       "success": {

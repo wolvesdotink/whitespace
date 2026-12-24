@@ -394,6 +394,7 @@ async fn what_ended_stays_to_be_read_for_60_days_and_never_says_why(pool: PgPool
 async fn nobody_reads_accepts_or_repeats_a_removed_request(pool: PgPool) {
     let site = Site::start(pool, 2).await;
     let id = site.requested(1, 2, 1).await;
+    site.attach_figures().await;
     let key = parse_hex(id.as_bytes()).unwrap();
     let mut conn = site.pool.acquire().await.unwrap();
     // Two cases withhold it, one of them twice.
@@ -416,6 +417,7 @@ async fn nobody_reads_accepts_or_repeats_a_removed_request(pool: PgPool) {
         (&data["title"], &data["removed"]),
         (&json!("From 1"), &json!(true))
     );
+    assert_eq!(data.get("figures"), None);
 
     // It is in nobody's way but its sender's, for 30 days.
     let reply = site.request(1, 2, 2).await;
@@ -446,6 +448,7 @@ async fn nobody_reads_accepts_or_repeats_a_removed_request(pool: PgPool) {
         let request = &site.ask("GET", account(who), list).await.body["requests"][0];
         let words = (&request["title"], &request["brief"], &request["removed"]);
         assert_eq!(words, (&json!(""), &json!(""), &json!(true)));
+        assert_eq!(request.get("figures"), None);
     }
     let unknown = RequestRecords
         .withhold_request(&mut conn, &[9; 16], [3; 16])
@@ -488,6 +491,8 @@ async fn the_export_says_what_the_account_chose_sent_and_received(pool: PgPool) 
         .await
         .assert_status(StatusCode::NO_CONTENT);
     let received = site.requested(3, 1, 1).await;
+    let words = json!({"topics": ["film"], "languages": ["de"], "work": "unpaid"});
+    site.join(1, words).await.assert_status(StatusCode::OK);
     let records = site.export(account(1)).await;
     let short: Vec<_> = records
         .iter()
@@ -504,11 +509,15 @@ async fn the_export_says_what_the_account_chose_sent_and_received(pool: PgPool) 
         short,
         [
             json!(["setting", null, null, "everyone"]),
+            json!(["directory_entry", null, null, null]),
             json!(["request_sent", sent, "withdrawn", null]),
             json!(["request_received", received, "open", null]),
         ]
     );
-    assert_eq!(records[1]["data"]["brief"], "Two photos.");
+    let entry =
+        json!({"topics": ["film"], "languages": ["de"], "work": "unpaid", "band": "under_1000"});
+    assert_eq!(records[1]["data"], entry);
+    assert_eq!(records[2]["data"]["brief"], "Two photos.");
     site.person(4).await;
     assert!(site.export(account(4)).await.is_empty());
 }
@@ -519,6 +528,10 @@ async fn a_deleted_account_takes_its_requests_with_it(pool: PgPool) {
     site.requested(1, 2, 1).await;
     site.requested(3, 1, 1).await;
     let kept = site.requested(2, 3, 1).await;
+    for seed in [1, 2] {
+        let words = json!({"topics": ["film"], "languages": ["de"], "work": "both"});
+        site.join(seed, words).await.assert_status(StatusCode::OK);
+    }
     TestStanding::delete(&site.pool, account(1)).await;
     // At once, before the handler ran.
     assert_eq!(site.list(2, "received").await, []);
@@ -535,6 +548,8 @@ async fn a_deleted_account_takes_its_requests_with_it(pool: PgPool) {
             .await,
         2
     );
+    let entries = "SELECT count(*) FROM collaborations.directory";
+    assert_eq!(site.count(entries).await, 1);
     assert_eq!(site.list(2, "sent").await, [row(&kept, "open")]);
 }
 

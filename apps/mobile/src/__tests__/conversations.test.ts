@@ -5,6 +5,7 @@ import type { Conversation, Group, MessageLine } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import { type Chat, ConversationStore, chatsOf, shownText } from "../messages/store";
 import { manualClock } from "../testing/manualClock";
+import { memoryApi } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { noMessages } from "../testing/noMessages";
 
@@ -48,7 +49,13 @@ function opened(
   };
   const openMessages = jest.fn(async () => messages);
   const { clock, advance, pending } = manualClock();
-  const api = { account: "c".repeat(32), openMessages, photos };
+  const api = {
+    ...memoryApi().api,
+    account: "c".repeat(32),
+    openMessages,
+    photos,
+    holdsMessages: async () => true,
+  };
   const store = new ConversationStore(api, async () => new Map(), clock.after);
   return { store, messages, openMessages, advance, pending };
 }

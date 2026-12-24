@@ -444,7 +444,7 @@ async fn a_year_says_what_came_in_was_kept_went_back_and_was_sent(pool: PgPool) 
     };
     let year = |year: i32, month: i32, [received, fees, commission, back, sent]: [i64; 5]| {
         let moved = json!({
-            "received": received, "fees": fees, "commission": commission,
+            "received": received, "work": 0, "fees": fees, "commission": commission,
             "given_back": back, "transferred": sent,
         });
         let months = [json!({"month": month, "moved": moved})];

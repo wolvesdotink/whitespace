@@ -10,7 +10,8 @@ import {
   knownCode,
   messagingProblemCodes,
 } from "@whitespace/api-client";
-import { fromBase64, fromHex, toHex } from "./bytes.ts";
+import { errorOf, Halt, need, problem } from "./answers.ts";
+import { toHex } from "./bytes.ts";
 import {
   type Clock,
   type Messenger,
@@ -20,10 +21,11 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
+import { accountStandings } from "./directory.ts";
 import type { DownloadOptions } from "./download.ts";
 import { CryptoError, call } from "./errors.ts";
 import { loadMessenger } from "./loadMessenger.ts";
+import { type BackupChat, type BackupState, MessageBackup, NO_BACKUP } from "./messageBackup.ts";
 import {
   downloadSealed,
   isFinal,
@@ -32,6 +34,7 @@ import {
   type PhotoResult,
   uploadSealed,
 } from "./messagePhotos.ts";
+import { mergeLines, type SavedChat } from "./messageRestore.ts";
 import { HEAD, MESSAGE, type MessageStore, sameHead } from "./messageStore.ts";
 
 type Schemas = components["schemas"];
@@ -121,6 +124,9 @@ type MessageOf = Extract<MessageLine, { kind: "message" }>;
  *   hub dropped entries that it did not fetch for 30 days, for `stuck` because
  *   of a broken commit. The app says so and can start a new one. One that is
  *   `behind` opens again if another device adds this one again.
+ * - `restored`: its lines come from a backup, and this device is not in it.
+ *   Nothing can be sent and nothing comes until a device that is in it, of any
+ *   account, adds this one. Then it is `open`.
  */
 export type ConversationState =
   | "new"
@@ -130,7 +136,8 @@ export type ConversationState =
   | "gone"
   | "behind"
   | "ended"
-  | "stuck";
+  | "stuck"
+  | "restored";
 
 /** What a group has that a direct chat has not. `Messages.members` says who is in it. */
 export interface Group {
@@ -179,6 +186,8 @@ type Entry = Conversation & {
   /** Whether this account leaves because it met one that it blocks. It keeps nothing of the group. */
   readonly met?: boolean;
   readonly tried?: Tried;
+  /** The other accounts in a group, as the backup that it came from says. */
+  readonly others?: readonly string[];
 };
 
 /**
@@ -200,12 +209,15 @@ interface Index {
   readonly packages: number;
   readonly lastResort: number;
   readonly refused: number;
+  /** How often a restore gave lines other numbers. */
+  readonly numbering?: number;
 }
 
 /** What to write beside the changes of the messenger. */
 interface Rows {
   readonly index?: Index;
   readonly lines?: readonly (readonly [name: string, line: MessageLine])[];
+  readonly backup?: BackupState;
   /** A sealed photo that waits, or `null` once it does no more. */
   readonly sealed?: readonly [name: string, bytes: Uint8Array | null];
 }
@@ -310,16 +322,6 @@ const LIVE: readonly ConversationState[] = ["new", "open"];
 const MOST_ADDED = 32;
 const REFUSALS = ["not_reachable", "account_left", "group_full", "too_many_added"] as const;
 
-/** Ends a call because of the hub's answer. What was not done waits for the next one. */
-class Halt extends Error {
-  readonly error: ApiError;
-
-  constructor(error: ApiError) {
-    super("the hub did not do it");
-    this.error = error;
-  }
-}
-
 /** Ends a call that starts or changes a group. */
 class Refusal extends Error {
   readonly reason: ApiError | GroupRefusal;
@@ -332,45 +334,20 @@ class Refusal extends Error {
   }
 }
 
-/** What the hub answered instead, for a call that says so. */
-function errorOf(error: unknown): ApiError {
-  if (error instanceof Halt) return error.error;
-  throw error;
-}
-
-type Answer<T> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: ApiError };
-
 /** What a message answers as the client core takes it: a story has no account. */
 function answered(replyTo: MessageRef | StoryRef | null): { id: string; account?: string } | null {
   return replyTo === null || "id" in replyTo ? replyTo : { id: replyTo.story };
-}
-
-/** The problem that the hub answered with, or `null` if it did what it was asked. */
-function problem(answer: Answer<unknown>): ApiProblem | null {
-  if (answer.ok) return null;
-  if (answer.error instanceof ApiProblem) return answer.error;
-  throw new Halt(answer.error);
 }
 
 /** The codes that lead to something else than an error. */
 const codeOf = (refused: ApiProblem) =>
   knownCode(refused, [...messagingProblemCodes, "account_suspended"]);
 
-/** What the hub answered, or `null` for a problem with one of `codes`. */
-function need<T>(answer: Answer<T>): T;
-function need<T>(answer: Answer<T>, ...codes: string[]): T | null;
-function need<T>(answer: Answer<T>, ...codes: string[]): T | null {
-  if (answer.ok) return answer.data;
-  if (codes.some((code) => problem(answer)?.is(code))) return null;
-  throw new Halt(answer.error);
-}
-
 /** An id for a message. */
 const newMessage = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
 
 const INDEX = "index";
+const BACKUP = "backup";
 
 /**
  * The conversations of one device. Calls run one after another. Call `sync`
@@ -386,8 +363,11 @@ export class Messages {
   readonly #own: string;
   readonly #device: string;
   readonly #from: OpenMessenger;
+  /** The backup of this device's conversations. */
+  readonly backup: Pick<MessageBackup, keyof MessageBackup>;
   #open: Messenger | null = null;
   #index: Index = { conversations: [], packages: 0, lastResort: 0, refused: 0 };
+  #backup = NO_BACKUP;
   #head: Uint8Array | null = null;
   /** The store may hold something else than this object. */
   #stale = true;
@@ -406,6 +386,22 @@ export class Messages {
     this.#clock = options.clock ?? systemClock;
     this.#own = options.session.accountText;
     this.#device = toHex(options.session.deviceKeyId);
+    this.backup = new MessageBackup(options, {
+      step: (run) =>
+        this.#alone(async () => {
+          await this.#refresh();
+          return run();
+        }),
+      state: () => this.#backup,
+      save: (change) => this.#store(() => ({ backup: change(this.#backup) })),
+      chats: () => this.#backedUp(),
+      others: (id) => this.#others(id),
+      lines: (id, from, to) => this.lines(id, from, to),
+      messenger: () => this.#messenger,
+      standings: () => this.#standings(this.#own),
+      merge: (chat, saved) => this.#merge(chat, saved),
+      numbering: () => this.#index.numbering ?? 0,
+    });
   }
 
   /**
@@ -438,11 +434,14 @@ export class Messages {
     );
   }
 
-  /** The other accounts in a group, or none while it is `new` and once it is over. */
+  /**
+   * The other accounts in a group, or none while it is `new` and once it is
+   * over. For one that is `restored` those that its backup names.
+   */
   members(id: string): readonly string[] {
-    return LIVE.includes(this.#find(id).entry.state)
-      ? call(() => this.#messenger.accounts(id))
-      : [];
+    const { state, others = [] } = this.#find(id).entry;
+    if (state === "restored") return others;
+    return LIVE.includes(state) ? call(() => this.#messenger.accounts(id)) : [];
   }
 
   /** Starts a direct chat with `account` (hex), or gives the newest that is not over. */
@@ -618,7 +617,7 @@ export class Messages {
     const halts: PhotoHalt[] = [];
     for (const { id, number, photo, over } of await this.#alone(() => this.#photosWaiting())) {
       if (over) {
-        await this.#alone(() => this.#uploaded(id, number, { state: "late" }));
+        await this.#alone(() => this.#uploaded(id, number, photo, { state: "late" }));
         continue;
       }
       const row = this.#photoName(photo);
@@ -630,12 +629,12 @@ export class Messages {
       const access = { ...rest, ...sends, crypto, client, clock: this.#clock };
       const there = await uploadSealed(access, id, photo.content_id, sealed);
       if (typeof there === "string") {
-        await this.#alone(() => this.#uploaded(id, number, { location: there }));
+        await this.#alone(() => this.#uploaded(id, number, photo, { location: there }));
         continue;
       }
       if (there.kind === "aborted") break;
       if (isFinal(there)) {
-        await this.#alone(() => this.#uploaded(id, number, { state: "refused" }));
+        await this.#alone(() => this.#uploaded(id, number, photo, { state: "refused" }));
       }
       const reason = there.kind === "retry" ? there.reason : there.refusal.code;
       halts.push({ id, line: number, reason });
@@ -663,13 +662,14 @@ export class Messages {
   async #uploaded(
     id: string,
     number: number,
+    photo: MessagePhoto,
     now: { readonly location: string } | { readonly state: "refused" | "late" },
   ): Promise<void> {
     await this.#refresh();
     const name = this.#lineName(this.#find(id).place, number);
     const [line] = await this.#read([name]);
-    if (line?.kind !== "message" || line.photo === undefined) return;
-    const { photo } = line;
+    // After a restore another line can have the number. The next call finds the photo again.
+    if (line?.kind !== "message" || line.photo?.content_id !== photo.content_id) return;
     await this.#update(id, (entry) => {
       // Another tab sent it meanwhile.
       if (!entry.waiting.includes(number)) return {};
@@ -770,6 +770,68 @@ export class Messages {
       await this.#refresh();
       return this.#deliver();
     }).catch(errorOf);
+  }
+
+  /** The conversations with a message. */
+  #backedUp(): BackupChat[] {
+    return this.#index.conversations.flatMap(({ state, waiting, lines, ...entry }) => {
+      if (entry.at === null) return [];
+      const upto = LIVE.includes(state) ? Math.min(lines, ...waiting.map((n) => n - 1)) : lines;
+      return [{ ...entry, upto }];
+    });
+  }
+
+  /** The other accounts in a group, also in one that is over, as far as this device still knows them. */
+  #others(id: string): string[] {
+    try {
+      return this.#messenger.accounts(id);
+    } catch {
+      return [...(this.#find(id).entry.others ?? [])];
+    }
+  }
+
+  /** Puts the lines of backups among those that the conversation has, in one write. */
+  async #merge(chat: SavedChat, saved: readonly MessageLine[][]): Promise<void> {
+    const { id, group } = chat;
+    for (;;) {
+      await this.#load();
+      const { conversations } = this.#index;
+      const known = conversations.findIndex((one) => one.id === id);
+      const there = conversations[known];
+      const place = there === undefined ? conversations.length : known;
+      const names = (count: number) =>
+        Array.from({ length: count }, (_, i) => this.#lineName(place, i + 1));
+      const own = await this.#read(names(there?.lines ?? 0));
+      const lines = mergeLines([own, ...saved]);
+      if (lines.length === own.length) return;
+      const common = { ...EMPTY, id, state: "restored" } as const;
+      const fresh: Entry =
+        group === null
+          ? { ...common, with: chat.with ?? "", group }
+          : {
+              ...common,
+              with: null,
+              group: { founder: null, name: group.name, full: false },
+              others: group.others,
+            };
+      // Another line can be the last one now.
+      const { hidden: _, ...before } = there ?? fresh;
+      const at = lines.filter(({ kind }) => kind === "message").at(-1)?.at ?? null;
+      const waiting = before.waiting.flatMap((number) => {
+        const line = own[number - 1];
+        return line === undefined ? [] : [lines.indexOf(line) + 1];
+      });
+      const index = this.#with({ ...before, lines: lines.length, waiting, at });
+      const rows = {
+        index: { ...index, numbering: (index.numbering ?? 0) + 1 },
+        lines: names(lines.length).flatMap((name, i) => {
+          const line = lines[i];
+          return line === undefined ? [] : [[name, line] as const];
+        }),
+        backup: { ...this.#backup, full: [], done: {}, saved: {} },
+      };
+      if (await this.#write(this.#head, new Map(), rows)) return;
+    }
   }
 
   /** Runs a call of the app that starts or changes a conversation. */
@@ -1016,7 +1078,7 @@ export class Messages {
       (outcome) => {
         const there = this.#index.conversations.find((c) => c.id === id);
         if (outcome.kind === "joined") {
-          const founder = entry.group?.founder ?? null;
+          const founder = entry.group?.founder ?? there?.group?.founder ?? null;
           const who =
             outcome.with === null
               ? { with: null, group: { founder, name: null, full: false } }
@@ -1026,7 +1088,9 @@ export class Messages {
           const state = met ? "left" : "open";
           // Of one that was over: who is in there now is not who was when the person wrote.
           const waiting = there !== undefined && LIVE.includes(there.state) ? there.waiting : [];
-          const before = there ?? { ...EMPTY, ...who, id };
+          // A backup does not say who founded a group.
+          const known = there?.group && { ...there, group: { ...there.group, founder } };
+          const before = known ?? there ?? { ...EMPTY, ...who, id };
           return { index: this.#with({ ...before, state, met, waiting }) };
         }
         if (there === undefined) return {};
@@ -1194,10 +1258,12 @@ export class Messages {
         now.group?.name === name ? { index: this.#with({ ...now, nameDue: false }) } : {},
       );
     }
+    const { numbering } = this.#index;
     for (const number of entry.waiting) {
       const row = this.#lineName(place, number);
       const [line] = await this.#read([row]);
-      if (line?.kind !== "message") continue;
+      // After a restore in another tab another line can have the number.
+      if (line?.kind !== "message" || line.state !== "waiting") continue;
       const { id: message, text, replyTo, photo } = line;
       if (photo?.locations.length === 0) continue;
       const to = answered(replyTo);
@@ -1216,10 +1282,15 @@ export class Messages {
           "attachment_not_found",
         );
       }
-      await this.#update(id, (now) => ({
-        index: this.#with({ ...now, waiting: now.waiting.filter((n) => n !== number) }),
-        lines: [[row, { ...line, state }]],
-      }));
+      let moved = false;
+      await this.#update(id, (now) => {
+        moved = this.#index.numbering !== numbering;
+        if (moved) return {};
+        const waiting = now.waiting.filter((n) => n !== number);
+        return { index: this.#with({ ...now, waiting }), lines: [[row, { ...line, state }]] };
+      });
+      // It goes out once more with the same id, and nobody sees it twice.
+      if (moved) return true;
     }
     return false;
   }
@@ -1296,27 +1367,12 @@ export class Messages {
 
   /** Hands the directory's answer for `account` to the messenger. */
   async #ask(account: string): Promise<void> {
+    this.#messenger.learn(account, await this.#standings(account));
+  }
+
+  #standings(account: string): Promise<string> {
     const { client, viewer } = this.#options;
-    addCertificates(viewer, need(await client.get("/directory/hub-keys")).certificates);
-    const path = { account };
-    const read = { path, cache: "reload" } as const;
-    const answer = await client.get("/directory/accounts/{account}/key-standings", read);
-    const standings = need(answer, "unknown_account")?.answers ?? [];
-    if (standings.length > 0) {
-      const error = await pinAccounts(client, viewer, [account], undefined);
-      if (error !== null) throw new Halt(error);
-    }
-    const failure = await checkWithPins(client, viewer, undefined, (failed) => {
-      try {
-        const verified = viewer.keyStandings(fromHex(account), standings.map(fromBase64));
-        this.#messenger.learn(account, verified);
-        return null;
-      } catch (error) {
-        failed(account, error);
-        return error;
-      }
-    });
-    if (failure !== null) throw failure;
+    return accountStandings(client, viewer, account);
   }
 
   get #messenger(): Messenger {
@@ -1409,7 +1465,7 @@ export class Messages {
   async #write(
     expected: Uint8Array | null,
     changes: Map<string, Uint8Array | null>,
-    { index, lines = [], sealed }: Rows,
+    { index, lines = [], backup, sealed }: Rows,
   ): Promise<boolean> {
     const put = (name: string, value: unknown) =>
       changes.set(
@@ -1419,6 +1475,7 @@ export class Messages {
     for (const [name, line] of lines) put(name, line);
     if (sealed !== undefined) changes.set(...sealed);
     if (index !== undefined) put(INDEX, index);
+    if (backup !== undefined) put(BACKUP, backup);
     if (changes.size === 0) return true;
     const head = globalThis.crypto.getRandomValues(new Uint8Array(16));
     changes.set(HEAD, head);
@@ -1428,6 +1485,7 @@ export class Messages {
     this.#stale = false;
     this.#head = head;
     if (index !== undefined) this.#index = index;
+    if (backup !== undefined) this.#backup = backup;
     return true;
   }
 
@@ -1456,11 +1514,13 @@ export class Messages {
       // A sign-out erased it, perhaps in another tab.
       if (head === null && this.#head !== null) throw new CryptoError("signed_out");
       const index = rows.get(INDEX);
-      for (const name of [HEAD, INDEX]) rows.delete(name);
+      const backup = rows.get(BACKUP);
+      for (const name of [HEAD, INDEX, BACKUP]) rows.delete(name);
       const messenger = session.openMessenger(this.#from, rows, this.#clock());
       this.#open?.free();
       this.#open = messenger;
       if (index !== undefined) this.#index = this.#unseal(INDEX, index);
+      if (backup !== undefined) this.#backup = this.#unseal(BACKUP, backup);
       const changes = this.#changes(messenger);
       if (changes.size === 0) {
         this.#head = head;

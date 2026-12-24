@@ -47,7 +47,7 @@ export function MessageField({
   beside,
   refused,
 }: {
-  ref?: RefObject<FocusTarget | null>;
+  ref?: RefObject<FocusTarget | null> | undefined;
   label: string;
   draft: string;
   store: ConversationStore;

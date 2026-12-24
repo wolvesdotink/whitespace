@@ -469,9 +469,10 @@ export const mediaProblemCodes = [
   "picture_removed",
   "not_a_member",
   "attachment_not_found",
+  "backup_not_found",
 ] as const;
 
-/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes`, `/media/attachments` and the relay. */
+/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes`, `/media/attachments`, `/media/backups` and the relay. */
 export type MediaProblemCode = (typeof mediaProblemCodes)[number];
 
 /**
@@ -510,6 +511,7 @@ export const postProblemCodes = [
   "post_id_mismatch",
   "post_deleted",
   "page_not_public",
+  "draft_not_approved",
   "too_many_highlights",
   "page_not_found",
   "post_not_found",
@@ -782,6 +784,7 @@ export const projectProblemCodes = [
   "invalid_role",
   "last_owner",
   "project_archived",
+  "part_open",
   "words_changed",
   "project_public",
   "page_not_public",
@@ -803,6 +806,7 @@ export const collaborationProblemCodes = [
   "invalid_title",
   "invalid_brief",
   "account_deleted",
+  "post_not_found",
   "not_reachable",
   "asked_recently",
   "request_open",
@@ -816,6 +820,13 @@ export const collaborationProblemCodes = [
   "terms_changed",
   "version_limit_reached",
   "last_day_passed",
+  "part_not_found",
+  "draft_not_found",
+  "draft_waits",
+  "draft_changed",
+  "no_rounds_left",
+  "part_live",
+  "draft_used",
   "page_not_public",
   "over_limit",
   "unknown_version",
@@ -911,6 +922,10 @@ export const paymentProblemCodes = [
   "goal_words_invalid",
   "goal_words_removed",
   "nothing_shown",
+  "paid_work_closed",
+  "part_not_found",
+  "part_paid",
+  "parts_limit_reached",
 ] as const;
 
 /** A `code` of the payments module, for every route under `/payments` but the webhook. */

@@ -286,21 +286,33 @@ impl PostDraft {
         Ok(())
     }
 
-    /// Adds an audio block.
+    /// Adds an audio block, whose cover is given by its content id or not
+    /// at all.
     #[wasm_bindgen(js_name = addSound)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one sound")]
     pub fn add_sound(
         &mut self,
         content_id: Vec<u8>,
         size: f64,
         duration_millis: u32,
         title: String,
+        cover: Option<Vec<u8>>,
+        cover_size: f64,
+        cover_alt_text: String,
     ) -> JsResult<()> {
+        let cover_size = byte_count(cover_size)?;
+        let cover = cover.map(|content_id| crate::DraftCover {
+            content_id,
+            size: cover_size,
+            alt_text: cover_alt_text,
+        });
         self.0.blocks.push(crate::DraftBlock::Sound {
             sound: crate::DraftSound {
                 content_id,
                 size: byte_count(size)?,
                 duration_millis,
                 title,
+                cover,
             },
         });
         Ok(())
@@ -680,6 +692,23 @@ impl RootKey {
         now: f64,
     ) -> JsResult<Vec<u8>> {
         wrap(self.0.open_backup(sealed, device_key, account, time(now)?))
+    }
+
+    /// Seals the index of a backup to the key of another phrase.
+    #[wasm_bindgen(js_name = resealBackup)]
+    pub fn reseal_backup(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        account: &[u8],
+        now: f64,
+        backup_key: &[u8],
+    ) -> JsResult<Vec<u8>> {
+        let now = time(now)?;
+        wrap(
+            self.0
+                .reseal_backup(sealed, device_key, account, now, backup_key),
+        )
     }
 }
 
@@ -1352,6 +1381,33 @@ impl ViewerState {
             standings,
             requested_post,
             requested_account,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies the draft of a part of a collaboration.
+    #[wasm_bindgen(js_name = verifyDraft)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_draft(
+        &self,
+        post: &[u8],
+        manifest: Option<Vec<u8>>,
+        manifest_received_at: Option<f64>,
+        standings: Vec<Uint8Array>,
+        requested_post: &[u8],
+        account: &[u8],
+        received_at: f64,
+        system_time: f64,
+    ) -> JsResult<VerifiedPost> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedPost::new(wrap(self.0.verify_draft(
+            post,
+            manifest,
+            manifest_received_at.map(time).transpose()?,
+            standings,
+            requested_post,
+            account,
+            time(received_at)?,
             time(system_time)?,
         ))?)
     }

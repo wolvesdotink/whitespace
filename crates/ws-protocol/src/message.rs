@@ -99,6 +99,27 @@ pub struct Message {
     pub content: MessageContent,
 }
 
+impl Message {
+    /// The plaintext that [`read`] makes this message of again, without the
+    /// rules of a composer, which a received message may break.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`] for a message of a type this version does not
+    /// read, and [`Error::OverLimit`] for a text that no plaintext has room for.
+    pub fn to_plaintext(&self) -> Result<Vec<u8>, Error> {
+        match &self.content {
+            MessageContent::Text { text, reply_to } => write_text(self.id, text, *reply_to),
+            MessageContent::Attachment {
+                attachment,
+                caption,
+            } => attachment::write(self.id, attachment, caption),
+            MessageContent::GroupName(name) => write_group_name(self.id, name),
+            MessageContent::Unsupported(_) => Err(Error::Malformed),
+        }
+    }
+}
+
 /// What a message says. `Debug` leaves the text out.
 #[derive(PartialEq, Eq)]
 pub enum MessageContent {
@@ -156,14 +177,14 @@ pub fn encode_group_name(id: MessageId, name: &str) -> Result<Vec<u8>, PublishCo
     if name.contains('\n') {
         return Err(PublishCode::InvalidFormat);
     }
+    write_group_name(id, name).map_err(|_| PublishCode::TooLong)
+}
+
+fn write_group_name(id: MessageId, name: &str) -> Result<Vec<u8>, Error> {
     let mut body = Writer::new();
-    narrow(name.len())
-        .map(|len| body.u16(len))
-        .and_then(|()| {
-            body.bytes(name.as_bytes());
-            write_message(id, GROUP_NAME, &body.into_vec())
-        })
-        .map_err(|_| PublishCode::TooLong)
+    body.u16(narrow(name.len())?);
+    body.bytes(name.as_bytes());
+    write_message(id, GROUP_NAME, &body.into_vec())
 }
 
 /// The rules of a composer for `text`, with these limits.
@@ -328,13 +349,20 @@ fn read_filled(r: &mut Reader<'_>) -> Result<Box<str>, Error> {
     read_text(r.bytes(len)?)
 }
 
-fn read_group_name(body: &[u8]) -> Result<MessageContent, Error> {
-    let mut r = Reader::new(body);
-    let name = read_filled(&mut r)?;
-    r.finish()?;
-    if name.contains('\n') {
+/// The name of a group, by the rules of a receiver.
+pub(crate) fn read_name(bytes: &[u8]) -> Result<Box<str>, Error> {
+    let name = read_text(bytes)?;
+    if name.is_empty() || name.contains('\n') {
         return Err(Error::Malformed);
     }
+    Ok(name)
+}
+
+fn read_group_name(body: &[u8]) -> Result<MessageContent, Error> {
+    let mut r = Reader::new(body);
+    let len = usize::from(r.u16()?);
+    let name = read_name(r.bytes(len)?)?;
+    r.finish()?;
     Ok(MessageContent::GroupName(name))
 }
 
