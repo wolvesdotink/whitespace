@@ -179,6 +179,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         stories: stories(state)?,
         profiles: profiles(state)?,
         pages: pages(state)?,
+        read: state.pages(),
         standing: standing(state)?,
     })
 }

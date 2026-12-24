@@ -338,6 +338,7 @@ impl PublishedComments for Comments {
                 Some(CommentOf {
                     writer: AccountId::from_bytes(<[u8; 16]>::try_from(account).ok()?),
                     post_id: ContentId::from_bytes(&post_id).ok()?,
+                    project: None,
                 })
             }))
         })

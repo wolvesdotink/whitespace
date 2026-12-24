@@ -426,6 +426,7 @@ async fn post_page(
 ) -> Result<Json<CommentPage>, Failure> {
     let after = read_post_cursor(listed, cursor)?;
     let limit = page_limit(limit)?;
+    let pages = state.pages();
     for _ in 0..READ_ATTEMPTS {
         let readers = Readers {
             directory: directory(state)?,
@@ -434,6 +435,7 @@ async fn post_page(
             standing: standing(state)?,
             reader,
             member,
+            pages: &pages,
         };
         let page = store::page(state.pool(), &readers, post_id, listed, after, limit)
             .await?

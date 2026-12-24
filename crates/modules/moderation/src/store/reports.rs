@@ -2,7 +2,8 @@
 
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    AccountStanding, Pages, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -72,7 +73,7 @@ pub(crate) async fn report(
             return Ok(Written::Existing(received(first)?));
         }
     }
-    let (content, sent_at) = shown(&mut tx, with, reporter.account(), report.named).await?;
+    let (content, sent_at) = shown(&mut tx, &with, reporter.account(), report.named).await?;
     let now = db_now(&mut tx).await?;
     let by = StartedBy::Report;
     let case_id = open_case(&mut tx, random_id()?, &content, by, None, sent_at).await?;
@@ -122,7 +123,7 @@ pub(crate) async fn report(
 /// content that nobody is shown. Refuses a deleted `reporter`.
 pub(super) async fn shown(
     tx: &mut Transaction<'static, Postgres>,
-    with: Reporting<'_>,
+    with: &Reporting<'_>,
     reporter: Option<&AccountId>,
     named: Reported,
 ) -> Result<(Content, Option<i64>), Failure> {
@@ -196,12 +197,15 @@ pub(super) async fn shown(
                 return Err(comment_not_visible());
             }
             // Under its row's lock, for which a removal and a deletion wait.
-            if with
+            let project = with
                 .comments
                 .published_comment(tx, &comment_id, true)
                 .await?
-                .is_none()
-            {
+                .ok_or_else(comment_not_visible)?
+                .project;
+            let projects: Vec<AccountId> = project.into_iter().collect();
+            let read = read_as_member(&with.read, tx, reporter, &projects).await?;
+            if read.len() < projects.len() {
                 return Err(comment_not_visible());
             }
             Content {
@@ -263,12 +267,13 @@ fn comment_not_visible() -> Failure {
 }
 
 /// The other modules' records a report reads.
-#[derive(Clone, Copy)]
 pub(crate) struct Reporting<'a> {
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) comments: &'a dyn PublishedComments,
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) pages: PageSources<'a>,
+    /// Who reads what is for the members of a project.
+    pub(crate) read: Vec<&'a dyn Pages>,
     pub(crate) standing: &'a dyn AccountStanding,
 }

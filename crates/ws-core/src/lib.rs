@@ -231,7 +231,7 @@ pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, organisation_page_query,
     page_query, search_page_query,
 };
-pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen};
+pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
 pub use posts::{ManifestReleased, PostDeleted};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};

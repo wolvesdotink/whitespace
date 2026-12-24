@@ -329,7 +329,8 @@ mod places;
 
 pub(crate) use explore::{draw_explore, explore_page};
 pub(crate) use places::{
-    Audience, Places, author_left, closed_to, detach, leave_project, place, require_open,
+    Audience, Places, author_left, closed_to, detach, leave_project, place, private_project,
+    require_open,
 };
 
 /// The first key of every advisory lock of this module, "post" in ASCII.

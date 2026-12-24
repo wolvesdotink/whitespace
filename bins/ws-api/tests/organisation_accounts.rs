@@ -3560,6 +3560,94 @@ async fn only_the_posts_of_its_members_go_public_with_a_project(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn what_was_commented_in_a_private_project_stays_with_its_members(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (org, admin) = (with_account(&site).await, setup.device().await);
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    let [first, second] = [project(&site, "02").await, project(&site, "03").await];
+    let [of_first, of_second] = [&first, &second].map(|id| format!("/projects/{id}"));
+    let to_org = invited(setup, owner, &org, &of_first, "contributor").await;
+    let accept = as_org(&format!("{to_org}/accept"), &org);
+    worked(&setup.call(&admin, "POST", &accept).await);
+    let mut people = Vec::new();
+    for _ in 0..5 {
+        let person = setup.device().await;
+        join(setup, owner, &person, &of_first, "contributor").await;
+        people.push(person);
+    }
+    let [author, moves, leaves, removed, returns] = &people[..] else {
+        unreachable!("five joined")
+    };
+    let mut posts = Vec::new();
+    for by in [author, moves] {
+        let post = post_by(setup, by, by, "Moss.");
+        let created = put(setup, by, &at(&post, [None, Some(&first)])).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+        posts.push(post.0.replace("/posts/", ""));
+    }
+    let [post, moved] = &posts[..] else {
+        unreachable!("two posted")
+    };
+    let mut written = Vec::new();
+    for by in [leaves, removed, returns] {
+        written.push(commented(setup, by, post).await);
+    }
+    let pin = format!("/comments/{}/pinned", written[0]);
+    worked(&setup.call(author, "PUT", &pin).await);
+    commented(setup, leaves, moved).await;
+    site.run_outbox().await;
+    let about = json!({"kind": "post_commented", "post_id": moved}).to_string();
+    assert!(told(&site, moves, NOTIFICATIONS).await.contains(&about));
+
+    let leave = format!("{of_first}/leave");
+    for by in [moves, leaves, returns] {
+        worked(&setup.call(by, "POST", &leave).await);
+    }
+    let member = format!("{of_first}/members/{}", id(removed));
+    worked(&setup.call(owner, "DELETE", &member).await);
+    join(setup, owner, returns, &of_first, "contributor").await;
+    // Another project learns nothing of it, and neither does who left.
+    join(setup, owner, moves, &of_second, "contributor").await;
+    join(setup, owner, stranger, &of_second, "contributor").await;
+    place(setup, moves, moved, [None, Some(&second)], false).await;
+    let there = format!("/comments/by-post/{moved}/in-project");
+    for by in [moves, stranger] {
+        assert_eq!(comments_of(&site, by, &there).await, [""; 0]);
+    }
+    assert!(!told(&site, moves, NOTIFICATIONS).await.contains(&about));
+
+    run(site.setup.state.pool(), PUBLIC).await;
+    let all = [&written[..], &[commented(setup, stranger, post).await]].concat();
+    let public = format!("/comments/by-post/{post}");
+    let there = format!("{public}/in-project");
+    // Neither the project's page nor the timeline shows them to others.
+    for pages in [[None, Some(&*first)], [None, None]] {
+        place(setup, author, post, pages, true).await;
+        for by in [owner, author, returns, &admin] {
+            assert_eq!(comments_of(&site, by, &there).await, all);
+        }
+        for by in [leaves, removed, stranger] {
+            assert_eq!(comments_of(&site, by, &there).await, all[3..]);
+        }
+        let read = setup.send(common::get(&public)).await.json();
+        assert_eq!(read["comments"].as_array().unwrap().len(), 1);
+        assert_eq!(read["pinned"], Value::Null);
+        let pinned = site.own(owner, &there).await["pinned"].clone();
+        assert_eq!(pinned["comment_id"], json!(written[0]));
+    }
+    let named = json!({"post_id": post, "comment_id": written[0]});
+    let unseen = site.report_of(stranger, named.clone()).await;
+    refused(&unseen, 404, "comment_not_found");
+    let seen = site.report_of(returns, named).await;
+    assert_eq!(seen.status, StatusCode::CREATED, "{:?}", seen.body);
+    let own = format!("/comments/{}", written[0]);
+    assert_eq!(site.own(leaves, &own).await["state"], "published");
+    worked(&setup.call(leaves, "DELETE", &own).await);
+    assert_eq!(comments_of(&site, owner, &there).await, all[1..]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn an_organisation_posts_in_the_projects_it_is_in(pool: PgPool) {
     let site = moderated(pool.clone()).await;
     let (setup, creator, owner) = (&site.setup, &site.reporter, &site.owner);

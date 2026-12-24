@@ -3,7 +3,10 @@
 //! there is to say of it, from the modules that own them.
 
 use sqlx::PgConnection;
-use ws_core::{ActingRole, AppState, DecidedComment, ProjectPlace, RequestPlace, without_blocked};
+use ws_core::{
+    ActingRole, AppState, DecidedComment, ProjectPlace, RequestPlace, read_as_member,
+    without_blocked,
+};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -85,7 +88,10 @@ pub(crate) async fn ended(
         let served = served.post_accounts(conn, &posts, Some(person)).await?;
         let served: Vec<ContentId> = served.into_iter().map(|(post, _)| post).collect();
         let comments = state.published_comments().ok_or(UNWIRED)?;
-        let writers = comments.recent_writers(conn, account, &served).await?;
+        let mut writers = comments.recent_writers(conn, account, &served).await?;
+        let projects: Vec<AccountId> = writers.iter().filter_map(|by| by.project).collect();
+        let read = read_as_member(&state.pages(), conn, Some(person), &projects).await?;
+        writers.retain(|by| by.project.is_none_or(|project| read.contains(&project)));
         stands.extend(writers.into_iter().map(|comment| {
             let post = Subject::PostCommented(comment.post_id.to_bytes());
             (post, Some(comment.writer))

@@ -172,7 +172,10 @@ pub(crate) async fn send(
             .await?
             .contains(&true);
         lock_switch_shared(&mut tx, &comment.post()).await?;
-        post = Some((comment.post(), author, blocked));
+        let id = comment.post();
+        // The post's lock, held since `lock_post`, keeps it at its places.
+        let project = with.posts.private_project(&mut tx, &id);
+        post = Some((id, author, blocked, project.await?));
     }
     with.hub.check_configuration(&mut tx).await?;
     lock_writer(&mut tx, account).await?;
@@ -192,7 +195,7 @@ pub(crate) async fn send(
         _ => with.directory.peek_hub_clock(&mut tx).await?,
     };
     let verified = verify(signed, standing.as_ref(), account, received_at)?;
-    let Some((post_id, author, blocked)) = post else {
+    let Some((post_id, author, blocked, project)) = post else {
         return Err(Failure::Internal(
             "a comment verified whose payload did not parse",
         ));
@@ -258,8 +261,8 @@ pub(crate) async fn send(
     let inserted = sqlx::query(
         "INSERT INTO comments.comments (comment_id, account, post_id, post_account, state,
                                         received_at, envelope, signer_key_id, record,
-                                        media_key_id, replaces, review_after)
-         VALUES ($1, $2, $3, $4, 'waiting', $5, $6, $7, $8, $9, $10, $5)
+                                        media_key_id, replaces, review_after, project)
+         VALUES ($1, $2, $3, $4, 'waiting', $5, $6, $7, $8, $9, $10, $5, $11)
          ON CONFLICT (comment_id) DO NOTHING",
     )
     .bind(&comment_id.to_bytes()[..])
@@ -272,6 +275,7 @@ pub(crate) async fn send(
     .bind(record.as_bytes())
     .bind(&with.media_key.key_id().as_bytes()[..])
     .bind(replaces.map(|id| id.to_bytes().to_vec()))
+    .bind(project.map(|id| id.as_bytes().to_vec()))
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -391,7 +395,8 @@ pub(super) async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
              replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0,
-             withheld_by = NULL, withheld_hidden = NULL, appeal = NULL, kept_as = NULL
+             withheld_by = NULL, withheld_hidden = NULL, appeal = NULL, kept_as = NULL,
+             project = NULL
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])

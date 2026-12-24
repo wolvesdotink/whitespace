@@ -7,7 +7,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, BlockCheck, PageKind, PageStanding, Pages, ProjectsOpen,
-    Reader, SignedRequest, Standing, acting_account,
+    Reader, SignedRequest, Standing, acting_account, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -110,12 +110,14 @@ async fn standings(
     let mut found = Standings::new();
     if !ids.is_empty() {
         for pages in pages {
-            let read = match member {
-                Some(member) => pages.read_by(conn, ids, member).await?,
-                None => Vec::new(),
-            };
-            let known = pages.known(conn, ids).await?.into_iter();
-            found.extend(known.map(|(page, standing)| {
+            let known = pages.known(conn, ids).await?;
+            // Whoever asks reads what everyone reads.
+            let closed = known
+                .iter()
+                .filter(|(_, standing)| *standing != PageStanding::Shown);
+            let closed: Vec<AccountId> = closed.map(|(page, _)| *page).collect();
+            let read = read_as_member(&[*pages], conn, member, &closed).await?;
+            found.extend(known.into_iter().map(|(page, standing)| {
                 let member = read.contains(&page);
                 (page, Readers { standing, member })
             }));
@@ -382,6 +384,26 @@ pub(crate) async fn place(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// See [`ws_core::PublishedPosts::private_project`].
+pub(crate) async fn private_project(
+    conn: &mut PgConnection,
+    pages: &[&dyn Pages],
+    post_id: &ContentId,
+) -> Result<Option<AccountId>, Failure> {
+    let project: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT project FROM posts.posts WHERE post_id = $1")
+            .bind(&post_id.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(project) = project.flatten() else {
+        return Ok(None);
+    };
+    let project = text::account_from_db(&project)?;
+    let known = standings(conn, pages, None, &[project]).await?;
+    let is_private = known.get(&project).is_none_or(|page| page.is_private());
+    Ok(is_private.then_some(project))
 }
 
 /// See [`ws_core::PublishedPosts::author_left`].

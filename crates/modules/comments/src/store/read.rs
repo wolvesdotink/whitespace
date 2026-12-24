@@ -1,7 +1,9 @@
 //! What people read: their own comments, and the pages of a post.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, HubDirectory, KeyDirectory, PublishedPosts, Reader};
+use ws_core::{
+    AccountStanding, HubDirectory, KeyDirectory, Pages, PublishedPosts, Reader, read_as_member,
+};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::{
@@ -172,7 +174,8 @@ macro_rules! shown_columns {
 }
 
 /// The query of one batch of a page of the comments of a post in the
-/// state `$state`, as a literal.
+/// state `$state`, as a literal: those for everyone who reads the post, and
+/// those for the members of the projects `$4`.
 macro_rules! page_query {
     ($state:literal) => {
         concat!(
@@ -181,7 +184,7 @@ macro_rules! page_query {
             " FROM comments.comments
              WHERE post_id = $1 AND state = '",
             $state,
-            "' AND position > $2
+            "' AND position > $2 AND (project IS NULL OR project = ANY($4))
              ORDER BY position
              LIMIT $3"
         )
@@ -290,6 +293,7 @@ pub(crate) struct Readers<'a> {
     /// The person who signed the request, who reads the posts of their
     /// projects.
     pub(crate) member: Option<&'a AccountId>,
+    pub(crate) pages: &'a [&'a dyn Pages],
 }
 
 /// Which comments of a post a page lists.
@@ -308,7 +312,8 @@ pub(crate) enum Listed {
 /// and that the `member` is not in. For [`Listed::HiddenFor`] also `None` when
 /// the post is another account's, and `account_deleted` when the caller is
 /// deleted. Fails with `sign_in_required` when the post's author keeps it from
-/// the reader.
+/// the reader. A comment sent while the post stood in a private project is there
+/// for a `member` of that project alone.
 ///
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
@@ -331,6 +336,7 @@ pub(crate) async fn page(
         standing,
         reader,
         member,
+        pages,
     } = *with;
     let mut tx = begin_read(pool).await?;
     // The state is a literal in each query, so the planner can use the
@@ -367,6 +373,22 @@ pub(crate) async fn page(
     if !reader.may_read(&mut tx, author).await? {
         return Err(Failure::SignInRequired);
     }
+    let projects: Vec<Vec<u8>> = match member {
+        Some(_) => {
+            sqlx::query_scalar(
+                "SELECT DISTINCT project FROM comments.comments
+                 WHERE post_id = $1 AND project IS NOT NULL",
+            )
+            .bind(&post_id.to_bytes()[..])
+            .fetch_all(&mut *tx)
+            .await?
+        }
+        None => Vec::new(),
+    };
+    let projects = projects.iter().map(|id| text::account_from_db(id));
+    let projects: Vec<AccountId> = projects.collect::<Result<_, _>>()?;
+    let read_there = read_as_member(pages, &mut tx, member, &projects).await?;
+    let read_there: Vec<Vec<u8>> = read_there.iter().map(|id| id.as_bytes().to_vec()).collect();
     let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
     let mut pinned: Vec<Shown> = Vec::new();
     if matches!(listed, Listed::Published) && after == 0 {
@@ -374,9 +396,11 @@ pub(crate) async fn page(
             "SELECT ",
             shown_columns!(),
             " FROM comments.comments
-             WHERE comment_id = (SELECT comment_id FROM comments.pins WHERE post_id = $1)"
+             WHERE comment_id = (SELECT comment_id FROM comments.pins WHERE post_id = $1)
+               AND (project IS NULL OR project = ANY($2))"
         ))
         .bind(&post_id.to_bytes()[..])
+        .bind(&read_there)
         .fetch_optional(&mut *tx)
         .await?;
         let rows = row.map(shown).transpose()?.into_iter().collect();
@@ -392,6 +416,7 @@ pub(crate) async fn page(
             .bind(&post_id.to_bytes()[..])
             .bind(above)
             .bind(batch)
+            .bind(&read_there)
             .fetch_all(&mut *tx)
             .await?;
         read = read.saturating_add(batch);
