@@ -8,6 +8,7 @@ import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, publishStory, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
+import type { Stack } from "../harness/stack";
 import {
   appReady,
   expectAccountPage,
@@ -37,17 +38,14 @@ async function axe(page: Page, screen: string): Promise<void> {
 
 const WORDS = ["Fog over the harbour this morning.", "The fog lifted. Boats are out."] as const;
 
-test("a reader opens an account's stories from its page, reads them by keyboard and comes back after the last @desktop", async ({
-  page,
-  stack,
-  shoot,
-}) => {
+/** A new author with a story of each of `texts`, and the texts as the viewer orders them. */
+async function published(stack: Stack, texts: readonly string[]) {
   const crypto = await loadCrypto();
   const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
   const authorProfile = newProfile("Ada Author");
   const author = await imageAuthor(crypto, hub, authorProfile);
   const wordsOf = new Map<string, string>();
-  for (const words of WORDS) {
+  for (const words of texts) {
     const story = author.session.signStory(words, { language: "en", createdAt: systemClock() });
     expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
     wordsOf.set(story.storyIdText, words);
@@ -59,10 +57,34 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
     { path: { account: author.account } },
   );
   if (!listed.ok) throw new Error("the hub did not list the stories");
-  const [one = "", two = ""] = listed.data.stories
-    .map((entry) => wordsOf.get(entry.story_id) ?? "")
-    .reverse();
+  const inOrder = listed.data.stories.map((entry) => wordsOf.get(entry.story_id) ?? "").reverse();
+  return { author, authorProfile, inOrder };
+}
 
+/** A real finger over the story, which the browser may take for its own scrolling. */
+async function swipe(page: Page, dx: number, dy: number): Promise<void> {
+  const box = await page.getByTestId("story").boundingBox();
+  if (box === null) throw new Error("the story is not laid out");
+  const from = { x: box.x + box.width / 2 - dx / 2, y: box.y + box.height / 2 - dy / 2 };
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", part: number) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x: from.x + dx * part, y: from.y + dy * part }],
+    });
+  await send("touchStart", 0);
+  for (let step = 1; step <= 10; step += 1) await send("touchMove", step / 10);
+  await send("touchEnd", 1);
+  await cdp.detach();
+}
+
+test("a reader opens an account's stories from its page, reads them by keyboard and comes back after the last @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const { author, authorProfile, inOrder } = await published(stack, WORDS);
+  const [one = "", two = ""] = inOrder;
   await signedInAccount(page, newProfile("Rita Reader"));
   await openAccountPage(page, authorProfile.handle);
   const link = page.getByTestId("account-header").getByRole("link", { name: text("stories.open") });
@@ -127,6 +149,48 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   await page.keyboard.press("Enter");
   await expect(story.getByText(two, { exact: true })).toBeVisible();
   await page.keyboard.press("Enter");
+  await expectAccountPage(page, authorProfile.handle);
+  expect(new URL(page.url()).pathname).toBe(`/u/${authorProfile.handle}`);
+});
+
+test("a finger swipes from one story to the next and back, scrolls a long text, and closes the viewer", async ({
+  page,
+  stack,
+}) => {
+  const long = Array.from({ length: 120 }, (_, i) => `Line ${i} of the harbour log.`).join("\n");
+  const { authorProfile, inOrder } = await published(stack, [WORDS[0], long]);
+  await signedInAccount(page, newProfile("Rita Reader"));
+  await openAccountPage(page, authorProfile.handle);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page
+    .getByTestId("account-header")
+    .getByRole("link", { name: text("stories.open") })
+    .click();
+  const shows = (words = "") =>
+    expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
+  const [one, two] = inOrder;
+  await shows(one);
+  await swipe(page, -160, 0);
+  await shows(two);
+  await swipe(page, 160, 0);
+  await shows(one);
+  if (one !== long) await swipe(page, -160, 0);
+  await shows(long);
+
+  // The browser scrolls it both ways, and the viewer stays.
+  const line = page.getByTestId("story").getByText(long, { exact: true });
+  const top = async () => (await line.boundingBox())?.y ?? 0;
+  const before = await top();
+  await swipe(page, 0, -300);
+  await expect.poll(top).toBeLessThan(before - 200);
+  const scrolled = await top();
+  await swipe(page, 0, 150);
+  await expect.poll(top).toBeGreaterThan(scrolled + 50);
+  await shows(long);
+
+  await swipe(page, one === long ? -160 : 160, 0);
+  await shows(WORDS[0]);
+  await swipe(page, 0, 160);
   await expectAccountPage(page, authorProfile.handle);
   expect(new URL(page.url()).pathname).toBe(`/u/${authorProfile.handle}`);
 });

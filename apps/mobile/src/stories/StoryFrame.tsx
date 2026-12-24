@@ -1,12 +1,15 @@
 import { SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
 import { type ComponentProps, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { type GestureResponderEvent, Pressable, ScrollView, View } from "react-native";
+import { type GestureResponderEvent, Platform, Pressable, ScrollView, View } from "react-native";
+import { useSwipe } from "../components/swipe";
 import { useNodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, useWanted } from "../page/PostImages";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { StoryContent } from "../session/controller";
 import type { ImageStore } from "../state/images";
+
+const web = Platform.OS === "web";
 
 /**
  * One story in the 9:16 frame. A text story shows its caption and its
@@ -17,8 +20,10 @@ import type { ImageStore } from "../state/images";
  * the frame of each, so no picture lies behind it and no long text scrolls
  * it away, and begins the frame's name. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
- * and a screen reader, so the frame is no control of its own. The picture
- * is fetched only while `wanted` holds. The question about somebody's own
+ * and a screen reader, so the frame is no control of its own. A swipe to the
+ * side does what the tap does, and one down calls `onClose`, except in a text
+ * that scrolls, where it scrolls. Without `onStep` the frame takes no swipe.
+ * The picture is fetched only while `wanted` holds. The question about somebody's own
  * computer stands below the frame, where a tap does not turn the story.
  */
 export function StoryFrame({
@@ -27,6 +32,7 @@ export function StoryFrame({
   label,
   paidPartnership,
   onStep,
+  onClose,
   drive,
   store,
   testID = "story",
@@ -37,6 +43,7 @@ export function StoryFrame({
   label: string;
   paidPartnership: boolean;
   onStep?: (step: 1 | -1) => void;
+  onClose?: () => void;
   drive?: Omit<NonNullable<RecordingPlayerProps["drive"]>, "onTap">;
   store: ImageStore;
   testID?: string;
@@ -47,7 +54,22 @@ export function StoryFrame({
   const advertising = paidPartnership ? intl.formatMessage({ id: "advertising.label" }) : null;
   const width = useRef(0);
   const [height, setHeight] = useState<number | null>(null);
-  const tapped = (left: boolean) => onStep?.(left === (theme.direction === "rtl") ? 1 : -1);
+  // How tall the frame and the text in it are.
+  const [room, setRoom] = useState(0);
+  const [text, setText] = useState(0);
+  const scrolls = content.kind === "text" && text > room + 1;
+  const swipes = onStep !== undefined;
+  const mirrored = theme.direction === "rtl";
+  const { panHandlers, swiped } = useSwipe(
+    swipes ? { onTurn: onStep, onDown: scrolls ? undefined : onClose } : {},
+    mirrored,
+  );
+  // The browser keeps the scrolling and zooming, and leaves the rest to the swipes.
+  const touches = swipes && web && { touchAction: scrolls ? "pan-y pinch-zoom" : "pinch-zoom" };
+  const tapped = (left: boolean) => {
+    if (swiped.current) swiped.current = false;
+    else onStep?.(left === mirrored ? 1 : -1);
+  };
   const step = (event: GestureResponderEvent) =>
     tapped(event.nativeEvent.locationX < width.current / 2);
   const { question, ...asking } = useNodeQuestion(
@@ -96,7 +118,13 @@ export function StoryFrame({
     );
   } else {
     inside = (
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+      <ScrollView
+        // On a phone it would take the finger also where nothing scrolls.
+        scrollEnabled={!swipes || scrolls || web}
+        onContentSizeChange={(_, height) => setText(height)}
+        style={{ ...touches }}
+        contentContainerStyle={{ flexGrow: 1 }}
+      >
         <Pressable
           accessible={false}
           focusable={false}
@@ -140,12 +168,16 @@ export function StoryFrame({
             backgroundColor: theme.colors.panel,
             borderRadius: theme.radius.panel,
             overflow: "hidden",
+            ...touches,
           }}
           onLayout={(event) => {
             width.current = event.nativeEvent.layout.width;
+            setRoom(event.nativeEvent.layout.height);
           }}
         >
-          <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
+          <View {...panHandlers} testID={`${testID}-swipe`} style={{ flex: 1 }}>
+            <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
+          </View>
         </View>
       </View>
       {question !== null && <ScrollView style={{ flexGrow: 0 }}>{question}</ScrollView>}

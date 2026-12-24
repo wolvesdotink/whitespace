@@ -6,13 +6,14 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Dimensions, I18nManager, PixelRatio } from "react-native";
+import { swipeStep } from "../components/swipe";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageFailure, ImageRead } from "../images/read";
-import { swipeStep } from "../page/PostImages";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { deferred, imagePost, memoryApi, photo, profileOf, type World } from "../testing/memoryApi";
 import { renderScreens, showRows } from "../testing/screens";
+import { swipe } from "../testing/swipe";
 
 const en = MESSAGES.en;
 const B = "b".repeat(32);
@@ -293,62 +294,17 @@ describe("a swipe of a set", () => {
     },
   );
 
-  /** A finger on the set at `x`, as the responder system reports it at time `at`. */
-  function touchAt(x: number, at: number, from: { x: number; at: number }) {
-    return {
-      nativeEvent: { touches: [{ pageX: x, pageY: 0 }] },
-      touchHistory: {
-        numberActiveTouches: 1,
-        indexOfSingleActiveTouch: 0,
-        mostRecentTimeStamp: at,
-        touchBank: [
-          {
-            touchActive: true,
-            startPageX: from.x,
-            startPageY: 0,
-            startTimeStamp: from.at,
-            currentPageX: x,
-            currentPageY: 0,
-            currentTimeStamp: at,
-            previousPageX: from.x,
-            previousPageY: 0,
-            previousTimeStamp: from.at,
-          },
-        ],
-      },
-    };
-  }
-
-  /**
-   * Moves a finger across the set from x 200 by `dx`, and lifts it, through
-   * the responder events the platform sends the set's view. The testing
-   * library sends none to a view that becomes the responder only once a
-   * finger moved, so the test hands them over itself.
-   */
-  async function swipe(dx: number) {
-    const area = screen.getByTestId(/-swipe$/);
-    const send = (event: string, touch: ReturnType<typeof touchAt>) => {
-      const handler: unknown = area.props[event];
-      if (typeof handler !== "function") throw new Error(`the set's view has no ${event}`);
-      handler(touch);
-    };
-    const start = { x: 200, at: 1 };
-    await act(async () => {
-      send("onResponderGrant", touchAt(200, 1, start));
-      send("onResponderMove", touchAt(200 + dx, 2, start));
-      send("onResponderRelease", touchAt(200 + dx, 3, { x: 200 + dx, at: 2 }));
-    });
-  }
+  const turn = (dx: number) => swipe(screen.getByTestId(/-swipe$/), dx);
 
   it("moves the set to the next image and back as a finger lifts", async () => {
     await renderFeed(memoryApi(world()).api);
     await onScreen(5, 5);
     expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
-    await swipe(-60);
+    await turn(-60);
     expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
-    await swipe(20);
+    await turn(20);
     expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
-    await swipe(60);
+    await turn(60);
     expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
   });
 
@@ -357,9 +313,9 @@ describe("a swipe of a set", () => {
     try {
       await renderFeed(memoryApi(world()).api);
       await onScreen(5, 5);
-      await swipe(60);
+      await turn(60);
       expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
-      await swipe(-60);
+      await turn(-60);
       expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
     } finally {
       rtl.restore();
