@@ -15,7 +15,7 @@ use std::future::Future;
 pub use exclusive::Fence;
 #[cfg(unix)]
 pub use fs::{FsBackend, FsClaim};
-pub use s3::{S3Backend, S3Claim, S3Writer};
+pub use s3::{ClaimTimings, S3Backend, S3Claim, S3Writer};
 
 use crate::{GenerationId, StorageError};
 

@@ -110,6 +110,11 @@ pub enum StorageError {
     /// later. The text says what failed, without any account or content id.
     #[error("the storage does not answer: {0}")]
     Unavailable(String),
+    /// The bucket cannot keep what the provider promises, see
+    /// [`S3Backend::open`](crate::S3Backend::open). The text says why, for
+    /// the operator.
+    #[error("{0}")]
+    Unfit(String),
     /// The backend has no bytes for this generation.
     #[error("generation {0} has no bytes")]
     MissingGeneration(GenerationId),

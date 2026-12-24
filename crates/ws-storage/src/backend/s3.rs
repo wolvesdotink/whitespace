@@ -1,5 +1,7 @@
 //! A backend on an S3-compatible bucket.
 
+mod claim;
+
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,13 +12,24 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use ws_s3::{Bucket, Error, MIN_PART_LEN, Part, UploadId};
 
+pub use claim::ClaimTimings;
+
+use self::claim::BucketClaim;
 use super::exclusive::{ClaimHold, Claims, Fence, Fences};
 use super::{ClaimReleased, StagedWriter, StorageBackend};
-use crate::{GenerationId, StorageError};
+use crate::state::{BackendBinding, Inventory};
+use crate::{BackendId, GenerationId, StorageError};
 
 /// What the key of every generation starts with. The rest is the text form
 /// of its id.
 const PREFIX: &str = "generations/";
+
+/// The object that holds the bucket's [`BackendId`].
+const INSTANCE: &str = "instance";
+
+/// The object that holds the binding intent: the instance id a binding
+/// picked, written before the provider state records it.
+const INTENT: &str = "instance.binding";
 
 /// How many uploads may run at once. Each holds one part in memory, so
 /// together they take 320 MiB.
@@ -56,9 +69,15 @@ const ABORT_ROUNDS: usize = 5;
 /// missing. Every other failure, a missing bucket and a refused key too, is
 /// [`StorageError::Unavailable`].
 ///
-/// # Fences
+/// # Exclusive control
 ///
-/// The fences live in this process, as those of
+/// The bucket belongs to one provider alone: nothing else writes to it or
+/// deletes from it, no lifecycle rule either. [`open`](Self::open) takes a
+/// claim in the bucket itself, which keeps every other process off, also
+/// one with a copy of the database, whose restart recovery would delete
+/// what the copy does not name. Whoever cannot renew the claim stops writing
+/// and deleting before another process can take it over. The fences of the
+/// [`StorageBackend`] contract therefore live in this process, as those of
 /// [`FsBackend`](crate::FsBackend).
 #[derive(Clone)]
 pub struct S3Backend {
@@ -66,7 +85,10 @@ pub struct S3Backend {
 }
 
 struct Shared {
-    bucket: Bucket,
+    bucket: Arc<Bucket>,
+    /// The claim of this process. Every write to the bucket and every
+    /// deletion runs in its [`while_held`](BucketClaim::while_held).
+    claim: BucketClaim,
     fences: Fences,
     claims: Claims,
     writers: Arc<Semaphore>,
@@ -92,16 +114,135 @@ pub struct S3Claim {
 }
 
 impl S3Backend {
-    /// A backend on `bucket`, which nothing else writes to.
-    pub fn new(bucket: Bucket) -> Self {
-        Self {
+    /// Opens a backend on `bucket`, whose service must know conditional
+    /// writes, and which must never have kept old versions of its objects.
+    ///
+    /// After an orderly [`release`](Self::release) this takes a few
+    /// requests. If the last process stopped without one, it waits for
+    /// [`ClaimTimings::take_over`] to see that the process has ended.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Unfit`] if the bucket cannot keep the promises of a
+    /// backend, [`StorageError::BackendClaimed`] if another process uses it,
+    /// and [`StorageError::Unavailable`].
+    pub async fn open(bucket: Bucket, timings: ClaimTimings) -> Result<Self, StorageError> {
+        match bucket.versioned().await {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(StorageError::Unfit(
+                    "the bucket keeps old versions of its objects, or once did, so a deletion \
+                     can leave people's files behind. Use a new bucket without versioning"
+                        .to_owned(),
+                ));
+            }
+            Err(error @ (Error::Unreachable(..) | Error::Busy(..))) => {
+                return Err(unavailable(error));
+            }
+            Err(error) => {
+                return Err(StorageError::Unfit(format!(
+                    "the service does not say whether the bucket keeps old versions of its \
+                     objects, and a deletion would then leave people's files behind ({error})"
+                )));
+            }
+        }
+        let bucket = Arc::new(bucket);
+        let claim = BucketClaim::take(Arc::clone(&bucket), timings).await?;
+        Ok(Self {
             shared: Arc::new(Shared {
                 bucket,
+                claim,
                 fences: Fences::new(),
                 claims: Claims::default(),
                 writers: Arc::new(Semaphore::new(MAX_WRITERS)),
                 staged: Mutex::default(),
             }),
+        })
+    }
+
+    /// Ends once another process took the bucket over, or
+    /// [`release`](Self::release) was called. Every write fails from then
+    /// on, so the process should stop.
+    pub async fn lost(&self) {
+        self.shared.claim.lost().await;
+    }
+
+    /// Gives the bucket up, so that the next process can open it without a
+    /// wait. Every write through this backend and its clones fails from the
+    /// call on.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Unavailable`]. The next process then waits.
+    pub async fn release(&self) -> Result<(), StorageError> {
+        self.shared.claim.release().await
+    }
+
+    /// The id in the object `key`, or `None` without the object.
+    async fn read_id(&self, key: &str) -> Result<Option<BackendId>, StorageError> {
+        match self.shared.bucket.get(key, 64).await {
+            Ok(id) => BackendId::from_slice(&id).map(Some),
+            Err(Error::NoSuchKey) => Ok(None),
+            Err(error) => Err(unavailable(error)),
+        }
+    }
+
+    async fn write_id(&self, key: &str, id: BackendId) -> Result<(), StorageError> {
+        let id = Bytes::copy_from_slice(id.as_bytes());
+        let write = async { self.shared.bucket.put(key, id).await.map_err(unavailable) };
+        self.shared.claim.while_held(write).await
+    }
+}
+
+/// An object is durable once the bucket confirmed it, so no step here needs
+/// the syncs of [`FsBackend`](crate::FsBackend).
+impl BackendBinding for S3Backend {
+    async fn instance_id(&self) -> Result<Option<BackendId>, StorageError> {
+        self.read_id(INSTANCE).await
+    }
+
+    async fn binding_intent(&self) -> Result<Option<BackendId>, StorageError> {
+        self.read_id(INTENT).await
+    }
+
+    async fn write_binding_intent(&self, id: BackendId) -> Result<(), StorageError> {
+        if self.read_id(INSTANCE).await?.is_some() {
+            return Err(StorageError::StateMismatch("the bucket has an instance id"));
+        }
+        self.write_id(INTENT, id).await
+    }
+
+    async fn install_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        match self.read_id(INSTANCE).await? {
+            Some(found) if found == id => {}
+            Some(_) => {
+                return Err(StorageError::StateMismatch(
+                    "the bucket has another instance id",
+                ));
+            }
+            None if self.read_id(INTENT).await? == Some(id) => self.write_id(INSTANCE, id).await?,
+            None => {
+                return Err(StorageError::StateMismatch(
+                    "the bucket holds no binding intent for this id",
+                ));
+            }
+        }
+        let shared = &self.shared;
+        let remove = async { shared.bucket.delete(INTENT).await.map_err(unavailable) };
+        shared.claim.while_held(remove).await
+    }
+
+    async fn inventory(&self) -> Result<Inventory, StorageError> {
+        let (published, mut staged) = self.shared.generations().await?;
+        staged.retain(|generation| published.binary_search(generation).is_err());
+        Ok(Inventory { published, staged })
+    }
+
+    async fn published_len(&self, generation: GenerationId) -> Result<Option<u64>, StorageError> {
+        match self.shared.size(generation).await {
+            Ok(len) => Ok(Some(len)),
+            Err(StorageError::MissingGeneration(_)) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 }
@@ -122,6 +263,47 @@ impl Shared {
     async fn size(&self, generation: GenerationId) -> Result<u64, StorageError> {
         let size = self.bucket.length(&key(generation)).await;
         size.map_err(|error| failed(generation, error))
+    }
+
+    /// The generations with an object and those with an unfinished upload,
+    /// each sorted.
+    async fn generations(&self) -> Result<(Vec<GenerationId>, Vec<GenerationId>), StorageError> {
+        let objects = self.bucket.list(PREFIX).await.map_err(unavailable)?;
+        let uploads = self.bucket.unfinished(PREFIX).await.map_err(unavailable)?;
+        let objects = objects
+            .iter()
+            .filter_map(|object| generation_of(&object.key));
+        let uploads = uploads
+            .iter()
+            .filter_map(|upload| generation_of(&upload.key));
+        let (mut published, mut staged): (Vec<_>, Vec<_>) = (objects.collect(), uploads.collect());
+        published.sort_unstable();
+        staged.sort_unstable();
+        staged.dedup();
+        Ok((published, staged))
+    }
+
+    /// Ends every multipart upload of `generation` and deletes its object.
+    async fn erase(&self, generation: GenerationId) -> Result<(), StorageError> {
+        let key = key(generation);
+        // A part on its way can outlive the end of its upload, and a request
+        // to begin one can come through after its answer was lost.
+        let mut rounds = 0..ABORT_ROUNDS;
+        loop {
+            let unfinished = self.bucket.unfinished(&key).await.map_err(unavailable)?;
+            if unfinished.is_empty() {
+                break;
+            }
+            if rounds.next().is_none() {
+                let text = "a multipart upload does not end".to_owned();
+                return Err(StorageError::Unavailable(text));
+            }
+            for upload in unfinished {
+                let ended = self.bucket.abort(&upload.key, &upload.id).await;
+                ended.map_err(unavailable)?;
+            }
+        }
+        self.bucket.delete(&key).await.map_err(unavailable)
     }
 }
 
@@ -266,35 +448,13 @@ impl StorageBackend for S3Backend {
             // Waits for the request that the writer has under way.
             staged.lock().await.deleted = true;
         }
-        let bucket = &self.shared.bucket;
-        let key = key(generation);
-        // A part on its way can outlive the end of its upload, and a request
-        // to begin one can come through after its answer was lost.
-        let mut rounds = 0..ABORT_ROUNDS;
-        loop {
-            let unfinished = bucket.unfinished(&key).await.map_err(unavailable)?;
-            if unfinished.is_empty() {
-                break;
-            }
-            if rounds.next().is_none() {
-                let text = "a multipart upload does not end".to_owned();
-                return Err(StorageError::Unavailable(text));
-            }
-            for upload in unfinished {
-                let ended = bucket.abort(&upload.key, &upload.id).await;
-                ended.map_err(unavailable)?;
-            }
-        }
-        bucket.delete(&key).await.map_err(unavailable)
+        let erase = self.shared.erase(generation);
+        self.shared.claim.while_held(erase).await
     }
 
     async fn list(&self) -> Result<Vec<GenerationId>, StorageError> {
-        let bucket = &self.shared.bucket;
-        let objects = bucket.list(PREFIX).await.map_err(unavailable)?;
-        let uploads = bucket.unfinished(PREFIX).await.map_err(unavailable)?;
-        let keys = objects.iter().map(|object| &object.key);
-        let keys = keys.chain(uploads.iter().map(|upload| &upload.key));
-        let mut found: Vec<_> = keys.filter_map(|key| generation_of(key)).collect();
+        let (mut found, staged) = self.shared.generations().await?;
+        found.extend(staged);
         found.sort_unstable();
         found.dedup();
         Ok(found)
@@ -319,18 +479,42 @@ impl S3Writer {
     /// first.
     async fn send(&mut self, staged: &mut Staged) -> Result<(), StorageError> {
         let (bucket, key) = (&self.shared.bucket, key(self.generation));
-        let failed = |error| failed(self.generation, error);
-        let upload = match staged.upload.take() {
-            Some(upload) => upload,
-            None => bucket.begin(&key).await.map_err(failed)?,
-        };
-        let upload = staged.upload.insert(upload);
-        let number = u32::try_from(staged.parts.len()).unwrap_or(u32::MAX);
-        let number = number.saturating_add(1);
         let body = Bytes::from(std::mem::take(&mut self.buffer));
-        let part = bucket.send_part(&key, upload, number, body).await;
-        staged.parts.push(part.map_err(failed)?);
-        Ok(())
+        let send = async {
+            let upload = match staged.upload.take() {
+                Some(upload) => upload,
+                None => bucket.begin(&key).await?,
+            };
+            let upload = staged.upload.insert(upload);
+            let number = u32::try_from(staged.parts.len()).unwrap_or(u32::MAX);
+            let number = number.saturating_add(1);
+            let part = bucket.send_part(&key, upload, number, body).await?;
+            staged.parts.push(part);
+            Ok(())
+        };
+        let send = async { send.await.map_err(|error| failed(self.generation, error)) };
+        self.shared.claim.while_held(send).await
+    }
+
+    /// Publishes the generation out of the parts and the buffer.
+    async fn publish(&mut self, staged: &mut Staged) -> Result<(), StorageError> {
+        let key = key(self.generation);
+        if staged.upload.is_some() {
+            self.send(staged).await?;
+        }
+        let bucket = &self.shared.bucket;
+        let body = Bytes::from(std::mem::take(&mut self.buffer));
+        let publish = async {
+            let published = match &staged.upload {
+                Some(upload) => {
+                    let (parts, len) = (&staged.parts, self.written);
+                    bucket.complete(&key, upload, parts, len).await
+                }
+                None => bucket.put(&key, body).await,
+            };
+            published.map_err(|error| failed(self.generation, error))
+        };
+        self.shared.claim.while_held(publish).await
     }
 }
 
@@ -362,20 +546,7 @@ impl StagedWriter for S3Writer {
         if staged.deleted {
             return Err(StorageError::MissingGeneration(self.generation));
         }
-        let key = key(self.generation);
-        let ended = if staged.upload.is_some() {
-            self.send(&mut staged).await?;
-            let Some(upload) = &staged.upload else {
-                return Err(StorageError::Corrupt("a sent part has no upload"));
-            };
-            let bucket = &self.shared.bucket;
-            let (parts, len) = (&staged.parts, self.written);
-            bucket.complete(&key, upload, parts, len).await
-        } else {
-            let body = Bytes::from(std::mem::take(&mut self.buffer));
-            self.shared.bucket.put(&key, body).await
-        };
-        ended.map_err(|error| failed(self.generation, error))
+        self.publish(&mut staged).await
     }
 }
 

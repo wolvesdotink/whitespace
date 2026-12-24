@@ -37,6 +37,9 @@ pub enum Fault {
     DroppedAfter,
     /// It never answers and does nothing.
     Silent,
+    /// It does what the request asks. Before it answers, somebody else
+    /// writes this text as the object with this key.
+    Meanwhile(&'static str, &'static str),
     /// It answers with this status and code and does nothing.
     Error(u16, &'static str),
     /// It answers with the status 200 and this text and does nothing.
@@ -208,6 +211,12 @@ async fn answer(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Result<
             Err(Closed)
         }
         Some(Fault::Silent) => std::future::pending().await,
+        Some(Fault::Meanwhile(key, text)) => {
+            let mut state = lock(&state);
+            let answer = asked.apply(&mut state);
+            state.objects.insert(key.to_owned(), text.into());
+            Ok(answer)
+        }
         Some(Fault::Error(status, code)) => Ok(error(status, code)),
         Some(Fault::Text(text)) => Ok(reply(200, text)),
     }
