@@ -12,7 +12,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::text::{parse_line, parse_text};
 use ws_core::{
-    AppState, LimitClass, PathId, Problem, SignedRequest, hex, limited, no_query, page_query,
+    AppState, LimitClass, Page, PathId, Problem, SignedRequest, hex, limited, no_query, page_query,
     parse_hex, path_id,
 };
 use ws_protocol::AccountId;
@@ -58,6 +58,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::AccountRead,
             routes!(list_received_requests),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(list_ended_requests),
         ))
         .routes(limited(
             LimitClass::InvitationWrite,
@@ -120,7 +124,8 @@ pub struct CollaborationRequest {
     /// stays if both sides signed terms.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// The title. Empty if the account that wrote it is deleted.
+    /// The title. Empty if the account that wrote it is deleted, or if
+    /// `removed`.
     pub title: String,
     /// What the work is about. Empty like the title.
     pub brief: String,
@@ -133,6 +138,10 @@ pub struct CollaborationRequest {
     /// When it was answered or withdrawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+    /// Whether a moderator removed it. Neither side writes or signs terms any
+    /// more. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// One page of requests, newest first.
@@ -140,6 +149,31 @@ pub struct CollaborationRequest {
 pub struct CollaborationRequestPage {
     /// The requests.
     pub requests: Vec<CollaborationRequest>,
+    /// The cursor of the next page, or null on the last one.
+    pub next_cursor: Option<String>,
+}
+
+/// A request that the account received and can answer no more. It names no
+/// reason and no time of its end.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EndedCollaborationRequest {
+    /// The id, 32 lowercase hex digits.
+    pub id: String,
+    /// Who sent it, 32 lowercase hex digits.
+    pub account: String,
+    /// The title.
+    pub title: String,
+    /// What the work was about.
+    pub brief: String,
+    /// When it was sent, in seconds since the Unix epoch.
+    pub sent_at: i64,
+}
+
+/// One page of requests that ended, the last one sent first.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EndedCollaborationRequestPage {
+    /// The requests.
+    pub requests: Vec<EndedCollaborationRequest>,
     /// The cursor of the next page, or null on the last one.
     pub next_cursor: Option<String>,
 }
@@ -155,6 +189,7 @@ pub(crate) fn view(list: List, request: Request) -> CollaborationRequest {
         sent_at: request.sent_at.unix_timestamp(),
         expires_at: request.expires_at.unix_timestamp(),
         ended_at: request.ended_at.map(OffsetDateTime::unix_timestamp),
+        removed: request.removed,
     }
 }
 
@@ -322,22 +357,23 @@ async fn send_collaboration_request(
     Ok((status, Json(view(List::Sent, request))))
 }
 
+async fn page(
+    state: &AppState,
+    signed: &SignedRequest,
+    list: List,
+) -> Result<Page<Request>, Failure> {
+    let (after, limit) = page_query::<Code>(signed, list.cursor())?;
+    let caller = signed.caller().account();
+    let others = Others::of(state)?;
+    store::page(state.pool(), others, &caller, list, after, limit).await
+}
+
 async fn list(
     state: &AppState,
     signed: &SignedRequest,
     list: List,
 ) -> Result<Json<CollaborationRequestPage>, Failure> {
-    let (after, limit) = page_query::<Code>(signed, list.cursor())?;
-    let caller = signed.caller().account();
-    let page = store::page(
-        state.pool(),
-        Others::of(state)?,
-        &caller,
-        list,
-        after,
-        limit,
-    )
-    .await?;
+    let page = page(state, signed, list).await?;
     Ok(Json(CollaborationRequestPage {
         requests: page.items.into_iter().map(|r| view(list, r)).collect(),
         next_cursor: page.next,
@@ -397,6 +433,46 @@ async fn list_received_requests(
     signed: SignedRequest,
 ) -> Result<Json<CollaborationRequestPage>, Failure> {
     list(&state, &signed, List::Received).await
+}
+
+/// The requests you received and can answer no more.
+///
+/// For 60 days from their sending, the last one sent first. Such a request was
+/// taken back, it expired, or its sender is closed or behind a block. Nothing
+/// says which. They are there to be read and reported.
+#[utoipa::path(
+    get,
+    path = "/requests/ended",
+    tag = "collaborations",
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page.", body = EndedCollaborationRequestPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit`, `malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn list_ended_requests(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<EndedCollaborationRequestPage>, Failure> {
+    let page = page(&state, &signed, List::Ended).await?;
+    let requests = page.items.into_iter().map(|r| EndedCollaborationRequest {
+        id: hex(&r.id),
+        account: hex(r.sender.as_bytes()),
+        title: r.title,
+        brief: r.brief,
+        sent_at: r.sent_at.unix_timestamp(),
+    });
+    Ok(Json(EndedCollaborationRequestPage {
+        requests: requests.collect(),
+        next_cursor: page.next,
+    }))
 }
 
 /// The caller and the request of a path without a query.

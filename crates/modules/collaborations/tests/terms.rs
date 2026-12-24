@@ -11,9 +11,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
+use ws_collaborations::RequestRecords;
 use ws_core::{
-    AccountStanding, ActingRole, ActsFor, AppState, DeviceKeyRecord, HubDirectory, KeyDirectory,
-    LookupError, LookupFuture, PageKind, PageStanding, Pages, ProjectFounder, ProjectFounding,
+    AccountStanding, ActingRole, ActsFor, AppState, CollaborationRequests, DeviceKeyRecord,
+    HubDirectory, KeyDirectory, LookupError, LookupFuture, PageKind, PageStanding, Pages,
+    ProjectFounder, ProjectFounding, ReportedRequest, RequestTermsWords, RequestWords,
     SignedAnswers, Standing, VoicesOpen,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey};
@@ -813,6 +815,133 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
     ] {
         assert_eq!(table.site.count(rows).await, 0, "{rows}");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_leaves_what_both_signed_whole_and_ends_the_rest(pool: PgPool) {
+    let table = Table::start(pool).await;
+    table.agree(1).await;
+    let signed = table.read(1).await.body["versions"][0].clone();
+    table.write(2, version(2)).await;
+    table.sign(2, 2).await.assert_status(StatusCode::OK);
+    let before = table.read(1).await.body;
+    let key = ws_core::parse_hex(table.id.as_bytes()).unwrap();
+    let mut conn = table.site.pool.acquire().await.unwrap();
+    let withheld = RequestRecords
+        .withhold_request(&mut conn, &key, [1; 16])
+        .await;
+    assert!(withheld.unwrap());
+
+    // The bytes and both signatures stay, the note that nobody signed goes.
+    let mut kept = signed;
+    kept["note"] = json!("");
+    for (who, side) in [(1, "first"), (2, "second")] {
+        let body = table.read(who).await.body;
+        let expected = json!({ "side": side, "holds": 1, "project": before["project"],
+            "removed": true, "versions": [kept] });
+        assert_eq!(body, expected);
+        let refused = table.write(who, version(3)).await;
+        refused.assert_refused(StatusCode::CONFLICT, "request_removed");
+        let envelope = envelope(
+            (who, who),
+            Side::from_code(who).unwrap(),
+            START,
+            terms_of(&before, 2),
+        );
+        let refused = table.send(who, 2, &envelope).await;
+        refused.assert_refused(StatusCode::CONFLICT, "request_removed");
+    }
+    // Each side's export has what both signed, and its own words beside it.
+    for (who, notes) in [(1, vec!["Note 1"]), (2, vec!["Note 2", ""])] {
+        let records = table.site.export(account(who)).await;
+        let terms = records.iter().filter(|r| r["kind"] == "terms");
+        let terms: Vec<_> = terms.map(|r| &r["data"]).collect();
+        let exported: Vec<_> = terms.iter().map(|t| t["note"].as_str().unwrap()).collect();
+        assert_eq!(exported, notes);
+        let last = terms.last().unwrap();
+        assert_eq!(
+            (&last["terms"], &last["signatures"]),
+            (&kept["terms"], &kept["signatures"])
+        );
+    }
+    RequestRecords
+        .lift_request(&mut conn, &key, [1; 16])
+        .await
+        .unwrap();
+    assert_eq!(table.read(1).await.body, before);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_side_reports_what_the_other_one_wrote(pool: PgPool) {
+    let table = Table::start(pool).await;
+    let key = ws_core::parse_hex(table.id.as_bytes()).unwrap();
+    let reported = async |by: u8, lock: bool| {
+        let mut conn = table.site.pool.acquire().await.unwrap();
+        let read = RequestRecords
+            .reported_request(&mut conn, &key, &account(by), lock)
+            .await;
+        read.unwrap()
+    };
+    let words = |title: &str, brief: &str, terms: Option<u32>| RequestWords {
+        title: title.to_owned(),
+        brief: brief.to_owned(),
+        terms: terms.map(|number| RequestTermsWords {
+            number,
+            title: format!("Spring {number}"),
+            agreed: "Name the studio.".to_owned(),
+            parts: vec!["The door.".to_owned()],
+            note: format!("Note {number}"),
+        }),
+    };
+    let what = |reported: Option<ReportedRequest>| reported.map(|r| (r.author, r.words));
+    for lock in [false, true] {
+        let sent = Some((account(1), words("From 1", "Two photos.", None)));
+        assert_eq!(what(reported(2, lock).await), sent);
+        // Who was asked wrote nothing yet, and nobody else may ask.
+        assert_eq!(reported(1, lock).await, None);
+        assert_eq!(reported(3, lock).await, None);
+    }
+    for (writer, number) in [(1, 1), (2, 2), (1, 3)] {
+        let written = table.write(writer, version(number)).await;
+        written.assert_status(StatusCode::CREATED);
+    }
+    // Each side is asked about the newest words of the other.
+    let theirs = Some((account(2), words("", "", Some(2))));
+    assert_eq!(what(reported(1, false).await), theirs);
+    let theirs = Some((account(1), words("From 1", "Two photos.", Some(3))));
+    assert_eq!(what(reported(2, false).await), theirs);
+    // The time is that of the last of them.
+    table
+        .site
+        .run(&[
+            "UPDATE collaborations.requests SET sent_at = to_timestamp(5)",
+            "UPDATE collaborations.terms SET written_at = to_timestamp(10 * number)",
+        ])
+        .await;
+    assert_eq!(reported(1, false).await.unwrap().written_at, 20);
+    assert_eq!(reported(2, false).await.unwrap().written_at, 30);
+
+    let mut conn = table.site.pool.acquire().await.unwrap();
+    for (author, newest) in [(1, 3), (2, 2)] {
+        let held = RequestRecords
+            .held_request(&mut conn, &key, &account(author))
+            .await;
+        let held = held.unwrap().unwrap();
+        assert_eq!((held.newest, held.withheld), (Some(newest), false));
+    }
+    RequestRecords
+        .withhold_request(&mut conn, &key, [1; 16])
+        .await
+        .unwrap();
+    assert_eq!(reported(2, false).await, None);
+    let held = RequestRecords
+        .held_request(&mut conn, &key, &account(1))
+        .await;
+    assert!(held.unwrap().unwrap().withheld);
+    let unknown = RequestRecords
+        .held_request(&mut conn, &[9; 16], &account(1))
+        .await;
+    assert_eq!(unknown.unwrap(), None);
 }
 
 #[sqlx::test(migrations = false)]

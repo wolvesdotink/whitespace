@@ -795,6 +795,7 @@ export const collaborationProblemCodes = [
   "daily_request_limit_reached",
   "request_not_found",
   "request_answered",
+  "request_removed",
   "requests_closed",
   "invalid_terms",
   "invalid_note",

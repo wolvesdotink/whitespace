@@ -189,10 +189,11 @@ mod usage;
 
 pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
-    CommentDecided, CommentPublished, Followed, FormerOwnerLogin, KeyShared, MonthlyChange,
-    MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed, ProjectAnnounced,
-    ProjectPlace, ProjectPlaceOffered, ProjectPlaces, RequestPlace, SupportReceived,
-    SupportWentBack, WebsiteUnproven,
+    CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
+    MonthlyChange, MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed,
+    ProjectAnnounced, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
+    RequestPlace, RequestTermsWords, RequestWords, SupportReceived, SupportWentBack,
+    WebsiteUnproven,
 };
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,

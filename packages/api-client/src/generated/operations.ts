@@ -38,6 +38,14 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/requests/ended": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/collaborations/requests/received": {
     "get": {
       "signed": true,

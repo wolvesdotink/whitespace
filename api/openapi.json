@@ -381,6 +381,107 @@
         "x-whitespace-limit-class": "block"
       }
     },
+    "/collaborations/requests/ended": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "The requests you received and can answer no more.",
+        "description": "For 60 days from their sending, the last one sent first. Such a request was\ntaken back, it expired, or its sender is closed or behind a block. Nothing\nsays which. They are there to be read and reported.",
+        "operationId": "list_ended_requests",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndedCollaborationRequestPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit`, `malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/collaborations/requests/received": {
       "get": {
         "tags": [
@@ -966,7 +1067,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`, `page_not_public`.",
+            "description": "`terms_changed`, `page_not_public`, `request_removed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1220,7 +1321,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`, `version_limit_reached`.",
+            "description": "`terms_changed`, `version_limit_reached`, `request_removed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25677,6 +25778,10 @@
             "type": "string",
             "description": "The id, 32 lowercase hex digits."
           },
+          "removed": {
+            "type": "boolean",
+            "description": "Whether a moderator removed it. Neither side writes or signs terms any\nmore. Absent when false."
+          },
           "sent_at": {
             "type": "integer",
             "format": "int64",
@@ -25688,7 +25793,7 @@
           },
           "title": {
             "type": "string",
-            "description": "The title. Empty if the account that wrote it is deleted."
+            "description": "The title. Empty if the account that wrote it is deleted, or if\n`removed`."
           }
         }
       },
@@ -25823,6 +25928,10 @@
               "null"
             ],
             "description": "The project that the second signature under the first version that held\ncreated, 32 lowercase hex digits. Null while there is none. It names the\nproject also after that is gone."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "Whether a moderator removed the request. Neither side writes or signs\nany more, and `versions` holds only what both signed. Absent when false."
           },
           "side": {
             "$ref": "#/components/schemas/CollaborationSide",
@@ -27309,6 +27418,63 @@
           "terms_changed",
           "not_renewed"
         ]
+      },
+      "EndedCollaborationRequest": {
+        "type": "object",
+        "description": "A request that the account received and can answer no more. It names no\nreason and no time of its end.",
+        "required": [
+          "id",
+          "account",
+          "title",
+          "brief",
+          "sent_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Who sent it, 32 lowercase hex digits."
+          },
+          "brief": {
+            "type": "string",
+            "description": "What the work was about."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits."
+          },
+          "sent_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was sent, in seconds since the Unix epoch."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title."
+          }
+        }
+      },
+      "EndedCollaborationRequestPage": {
+        "type": "object",
+        "description": "One page of requests that ended, the last one sent first.",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last one."
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndedCollaborationRequest"
+            },
+            "description": "The requests."
+          }
+        }
       },
       "Enrolled": {
         "type": "object",

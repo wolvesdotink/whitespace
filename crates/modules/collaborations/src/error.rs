@@ -32,7 +32,8 @@ pub enum Code {
     /// a reason the answer does not distinguish.
     NotReachable,
     /// `asked_recently`: the account declined a request of the caller less
-    /// than 30 days ago, or the caller took one back less than 7 days ago.
+    /// than 30 days ago, the caller took one back less than 7 days ago, or a
+    /// decision removed one that the caller sent less than 30 days ago.
     AskedRecently,
     /// `request_open`: a request between the two accounts is open already.
     RequestOpen,
@@ -45,6 +46,9 @@ pub enum Code {
     RequestNotFound,
     /// `request_answered`: the request was answered already, otherwise.
     RequestAnswered,
+    /// `request_removed`: a decision of a moderator withholds the request, so
+    /// neither side writes or signs.
+    RequestRemoved,
     /// `requests_closed`: this hub takes no requests from everyone or from
     /// followed accounts yet.
     RequestsClosed,
@@ -89,6 +93,7 @@ impl RefusalCode for Code {
             Self::DailyRequestLimitReached => "daily_request_limit_reached",
             Self::RequestNotFound => "request_not_found",
             Self::RequestAnswered => "request_answered",
+            Self::RequestRemoved => "request_removed",
             Self::RequestsClosed => "requests_closed",
             Self::InvalidTerms => "invalid_terms",
             Self::InvalidNote => "invalid_note",
@@ -114,6 +119,7 @@ impl RefusalCode for Code {
             | Self::OpenRequestLimitReached
             | Self::DailyRequestLimitReached
             | Self::RequestAnswered
+            | Self::RequestRemoved
             | Self::TermsChanged
             | Self::VersionLimitReached
             | Self::PageNotPublic => StatusCode::CONFLICT,

@@ -65,24 +65,26 @@ const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
     }
 }
 
-type Sides = ([AccountId; 2], Option<[u8; 16]>);
+/// The two sides, the project they have and whether a decision withholds the
+/// request.
+type Sides = ([AccountId; 2], Option<[u8; 16]>, bool);
 
 /// The columns of [`Sides`].
-type SidesRow = ([u8; 16], [u8; 16], Option<[u8; 16]>);
+type SidesRow = ([u8; 16], [u8; 16], Option<[u8; 16]>, bool);
 
-/// The two sides of `request`, if it was accepted, and the project they have.
+/// The [`Sides`] of `request`, if it was accepted.
 async fn sides(conn: &mut PgConnection, request: &[u8; 16]) -> Result<Option<Sides>, Failure> {
     let sides: Option<SidesRow> = sqlx::query_as(
-        "SELECT sender, recipient, project FROM collaborations.requests
+        "SELECT sender, recipient, project, removed_by <> '{}' FROM collaborations.requests
          WHERE id = $1 AND state = $2",
     )
     .bind(&request[..])
     .bind(ACCEPTED)
     .fetch_optional(conn)
     .await?;
-    Ok(sides.map(|(a, b, project)| {
+    Ok(sides.map(|(a, b, project, removed)| {
         let sides = [AccountId::from_bytes(a), AccountId::from_bytes(b)];
-        (sides, project)
+        (sides, project, removed)
     }))
 }
 
@@ -100,7 +102,7 @@ impl<'a> Party<'a> {
             .key_directory()
             .ok_or(Failure::Internal("the app has no key directory"))?;
         let mut tx = begin_write(state.pool()).await?;
-        let sides = sides(&mut tx, request).await?.map(|(sides, _)| sides);
+        let sides = sides(&mut tx, request).await?.map(|(sides, ..)| sides);
         let locked = sides.as_ref().map_or(&[][..], |sides| &sides[..]);
         let role = ActingRole::Admin;
         let me = acting_account_on(state, &mut tx, signed, role, locked).await?;
@@ -129,10 +131,18 @@ impl<'a> Party<'a> {
         {
             return Err(closed());
         }
-        sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR UPDATE")
-            .bind(&request[..])
-            .execute(&mut *tx)
-            .await?;
+        let removed: Option<bool> = sqlx::query_scalar(
+            "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
+        )
+        .bind(&request[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+        if removed == Some(true) {
+            return Err(Failure::refuse(
+                Code::RequestRemoved,
+                "A moderator removed this request, so neither side writes or signs any more. What both signed still holds.",
+            ));
+        }
         Ok(Self {
             tx,
             directory,
@@ -262,11 +272,11 @@ impl<'a> Party<'a> {
     }
 }
 
-fn stored(bytes: &[u8]) -> Result<Terms, Failure> {
+pub(crate) fn stored(bytes: &[u8]) -> Result<Terms, Failure> {
     Terms::from_bytes(bytes).map_err(|_| Failure::Internal("stored terms do not parse"))
 }
 
-fn read_number(stored: i32) -> Result<u32, Failure> {
+pub(crate) fn read_number(stored: i32) -> Result<u32, Failure> {
     u32::try_from(stored).map_err(|_| Failure::Internal("a version has a negative number"))
 }
 
@@ -480,13 +490,19 @@ pub(crate) struct Versions {
     pub(crate) holds: Option<u32>,
     /// The project that the first of them created.
     pub(crate) project: Option<[u8; 16]>,
+    /// Whether a decision withholds the request.
+    pub(crate) removed: bool,
     /// Newest first.
     pub(crate) versions: Vec<Version>,
 }
 
 /// The versions of `request` for `account`: the newest, the one before it and
 /// the one that holds, or with `all` every one. Of a side that the hub
-/// deleted, the other reads what both signed, without its notes.
+/// deleted, the other reads what both signed, without its notes. Of a request
+/// that a decision withholds, both sides read the same: what both signed, whole
+/// and with both signatures, also if it holds the words the case was about, so
+/// that each can go on proving it. With `all`, for the export, `account` finds
+/// its own other versions and notes too.
 pub(crate) async fn versions(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
@@ -494,7 +510,7 @@ pub(crate) async fn versions(
     request: &[u8; 16],
     all: bool,
 ) -> Result<Versions, Failure> {
-    let (sides, project) = sides(conn, request).await?.ok_or_else(not_found)?;
+    let (sides, project, removed) = sides(conn, request).await?.ok_or_else(not_found)?;
     let side = side_of(&sides, account).ok_or_else(not_found)?;
     let other = other_side(&sides, side);
     let other_gone = !standing.deleted(conn, &[other]).await?.is_empty();
@@ -509,6 +525,10 @@ pub(crate) async fn versions(
     .bind(all)
     .fetch_all(&mut *conn)
     .await?;
+    let hides = |written_by: Side| {
+        let own = written_by == side;
+        (other_gone && !own) || (removed && !(all && own))
+    };
     let mut versions = Vec::new();
     for (stored, writer, written_at, note, terms) in rows {
         let signatures: Vec<(i16, [u8; 16], Vec<u8>, i64)> = sqlx::query_as(
@@ -529,22 +549,26 @@ pub(crate) async fn versions(
         };
         let signatures = signatures.into_iter().map(received);
         let written_by = read_side(writer)?;
-        let hidden = other_gone && written_by != side;
         versions.push(Version {
             number: read_number(stored)?,
             written_by,
             written_at,
-            note: if hidden { String::new() } else { note },
+            note: if hides(written_by) {
+                String::new()
+            } else {
+                note
+            },
             terms,
             signatures: signatures.collect::<Result<_, Failure>>()?,
         });
     }
-    versions.retain(|version| !other_gone || version.is_agreed());
+    versions.retain(|version| version.is_agreed() || !(other_gone || hides(version.written_by)));
     let holds = versions.iter().find(|version| version.is_agreed());
     Ok(Versions {
         side,
         holds: holds.map(|version| version.number),
         project,
+        removed,
         versions,
     })
 }
