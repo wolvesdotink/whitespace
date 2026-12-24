@@ -217,7 +217,7 @@ pub enum Request {
 /// answers `epoch_conflict` before it looks for any of them if it knows the
 /// group of a creation or has left the epoch of a commit. So a request with
 /// such an answer was not taken before either.
-const FINAL: [&str; 14] = [
+const FINAL: [&str; 16] = [
     "malformed",
     "over_limit",
     "unsupported_algorithm",
@@ -232,6 +232,8 @@ const FINAL: [&str; 14] = [
     "forbidden_proposal",
     "group_full",
     "post_quantum_guard",
+    "thread_exists",
+    "thread_closed",
 ];
 
 /// How many key packages a device keeps the private keys of. Each is about
@@ -475,20 +477,23 @@ impl<R: Records> Messenger<R> {
         })
     }
 
-    /// Starts a conversation: a direct chat `with` one account, or a group with
-    /// several, which this account alone adds to and removes from. `packages`
+    /// Starts a conversation: a direct chat `with` one account, or a `group` with
+    /// one or several. Of two accounts it is one only for the thread of a
+    /// collaboration, since the hub calls every other a direct chat. `packages`
     /// are what the hub handed out: one for each device of these accounts and
     /// for each other one of the own account. [`request`](Self::request) gives
     /// what to send.
     pub fn create(
         &self,
         with: &[AccountId],
+        group: bool,
         packages: &[Vec<u8>],
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<ConversationId>> {
         self.operate(|| {
             let (added, devices) = self.packages(packages, basis)?;
             let expected: BTreeSet<_> = with.iter().copied().collect();
+            let with = direct(&expected).filter(|_| !group);
             if expected.is_empty() || self.others(&devices) != expected {
                 return Err(MessengerError::WrongDevices);
             }
@@ -515,7 +520,7 @@ impl<R: Records> Messenger<R> {
             };
             state.put(Kind::Request, &id, &Request::Create(creation))?;
             let chat = Chat {
-                with: direct(&expected),
+                with,
                 ..Chat::default()
             };
             state.put(Kind::Conversation, &id, &chat)?;
@@ -609,7 +614,9 @@ impl<R: Records> Messenger<R> {
             // nothing of a creation, which it may have taken.
             let suspended = refusal == Some("account_suspended");
             match self.state.get(Kind::Request, id)? {
-                Some(Request::Create(_)) if refused => return self.end(id, chat, group),
+                Some(Request::Create(_)) if refused || refusal == Some("not_a_member") => {
+                    return self.end(id, chat, group);
+                }
                 Some(Request::Commit { .. }) if refused || suspended => {
                     group.clear_pending_commit(&self.state)?;
                 }
@@ -1098,7 +1105,9 @@ impl<R: Records> Messenger<R> {
     }
 
     /// Marks the devices that a notice is about. That of a revocation counts
-    /// only if the directory calls the key revoked or does not list it.
+    /// only if the directory calls the key revoked or does not list it. With
+    /// that of the own account the hub took it out of a thread (messaging
+    /// section 7.9), which is over here until a new welcome.
     fn notice(
         &self,
         id: &ConversationId,
@@ -1106,6 +1115,10 @@ impl<R: Records> Messenger<R> {
         basis: Basis<'_, '_>,
     ) -> Result<Outcome> {
         let (mut chat, group) = self.chat(id)?;
+        if matches!(notice, Content::AccountDeleted(account) if *account == self.account) {
+            self.end(id, chat, group)?;
+            return Ok(Outcome::Ended);
+        }
         let mut outcome = Outcome::Repeated;
         for (index, leaf) in leaves(&group) {
             let device = named(leaf, index)?;

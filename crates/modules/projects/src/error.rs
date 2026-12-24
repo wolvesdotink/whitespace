@@ -59,6 +59,8 @@ pub enum Code {
     LastOwner,
     /// `project_archived`: the project is archived and takes no such change.
     ProjectArchived,
+    /// `part_open`: a part of the project's collaboration is open.
+    PartOpen,
     /// `words_changed`: neither the replaced words nor the new ones stand.
     WordsChanged,
     /// `project_public`: the project is public already, and stays so.
@@ -101,6 +103,7 @@ impl RefusalCode for Code {
             Self::InvalidRole => "invalid_role",
             Self::LastOwner => "last_owner",
             Self::ProjectArchived => "project_archived",
+            Self::PartOpen => "part_open",
             Self::WordsChanged => "words_changed",
             Self::ProjectPublic => "project_public",
             Self::PageNotPublic => "page_not_public",
@@ -126,6 +129,7 @@ impl RefusalCode for Code {
             | Self::InvitationLimitReached
             | Self::LastOwner
             | Self::ProjectArchived
+            | Self::PartOpen
             | Self::WordsChanged
             | Self::ProjectPublic
             | Self::PageNotPublic => StatusCode::CONFLICT,

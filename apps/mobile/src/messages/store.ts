@@ -86,7 +86,7 @@ export type Picture = {
   readonly loads: boolean;
 };
 
-/** The photo that goes with the next message to an account, or why there is none. */
+/** The photo that goes with the next message to an account or a group, or why there is none. */
 export type ChosenPhoto =
   | { readonly kind: "making" }
   | { readonly kind: "ready"; readonly photo: PreparedPhoto }
@@ -200,7 +200,14 @@ export function accountsIn(line: ThreadLine): readonly string[] {
 
 type Api = Pick<
   AccountApi,
-  "account" | "holdsMessages" | "openMessages" | "photos" | "withRootKey"
+  | "account"
+  | "holdsMessages"
+  | "newestBackup"
+  | "openMessages"
+  | "photos"
+  | "replacement"
+  | "restoreMessages"
+  | "withRootKey"
 >;
 type Messages = Awaited<ReturnType<Api["openMessages"]>>;
 /** Who `accounts` are, as `known` has it or read anew. */
@@ -245,7 +252,12 @@ export class ConversationStore {
     this.#api = api;
     this.#namesOf = namesOf;
     this.#after = after;
-    this.backup = new BackupStore(api, () => this.#open(), after);
+    this.backup = new BackupStore(
+      api,
+      () => this.#open(),
+      after,
+      () => this.#sooner(),
+    );
   }
 
   getSnapshot = (): MessagesSnapshot => this.#snapshot;
@@ -267,43 +279,44 @@ export class ConversationStore {
     this.#heard();
   }
 
-  photoOf(account: string): ChosenPhoto | null {
-    return this.#photos.get(account) ?? null;
+  photoOf(place: string): ChosenPhoto | null {
+    return this.#photos.get(place) ?? null;
   }
 
-  /** Makes the copy of `file` that goes with the next message to `account`. */
-  async choosePhoto(account: string, { name, blob }: PickedPhoto): Promise<void> {
-    this.dropPhoto(account);
+  /** Makes the copy of `file` that goes with the next message to `place`. */
+  async choosePhoto(place: string, { name, blob }: PickedPhoto): Promise<void> {
+    this.dropPhoto(place);
     const making: ChosenPhoto = { kind: "making" };
-    this.#choose(account, making);
+    this.#choose(place, making);
     const prep = await this.#api.photos?.prepare(blob, null).catch(() => undefined);
     blob.release?.();
     // Another photo, or none, took its place.
-    if (this.#photos.get(account) !== making) {
+    if (this.#photos.get(place) !== making) {
       if (prep?.ok) prep.photo.release();
-    } else if (prep?.ok) this.#choose(account, { kind: "ready", photo: prep.photo });
+    } else if (prep?.ok) this.#choose(place, { kind: "ready", photo: prep.photo });
     else {
       const refusal = prep?.refusal ?? { kind: "undecodable" };
-      this.#choose(account, { kind: "refused", name, refusal });
+      this.#choose(place, { kind: "refused", name, refusal });
     }
   }
 
-  dropPhoto(account: string): void {
-    const chosen = this.#photos.get(account);
+  dropPhoto(place: string): void {
+    const chosen = this.#photos.get(place);
     if (chosen?.kind === "ready") chosen.photo.release();
-    this.#choose(account, null);
+    this.#choose(place, null);
   }
 
-  #choose(account: string, chosen: ChosenPhoto | null): void {
-    if (chosen === null) this.#photos.delete(account);
-    else this.#photos.set(account, chosen);
+  #choose(place: string, chosen: ChosenPhoto | null): void {
+    if (chosen === null) this.#photos.delete(place);
+    else this.#photos.set(place, chosen);
     this.#heard();
   }
 
   /** Stops the upload and frees the chosen photos, once the session is over. */
   close(): void {
     this.#stop.abort();
-    for (const account of [...this.#photos.keys()]) this.dropPhoto(account);
+    this.backup.close();
+    for (const place of [...this.#photos.keys()]) this.dropPhoto(place);
   }
 
   /** Looks for messages until the returned function is called, for a page in front. */
@@ -478,6 +491,13 @@ export class ConversationStore {
     return this.#messages?.members(id) ?? [];
   }
 
+  /** Whom the page of a group names: who is in it, and in `lines` also who left. */
+  namedIn(id: string, lines: readonly ThreadLine[]): readonly string[] {
+    const one = this.#snapshot.conversations.find((conversation) => conversation.id === id);
+    const founder = one?.group?.founder ?? [];
+    return [this.#api.account, founder, this.members(id), lines.flatMap(accountsIn)].flat();
+  }
+
   /**
    * Starts a group, and gives its id. One that the hub did not hear of yet
    * waits as a message does.
@@ -491,6 +511,11 @@ export class ConversationStore {
       if (started.ok) this.#asked.set(started.id, accounts);
       return started;
     });
+  }
+
+  /** Opens the messages about an accepted request to work together, and starts their group if there is none. */
+  openThread(request: string) {
+    return this.#group((messages) => messages.openThread(request));
   }
 
   /** Brings somebody into a group that this account started. */
@@ -547,16 +572,16 @@ export class ConversationStore {
     return this.#sent(await this.#write((messages) => messages.send(id, text)));
   }
 
-  /** The same with the photo chosen for `account`, which `caption` describes. */
-  async sendPhoto(id: string, account: string, caption: string): Promise<Problem | "over" | null> {
-    const chosen = this.#photos.get(account);
+  /** The same with the photo chosen for `place`, which `caption` describes. */
+  async sendPhoto(id: string, place: string, caption: string): Promise<Problem | "over" | null> {
+    const chosen = this.#photos.get(place);
     if (chosen?.kind !== "ready") return { kind: "unexpected" };
     const { blob, mediaType } = chosen.photo;
     const line = await this.#write(async (messages) => {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       return messages.sendPhoto(id, { bytes, mediaType }, caption);
     });
-    if (typeof line === "number" && this.#photos.get(account) === chosen) this.dropPhoto(account);
+    if (typeof line === "number" && this.#photos.get(place) === chosen) this.dropPhoto(place);
     return this.#sent(line);
   }
 

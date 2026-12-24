@@ -659,6 +659,14 @@ impl ws_core::Conversations for TestConversations {
         let query = sqlx::query_scalar(sql).bind(&group_id[..]);
         Box::pin(async move { query.fetch_one(conn).await.map_err(lookup) })
     }
+
+    fn thread<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<ws_core::ThreadGroup>> {
+        Box::pin(async { Err(LookupError::Internal("the media module does not ask this")) })
+    }
 }
 
 /// A scanner that accepts every object, for the tests of everything but

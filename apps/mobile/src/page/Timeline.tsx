@@ -68,7 +68,7 @@ export type TimelineItem =
       readonly text: string;
       /** When the post was published, already formatted. */
       readonly date: string;
-      /** What marks the post as advertising, on one its author signed as that. */
+      /** What marks the post as advertising, on one that its author signed or the hub marked as that. */
       readonly advertising?: string;
       readonly byline?: TimelineByline;
       /** The post's own controls, such as its menu, at the end of its header. */
@@ -830,6 +830,8 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
         alignItems: "center",
         gap: theme.space.sm,
         minHeight: theme.touch.min,
+        // In a row that wraps, a long name would else make it wider than the screen.
+        maxWidth: "100%",
       }}
     >
       {byline.open === undefined ? (

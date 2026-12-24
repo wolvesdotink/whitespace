@@ -105,12 +105,12 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_published_posts(published_posts())
         .with_published_stories(published_stories())
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-            ws_posts::PostsManifests,
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
             ws_identity::IdentityDirectory::new(),
         ))
         .with_content_cases(ws_moderation::Cases)
         .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
-            ws_posts::PostsManifests,
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
             ws_identity::IdentityDirectory::new(),
         )))
         .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(

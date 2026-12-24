@@ -121,13 +121,13 @@ impl World {
     /// The first phone starts a conversation with account 2 through the
     /// checks of the hub. Returns the welcome and its tree.
     fn start(&mut self, packages: &[Vec<u8>]) -> Content {
-        self.start_with(&[2], packages)
+        self.start_with(&[2], false, packages)
     }
 
-    fn start_with(&mut self, with: &[u8], packages: &[Vec<u8>]) -> Content {
+    fn start_with(&mut self, with: &[u8], group: bool, packages: &[Vec<u8>]) -> Content {
         let with: Vec<_> = with.iter().map(|n| account(*n)).collect();
-        self.4 = with.len() > 1;
-        let id = self.save(0, |m, basis| m.create(&with, packages, basis));
+        self.4 = group;
+        let id = self.save(0, |m, basis| m.create(&with, group, packages, basis));
         self.1 = id.expect("create");
         let early = self.send(0, 1).err();
         assert_eq!(early, Some(MessengerError::UnknownConversation));
@@ -337,7 +337,7 @@ fn group_of<const N: usize>(accounts: [u8; N], out: usize) -> World {
     let mut with = accounts[1..N - out].to_vec();
     with.retain(|n| *n != accounts[0]);
     with.dedup();
-    let welcome = world.start_with(&with, &packages);
+    let welcome = world.start_with(&with, true, &packages);
     for n in 1..N - out {
         assert_eq!(world.get(n, &welcome), Outcome::Joined(None));
     }
@@ -485,7 +485,9 @@ fn a_conversation_holds_the_valid_devices_of_two_accounts() {
     let mut world = World::new([1, 2, 3]);
     let [bob, carol] = [1, 2].map(|n| world.package(n, false, NOW));
     let create = |world: &World, packages: &[Vec<u8>]| {
-        let created = world.save(0, |m, basis| m.create(&[account(2)], packages, basis));
+        let created = world.save(0, |m, basis| {
+            m.create(&[account(2)], false, packages, basis)
+        });
         created.expect_err("refused")
     };
     let wrong = MessengerError::WrongDevices;
@@ -665,22 +667,24 @@ fn a_commit_that_the_hub_refuses_is_dropped() {
     assert_eq!(world.read(1), [hello(1)]);
 
     // A suspended account may still remove a device.
-    let suspended = |world: &World| {
-        let answered = world.save(0, |m, basis| {
-            m.answered(&world.1, Some("account_suspended"), basis.now)
-        });
+    let waits = |world: &World, code| {
+        let answered = world.save(0, |m, basis| m.answered(&world.1, Some(code), basis.now));
         answered.expect("answered");
         world.request(0).is_some()
     };
     world.revoke(1, NOW);
     world.change(0, &[]).expect("change");
-    assert!(!suspended(&world));
+    assert!(!waits(&world, "account_suspended"));
     // The hub may have taken a creation before.
     let mut world = World::new([1, 2]);
     let packages = [world.package(1, false, NOW)];
-    let id = world.save(0, |m, basis| m.create(&[account(2)], &packages, basis));
+    let id = world.save(0, |m, basis| {
+        m.create(&[account(2)], false, &packages, basis)
+    });
     world.1 = id.expect("create");
-    assert!(suspended(&world));
+    assert!(waits(&world, "account_suspended"));
+    // It looks for the group first, so whoever may not create it did not.
+    assert!(!waits(&world, "not_a_member"));
 }
 
 #[test]
@@ -1052,11 +1056,46 @@ fn a_welcome_brings_nobody_back_who_left() {
 }
 
 #[test]
+fn a_thread_of_two_takes_a_third_and_is_over_for_whom_the_hub_takes_out() {
+    let mut world = World::new([1, 2, 3]);
+    let welcome = world.start_with(&[2], true, &[world.package(1, false, NOW)]);
+    assert_eq!(world.get(1, &welcome), Outcome::Joined(None));
+    let id = world.1;
+    let invite = |world: &World, by, n: u8| {
+        let package = world.package(usize::from(n) - 1, false, NOW);
+        let invited = world.save(by, |m, basis| {
+            m.invite(&id, &[account(n)], &[package], basis)
+        });
+        invited.expect("invite");
+    };
+    invite(&world, 1, 3);
+    assert_eq!(world.exchange(1), None);
+    let came = world.moved(&[2], &[], [&[3], &[]]);
+    assert_eq!(world.read(0), [came]);
+    world.read(1);
+
+    world.deliver(&Content::AccountDeleted(account(2)), |_| true);
+    assert_eq!(world.read(1), [Outcome::Ended]);
+    assert_eq!(world.read(0), [Outcome::DevicesGo]);
+    world.change(0, &[]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    world.read(0);
+
+    // Back on the list, it is brought in again.
+    invite(&world, 0, 2);
+    assert_eq!(world.exchange(0), None);
+    world.read(0);
+    assert_eq!(world.read(1).last(), Some(&Outcome::Joined(None)));
+    world.say(0, 1);
+    assert_eq!(world.read(1), [hello(1)]);
+}
+
+#[test]
 fn a_full_group_says_so_before_anything_is_sent() {
     let mut world = World::new([1, 2, 3]);
     let package = |world: &World, n| world.package(n, false, NOW);
     let first = [package(&world, 1), package(&world, 2)];
-    world.start_with(&[2, 3], &first);
+    world.start_with(&[2, 3], true, &first);
     let id = world.1;
     let devices = |n: u8, count: usize| {
         let more: Vec<_> = (0..count).map(|_| World::new([n]).0.remove(0)).collect();

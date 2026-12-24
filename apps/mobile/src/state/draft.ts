@@ -325,6 +325,7 @@ export class DraftStore {
     };
     this.#recording = new RecordingFiles({
       kit: api.recordings,
+      photos: api.photos,
       get: () => (this.#open() ? this.#draft.recording : null),
       show: (recording) => this.#set({ ...this.#draft, recording }),
       edit: (recording) => this.#edit({ recording }),
@@ -519,6 +520,27 @@ export class DraftStore {
     return this.#recording.choosePicture(seconds);
   }
 
+  /** Makes the picked file the cover of the sound; one it cannot have joins `refused`. */
+  async addCover({ name, blob }: PickedPhoto): Promise<void> {
+    if (this.#open()) this.#edit({ refused: [], leftOut: 0 });
+    const refusal = await this.#recording.chooseCover(blob, (contentId) =>
+      this.#composed().some((photo) => photo.contentId === contentId),
+    );
+    if (refusal === null) return;
+    const refused = [...this.#draft.refused, { key: "cover", name, refusal }];
+    this.#set({ ...this.#draft, refused });
+  }
+
+  setCoverAlt(altText: string): void {
+    const { recording } = this.#draft;
+    if (!this.#open() || !recording?.cover) return;
+    this.#edit({ recording: { ...recording, cover: { ...recording.cover, altText } } });
+  }
+
+  removeCover(): void {
+    this.#recording.removeCover();
+  }
+
   removeRecording(): void {
     if (!this.#open()) return;
     this.#recording.drop();
@@ -557,10 +579,11 @@ export class DraftStore {
     if (photo === undefined) return;
     const duplicate =
       prep.ok &&
-      this.#draft.photos.some(
-        (p) =>
-          p.key !== key && p.copy.kind === "ready" && p.copy.contentId === prep.photo.contentId,
-      );
+      (this.#recording.bytesOf(prep.photo.contentId) !== undefined ||
+        this.#draft.photos.some(
+          (p) =>
+            p.key !== key && p.copy.kind === "ready" && p.copy.contentId === prep.photo.contentId,
+        ));
     if (!prep.ok || duplicate) {
       if (prep.ok) prep.photo.release();
       this.#forget(key);
@@ -679,7 +702,7 @@ export class DraftStore {
             language,
             paidPartnership,
             photos: this.#composed(),
-            recording: recording && this.#recording.composed(recording.words),
+            recording: recording && this.#recording.composed(recording),
             places: placesOfNew(pages),
             commentsFrom,
             topic,

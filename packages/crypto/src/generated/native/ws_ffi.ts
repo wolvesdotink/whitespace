@@ -593,6 +593,65 @@ const FfiConverterTypeDerivedObject = (() => {
 })();
 
 /**
+ * The cover of a file of sound: a JPEG of any shape.
+ */
+export type DraftCover = {
+    /**
+     * The content id of the JPEG, 33 bytes.
+     */
+    contentId: Uint8Array,
+    /**
+     * Its size in bytes.
+     */
+    size: bigint,
+    /**
+     * The alt text, empty for none.
+     */
+    altText: string
+}
+
+/**
+ * Generated factory for {@link DraftCover} record objects.
+ */
+export const DraftCover = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<DraftCover, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<DraftCover>,
+    });
+})();
+
+const FfiConverterTypeDraftCover = (() => {
+    type TypeName = DraftCover;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentId: FfiConverterUint8Array.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                altText: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterString.writeIntoCursor(value.altText, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterString.allocationSize(value.altText);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * What went wrong, as one code out of a closed set.
  *
  * The codes of the protocol documents keep their names: a code that
@@ -1112,7 +1171,11 @@ export type DraftSound = {
     /**
      * The title, never empty.
      */
-    title: string
+    title: string,
+    /**
+     * The picture beside it, if it has one.
+     */
+    cover?: DraftCover
 }
 
 /**
@@ -1139,7 +1202,8 @@ const FfiConverterTypeDraftSound = (() => {
                 contentId: FfiConverterUint8Array.readFromCursor(c), 
                 size: FfiConverterUInt64.readFromCursor(c), 
                 durationMillis: FfiConverterUInt32.readFromCursor(c), 
-                title: FfiConverterString.readFromCursor(c)
+                title: FfiConverterString.readFromCursor(c), 
+                cover: FfiConverterOptionalTypeDraftCover.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -1147,12 +1211,14 @@ const FfiConverterTypeDraftSound = (() => {
             FfiConverterUInt64.writeIntoCursor(value.size, c);
             FfiConverterUInt32.writeIntoCursor(value.durationMillis, c);
             FfiConverterString.writeIntoCursor(value.title, c);
+            FfiConverterOptionalTypeDraftCover.writeIntoCursor(value.cover, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterUint8Array.allocationSize(value.contentId) +
              FfiConverterUInt64.allocationSize(value.size) +
              FfiConverterUInt32.allocationSize(value.durationMillis) +
-             FfiConverterString.allocationSize(value.title);
+             FfiConverterString.allocationSize(value.title) +
+             FfiConverterOptionalTypeDraftCover.allocationSize(value.cover);
             
         }
     };
@@ -1720,7 +1786,7 @@ inner: {video: DraftVideo }): Video_ {
 Readonly<{sound: DraftSound}>
     };
     /**
-     * An audio block, without a cover.
+     * An audio block, with its cover if it has one.
      */
     class Sound_ extends UniffiEnum implements Sound__interface {
         /**
@@ -3724,16 +3790,17 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Starts a direct chat with the one of `accounts`, or a group with
- * several. Outcome: its id.
+ * Starts a direct chat with the one of `accounts`, or a `group` with
+ * them. Outcome: its id.
  */
-    create(accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
+    create(accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
@@ -6568,6 +6635,44 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the draft `requested_post`, 33 bytes, of `account`, 16 bytes,
+ * the side that delivers the part. `received_at` and `manifest_received_at`
+ * are the hub's unsigned word: no record stands beside a post that nobody
+ * published, and the returned post says it was published when the hub
+ * received it. Pin the root key of `account` first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+ * or a manifest without its time or a time without its manifest, then the
+ * errors of collaborations section 10.
+ */
+    verifyDraft(post: Uint8Array, manifest: Uint8Array | undefined, manifestReceivedAt: bigint | undefined, standings: Array<Uint8Array>, requestedPost: Uint8Array, account: Uint8Array, receivedAt: bigint, systemTime: bigint): VerifiedPost /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_draft(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(post, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedPost, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedPost.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies the derivations the hub signed for the images of the post
  * `requested_post`, and returns the smaller versions they list (storage
  * section 9.4), those of one derivation in its order. A derivation that
@@ -7326,6 +7431,9 @@ const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 // FfiConverter for number | undefined
 const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
 
+// FfiConverter for DraftCover | undefined
+const FfiConverterOptionalTypeDraftCover = new FfiConverterOptional(FfiConverterTypeDraftCover);
+
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
@@ -7450,7 +7558,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check_name() !== 2005) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check_name");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 12962) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 34303) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_create");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
@@ -7726,6 +7834,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation() !== 64398) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft() !== 10076) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");
     }
@@ -7765,6 +7876,7 @@ export default Object.freeze({
     FfiConverterTypeCollaborationTerms,
     FfiConverterTypeDerivedObject,
     FfiConverterTypeDraftBlock,
+    FfiConverterTypeDraftCover,
     FfiConverterTypeDraftFault,
     FfiConverterTypeDraftImage,
     FfiConverterTypeDraftSound,

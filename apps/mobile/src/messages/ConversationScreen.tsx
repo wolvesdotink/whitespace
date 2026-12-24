@@ -442,6 +442,6 @@ function Writer({
     );
   }
   return (
-    <MessageWriter ref={field} api={api} store={store} account={account} name={name} open={open} />
+    <MessageWriter ref={field} api={api} store={store} place={account} name={name} open={open} />
   );
 }

@@ -1146,27 +1146,38 @@ export class PostDraft {
         }
     }
     /**
-     * Adds an audio block.
+     * Adds an audio block, whose cover is given by its content id or not
+     * at all.
      * @param {Uint8Array | number[]} content_id
      * @param {number} size
      * @param {number} duration_millis
      * @param {string} title
+     * @param {Uint8Array | number[] | null | undefined} cover
+     * @param {number} cover_size
+     * @param {string} cover_alt_text
      */
-    addSound(content_id, size, duration_millis, title) {
-        const val3 = +size;
-        const val4 = +duration_millis;
-        let ptr0, len0, ptr1, len1;
+    addSound(content_id, size, duration_millis, title, cover, cover_size, cover_alt_text) {
+        const val5 = +size;
+        const val6 = +duration_millis;
+        const val7 = +cover_size;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
         try {
             ptr0 = passArray8ToWasm0(content_id, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
             ptr1 = passStringToWasm0(title, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(cover) ? 0 : passArray8ToWasm0(cover, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passStringToWasm0(cover_alt_text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len3 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.postdraft_addSound(this.__wbg_ptr, ptr0, len0, val3, val4, ptr1, len1);
+        const ret = wasm.postdraft_addSound(this.__wbg_ptr, ptr0, len0, val5, val6, ptr1, len1, ptr2, len2, val7, ptr3, len3);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -3873,6 +3884,48 @@ export class ViewerState {
         var v9 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v9;
+    }
+    /**
+     * Verifies the draft of a part of a collaboration.
+     * @param {Uint8Array | number[]} post
+     * @param {Uint8Array | number[] | null | undefined} manifest
+     * @param {number | null | undefined} manifest_received_at
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_post
+     * @param {Uint8Array | number[]} account
+     * @param {number} received_at
+     * @param {number} system_time
+     * @returns {VerifiedPost}
+     */
+    verifyDraft(post, manifest, manifest_received_at, standings, requested_post, account, received_at, system_time) {
+        const val6 = +(isLikeNone(manifest_received_at) ? 0 : manifest_received_at);
+        const val7 = +received_at;
+        const val8 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+        try {
+            ptr0 = passArray8ToWasm0(post, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(manifest) ? 0 : passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(requested_post, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyDraft(this.__wbg_ptr, ptr0, len0, ptr1, len1, !isLikeNone(manifest_received_at), val6, ptr2, len2, ptr3, len3, ptr4, len4, val7, val8);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedPost.__wrap(ret[0]);
     }
     /**
      * Verifies the derivations of the images of a post.

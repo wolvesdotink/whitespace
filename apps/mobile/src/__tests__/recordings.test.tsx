@@ -2,6 +2,7 @@
 // draft holds and lets go, what it says of a picture it cannot take, and
 // where a refusal of it belongs. The browser suite picks real files.
 
+import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
@@ -51,18 +52,21 @@ function setup(stories = false) {
       }),
     poster,
   };
-  const memory = memoryApi({}, { photos: memoryPhotos().kit, recordings: kit });
+  const photos = memoryPhotos();
+  const memory = memoryApi({}, { photos: photos.kit, recordings: kit });
   const { api } = memory;
   const { draft, storyDraft } = storesFor(api);
   return {
     memory,
+    photos,
     api,
     draft,
     storyDraft,
     poster,
     held: () => [...held],
-    finish: async () => {
-      done({ ...facts, ...file("copy") });
+    /** The copy is ready: a video of the size `shown`, or a sound for `null`. */
+    finish: async (shown: RecordingCopy["picture"] = picture) => {
+      done({ ...facts, picture: shown, ...file("copy") });
       await flush();
     },
     refuse: async (why: RecordingRefusal = "hdr") => {
@@ -121,6 +125,60 @@ it("keeps the text and names the file and the reason when the copy is refused", 
     recording: null,
     refused: [{ name: "walk.mp4", refusal: { kind: "recording", why: "hdr" } }],
   });
+});
+
+const square = (name: string, seed: number) => ({ name, blob: new Blob([png(120, 120, seed)]) });
+
+it("publishes a sound with the cover the person picked and described", async () => {
+  const { api, photos, finish } = setup();
+  await renderScreens(api, { index: () => <ComposeScreen api={api} /> }, "/");
+  const press = (id: "add" | "addCover") =>
+    fireEvent.press(screen.getByRole("button", { name: MESSAGES.en[`compose.recording.${id}`] }));
+  await press("add");
+  await act(() => finish(null));
+  await fireEvent.changeText(screen.getByTestId("compose-recording-words"), "Bells");
+  photos.pick(square("tower.png", 1));
+  await press("addCover");
+  await act(flush);
+  await fireEvent.changeText(screen.getByTestId("compose-cover-alt"), "A tower.");
+  expect(screen.queryByTestId("compose-add-cover")).toBeNull();
+
+  // The memory API takes no post of a sound alone.
+  await fireEvent.changeText(screen.getByTestId("compose-text"), "Listen.");
+  const prepare = jest.spyOn(api, "preparePost");
+  const publish = jest.spyOn(api, "publishPost").mockReturnValue(new Promise(() => {}));
+  await fireEvent.press(screen.getByRole("button", { name: MESSAGES.en["compose.post"] }));
+  const cover = prepare.mock.calls[0]?.[0].recording?.cover;
+  expect(cover).toMatchObject({ altText: "A tower." });
+  const sent = publish.mock.calls[0]?.[0].bytes(cover?.contentId ?? "");
+  expect(await sent).toBe(photos.written[0]);
+  endStores(api);
+});
+
+it("refuses a cover the app cannot read or the post already shows, and lets go of one that leaves", async () => {
+  const { draft, photos, finish } = setup();
+  void draft.addRecording(PICKED);
+  await finish(null);
+  await draft.addPhotos([square("shown.png", 1)]);
+  const refused = () =>
+    draft.getSnapshot().refused.map(({ name, refusal }) => [name, refusal.kind]);
+  await draft.addCover(square("again.png", 1));
+  expect(refused()).toEqual([["again.png", "duplicate"]]);
+  await draft.addCover({ name: "notes.txt", blob: new Blob(["notes"]) });
+  expect(refused()).toEqual([["notes.txt", "not_image"]]);
+  expect(draft.getSnapshot().recording).toMatchObject({ cover: null, copy: { drawing: false } });
+
+  await draft.addCover(square("cover.png", 2));
+  await draft.addPhotos([square("cover.png", 2)]);
+  expect(refused()).toEqual([["cover.png", "duplicate"]]);
+  const uri = draft.getSnapshot().recording?.cover?.uri;
+  draft.removeCover();
+  expect(draft.getSnapshot().recording?.cover).toBeNull();
+  expect(photos.revoked).toContain(uri);
+  await draft.addCover(square("cover.png", 2));
+  draft.removeRecording();
+  // The photo of the post alone is still drawn.
+  expect(photos.made.filter((made) => !photos.revoked.includes(made))).toHaveLength(1);
 });
 
 it("counts a recording as one of the files a post holds", async () => {

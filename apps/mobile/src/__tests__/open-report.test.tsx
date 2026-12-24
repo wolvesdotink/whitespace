@@ -97,6 +97,8 @@ it("gives the code only from the hub's answer, and repeats a lost report as the 
   );
   await open();
   await name(`${AT}/u/ada`);
+  // Only a post and a story can lack the label.
+  expect(screen.queryByRole("button", { name: en["report.category.unlabelled_ad"] })).toBeNull();
   await press(en["report.category.spam"]);
   await press(en["report.ground.guideline"]);
   await fireEvent.changeText(screen.getByLabelText(en["report.explanation"]), "Sells followers.");
@@ -128,7 +130,9 @@ it("opens the form for a post shown to signed-in people only, from the address a
   expect(field).toHaveDisplayValue(address);
   expect(field).toHaveProp("inputMode", "url");
   await press(en["openReport.addressSend"]);
-  expect(await screen.findByRole("button", { name: en["report.category.spam"] })).toBeOnTheScreen();
+  expect(
+    await screen.findByRole("button", { name: en["report.category.unlabelled_ad"] }),
+  ).toBeOnTheScreen();
   expect(sent.map(({ url }) => url)).toEqual([`https://hub.example/posts/${POST}`]);
 });
 

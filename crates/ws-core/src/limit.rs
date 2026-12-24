@@ -584,7 +584,8 @@ impl IntoResponse for RateLimited {
     }
 }
 
-type Admit = dyn Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync;
+type Admit = dyn Fn(AccountId, KeyId, usize) -> Result<(), RateLimited> + Send + Sync;
+type Check = dyn Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync;
 
 /// The account budget of the class of one request.
 ///
@@ -603,13 +604,13 @@ type Admit = dyn Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync;
 #[derive(Clone)]
 pub struct AccountLimit {
     admit: Arc<Admit>,
-    check: Arc<Admit>,
+    check: Arc<Check>,
 }
 
 impl AccountLimit {
     /// The budget that `admit` spends and `check` reads without spending.
     pub fn new(
-        admit: impl Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync + 'static,
+        admit: impl Fn(AccountId, KeyId, usize) -> Result<(), RateLimited> + Send + Sync + 'static,
         check: impl Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -619,13 +620,14 @@ impl AccountLimit {
     }
 
     /// Spends one request of the budget of `account`, or of its key `device`
-    /// if the class counts device keys, or refuses.
+    /// if the class counts device keys, or refuses. `body` is the length of
+    /// its body in bytes, which counts in the classes that limit bytes too.
     ///
     /// # Errors
     ///
     /// [`RateLimited`] when the budget is used up.
-    pub fn admit(&self, account: AccountId, device: KeyId) -> Result<(), RateLimited> {
-        (self.admit)(account, device)
+    pub fn admit(&self, account: AccountId, device: KeyId, body: usize) -> Result<(), RateLimited> {
+        (self.admit)(account, device, body)
     }
 
     /// Whether [`AccountLimit::admit`] has a request left, without spending

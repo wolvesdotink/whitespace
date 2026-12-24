@@ -1,12 +1,13 @@
 //! What the social module answers other modules on their connection: whom
-//! an account follows, and who stands behind a block.
+//! an account follows, the band of its followers, and who stands behind a
+//! block.
 
 mod common;
 
 use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
-use ws_core::{BlockCheck, FollowGraph};
+use ws_core::{BlockCheck, FollowGraph, FollowerBand};
 use ws_protocol::AccountId;
 use ws_social::{SocialBlockCheck, SocialGraph};
 
@@ -81,4 +82,46 @@ async fn a_block_stands_in_both_directions(pool: PgPool) {
             assert_eq!(stands, expected.contains(&other), "{account:?}, {other:?}");
         }
     }
+}
+
+/// Whoever adds and removes followers of their own must not read the number of
+/// an account off the moment its band changes.
+#[sqlx::test(migrations = false)]
+async fn a_band_begins_up_to_a_tenth_above_its_round_number_and_stays_there(pool: PgPool) {
+    let _site = Site::start(pool.clone()).await;
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    let accounts: Vec<AccountId> = (1..=40).map(account).collect();
+    let ids: Vec<&[u8]> = accounts.iter().map(|a| &a.as_bytes()[..]).collect();
+    // Nobody follows an account without a row.
+    let graph = SocialGraph::new();
+    let none = graph.follower_bands(&mut conn, &accounts);
+    assert_eq!(none.await.unwrap(), [FollowerBand::Under1000; 40]);
+    let mut bands = async |followers: i64| {
+        sqlx::query(
+            "INSERT INTO social.accounts (account, follower_count, follower_issued)
+             SELECT account, $2, $2 FROM unnest($1::bytea[]) account
+             ON CONFLICT (account) DO UPDATE SET follower_count = $2, follower_issued = $2",
+        )
+        .bind(&ids)
+        .bind(followers)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        let graph = SocialGraph::new();
+        let bands = graph.follower_bands(&mut conn, &accounts).await.unwrap();
+        // Each band stands where its account does.
+        let half = graph.follower_bands(&mut conn, &accounts[..20]);
+        assert_eq!(half.await.unwrap(), bands[..20]);
+        bands
+    };
+    for (round, steps) in (3..).zip(FollowerBand::ALL.windows(2)) {
+        let round = 10_i64.pow(round);
+        assert_eq!(bands(round - 1).await, [steps[0]; 40], "{round}");
+        assert_eq!(bands(round * 11 / 10).await, [steps[1]; 40], "{round}");
+    }
+    // In between it is the account that decides, at each read alike.
+    let between = bands(1_050).await;
+    assert!(between.contains(&FollowerBand::Under1000));
+    assert!(between.contains(&FollowerBand::From1000));
+    assert_eq!(bands(1_050).await, between);
 }

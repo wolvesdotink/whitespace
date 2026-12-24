@@ -457,6 +457,17 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     setFocusNext("recording:card");
   };
 
+  const pickCover = async (kit: NonNullable<AccountApi["photos"]>) => {
+    if (picking.current) return;
+    picking.current = true;
+    const [picked] = await kit.pick(false).finally(() => {
+      picking.current = false;
+    });
+    if (picked === undefined) return;
+    void draft.addCover(picked);
+    setFocusNext("recording:card");
+  };
+
   // Stop is there while no signed post exists; once one may be at the hub,
   // only sending it again or giving it up ("Edit the post") goes on.
   const signed = state.pending === "signed";
@@ -765,6 +776,16 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
               draft.removeRecording();
               setFocusNext("addRecording");
             }}
+            {...(kit !== undefined && {
+              cover: {
+                onAdd: () => void pickCover(kit),
+                onAlt: (text) => draft.setCoverAlt(text),
+                onRemove: () => {
+                  draft.removeCover();
+                  setFocusNext("recording:card");
+                },
+              },
+            })}
             cardRef={focusRef("recording:card")}
           />
         )}

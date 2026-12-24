@@ -178,7 +178,13 @@ export function GroupMembersScreen({ api, id }: { api: AccountApi; id: string })
         ))}
       </View>
       <Text>
-        {intl.formatMessage({ id: own ? "messages.group.rulesOwn" : "messages.group.rules" })}
+        {intl.formatMessage({
+          id: own
+            ? "messages.group.rulesOwn"
+            : group.thread === undefined
+              ? "messages.group.rules"
+              : "messages.group.rulesThread",
+        })}
       </Text>
       {own && one.state === "open" && (
         <>

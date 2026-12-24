@@ -159,7 +159,7 @@ The goal is that users leave when they are done, and that nobody gets sorted int
 
 **Enforced in the type system.** Ordering functions receive an `OrderingInput` that contains only public post attributes, the follow graph and a random seed. It has no fields for likes, comments, views or dwell time, so engagement ranking cannot compile. Principle 3 means the per-user data to build such a ranking never exists.
 
-**No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions, decisions about a person's own content, reports and complaints, and messages. A push for them goes only to who turned it on, as things happen, at most one an hour, or batched into a daily digest.
+**No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions, decisions about a person's own content, reports and complaints, and messages. A push for them goes only to who turned it on, as things happen, at most one an hour, or batched into a daily digest. A push for messages is turned on by itself. It comes at once, and the next one only after the device looked at its messages, or after an hour.
 
 Search for creators, organisations and projects follows the same rule: filters and an explicit sort, never paid placement. No list anywhere orders by money raised or by followers.
 
@@ -207,16 +207,16 @@ The uploader confirms that they hold the rights to what they upload. How we hand
 
 ### Counts
 
-Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money from support is the one exception, and only by the choice of its recipient or, for a project's split, the project's owner, see "Support".
+Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money from support is one exception, and only by the choice of its recipient or, for a project's split, the project's owner, see "Support". The other is what a sender attaches to a request to work together, below.
 
-- The API returns counts only to the owner. The exceptions are a raised total or goal bar that its recipient made public, and a project's split and the record of its fund when the split is public. A test calls every endpoint as a stranger and fails if any other count or amount appears.
+- The API returns counts only to the owner. The exceptions are the figures in a request, for its two sides, a raised total or goal bar that its recipient made public, a project's split and the record of its fund when the split is public, and the band of followers of a person who joined the collaboration directory, which is no number (see below). A test calls every endpoint as a stranger and fails if any other count or amount appears.
 - A page that is not one account has its members as owner. The follower count of an organisation and the likes of posts in its voice are visible to its members, and the views of its posts and stories to its editors, admins and owners. The follower count of a project is visible to its members. The counts of a post stay with the post's author.
 - View counts are a plain counter per post or story. They count views, not distinct viewers, because telling viewers apart would mean remembering them.
 - The request that reports a view is signed like every other request, so the server sees which device sent it while it handles it. It adds one to the counter and stores nothing else. A short-lived in-memory limit per device stops one device from inflating a count, and it is never written to disk.
 - Request logs and metrics for reading content and for reporting views carry no account or device identifier. The privacy test checks the database, the logs and the metrics for any pair of viewer and content.
 - A liker sees their own like. The creator sees the total and who liked.
 
-The other side of a collaboration still needs to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. Exact figures go to the other side only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
+The other side of a collaboration still needs to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. It changes once a month, and begins up to a tenth above the round number, so that nobody can work out the number. Exact figures go to the other side only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
 
 ### Comments
 

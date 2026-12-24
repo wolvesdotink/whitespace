@@ -199,6 +199,20 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await expect
     .poll(async () => (await stored(tab)).keys.filter((key) => key.includes("messages/rows")))
     .toEqual([]);
+
+  await tab.getByRole("link", { name: text("welcome.signIn") }).click();
+  await tab.getByTestId("phrase").fill(phrase);
+  await tab.getByRole("button", { name: text("signIn.submit") }).click();
+  await openProfile(tab);
+  await tab.getByRole("link", { name: text("messages.title"), exact: true }).click();
+  await expect(tab.getByTestId("restore")).toContainText("are back from the backup.");
+  // The conversation shows once the name of the other is read.
+  await expect(tab.getByTestId("chat")).toBeVisible();
+  await checkScreen(tab, "conversations after a restore");
+  await shoot(tab, "conversations after a restore");
+  await tab.getByTestId("chat").getByRole("link").click();
+  await expect(message(tab, first)).toBeVisible();
+  await expect(message(tab, "Once more.")).toBeVisible();
 });
 
 test("words of any length fit, a block stops messages, and messages that do not load say what to do", async ({
@@ -209,7 +223,7 @@ test("words of any length fit, a block stops messages, and messages that do not 
   shoot,
 }) => {
   const vera = await signedInAccount(page, newProfile("Vera Viewer"));
-  const other = await secondAccount(newContext, newProfile("Ada Author"));
+  const other = await secondAccount(newContext, newProfile("Adelheid Autorin-Lindqvist"));
   const ada = isolated(other.profile.name);
 
   // As after a release that replaced the script.

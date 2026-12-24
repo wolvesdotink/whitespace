@@ -54,6 +54,8 @@ export interface ShownStory {
   readonly displayHints: HubHints | null;
   /** Content ids the hub delisted (storage section 16). */
   readonly delisted: readonly string[];
+  /** Whether the hub marked it as advertising that lacks its author's label: the hub's word, unsigned. */
+  readonly markedAsAd: boolean;
   /** What a player may load for a video story, and the provider ids to load it from. */
   readonly playback: {
     readonly objects: readonly DerivedObject[];
@@ -267,6 +269,7 @@ function checkStories(
           delisted: Object.freeze(
             Array.isArray(entry.delisted) ? entry.delisted.filter(isHexString) : [],
           ),
+          markedAsAd: entry.marked_as_ad === true,
           playback,
         }),
       );

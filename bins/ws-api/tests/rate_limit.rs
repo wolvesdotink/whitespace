@@ -243,6 +243,30 @@ async fn one_group_gets_a_fifth_of_the_messages_an_account_may_send(pool: PgPool
     assert_limited(&send(&groups[5]).await, 360);
 }
 
+#[sqlx::test(migrations = false)]
+async fn an_account_spends_the_size_of_what_it_puts_into_the_queues_of_groups(pool: PgPool) {
+    let mut limits = limits(&[]);
+    // A KiB each second.
+    limits.rate.messaging = quota(30, 30);
+    let (setup, _clock) = start(pool, limits).await;
+    let [sender, other] = [setup.device().await, setup.device().await];
+    let send = async |device: &Device, path: &str, kib: usize| {
+        let body = " ".repeat(kib * 1024);
+        setup.send(setup.signed(device, "POST", path, &body)).await
+    };
+    let group = format!("/messaging/groups/{}", "0".repeat(64));
+    let messages = format!("{group}/messages");
+    let commits = format!("{group}/commits");
+    // What is smaller than a real message counts as one, 6 KiB.
+    for (path, kib) in [(&messages[..], 1), (&commits, 10), ("/messaging/groups", 9)] {
+        let taken = send(&sender, path, kib).await;
+        assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+    }
+    assert_limited(&send(&sender, &messages, 7).await, 2);
+    let taken = send(&other, &messages, 30).await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+}
+
 /// A request whose signature does not verify for the account it names.
 fn forged(
     setup: &Setup,
