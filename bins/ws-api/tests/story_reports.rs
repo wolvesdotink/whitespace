@@ -371,10 +371,16 @@ async fn a_story_its_author_deletes_stays_for_its_case_alone_until_the_account_g
         assert_eq!(site.served().await, Vec::<String>::new());
         let (_, bundle) = site.setup.export(&site.author).await;
         let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+        // The statement of a decision, which its author read already, tells
+        // of no report that waits.
+        let lines = bundle.lines();
+        let own: Vec<_> = lines
+            .filter(|l| !l.contains(r#""kind":"statement""#))
+            .collect();
         let mut seen = Vec::new();
         for story in &stories {
             let retry = put(&site.setup, &site.author, story).await;
-            let line = bundle.lines().find(|line| line.contains(&id(story)));
+            let line = own.iter().find(|line| line.contains(&id(story)));
             let line = line.map(|line| line.replace(&id(story), ""));
             let deletion = site.delete(story).await;
             seen.push((retry.json(), line, deletion.status));

@@ -125,7 +125,8 @@ pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanct
 pub(crate) use earlier::Earlier;
 pub(crate) use orders::{Which, answer_order, enter_order, orders};
 pub(crate) use own::{
-    OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
+    OwnDecision, OwnReport, Statement, TimePosition, Verdict, export_statements, own_reports,
+    statements,
 };
 pub(crate) use preserved::{clear_preserved, export_preserved};
 pub(crate) use reports::{Report, Reported, Reporting, report};
@@ -176,6 +177,19 @@ pub(crate) enum Written<T> {
     Existing(T),
 }
 
+/// The organisations and projects `account` owns, and `account` itself.
+async fn owned_pages(
+    conn: &mut PgConnection,
+    sources: PageSources<'_>,
+    account: &AccountId,
+) -> Result<Vec<AccountId>, Failure> {
+    let mut owned = sources.organisations.owned(conn, account).await?;
+    owned.extend(sources.projects.owned(conn, account).await?);
+    let mut pages: Vec<_> = owned.into_iter().map(AccountId::from_bytes).collect();
+    pages.push(*account);
+    Ok(pages)
+}
+
 /// The organisations and projects the decisions about whose page `account`
 /// reads and contests, as the queries bind them: an organisation its own, and
 /// a person those they own that have no account of their own. Locks their standing,
@@ -186,16 +200,30 @@ async fn pages_of(
     standing: &dyn AccountStanding,
     account: &AccountId,
 ) -> Result<Vec<Vec<u8>>, Failure> {
-    let mut owned = sources.organisations.owned(conn, account).await?;
-    owned.extend(sources.projects.owned(conn, account).await?);
-    let mut pages: Vec<_> = owned.into_iter().map(AccountId::from_bytes).collect();
-    pages.push(*account);
+    let pages = owned_pages(conn, sources, account).await?;
     let standings = standing.lock_standing(conn, &pages).await?;
     let read = pages
         .iter()
         .zip(standings)
         .filter(|(page, standing)| (*standing == Standing::Organisation) == (*page == account));
     Ok(read.map(|(page, _)| page.as_bytes().to_vec()).collect())
+}
+
+/// [`pages_of`] in the read-only transaction of an export, where Postgres
+/// refuses a lock.
+async fn exported_pages_of(
+    conn: &mut PgConnection,
+    sources: PageSources<'_>,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<Vec<Vec<u8>>, Failure> {
+    let mut read = Vec::new();
+    for page in owned_pages(conn, sources, account).await? {
+        if standing.is_organisation(conn, &page).await? == (page == *account) {
+            read.push(page.as_bytes().to_vec());
+        }
+    }
+    Ok(read)
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {

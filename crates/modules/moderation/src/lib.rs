@@ -115,7 +115,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CancellationToken, ContentCases, LookupFuture, Migration, Module,
-    Subscription, Task, TaskExit,
+    PublishedPages, Subscription, Task, TaskExit,
 };
 use ws_protocol::ContentId;
 
@@ -561,13 +561,20 @@ async fn clear_contacts(state: AppState, shutdown: CancellationToken) -> TaskExi
 }
 
 /// The moderation module.
-#[derive(Debug, Default)]
-pub struct Moderation;
+pub struct Moderation {
+    export: export::ReportsExport,
+}
 
 impl Moderation {
-    /// The module.
-    pub fn new() -> Self {
-        Self
+    /// The module. `organisations` and `projects` say in its export, which has
+    /// no [`AppState`], whose pages the account owns.
+    pub fn new(organisations: impl PublishedPages, projects: impl PublishedPages) -> Self {
+        Self {
+            export: export::ReportsExport {
+                organisations: Arc::new(organisations),
+                projects: Arc::new(projects),
+            },
+        }
     }
 }
 
@@ -765,7 +772,7 @@ impl Module for Moderation {
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
-        Some(Arc::new(export::ReportsExport))
+        Some(Arc::new(self.export.clone()))
     }
 
     fn tasks(&self) -> Vec<Task> {

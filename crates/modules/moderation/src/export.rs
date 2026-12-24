@@ -1,25 +1,33 @@
 //! The moderation section of the account export, and the handler of an
 //! account deletion.
 
+use std::sync::Arc;
+
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, Subscription,
+    ExportFuture, ExportSink, PublishedPages, Subscription,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Failure, loggable};
-use crate::store::{self, Named, PageOf};
+use crate::routes::statement_view;
+use crate::store::{self, Named, PageOf, PageSources};
 
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
 /// its appeals, by case id, each with its decision, then the words of its
 /// profile in each case decided with a removal, by case id, then until when the
 /// hub keeps a copy of what it removed as terrorist content, by case id, then
-/// the removals whose decisions name it as an owner, by case id. The format is
-/// in the crate README.
-pub(crate) struct ReportsExport;
+/// the removals whose decisions name it as an owner, by case id, then
+/// the statements of reasons the account reads, newest first. The
+/// format is in the crate README.
+#[derive(Clone)]
+pub(crate) struct ReportsExport {
+    pub(crate) organisations: Arc<dyn PublishedPages>,
+    pub(crate) projects: Arc<dyn PublishedPages>,
+}
 
 fn export_error(failure: Failure) -> ExportError {
     match failure {
@@ -217,6 +225,28 @@ async fn write(
     }
 }
 
+async fn write_statements(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    sources: PageSources<'_>,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let mut after = None;
+    loop {
+        let page = store::export_statements(conn, sources, standing, account, after)
+            .await
+            .map_err(export_error)?;
+        let Some(last) = page.last() else {
+            return Ok(());
+        };
+        after = Some((last.decided.decided_at, last.case_id));
+        for statement in page {
+            sink.record("statement", &statement_view(statement)).await?;
+        }
+    }
+}
+
 impl AccountExport for ReportsExport {
     fn section(&self) -> &'static str {
         "moderation"
@@ -225,12 +255,19 @@ impl AccountExport for ReportsExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        _standing: &'a dyn AccountStanding,
+        standing: &'a dyn AccountStanding,
         _blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, account, sink))
+        let sources = PageSources {
+            organisations: &*self.organisations,
+            projects: &*self.projects,
+        };
+        Box::pin(async move {
+            write(conn, account, sink).await?;
+            write_statements(conn, standing, sources, account, sink).await
+        })
     }
 }
 

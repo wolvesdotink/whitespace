@@ -81,7 +81,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_costs::Costs::new()))
         .and_then(|r| r.register(ws_staff::Staff::new()))
         .and_then(|r| r.register(ws_stories::Stories::new()))
-        .and_then(|r| r.register(ws_moderation::Moderation::new()))
+        .and_then(|r| r.register(ws_app::moderation()))
         .and_then(|r| r.register(ws_organisations::Organisations::new()))
         .and_then(|r| r.register(ws_projects::Projects::new()))
         .and_then(|r| r.register(ws_profiles::Profiles::new()))

@@ -8,6 +8,7 @@ use ws_api::config::{Limits, RateLimits};
 use ws_api::hosted::Hosted;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_protocol::AccountId;
 
 use super::Reply;
 use super::devices::{Device, Setup, hex};
@@ -138,6 +139,23 @@ impl Site {
     pub async fn export(&self, device: &Device) -> String {
         let (_, bundle) = self.setup.export(device).await;
         String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned()
+    }
+
+    /// The statements of reasons in `device`'s export, or in that of the
+    /// organisation with the account `organisation`.
+    pub async fn exported_statements(
+        &self,
+        device: &Device,
+        organisation: Option<AccountId>,
+    ) -> Vec<Value> {
+        let (reply, bundle) = self.setup.export_for(device, organisation).await;
+        let bundle = bundle.unwrap_or_else(|| panic!("{:?}", reply.body));
+        let lines = bundle.split(|&byte| byte == b'\n');
+        lines
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .filter(|line| line["kind"] == "statement")
+            .map(|line| line["data"].clone())
+            .collect()
     }
 
     pub async fn run_outbox(&self) {

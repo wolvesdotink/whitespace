@@ -300,7 +300,7 @@ What later steps rely on:
 
 - A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
-- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports the list. The statements come with those of a person, whose export lacks them too. A person's export says which removals name them as an owner.
+- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports the list. The export holds the statements too. A person's export says which removals name them as an owner.
 
 ### Export and deletion
 

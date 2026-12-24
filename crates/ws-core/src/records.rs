@@ -2059,7 +2059,8 @@ pub trait PublishedPages: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 
     /// The organisations `account` owns now, who may read and contest the
-    /// decisions about them. Locks nothing.
+    /// decisions about them. Locks nothing, and an export asks it in its
+    /// read-only transaction.
     fn owned<'a>(
         &'a self,
         conn: &'a mut PgConnection,

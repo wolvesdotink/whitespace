@@ -42,6 +42,7 @@ pub use orders::{
     NamedContent, NewOrder, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
+pub(crate) use people::statement_view;
 pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};
 
 /// The routes, with their rate limit classes: a report, an appeal and a

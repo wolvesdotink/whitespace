@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use ws_core::{AccountStanding, PublishedPosts, PublishedStories};
 use ws_protocol::{AccountId, ContentId};
 
@@ -12,8 +12,8 @@ use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
 use super::unfounded::unfounded;
 use super::{
-    Content, PAGE, PageSources, Person, Received, begin, content, content_columns, id16, pages_of,
-    received,
+    Content, PAGE, PageSources, Person, Received, begin, content, content_columns,
+    exported_pages_of, id16, pages_of, received,
 };
 use crate::error::Failure;
 use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, Unfounded, hex};
@@ -67,6 +67,33 @@ pub(crate) async fn statements(
         None => None,
     };
     let pages = pages_of(&mut *begin(pool).await?, sources, standing, author).await?;
+    listed(&mut *pool.acquire().await?, author, pages, theirs, after).await
+}
+
+/// [`statements`] of all that `author` published, as `author` reads them, on
+/// the connection of an export and without a lock.
+pub(crate) async fn export_statements(
+    conn: &mut PgConnection,
+    sources: PageSources<'_>,
+    standing: &dyn AccountStanding,
+    author: &AccountId,
+    after: Option<TimePosition>,
+) -> Result<Vec<Statement>, Failure> {
+    let pages = exported_pages_of(conn, sources, standing, author).await?;
+    listed(conn, author, pages, None, after).await
+}
+
+/// The page of [`statements`] about what `author` wrote and about `pages`.
+/// With `theirs`, only those about these ids, none of which the reader can
+/// complain about.
+async fn listed(
+    conn: &mut PgConnection,
+    author: &AccountId,
+    pages: Vec<Vec<u8>>,
+    theirs: Option<Vec<Vec<u8>>>,
+    after: Option<TimePosition>,
+) -> Result<Vec<Statement>, Failure> {
+    let member = theirs.is_some();
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(concat!(
         "SELECT ",
@@ -96,18 +123,18 @@ pub(crate) async fn statements(
     .bind(pages)
     .bind(theirs)
     .bind(COMPLAINT_SECS)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let case_ids = case_ids(&rows)?;
-    let reversed = reversals(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Author, &Person::Account(*author), &case_ids).await?;
+    let reversed = reversals(conn, &case_ids).await?;
+    let lodged = lodged(conn, Party::Author, &Person::Account(*author), &case_ids).await?;
     rows.iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
             let decided = decided(row)?;
             let complaint = match decided.started_by {
                 StartedBy::Appeal => Complaint::NotAvailable,
-                StartedBy::Report | StartedBy::Order if member.is_some() => Complaint::NotAvailable,
+                StartedBy::Report | StartedBy::Order if member => Complaint::NotAvailable,
                 StartedBy::Report | StartedBy::Order => complaint(lodged.get(case_id).cloned()),
             };
             Ok(Statement {
@@ -232,6 +259,7 @@ pub(crate) async fn own_reports(
     reporter: &Person,
     after: Option<TimePosition>,
 ) -> Result<Vec<OwnReport>, Failure> {
+    let mut conn = pool.acquire().await?;
     let (account, digest) = reporter.columns();
     let (received_at, report_id) = after.unzip();
     let rows = sqlx::query(concat!(
@@ -252,12 +280,12 @@ pub(crate) async fn own_reports(
     .bind(report_id.as_ref().map(|id| &id[..]))
     .bind(PAGE)
     .bind(digest)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let case_ids = case_ids(&rows)?;
-    let reversed = reversals(pool, &case_ids).await?;
-    let replaced = replacements(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Reporter, reporter, &case_ids).await?;
+    let reversed = reversals(&mut conn, &case_ids).await?;
+    let replaced = replacements(&mut conn, &case_ids).await?;
+    let lodged = lodged(&mut conn, Party::Reporter, reporter, &case_ids).await?;
     rows.iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
@@ -288,7 +316,7 @@ pub(crate) async fn own_reports(
 /// `case_ids`, by case id; a decision no reversal replaced is left out.
 /// Says nothing of who complained.
 async fn replacements(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     case_ids: &[Vec<u8>],
 ) -> Result<HashMap<Vec<u8>, Replacement>, Failure> {
     // The contested case id, the removal's case id, outcome, ground and
@@ -302,10 +330,10 @@ async fn replacements(
          WHERE k.case_id = ANY($1)",
     )
     .bind(case_ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let removals: Vec<Vec<u8>> = rows.iter().map(|row| row.1.clone()).collect();
-    let reversed = reversals(pool, &removals).await?;
+    let reversed = reversals(conn, &removals).await?;
     rows.into_iter()
         .map(|(contested, removal, outcome, ground, decided_at)| {
             let replacement = Replacement {
@@ -342,7 +370,7 @@ pub(crate) fn complaint(lodged: Option<(Lodged, Option<ComplaintDecided>)>) -> C
 /// `case_ids`, by case id, each with its decision once made. An organisation
 /// also reads the last one of an owner from before it had an account.
 async fn lodged(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     party: Party,
     complainant: &Person,
     case_ids: &[Vec<u8>],
@@ -361,7 +389,7 @@ async fn lodged(
     .bind(account)
     .bind(case_ids)
     .bind(digest)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     rows.iter()
         .map(|row| {
@@ -377,13 +405,16 @@ async fn lodged(
 /// When a moderator reversed the decision of each of `case_ids` on a
 /// complaint, by case id; a decision that stands is left out. Says
 /// nothing of who complained.
-async fn reversals(pool: &PgPool, case_ids: &[Vec<u8>]) -> Result<HashMap<Vec<u8>, i64>, Failure> {
+async fn reversals(
+    conn: &mut PgConnection,
+    case_ids: &[Vec<u8>],
+) -> Result<HashMap<Vec<u8>, i64>, Failure> {
     let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
         "SELECT case_id, min(decided_at) FROM moderation.complaints
          WHERE outcome = 'reversed' AND case_id = ANY($1) GROUP BY case_id",
     )
     .bind(case_ids)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     Ok(rows.into_iter().collect())
 }
