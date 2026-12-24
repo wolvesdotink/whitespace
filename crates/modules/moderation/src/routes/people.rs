@@ -4,16 +4,16 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use ws_core::{
-    ActingRole, AppState, Problem, SignedRequest, acting_account_on, begin_write,
-    contesting_account, parse_hex, reading_account, reading_member,
+    ActingRole, AppState, Problem, ReviewDecision, ReviewVerdict, SignedRequest, acting_account_on,
+    begin_write, contesting_account, parse_hex, reading_account, reading_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{
     AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnOrganisationReport,
     OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportReceived, Statement, StatementList,
-    StatementOrganisation, StatementProject,
+    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportReceived, ReviewStatement, Statement,
+    StatementList, StatementOrganisation, StatementProject, StatementReview,
 };
 use super::parse::{
     malformed, next_cursor, organisation_query, parse_complaint, parse_report, read_time_cursor,
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::error::Failure;
 use crate::store::{self, Named, OwnDecision, PageOf, Person, Reported, Verdict};
-use crate::{Ground, Outcome, hex};
+use crate::{Ground, Outcome, ReviewOutcome, hex};
 
 /// Report a post, a comment, a story, a profile, an organisation, a project or a
 /// request to work together.
@@ -103,10 +103,10 @@ pub(super) async fn post_report(
     }))
 }
 
-/// Appeal a reviewer's verdict on a comment.
+/// Appeal what the review decided of a comment.
 ///
-/// The writer of a comment in `held` or `rephrase` state appeals against
-/// the reviewer's verdict. The appeal opens a case that a moderator
+/// The writer of a comment in `held`, `rephrase` or `unreviewable` state asks
+/// that a person decides about it. The appeal opens a case that a moderator
 /// reads and decides. One appeal per comment: appealing again answers the
 /// first, unchanged. The rate limit class is `report`.
 #[utoipa::path(
@@ -120,7 +120,7 @@ pub(super) async fn post_report(
         (status = 200, description = "The caller appealed this comment before: the first case, unchanged.", body = AppealReceived),
         (status = 400, description = "`malformed`: the body is not JSON of this shape, or the comment id does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`comment_not_found`: no comment of this account in held or rephrase state has this id.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`comment_not_found`: no comment of this account that the review did not publish has this id.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
     ),
 )]
@@ -226,6 +226,30 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
         kept_until: statement.kept_until,
         complaint: statement.complaint,
         reversed_at: statement.reversed_at,
+        review: statement.review.map(|review| outcome_view(&review)),
+    }
+}
+
+fn outcome_view(review: &ReviewDecision) -> StatementReview {
+    let (outcome, reason) = match review.verdict {
+        ReviewVerdict::Held(reason) => (ReviewOutcome::Held, Some(reason)),
+        ReviewVerdict::Rephrase(reason) => (ReviewOutcome::Rephrase, Some(reason)),
+        ReviewVerdict::Unreviewable => (ReviewOutcome::Unreviewable, None),
+    };
+    StatementReview {
+        outcome,
+        reason: reason.map(|reason| reason.code().to_owned()),
+        decided_at: review.position.0,
+    }
+}
+
+/// `review` as its reader gets it, from the route and in the export.
+pub(crate) fn review_view(review: &store::Review) -> ReviewStatement {
+    ReviewStatement {
+        comment_id: review.decision.comment_id.to_text(),
+        post_id: review.decision.post_id.map(|id| id.to_text()),
+        review: outcome_view(&review.decision),
+        complaint: review.complaint.clone(),
     }
 }
 
@@ -245,7 +269,9 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
 /// profile, or one that suspended the caller until `suspended_until` or closed
 /// their account, the statements about each kind but posts in a list of
 /// their own. A statement about a profile gives the words the case is about,
-/// and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
+/// and which of them the decision removed, if any. The comments of the caller
+/// that the review did not publish stand in `review_statements`, each until a
+/// moderator decided its appeal. A statement says which content, what was decided, how far it reaches
 /// and until when, when, what started the case and that a person decided, the
 /// ground with the law or the guideline rule, the moderator's explanation,
 /// whether the media of the post or the story was delisted, and whether the
@@ -280,10 +306,17 @@ pub(super) async fn list_statements(
         None => None,
     };
     let (pages, standing) = (pages(&state)?, standing(&state)?);
-    let page = store::statements(state.pool(), pages, standing, &account, member, after).await?;
-    let next_cursor = next_cursor(&page, |last| {
-        time_cursor((last.decided.decided_at, last.case_id))
-    });
+    let comments = comments(&state)?;
+    let page = store::statements(
+        state.pool(),
+        pages,
+        standing,
+        comments,
+        &account,
+        member,
+        after,
+    )
+    .await?;
     let mut list = StatementList {
         statements: Vec::new(),
         comment_statements: Vec::new(),
@@ -292,9 +325,10 @@ pub(super) async fn list_statements(
         organisation_statements: Vec::new(),
         project_statements: Vec::new(),
         request_statements: Vec::new(),
-        next_cursor,
+        review_statements: page.reviews.iter().map(review_view).collect(),
+        next_cursor: page.next.map(time_cursor),
     };
-    for statement in page {
+    for statement in page.statements {
         match statement.content.named {
             Named::Post(_) => &mut list.statements,
             Named::Comment { .. } => &mut list.comment_statements,

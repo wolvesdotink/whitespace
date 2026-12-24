@@ -160,12 +160,14 @@ pub fn social() -> ws_social::Social {
     ws_social::Social::new(published_posts(), published_stories(), pages())
 }
 
-/// The moderation module, whose export asks whose pages an account owns.
+/// The moderation module, whose export asks whose pages an account owns and
+/// what the review decided of its comments.
 pub fn moderation() -> ws_moderation::Moderation {
     let owners = Box::new(ws_identity::IdentityDirectory::new());
     ws_moderation::Moderation::new(
         ws_organisations::OrganisationRecords(owners),
         ws_projects::PlaceRecords,
+        ws_comments::CommentRecords,
     )
 }
 

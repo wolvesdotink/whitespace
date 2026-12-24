@@ -7,12 +7,12 @@ use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, PublishedPages, Subscription,
+    ExportFuture, ExportSink, PublishedComments, PublishedPages, Subscription,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Failure, loggable};
-use crate::routes::statement_view;
+use crate::routes::{review_view, statement_view};
 use crate::store::{self, Named, PageOf, PageSources};
 
 /// Writes the account's own reports, by report id, then its own
@@ -21,12 +21,13 @@ use crate::store::{self, Named, PageOf, PageSources};
 /// profile in each case decided with a removal, by case id, then until when the
 /// hub keeps a copy of what it removed as terrorist content, by case id, then
 /// the removals whose decisions name it as an owner, by case id, then
-/// the statements of reasons the account reads, newest first. The
-/// format is in the crate README.
+/// the statements of reasons the account reads, newest first, in each page
+/// those about the review of a comment last. The format is in the crate README.
 #[derive(Clone)]
 pub(crate) struct ReportsExport {
     pub(crate) organisations: Arc<dyn PublishedPages>,
     pub(crate) projects: Arc<dyn PublishedPages>,
+    pub(crate) comments: Arc<dyn PublishedComments>,
 }
 
 fn export_error(failure: Failure) -> ExportError {
@@ -244,20 +245,25 @@ async fn write_statements(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     sources: PageSources<'_>,
+    comments: &dyn PublishedComments,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
     let mut after = None;
     loop {
-        let page = store::export_statements(conn, sources, standing, account, after)
+        let page = store::export_statements(conn, sources, standing, comments, account, after)
             .await
             .map_err(export_error)?;
-        let Some(last) = page.last() else {
-            return Ok(());
-        };
-        after = Some((last.decided.decided_at, last.case_id));
-        for statement in page {
+        for statement in page.statements {
             sink.record("statement", &statement_view(statement)).await?;
+        }
+        for review in &page.reviews {
+            sink.record("review_statement", &review_view(review))
+                .await?;
+        }
+        after = page.next;
+        if after.is_none() {
+            return Ok(());
         }
     }
 }
@@ -281,7 +287,7 @@ impl AccountExport for ReportsExport {
         };
         Box::pin(async move {
             write(conn, account, sink).await?;
-            write_statements(conn, standing, sources, account, sink).await
+            write_statements(conn, standing, sources, &*self.comments, account, sink).await
         })
     }
 }

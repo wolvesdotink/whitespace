@@ -45,7 +45,8 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CommentLimit, CommentOf, DecidedComment, HeldComment, LookupError,
-    LookupFuture, Migration, Module, PublishedComments, ReviewCounts, Subscription, Task,
+    LookupFuture, Migration, Module, PublishedComments, ReviewCounts, ReviewDecision,
+    ReviewDecisions, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -125,6 +126,11 @@ impl Module for Comments {
                 "comments from followers only",
                 include_str!("../migrations/0010_followers.sql"),
             ),
+            Migration::new(
+                11,
+                "what the review decided, for the writer",
+                include_str!("../migrations/0011_review_decisions.sql"),
+            ),
         ]
     }
 
@@ -150,6 +156,9 @@ impl Module for Comments {
             Task::every("release_kept", RELEASE_INTERVAL, |state| async move {
                 release_kept(&state).await
             }),
+            Task::every("clear_decisions", CLEAR_INTERVAL, |state| async move {
+                clear_decisions(&state).await
+            }),
         ]
     }
 }
@@ -157,6 +166,21 @@ impl Module for Comments {
 /// How often the worker looks for deleted comments that no case needs any
 /// more.
 const RELEASE_INTERVAL: Duration = Duration::from_secs(300);
+
+/// How often the worker looks for decisions of the review past their time.
+const CLEAR_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// One round of the task: removes what the review decided of the comments that
+/// are gone, 184 days after the decision.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no comment and no account.
+pub async fn clear_decisions(state: &AppState) -> Result<(), String> {
+    store::clear_decisions(state.pool())
+        .await
+        .map_err(|failure| export::handler_error(failure).to_string())
+}
 
 /// One round of the task: finishes the deletion of the comments that the hub
 /// kept for a moderation case which needs them no more.
@@ -246,6 +270,19 @@ impl PublishedComments for CommentRecords {
     ) -> LookupFuture<'a, Vec<DecidedComment>> {
         Box::pin(async move {
             store::decided(conn, writer, ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn review_decisions<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        writer: &'a AccountId,
+        which: ReviewDecisions<'a>,
+    ) -> LookupFuture<'a, Vec<ReviewDecision>> {
+        Box::pin(async move {
+            store::review_decisions(conn, writer, which)
                 .await
                 .map_err(lookup_error)
         })

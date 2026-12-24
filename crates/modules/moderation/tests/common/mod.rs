@@ -831,7 +831,7 @@ impl Site {
     pub async fn start(pool: PgPool) -> Self {
         let mut registry = ModuleRegistry::new();
         registry
-            .register(Moderation::new(NoOrganisations, NoOrganisations))
+            .register(Moderation::new(NoOrganisations, NoOrganisations, Comments))
             .unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)

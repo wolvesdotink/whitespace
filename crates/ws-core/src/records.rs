@@ -36,8 +36,9 @@
 //!   comment, who wrote it and under which post, from the comments module,
 //!   which also withholds a comment for a moderation decision through it,
 //!   lifts that again on a reversal, gives a moderator the comment a case
-//!   names, checks whether a comment can be appealed, and publishes it on
-//!   a moderator's upheld appeal.
+//!   names, says what the review decided of a writer's comments, checks
+//!   whether one can be appealed, and publishes it on a moderator's upheld
+//!   appeal.
 //! - [`PublishedStories`]: the same for a story, from the stories module.
 //! - [`PublishedProfiles`]: the words of an account's profile, from the
 //!   profiles module, which also withholds a profile for a moderation
@@ -62,7 +63,7 @@ use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, ProviderId, UnixTime};
 
 use crate::usage::parse_account;
-use crate::{AppState, Event};
+use crate::{AppState, Event, ReviewReason};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -1069,6 +1070,8 @@ pub enum CommentStanding {
     Held,
     /// Sent back by the reviewer: to the writer.
     Rephrase,
+    /// The reviewer could not judge it: to the writer.
+    Unreviewable,
     /// Deleted by its writer or gone with its post: to a moderator alone,
     /// through the case that needs it.
     Deleted,
@@ -1106,6 +1109,51 @@ pub struct DecidedComment {
     /// Whether a moderator decided the writer's appeal. Otherwise the
     /// review's answer stands: sent back, held or not reviewable.
     pub on_appeal: bool,
+}
+
+/// What the review decided of a comment it did not publish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewVerdict {
+    /// Held for this reason.
+    Held(ReviewReason),
+    /// Sent back for this reason.
+    Rephrase(ReviewReason),
+    /// The reviewer could not judge it.
+    Unreviewable,
+}
+
+/// A decision of the review, as [`PublishedComments::review_decisions`]
+/// answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewDecision {
+    /// The comment.
+    pub comment_id: ContentId,
+    /// The post it answers, or `None` once the comment went with it.
+    pub post_id: Option<ContentId>,
+    /// What was decided.
+    pub verdict: ReviewVerdict,
+    /// When, in seconds since the Unix epoch, and what orders the decisions of
+    /// one second.
+    pub position: (i64, [u8; 16]),
+    /// Whether [`PublishedComments::appealable_comment`] finds the comment.
+    pub appealable: bool,
+}
+
+/// Which decisions [`PublishedComments::review_decisions`] answers.
+#[derive(Debug, Clone, Copy)]
+pub enum ReviewDecisions<'a> {
+    /// Those about these comments.
+    Of(&'a [ContentId]),
+    /// The next `limit` after the position `after`, newest first, but none
+    /// about the comments `without`.
+    Page {
+        /// The comments to leave out.
+        without: &'a [ContentId],
+        /// The position of the last one read.
+        after: Option<(i64, [u8; 16])>,
+        /// At most how many.
+        limit: i64,
+    },
 }
 
 /// How often the reviewer gave each verdict in one UTC year.
@@ -1190,6 +1238,18 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// What the review decided of the comments of `writer` that it did not
+    /// publish, also of one that is gone since, for 184 days. An upheld appeal
+    /// leaves the decision as it was. Locks nothing.
+    fn review_decisions<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _writer: &'a AccountId,
+        _which: ReviewDecisions<'a>,
+    ) -> LookupFuture<'a, Vec<ReviewDecision>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The verdicts the reviewer gave in the UTC year `year`, whatever became
     /// of the comments since, or `None` for a year that ended before the
     /// counting began or that has not begun. Locks nothing.
@@ -1200,13 +1260,12 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<ReviewCounts>>;
 
     /// `comment_id` as the hub holds it now, for a moderator who reads the
-    /// case that names it: published, hidden, withheld, held, sent back or
-    /// deleted, from one read, so a change of state at the same moment never
+    /// case that names it: published, hidden, withheld, held, sent back,
+    /// unreviewable or deleted, from one read, so a change of state at the same moment never
     /// makes it look gone. `None` when the hub holds no such comment, because
     /// it went with an account, its writer replaced it or no case needed it
-    /// any more, and for one that waits or was found unreviewable. Locks
-    /// nothing. The caller answers a held or sent-back comment only for an
-    /// appeal: until its writer appeals, only they have seen it.
+    /// any more, and for one that waits. Locks nothing. The caller answers a
+    /// held, sent-back or unreviewable comment only for an appeal: until its writer appeals, only they have seen it.
     fn held_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1253,11 +1312,11 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 
     /// The post of `comment_id`, if it is a comment of `account` in a state
-    /// the writer can appeal: `held` or `rephrase`. Locks the comment's row until the
+    /// the writer can appeal: `held`, `rephrase` or `unreviewable`. Locks the comment's row until the
     /// caller's transaction ends, so a deletion or a replacement waits for
     /// it. `None` for every other case: another account's comment, one the
-    /// hub never received, one that waits, is published, unreviewable,
-    /// hidden, withheld or deleted, so the route tells nothing about
+    /// hub never received, one that waits, is published, hidden,
+    /// withheld or deleted, so the route tells nothing about
     /// comments that are not the caller's own held ones.
     fn appealable_comment<'a>(
         &'a self,
@@ -1290,7 +1349,7 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// Marks `comment_id` as having the appeal state `appeal`, so the
     /// writer's view says so: `"open"` when the writer lodges the appeal,
     /// `"rejected"` on `appeal_rejected`. Changes only a comment in
-    /// `held` or `rephrase`. The caller holds the comment's row locked
+    /// a state the writer can appeal. The caller holds the comment's row locked
     /// from [`appealable_comment`](Self::appealable_comment) for `"open"`.
     /// It takes the transaction, since a rejection publishes an event.
     fn set_appeal<'a>(

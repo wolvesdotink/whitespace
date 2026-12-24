@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::{Value, json};
 use ws_comments::CommentRecords;
-use ws_core::{CommentOf, PublishedComments};
+use ws_core::{CommentOf, PublishedComments, ReviewReason, ReviewVerdict};
 use ws_protocol::{AccountId, ContentId};
 
 /// Comments of `writer` on `post` of `author` in every state: published,
@@ -92,6 +92,8 @@ async fn a_deleted_account_takes_its_comments_in_every_state(pool: sqlx::PgPool)
     site.run_outbox().await;
     assert_eq!(site.rows_naming(ada.account).await, 0);
     assert_eq!(rows(&site).await, bobs_rows);
+    assert_eq!(site.decisions(ada.account).await, []);
+    assert_eq!(site.decisions(bob.account).await.len(), 3);
     // Bob's comments stay, in their states.
     assert_eq!(site.all_published(post, 50).await, [kept[0].clone()]);
     assert_eq!(site.mine(bob.account, "").await.comment_ids().len(), 4);
@@ -165,6 +167,71 @@ async fn a_deleted_post_takes_its_comments_in_every_state(pool: sqlx::PgPool) {
     // Running the handlers again changes nothing.
     site.run_outbox().await;
     assert_eq!(site.rows_of_post(kept_post).await, before);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_the_review_decided_outlives_its_comment_by_184_days(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let ada = site.writer(account(1), 1).await;
+    let (kept_post, gone) = (post("kept"), post("gone"));
+    for post in [kept_post, gone] {
+        site.publish_post(post, account(9)).await;
+    }
+    let stands = ada.comment(kept_post, "hold me.");
+    let deleted = ada.comment(kept_post, "hold me too.");
+    let with_post = ada.comment(gone, "rephrase me.");
+    let passed = ada.comment(kept_post, "The light is lovely.");
+    for envelope in [&stands, &deleted, &with_post, &passed] {
+        site.comment(ada.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    site.review().await;
+    site.delete(ada.account, &comment_id(&deleted))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.delete_post(gone).await;
+    site.run_outbox().await;
+
+    let threat = ReviewVerdict::Held(ReviewReason::Threat);
+    let mut expected = [
+        (comment_id(&stands), Some(kept_post), threat, true),
+        (comment_id(&deleted), Some(kept_post), threat, false),
+        (
+            comment_id(&with_post),
+            None,
+            ReviewVerdict::Rephrase(ReviewReason::Mockery),
+            false,
+        ),
+    ];
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    // By their ids: the second of a decision is not the test's to say.
+    let read = || async {
+        let decisions = site.decisions(ada.account).await.into_iter();
+        let mut found: Vec<_> = decisions
+            .map(|d| (d.comment_id.to_text(), d.post_id, d.verdict, d.appealable))
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    };
+    let clear = || async {
+        ws_comments::clear_decisions(&site.state)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    };
+    clear().await;
+    assert_eq!(read().await, expected);
+    assert_eq!(site.decisions(account(9)).await, [], "the post's author");
+
+    sqlx::query("UPDATE comments.review_decisions SET decided_at = decided_at - 184 * 86400")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    clear().await;
+    assert_eq!(
+        read().await,
+        [(comment_id(&stands), Some(kept_post), threat, true)]
+    );
 }
 
 #[sqlx::test(migrations = false)]

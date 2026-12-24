@@ -60,7 +60,7 @@ A person without an account sends the same body to `POST /moderation/open-report
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
-### 1.1 Appealing a held or rephrase comment
+### 1.1 Appealing what the review decided of a comment
 
 `POST /moderation/appeals`, signed by the writer's account:
 
@@ -68,12 +68,12 @@ A person without an account sends the same body to `POST /moderation/open-report
 {"comment_id": "01d6...0c"}
 ```
 
-The writer of a comment in `held` or `rephrase` state appeals the reviewer's verdict. The hub opens an appeal case that names the comment, with `started_by: "appeal"`. The appeal carries no text: the comment and the reviewer's reason are what the moderator reads. A repeat by the same writer for the same comment, also after a rejection, answers 200 with the first case unchanged.
+The writer of a comment in `held`, `rephrase` or `unreviewable` state asks that a person decides about it. The hub opens an appeal case that names the comment, with `started_by: "appeal"`. The appeal carries no text: the comment and the reviewer's reason, if it gave one, are what the moderator reads. A repeat by the same writer for the same comment, also after a rejection, answers 200 with the first case unchanged.
 
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, or the comment id is not 66 lowercase hex digits |
-| `comment_not_found` | 404 | The caller has no held or rephrase comment of this id, or any other state |
+| `comment_not_found` | 404 | The caller has no comment of this id that the review did not publish |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 
 ### 1.2 Reporting without an account
@@ -210,7 +210,7 @@ A report has two members more where they say something. `reporter_record`, `{"re
 ```
 
 - `writer` is the case's `author`, the comment's writer, null like it.
-- `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; `held` or `rephrase`, for an appeal case, still waiting for a decision, with `reason` (a code from section 11.1 of [comments](comments.md)) and `published_at` null; `deleted`, by its writer or with its post, and kept for the case alone, as a deleted post is (section 3.4); or `gone`, deleted with no case that needs it, replaced, or gone with an account, the writer's from the moment of its deletion. The answer holds no text of a comment that is gone: `comment`, `record`, `reason` and `published_at` are then null and `directory` holds two empty lists.
+- `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; `held`, `rephrase` or `unreviewable`, for an appeal case, still waiting for a decision, with `published_at` null and, for the first two, `reason` (a code from section 11.1 of [comments](comments.md)); `deleted`, by its writer or with its post, and kept for the case alone, as a deleted post is (section 3.4); or `gone`, deleted with no case that needs it, replaced, or gone with an account, the writer's from the moment of its deletion. The answer holds no text of a comment that is gone: `comment`, `record`, `reason` and `published_at` are then null and `directory` holds two empty lists.
 - `comment`, `record`, `published_at` and `directory` are what `GET /comments/by-post/{post_id}` serves for the comment: the envelope and the record in base64url, the publication time, and the directory answers for the device key that signed the comment and the hub media key that signed the record. The hub does not vouch for the text: a client verifies it as it verifies the post's list (section 9 of [comments](comments.md)).
 
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has, and `comment_not_found` (404) a case of a post. None of them reads a comment or writes to the staff log. The entry `case_read` of section 3 is in the staff log before the hub asks the directory, so the log holds every opening, also one that then fails with `hub_key_unusable` or `busy` (503). The staff refusals are those of section 3.
@@ -458,6 +458,21 @@ A statement of a decision that suspended the signer has one member more, `suspen
 
 A statement of a decision that closed the signer's account has the member `account_closed`, `after_suspension` or `grave`, and the notification is of kind `account_closed`. A client that shows such a statement MUST say that the whole account is closed, that this does not end by itself and what it rests on, or, once `reversed_at` is not null, that it was closed.
 
+The comments of the signer that the review did not publish are listed apart too, in `review_statements`:
+
+```json
+{"comment_id": "01d6...0c", "post_id": "01a4...9e",
+ "review": {"outcome": "held", "reason": "personal_attack", "decided_at": 1767229200},
+ "complaint": {"state": "possible"}}
+```
+
+- `outcome` is `held`, `rephrase`, sent back for other words, or `unreviewable`, when the reviewer gave no verdict (section 11 of [comments](comments.md)). `reason` is the code of the rule in section 11.1 of [comments](comments.md), null for `unreviewable`. A comment that waits has no entry, nor has one that the post's author hid.
+- `post_id` is null once the comment went with its post.
+- `complaint` is `possible` through the appeal of section 1.1, `lodged` with the case id of the open appeal as `complaint_id`, or `not_available` once the comment is gone. Once a moderator decided the appeal, the entry goes, and the statement of that decision, in `comment_statements`, has the same `review` as a member of its own.
+- They count in the same 50. Each stays as long as the comment, and at least 184 days from the decision, unless the account is deleted. A comment whose review ended before the hub stored these decisions has none, and the statement about its appeal has no `review`.
+
+A client MUST say of an entry that Whitespace did not publish the comment, that only its writer sees it, that this holds everywhere on the platform and has no end, that a program and no person read the text, and that no report started it. For `held` and `rephrase` it MUST name the rule, and that the program decided. For `unreviewable` it MUST say that the program could not judge the comment and that nothing was found against it. The notification `comment_not_published` announces an entry.
+
 Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post or the comment, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` true when the decision withheld the post or story and delisted its media (section 5), so the author knows the bytes cannot be uploaded again, and otherwise false; `withheld_nothing` true when the removal withheld nothing, and otherwise absent; `terrorist` true when the content was removed as terrorist content, and otherwise absent; `kept_until` the time until which the hub keeps a copy of it, or longer (section 5.1), also without `terrorist` when an authority ordered the removal as such content, absent after it and when it keeps none; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands (section 8.4).
 
 A reversed removal stays in the list with its `reversed_at`: the post or the comment is served again from then on, and `outcome` and the other members still say what the decision was. With `media_delisted` true the post's media stays delisted, so a client that shows a reversal MUST NOT say that the images are back. A client that shows a statement whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
@@ -473,9 +488,11 @@ Which member answers which letter of article 17(3):
 | (e) | For the terms, the contractual ground and why the content breaks it | `ground` `guideline`, `rule`, `explanation` |
 | (f) | The redress: internal complaints, out-of-court dispute settlement, the courts | `complaint`, for the internal path only |
 
+An entry of `review_statements` answers (a) with `outcome`, `comment_id` and `decided_at`; (b) and (c) by being one, since the review reads every new comment, is a program and gets the text and its language alone; (e) with `reason`, since the review finds nothing illegal; and (f) with `complaint`.
+
 Letter (f) has no member for out-of-court settlement and the courts, which are the same for every decision. A client MUST show beside each statement that the author can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. The hub sends nothing for these; the app shows them beside each statement. The internal path is `complaint` (section 8). No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built. A removal recorded before the hub stored `withheld` counts as one that withheld. If its post was deleted before the hub acted on it, the author still gets a statement, although nothing of theirs was restricted; that can only happen on a hub with decisions from before that version.
 
-A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false that did not suspend them or close their account, which restricted nothing the author had not removed, unless it is a removal from their profile. Reading writes nothing, and no staff log entry. The account export holds the same statements, each as the kind `statement` with the same members.
+A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false that did not suspend them or close their account, which restricted nothing the author had not removed, unless it is a removal from their profile. Reading writes nothing, and no staff log entry. The account export holds the same statements, each as the kind `statement` with the same members, and an entry of `review_statements` as the kind `review_statement`.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. A request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says, so an account deletion ends the reading.
 
@@ -573,7 +590,7 @@ The rules and the answer are the same, and a code has one complaint: a repeat an
 - `possible`: the signer, or whoever holds the code, lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
 - `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day and that a person, not a model, decides complaints. It MUST NOT promise that this complaint will be decided, or when, since the platform sets no time and a reporter's complaint against a removal can stay open, and MUST NOT say anything about an outcome.
 - `decided`, with `complaint_id`, `lodged_at`, `outcome`, `decided_at` and `reasons`. `outcome` is `upheld`, the decision stands, `reversed`, the decision no longer applies, or, for a reporter, `unfounded_lifted`, the decision stands, but their report was not manifestly unfounded; `decided_at` is when a moderator decided; `reasons` is the moderator's plain text, which a client shows as text. A client MUST say the outcome and show the reasons, and MUST say that the decision of the complaint is final on the platform: a person has one complaint per decision. It MUST NOT offer to complain again. A client MUST NOT say that the decision was made by automated means: a person decides every complaint.
-- `not_available`: the platform does not take a complaint against this decision. Today this is the decision of an appeal case: the appeal was the complaint against the reviewer's verdict. It is also what the member who published a post or a story of an organisation reads, whose owners and admins complain. A client MUST NOT offer to complain.
+- `not_available`: the platform does not take a complaint against this decision. Today this is the decision of an appeal case: the appeal was the complaint against the review. It is also what the member who published a post or a story of an organisation reads, whose owners and admins complain, and what an entry of `review_statements` says once the comment is gone. A client MUST NOT offer to complain.
 
 For every value except `not_available` a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say; a decided complaint closes only the platform's own path.
 
@@ -673,9 +690,9 @@ A year is a UTC year, and each thing counts once, in the year it happened. A tot
 | `measures` | Suspensions and closures of accounts by removals, and warnings of reporters and set aside reports (section 4.3), also those reversed, lifted or ended early later | `suspended_illegal`, `suspended_guideline`, `closed_after_suspension`, `closed_grave`, `reports_warned`, `reports_set_aside` |
 | `complaints` | Complaints received | `author`, `reporter` |
 | `complaint_decisions` | Complaints decided | `author_` or `reporter_` with `stands` or `reversed`: what became of the decision; `reporter_unfounded_lifted`, it stands without calling the report unfounded |
-| `appeals` | Appeals received against the reviewer's verdict | `comment` |
+| `appeals` | Appeals received about comments that the review did not publish | `comment` |
 | `appeal_decisions` | Appeals decided by a moderator | `stands`, `reversed` |
-| `reviewer` | Verdicts of the reviewer on comments, which no person made, from `reviewer_counted_from` on | `published`, `rephrase_` or `held_` with the reason |
+| `reviewer` | Verdicts of the reviewer on comments, which no person made, from `reviewer_counted_from` on. An `unreviewable` comment got none and counts in none | `published`, `rephrase_` or `held_` with the reason |
 
 The removal that a reporter's reversed complaint brings counts as `reporter_reversed`, and not in `decisions`, unless it decides a case with reports of its own. `median_seconds` is the middle time from the first report, the complaint or the appeal to the decision, and null for what is received. The share of `reversed` in `appeal_decisions` is one indicator of the reviewer's accuracy: it does not see the comments nobody appealed. `not_counted` names some of what a report also asks for and the hub does not count, and says nothing of whether it happened. The categories of illegal content removed and the action taken on each notice are missing too.
 

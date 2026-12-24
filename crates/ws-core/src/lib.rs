@@ -259,8 +259,8 @@ pub use records::{
     ManifestUse, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, PageStanding, PageWords,
     PostStanding, ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
     PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
-    Recording, ReviewCounts, SignedAnswers, Standing, StoryMention, StoryStanding, plays_as_signed,
-    without_blocked,
+    Recording, ReviewCounts, ReviewDecision, ReviewDecisions, ReviewVerdict, SignedAnswers,
+    Standing, StoryMention, StoryStanding, plays_as_signed, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};
 pub use review::{

@@ -61,9 +61,10 @@ pub struct TransparencyNumbers {
     /// Complaints decided: the decision contested `stands` or is
     /// `reversed`, or stands with `unfounded_lifted`.
     pub complaint_decisions: Tally,
-    /// Appeals received against the reviewer's verdict on a comment.
+    /// Appeals received about comments that the review did not publish.
     pub appeals: Tally,
-    /// Appeals decided by a moderator: the verdict `stands` or is `reversed`.
+    /// Appeals decided by a moderator: the comment stays unpublished,
+    /// `stands`, or is published, `reversed`.
     pub appeal_decisions: Tally,
     /// The verdicts of the reviewer on comments, which no person made.
     pub reviewer: Tally,

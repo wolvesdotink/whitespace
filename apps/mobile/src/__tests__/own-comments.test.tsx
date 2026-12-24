@@ -5,7 +5,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, type AppStateStatus } from "react-native";
-import type { Outcome, OwnComment, OwnComments } from "../session/controller";
+import type { AppealReceived, Outcome, OwnComment, OwnComments } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { Announcer } from "../state/announcer";
 import {
@@ -22,7 +22,7 @@ import {
   write,
 } from "../testing/comments";
 import { inSentence } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
+import { APPEAL_RECEIVED, deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
 
 const en = MESSAGES.en;
 
@@ -142,16 +142,24 @@ it("shows each own comment that others do not see with its state and reason, and
       en["comments.state.rephrase"],
       en["comments.rephrase"],
       en["comments.appeal"],
+      en["comments.appealDecisionsLink"],
       en["comments.reason.mockery"],
       "Words of o2.",
     ],
     [
       en["comments.state.held"],
       en["comments.appeal"],
+      en["comments.appealDecisionsLink"],
       en["comments.reason.threat"],
       "Words of o3.",
     ],
-    [en["comments.state.unreviewable"], en["comments.resend"], "Words of o4."],
+    [
+      en["comments.state.unreviewable"],
+      en["comments.resend"],
+      en["comments.appeal"],
+      en["comments.appealDecisionsLink"],
+      "Words of o4.",
+    ],
     [en["comments.state.hidden"], "Words of o5."],
     [en["comments.state.unknown"], "Words of o6."],
   ]);
@@ -468,23 +476,26 @@ it("names the control by the start of the text, cut at a whole character, on one
 });
 
 it.each([
-  ["open", en["comments.appealOpen"], 0],
-  ["rejected", en["comments.appealRejected"], 1],
-  ["unknown", null, 0],
-] as const)("offers no second appeal while one is %s", async (appeal, sentence, links) => {
-  await renderOwn(own("o1", "held", "threat", appeal));
-  expect(screen.queryByTestId("appeal-comment")).toBeNull();
-  for (const id of ["comments.appealOpen", "comments.appealRejected"] as const) {
-    expect(screen.queryAllByText(en[id])).toHaveLength(en[id] === sentence ? 1 : 0);
-  }
-  expect(screen.queryAllByRole("link", { name: en["comments.appealDecisionsLink"] })).toHaveLength(
-    links,
-  );
-});
+  ["open", en["comments.appealOpen"]],
+  ["rejected", en["comments.appealRejected"]],
+  ["unknown", null],
+] as const)(
+  "offers no second appeal while one is %s, and leads to the decision",
+  async (appeal, sentence) => {
+    await renderOwn(own("o1", "held", "threat", appeal));
+    expect(screen.queryByTestId("appeal-comment")).toBeNull();
+    for (const id of ["comments.appealOpen", "comments.appealRejected"] as const) {
+      expect(screen.queryAllByText(en[id])).toHaveLength(en[id] === sentence ? 1 : 0);
+    }
+    expect(
+      screen.getByRole("link", { name: en["comments.appealDecisionsLink"] }),
+    ).toBeOnTheScreen();
+  },
+);
 
 it("sends one appeal after a question, and says that a moderator will look", async () => {
   const memory = await renderOwn(own("o1", "held", "threat"));
-  const answer = deferred<Outcome<null>>();
+  const answer = deferred<Outcome<AppealReceived>>();
   memory.queue("appealComment", answer.promise);
   // The list read after it fails, and the appeal still shows.
   memory.queue("readOwnComments", refused({ kind: "unreachable" }));
@@ -492,7 +503,7 @@ it("sends one appeal after a question, and says that a moderator will look", asy
   expect(screen.getByText(en["comments.appealConfirmDelete"])).toBeOnTheScreen();
   await confirm(en["comments.appeal"]);
   expect(screen.getByRole("button", { name: en["comments.appeal"] })).toBeDisabled();
-  answer.resolve({ ok: true, value: null });
+  answer.resolve({ ok: true, value: APPEAL_RECEIVED });
   expect(await screen.findByTestId("appeal-open")).toHaveTextContent(en["comments.appealOpen"]);
   expect(screen.queryByTestId("appeal-comment")).toBeNull();
   expect(memory.count("POST /moderation/appeals")).toBe(1);

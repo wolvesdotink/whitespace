@@ -1,7 +1,10 @@
 //! The calls of the moderation module, behind [`ws_core::PublishedComments`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AppState, CommentOf, CommentStanding, ContentCases, DecidedComment, HeldComment};
+use ws_core::{
+    AppState, CommentOf, CommentStanding, ContentCases, DecidedComment, HeldComment,
+    ReviewDecision, ReviewDecisions, ReviewReason, ReviewVerdict,
+};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::write::tombstone;
@@ -95,6 +98,98 @@ pub(crate) async fn decided(
         .collect()
 }
 
+/// How long a decision of the review stays once its comment is gone: the
+/// 184 days in which the moderation module takes a complaint about a decision.
+const DECISION_KEPT_SECS: i64 = 184 * 86_400;
+
+/// For [`ws_core::PublishedComments::review_decisions`]. Locks nothing.
+pub(crate) async fn review_decisions(
+    conn: &mut PgConnection,
+    writer: &AccountId,
+    which: ReviewDecisions<'_>,
+) -> Result<Vec<ReviewDecision>, Failure> {
+    // Comment, post, verdict, reason, time, whether its writer can appeal it.
+    type Row = (
+        Vec<u8>,
+        Option<Vec<u8>>,
+        String,
+        Option<String>,
+        i64,
+        Vec<u8>,
+        bool,
+    );
+    let bytes = |ids: &[ContentId]| ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let (of, without, after, limit): (Option<Vec<Vec<u8>>>, Vec<Vec<u8>>, _, _) = match which {
+        ReviewDecisions::Of(ids) => (Some(bytes(ids)), Vec::new(), None, None),
+        ReviewDecisions::Page {
+            without,
+            after,
+            limit,
+        } => (None, bytes(without), after, Some(limit)),
+    };
+    let (at, id) = after.unzip();
+    // The first byte of a comment id is the same for all.
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT r.comment_id, c.post_id, r.verdict, r.reason, r.decided_at,
+                substr(r.comment_id, 2, 16), coalesce(c.state = r.verdict, false)
+         FROM comments.review_decisions r LEFT JOIN comments.comments c USING (comment_id)
+         WHERE r.account = $1
+           AND ($2::bytea[] IS NULL OR r.comment_id = ANY($2))
+           AND r.comment_id <> ALL($3)
+           AND ($4::bigint IS NULL OR (r.decided_at, substr(r.comment_id, 2, 16)) < ($4, $5))
+         ORDER BY r.decided_at DESC, r.comment_id DESC
+         LIMIT $6",
+    )
+    .bind(&writer.as_bytes()[..])
+    .bind(of)
+    .bind(without)
+    .bind(at)
+    .bind(id.as_ref().map(|id| &id[..]))
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(comment_id, post_id, verdict, reason, at, id, appealable)| {
+                let reason = reason.as_deref().and_then(ReviewReason::from_code);
+                let verdict = match (State::from_db(&verdict)?, reason) {
+                    (State::Held, Some(reason)) => ReviewVerdict::Held(reason),
+                    (State::Rephrase, Some(reason)) => ReviewVerdict::Rephrase(reason),
+                    (State::Unreviewable, None) => ReviewVerdict::Unreviewable,
+                    _ => return Err(Failure::Internal("a stored decision that does not parse")),
+                };
+                Ok(ReviewDecision {
+                    comment_id: text::id_from_db(&comment_id)?,
+                    post_id: post_id.map(|id| text::id_from_db(&id)).transpose()?,
+                    verdict,
+                    position: (
+                        at,
+                        id.try_into().map_err(|_| {
+                            Failure::Internal("a stored comment id of another length")
+                        })?,
+                    ),
+                    appealable,
+                })
+            },
+        )
+        .collect()
+}
+
+/// Removes the decisions of the review about comments that are gone,
+/// [`DECISION_KEPT_SECS`] after the decision.
+pub(crate) async fn clear_decisions(pool: &PgPool) -> Result<(), Failure> {
+    sqlx::query(
+        "DELETE FROM comments.review_decisions r
+         WHERE decided_at <= extract(epoch FROM now()) - $1
+           AND NOT EXISTS (SELECT FROM comments.comments c
+                           WHERE c.comment_id = r.comment_id AND c.state <> 'deleted')",
+    )
+    .bind(DECISION_KEPT_SECS)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// The comment `id` in any state a moderator can read, without a lock, for
 /// [`ws_core::PublishedComments::held_comment`].
 pub(crate) async fn held(
@@ -131,7 +226,8 @@ pub(crate) async fn held(
         State::Withheld => CommentStanding::Withheld,
         State::Held => CommentStanding::Held,
         State::Rephrase => CommentStanding::Rephrase,
-        State::Waiting | State::Unreviewable | State::Deleted => return Ok(None),
+        State::Unreviewable => CommentStanding::Unreviewable,
+        State::Waiting | State::Deleted => return Ok(None),
     };
     Ok(Some(HeldComment {
         standing,
@@ -258,7 +354,7 @@ pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(
     Ok(())
 }
 
-/// The comment `id` if it is `held` or `rephrase` and belongs to
+/// The comment `id` if its writer can appeal its state and it belongs to
 /// `account`, locked for the rest of the caller's transaction. `None` for
 /// every other case. See [`ws_core::PublishedComments::appealable_comment`].
 pub(crate) async fn appealable(
@@ -268,7 +364,7 @@ pub(crate) async fn appealable(
 ) -> Result<Option<ContentId>, Failure> {
     let row: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT post_id FROM comments.comments
-         WHERE comment_id = $1 AND account = $2 AND state IN ('held', 'rephrase')
+         WHERE comment_id = $1 AND account = $2 AND state IN ('held', 'rephrase', 'unreviewable')
          FOR UPDATE",
     )
     .bind(&id.to_bytes()[..])
@@ -304,8 +400,10 @@ pub(crate) async fn publish_appealed(
     let Some((held, received_at, writer, author)) = row else {
         return Ok(false);
     };
-    let held = State::from_db(&held)?;
-    if held != State::Held && held != State::Rephrase {
+    if !matches!(
+        State::from_db(&held)?,
+        State::Held | State::Rephrase | State::Unreviewable
+    ) {
         return Ok(false);
     }
     let (author, by) = (
@@ -323,7 +421,7 @@ pub(crate) async fn publish_appealed(
 }
 
 /// Marks the comment `id` as having the appeal state `appeal`, which the
-/// writer's view shows. Changes only a comment in `held` or `rephrase`,
+/// writer's view shows. Changes only a comment that [`appealable`] finds,
 /// since the migration's check forbids `appeal` on other states. Publishes
 /// `comments.comment_decided` for a rejection.
 pub(crate) async fn set_appeal(
@@ -333,7 +431,8 @@ pub(crate) async fn set_appeal(
 ) -> Result<(), Failure> {
     let writer: Option<Vec<u8>> = sqlx::query_scalar(
         "UPDATE comments.comments SET appeal = $2
-         WHERE comment_id = $1 AND state IN ('held', 'rephrase') RETURNING account",
+         WHERE comment_id = $1 AND state IN ('held', 'rephrase', 'unreviewable')
+         RETURNING account",
     )
     .bind(&id.to_bytes()[..])
     .bind(appeal)

@@ -5,10 +5,11 @@
 import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { isolate } from "../i18n/isolate";
-import type { Statement } from "../session/controller";
+import type { ReviewStatement, Statement } from "../session/controller";
 import type { ComplaintState } from "./lodgeComplaint";
 
 type Rule = components["schemas"]["ReportCategory"];
+type Reason = components["schemas"]["CommentReason"];
 
 /** One sentence, by its message id and values. */
 export type Line = {
@@ -89,6 +90,19 @@ export const RULES: Readonly<Record<Rule, MessageId>> = {
 
 function isRule(value: string): value is Rule {
   return Object.hasOwn(RULES, value);
+}
+
+/** The words for each reason of the review, a rule of the comment guideline. */
+export const REASONS: Readonly<Record<Reason, MessageId>> = {
+  personal_attack: "comments.reason.personal_attack",
+  mockery: "comments.reason.mockery",
+  demeaning_language: "comments.reason.demeaning_language",
+  threat: "comments.reason.threat",
+  sexual_remark: "comments.reason.sexual_remark",
+};
+
+function isReason(value: string): value is Reason {
+  return Object.hasOwn(REASONS, value);
 }
 
 /**
@@ -218,7 +232,88 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "request",
   "complaint",
   "reversed_at",
+  "review",
 ]);
+
+/** The members of a statement about a comment the review did not publish, and those of its `review`. */
+const REVIEW_MEMBERS: ReadonlySet<string> = new Set([
+  ...["comment_id", "post_id", "review", "complaint"],
+  ...["outcome", "reason", "decided_at"],
+]);
+
+export type ReviewText = {
+  /** What became of the comment, when, and why. */
+  readonly decision: readonly Line[];
+  /** That a program and no person read it, and that no report started it. */
+  readonly facts: readonly Line[];
+  /** Where asking a person stands, or null for a state without words. */
+  readonly complaint: Line | null;
+  readonly redress: readonly Line[];
+  /** False when a value has no words in this version, which then says so. */
+  readonly complete: boolean;
+};
+
+/**
+ * The sentences about a comment the review did not publish (moderation
+ * protocol section 6). `unreviewable` is no finding: it names no rule and
+ * says that nothing was found. A comment that is gone has no reach any
+ * more, and nobody can look at it again.
+ */
+export function reviewText(statement: ReviewStatement): ReviewText {
+  // Read as strings: a newer hub may send what the generated types do not name.
+  const outcome: string = statement.review.outcome;
+  const reason = statement.review.reason ?? null;
+  const { complaint } = statement;
+  const known = [
+    onlyKnownMembers(statement, REVIEW_MEMBERS),
+    onlyKnownMembers(statement.review, REVIEW_MEMBERS),
+  ];
+  const decision: Line[] = [];
+  const facts: Line[] = [];
+  const named = outcome === "held" || outcome === "rephrase" || outcome === "unreviewable";
+  known.push(named);
+  if (named) {
+    const date = dateOf(statement.review.decided_at);
+    decision.push({ id: "statements.review.unpublished", values: { outcome, date } });
+    if (complaint.state !== "not_available") {
+      decision.push({ id: "statements.review.reach", values: { outcome } });
+    }
+    if (outcome === "unreviewable") {
+      decision.push({ id: "statements.review.notJudged" });
+    } else if (reason !== null && isReason(reason)) {
+      decision.push({ id: "statements.review.rule", values: { reason } }, { id: REASONS[reason] });
+    } else {
+      known.push(false);
+    }
+    facts.push({ id: "statements.review.automated", values: { outcome } });
+  }
+  const asked = askedText(complaint);
+  known.push(asked !== null);
+  return { decision, facts, complaint: asked, redress: REDRESS, complete: known.every(Boolean) };
+}
+
+/** Where asking a person to look at the comment stands: it is the one complaint about its review. */
+function askedText(complaint: ComplaintState): Line | null {
+  switch (complaint.state) {
+    case "possible":
+      return { id: "statements.review.askPossible" };
+    case "lodged":
+      return { id: "statements.review.asked", values: { date: dateOf(complaint.lodged_at) } };
+    case "not_available":
+      return { id: "statements.review.gone" };
+    // An entry leaves the list once a person decided.
+    case "decided":
+      return null;
+  }
+  return null;
+}
+
+/** What the review had decided before a person looked, or null for a value without words. */
+function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]): Line | null {
+  const why = outcome === "unreviewable" ? outcome : (reason ?? "");
+  if (why !== "unreviewable" && !isReason(why)) return null;
+  return { id: "statements.review.before", values: { why, date: dateOf(decided_at) } };
+}
 
 /**
  * The sentences of `statement`. A value without words leaves its sentence
@@ -264,6 +359,11 @@ export function statementText(statement: Statement): StatementText {
     const id: MessageId =
       outcome === "appeal_upheld" ? "statements.appealUpheld" : "statements.appealRejected";
     decision.push({ id, values: { date: dateOf(statement.decided_at) } });
+    if (statement.review != null) {
+      const before = reviewedText(statement.review);
+      known.push(before !== null);
+      if (before !== null) decision.push(before);
+    }
     known.push(startedBy === "appeal");
     if (startedBy === "appeal") facts.push({ id: "statements.startedByAppeal" });
     const complaint = complaintText(statement.complaint, reversedAt);

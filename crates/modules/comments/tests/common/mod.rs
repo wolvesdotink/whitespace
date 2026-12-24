@@ -1257,6 +1257,28 @@ impl Site {
         .unwrap_or_else(|err| panic!("{err}"))
     }
 
+    /// What the review decided of `writer`'s comments, as the statements ask.
+    pub async fn decisions(&self, writer: AccountId) -> Vec<ws_core::ReviewDecision> {
+        let page = ws_core::ReviewDecisions::Page {
+            without: &[],
+            after: None,
+            limit: 50,
+        };
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::PublishedComments::review_decisions(
+            &ws_comments::CommentRecords,
+            &mut conn,
+            &writer,
+            page,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// Every row of the module's tables that names `post`.
     pub async fn rows_of_post(&self, post: ContentId) -> i64 {
         sqlx::query_scalar(

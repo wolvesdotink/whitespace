@@ -55,6 +55,7 @@ import {
   type AccountApi,
   type AccountStories,
   type AccountsPage,
+  type AppealReceived,
   type BlocksApi,
   type CommentsFrom,
   type CommentsPage,
@@ -79,6 +80,7 @@ import {
   pagesOf,
   type Readers,
   type ReportsPage,
+  type ReviewStatement,
   type SearchPage,
   type Statement,
   type StatementsPage,
@@ -269,6 +271,8 @@ export type World = {
   time: number;
   /** The statements of reasons about the own account's posts, comments and stories, newest first. */
   statements: Statement[];
+  /** What the review decided of the own account's comments, all on the first page. */
+  reviewStatements: readonly ReviewStatement[];
   /** The own posts a decision withheld, by post id; one missing here reads as gone. */
   withheld: Map<string, WithheldPost>;
   /** The own comments a decision withheld, by comment id; one missing here reads as gone. */
@@ -319,6 +323,12 @@ export function textPost(
 }
 
 /** The key id of the hub root key the memory API names. */
+/** What the hub answers to an appeal. */
+export const APPEAL_RECEIVED: AppealReceived = {
+  case_id: "c".repeat(32),
+  received_at: 1_800_086_400,
+};
+
 export const HUB_KEY_ID = "eb".repeat(32);
 
 /** A computer that a test's account connected, and that is off. */
@@ -433,6 +443,7 @@ export function memoryApi(
     stories: world.stories ?? new Map(),
     time: world.time ?? 1_800_000_000,
     statements: world.statements ?? [],
+    reviewStatements: world.reviewStatements ?? [],
     withheld: world.withheld ?? new Map(),
     withheldComments: world.withheldComments ?? new Map(),
     reports: world.reports ?? [],
@@ -807,6 +818,8 @@ export function memoryApi(
           organisationStatements: of("organisation"),
           projectStatements: of("project"),
           requestStatements: of("request"),
+          reviewStatements:
+            cursor === null && organisation === undefined ? state.reviewStatements : [],
           nextCursor,
         },
       };
@@ -1371,7 +1384,7 @@ export function memoryApi(
     },
     appealComment: async (commentId) => {
       requests.push(`POST /moderation/appeals`);
-      const answer = queued<null>("appealComment");
+      const answer = queued<AppealReceived>("appealComment");
       if (answer !== undefined) return answer;
       for (const [postId, own] of state.ownComments) {
         state.ownComments.set(
@@ -1379,7 +1392,7 @@ export function memoryApi(
           own.map((c) => (c.id === commentId ? { ...c, appeal: "open" } : c)),
         );
       }
-      return { ok: true, value: null };
+      return { ok: true, value: APPEAL_RECEIVED };
     },
     readOwnComments: async (postId) => {
       requests.push("GET /comments/mine");
@@ -1387,7 +1400,14 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       return {
         ok: true,
-        value: { comments: [...(state.ownComments.get(postId) ?? [])], failed: false },
+        value: {
+          comments: [
+            ...(postId === null
+              ? [...state.ownComments.values()].flat()
+              : (state.ownComments.get(postId) ?? [])),
+          ],
+          failed: false,
+        },
       };
     },
     readPublishedComment: async (commentId) => {

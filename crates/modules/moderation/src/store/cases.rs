@@ -429,7 +429,7 @@ pub(crate) async fn read_case_post(
 
 /// The comment the case `case_id` names, with its writer, as the comments
 /// module holds it now, each `None` when it is gone. The comment of a
-/// deleted account is gone. A held or sent-back comment is answered for an appeal alone.
+/// deleted account is gone. One that its writer can appeal is answered for an appeal alone.
 /// Writes the entry `case_read` in the same transaction unless the same
 /// opening of the case wrote it, see [`commit_read`]. Refuses an unknown case
 /// with `case_not_found` and a case of other content with `comment_not_found`,
@@ -467,7 +467,9 @@ pub(crate) async fn read_case_comment(
                 | CommentStanding::Hidden
                 | CommentStanding::Withheld
                 | CommentStanding::Deleted => true,
-                CommentStanding::Held | CommentStanding::Rephrase => of_appeal,
+                CommentStanding::Held
+                | CommentStanding::Rephrase
+                | CommentStanding::Unreviewable => of_appeal,
             }),
         Some(_) | None => None,
     };

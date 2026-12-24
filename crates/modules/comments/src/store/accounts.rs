@@ -33,13 +33,15 @@ async fn delete_in_batches(pool: &PgPool, sql: &'static str, key: &[u8]) -> Resu
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones
-/// included, every comment on its posts, the positions of its posts, and
-/// its closed-comments rows.
+/// included, what the review decided of them, every comment on its posts, the
+/// positions of its posts, and its closed-comments rows.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let id = &account.as_bytes()[..];
     for sql in [
         "DELETE FROM comments.comments WHERE comment_id IN (
              SELECT comment_id FROM comments.comments WHERE account = $1 LIMIT $2)",
+        "DELETE FROM comments.review_decisions WHERE comment_id IN (
+             SELECT comment_id FROM comments.review_decisions WHERE account = $1 LIMIT $2)",
         "DELETE FROM comments.comments WHERE comment_id IN (
              SELECT comment_id FROM comments.comments WHERE post_account = $1 LIMIT $2)",
         "DELETE FROM comments.commented_posts WHERE post_id IN (
