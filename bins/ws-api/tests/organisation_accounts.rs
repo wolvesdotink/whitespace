@@ -1284,6 +1284,40 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_topic_taken_off_a_post_of_an_organisation_is_gone_for_its_editors(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let editor = setup.device().await;
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let post = post_of(setup, &editor, &org).await;
+    let topic = format!("/posts/{post}/topic?organisation={}", id(&org));
+    let music = json!({"topic": "music"});
+    let set = tell(setup, &editor, "PUT", &topic, &music).await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{:?}", set.body);
+    let content = json!({"kind": "post", "author": id(&org), "post_id": post});
+    let case_id = site.case_of(json!({"post_id": post}), content).await;
+    let mut decision = removed();
+    decision["outcome"] = json!("topic_removed");
+    decision["topic"] = json!("music");
+    site.decide(&case_id, decision).await;
+    site.run_outbox().await;
+
+    let again = tell(setup, &editor, "PUT", &topic, &music).await;
+    refused(&again, 409, "topic_removed");
+    let of_org = |list: &str| format!("{list}?organisation={}", id(&org));
+    let about = json!({"kind": "topic_removed", "case_id": case_id}).to_string();
+    assert_eq!(told(&site, owner, &of_org(NOTIFICATIONS)).await, [about]);
+    let read = site.own(owner, &of_org(STATEMENTS)).await;
+    assert_eq!(read["statements"][0]["topic"], "music");
+    let complaint = json!({"case_id": case_id, "explanation": "It is a song."});
+    let lodged = site
+        .send(owner, "POST", &of_org(COMPLAINTS), &complaint)
+        .await;
+    assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_closed_owner_complains_for_an_organisation_that_then_ends(pool: PgPool) {
     let site = moderated(pool.clone()).await;
     let org = with_account(&site).await;

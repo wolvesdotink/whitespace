@@ -2137,6 +2137,12 @@ export interface paths {
          *     than the case is about still decides the case, and answers `withheld`
          *     false: nothing is withheld or delisted.
          *
+         *     `topic_removed` takes the `topic` off a post, by a rule of the guidelines, and
+         *     leaves the post: it answers `withheld` false, warns nobody and does nothing
+         *     to the account. The author cannot give the post this topic again until a
+         *     complaint reverses the decision, which gives it back unless the post has
+         *     another by then.
+         *
          *     A removal with `suspend_until` also suspends the content's author, once
          *     earlier removals warned them, until then: the hub refuses what would publish, follow or
          *     upload, while the account reads, exports, contests and deletes as before.
@@ -2667,7 +2673,7 @@ export interface paths {
          *     the comment and the post it stands under, the story, the account whose
          *     profile it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
-         *     action or removed, for a removal whether as illegal or as against the
+         *     action, removed or only its topic taken off, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
          *     complaint about it. It never names the author of a post, a comment or a
          *     story, the words a profile or an organisation had, another report
@@ -2810,7 +2816,7 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
-         *     `picture_removed`, `account_suspended`, `account_closed`,
+         *     `picture_removed`, `topic_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -5735,6 +5741,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "topic_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "account_suspended";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -6235,6 +6246,11 @@ export interface components {
             record?: string | null;
             /** @description What moderation decisions left of the post. */
             state: components["schemas"]["CasePostState"];
+            /**
+             * @description The topic its author gave it, which `topic_removed` can take off.
+             *     Absent for a post without one, deleted or withheld.
+             */
+            topic?: string | null;
         };
         /**
          * @description What moderation decisions left of the post a case names.
@@ -7373,6 +7389,8 @@ export interface components {
             suspension_end?: components["schemas"]["SuspensionEnd"] | null;
             /** @description Whether the moderator removed it as terrorist content. */
             terrorist: boolean;
+            /** @description For `topic_removed`, the topic. Absent for every other decision. */
+            topic?: string | null;
             /**
              * Format: int64
              * @description Until when at the latest the author reads nothing of the decision, in
@@ -8649,6 +8667,11 @@ export interface components {
              */
             terrorist?: boolean;
             /**
+             * @description For `topic_removed` only, and then required: the topic to take off, as
+             *     the case shows it. Refused if the post has another one by now.
+             */
+            topic?: string | null;
+            /**
              * @description For `no_action` only: the reports that are manifestly unfounded, by
              *     report id, 32 lowercase hex digits, each with what follows for its
              *     reporter, of the `measures` its `reporter_record` offers.
@@ -9418,7 +9441,7 @@ export interface components {
          *     closing their account, is a part of a removal.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed" | "appeal_upheld" | "appeal_rejected";
+        Outcome: "no_action" | "removed" | "topic_removed" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
             appeal?: components["schemas"]["Appeal"] | null;
@@ -11405,6 +11428,11 @@ export interface components {
              *     content. Absent when it was not.
              */
             terrorist?: boolean;
+            /**
+             * @description For `topic_removed`, the topic the decision took off the post, which
+             *     stays. Absent for every other decision.
+             */
+            topic?: string | null;
             /**
              * @description For a profile: the fields the decision removed. Absent when it removed
              *     none, because the profile said other words in each of them by then. For
@@ -17807,7 +17835,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -24017,6 +24045,12 @@ export interface operations {
             };
             /** @description `post_not_found`: no post of the caller, or of the organisation, has this id, or a moderator removed it. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `topic_removed`: a moderator took this topic off the post, and the decision stands. Any other topic, or none, is taken. */
+            409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

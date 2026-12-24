@@ -34,6 +34,7 @@ import {
   staysInternal,
   suspensionBasisOf,
   suspensionEnd,
+  topicOf,
   unseenImagesOf,
   unseenOf,
 } from "./decision";
@@ -115,7 +116,9 @@ export function DecisionForm({
     sending.ask(checked.body);
   };
 
-  const outcomes = caseOutcomesFor(startedBy, kind);
+  const hasTopic = topicOf(content) !== null;
+  const ordered = draft.ordered !== null;
+  const outcomes = caseOutcomesFor(startedBy, kind, hasTopic && !ordered);
   const reasons = notFollowedFor(orders, me);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
@@ -160,6 +163,7 @@ export function DecisionForm({
             error={errorOf("outcome")}
             disabled={locked}
           />
+          {hasTopic && ordered && <Text>{t("decide.topic_ordered")}</Text>}
           {outcome === "no_action" && draft.ordered !== null && (
             <>
               <Choice

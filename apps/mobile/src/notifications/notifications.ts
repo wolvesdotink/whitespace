@@ -258,6 +258,15 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "topic_removed",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.topicRemoved",
+      links: [{ label: "statements.link", href: "/decisions" }],
+      voice: { sentence: "notifications.voice.topicRemoved", links: VOICE_DECISIONS },
+    },
+  ],
+  [
     "comment_removed",
     {
       members: new Set(["kind", "case_id"]),

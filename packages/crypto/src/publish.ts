@@ -840,6 +840,7 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   poster_missing: "not_published",
   // The route does not answer these. Should one come, it proves nothing.
   post_not_found: "unknown",
+  topic_removed: "unknown",
   invalid_cursor: "unknown",
   invalid_limit: "unknown",
   account_deleted: "unknown",

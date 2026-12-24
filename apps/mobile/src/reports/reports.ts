@@ -260,6 +260,9 @@ export function reportText(report: OwnReport, now: number): ReportText {
   }
   if (outcome === "no_action") {
     status.push({ id: "reports.noAction", values: { date, content } });
+  } else if (outcome === "topic_removed") {
+    status.push({ id: "reports.topicRemoved", values: { date } });
+    status.push({ id: "reports.guideline", values: { content: "topic" } });
   } else if (outcome === "removed") {
     status.push({ id: "reports.removed", values: { date, content } });
     known.push(sayGround(status, ground, false, content));

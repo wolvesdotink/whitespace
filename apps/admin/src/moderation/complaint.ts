@@ -42,7 +42,8 @@ export type ComplaintField = Field | "reasons";
 /**
  * What `reversed` does on a complaint, read from the case, by the same
  * rules for every kind: `lift` serves the removed content again
- * (the complaint of its author, its writer, or an owner of the profile or the organisation); `remove` removes it, with the
+ * (the complaint of its author, its writer, or an owner of the profile or the organisation), and
+ * `give_topic` gives the post its topic back; `remove` removes it, with the
  * members of a removal (a reporter's complaint against no action that no
  * complaint reversed yet); `repeat` removes nothing more, since an earlier
  * complaint reversed the same decision and removed the content;
@@ -51,14 +52,14 @@ export type ComplaintField = Field | "reasons";
  * case of a kind this version cannot show, whose complaints it does not
  * decide.
  */
-export type Reversal = "lift" | "remove" | "repeat" | "not_built" | "unknown";
+export type Reversal = "lift" | "give_topic" | "remove" | "repeat" | "not_built" | "unknown";
 
 /** What `reversed` does on a complaint of `party` in the case `view`. */
 export function reversalOf(view: CaseView, party: Party): Reversal {
   if (kindOf(view.content) === null) return "unknown";
   switch (party) {
     case "author":
-      return "lift";
+      return view.decision?.outcome === "topic_removed" ? "give_topic" : "lift";
     case "reporter": {
       // Read as a string, see `wordFor` in words.ts.
       const outcome: string | undefined = view.decision?.outcome;
@@ -115,6 +116,7 @@ export function outcomesFor(reversal: Reversal, unfounded = false): readonly Com
     case "not_built":
       return ["upheld"];
     case "lift":
+    case "give_topic":
     case "remove":
     case "repeat":
       return unfounded ? ["upheld", "unfounded_lifted", "reversed"] : ["upheld", "reversed"];
@@ -211,6 +213,8 @@ function happens(
   switch (reversal) {
     case "lift":
       return t("complaint.question_reversed", { kind });
+    case "give_topic":
+      return t("complaint.question_topic");
     case "remove":
       return t("complaint.question_removal", {
         kind: removedKind(kind, body.removal?.fields),

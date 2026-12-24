@@ -7,10 +7,10 @@ use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
     CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, OrganisationRemoved,
-    PagePictures, PictureRemoved, PostRemoved, ProfileField, ProfileRemoved, ProfileWords,
-    ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
-    ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource, Standing, StoryRemoved,
+    PagePictures, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved,
+    ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -65,6 +65,8 @@ pub(crate) enum Ruling {
     /// The content is no longer shown, and the removal does this to the
     /// author's account too, if anything.
     Removed(Basis, Option<Sanction>),
+    /// The post stays and loses this topic, by this rule of the guidelines.
+    TopicRemoved(Category, String),
     /// An appeal case: the reviewer was wrong, the comment is published.
     AppealUpheld,
     /// An appeal case: the reviewer's verdict stands.
@@ -83,6 +85,12 @@ impl Ruling {
             Self::Removed(Basis::Guideline(rule), _) => {
                 (Outcome::Removed, Some(Ground::Guideline), None, Some(*rule))
             }
+            Self::TopicRemoved(rule, _) => (
+                Outcome::TopicRemoved,
+                Some(Ground::Guideline),
+                None,
+                Some(*rule),
+            ),
             Self::AppealUpheld => (Outcome::AppealUpheld, None, None, None),
             Self::AppealRejected => (Outcome::AppealRejected, None, None, None),
         }
@@ -120,7 +128,20 @@ impl Ruling {
     fn sanction(&self) -> Option<Sanction> {
         match self {
             Self::Removed(_, sanction) => *sanction,
-            Self::NoAction(_) | Self::AppealUpheld | Self::AppealRejected => None,
+            Self::NoAction(_)
+            | Self::TopicRemoved(..)
+            | Self::AppealUpheld
+            | Self::AppealRejected => None,
+        }
+    }
+
+    /// The topic the decision takes off the post, if it takes one.
+    pub(crate) fn topic(&self) -> Option<&str> {
+        match self {
+            Self::TopicRemoved(_, topic) => Some(topic),
+            Self::NoAction(_) | Self::Removed(..) | Self::AppealUpheld | Self::AppealRejected => {
+                None
+            }
         }
     }
 
@@ -138,7 +159,10 @@ impl Ruling {
     pub(crate) fn not_followed(&self) -> Option<NotFollowed> {
         match self {
             Self::NoAction(reason) => *reason,
-            Self::Removed(..) | Self::AppealUpheld | Self::AppealRejected => None,
+            Self::Removed(..)
+            | Self::TopicRemoved(..)
+            | Self::AppealUpheld
+            | Self::AppealRejected => None,
         }
     }
 
@@ -165,7 +189,8 @@ pub(crate) struct Decision {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Withheld {
     /// Whether it withheld the content, or a field of the profile: false for
-    /// no action, and for a removal of content that was gone before it.
+    /// no action, for a removal of content that was gone before it, and for one
+    /// of a topic, which leaves the post.
     pub(crate) any: bool,
     /// The fields of the profile it withheld, in order, or the picture of a
     /// page that it withheld alone.
@@ -215,7 +240,7 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist, not_followed, matched, untold
+                suspension_end_staff, terrorist, not_followed, matched, untold, topic
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -263,6 +288,10 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         _ if delist_media || terrorist => return Err(inconsistent()),
         (Some(Outcome::Removed), Some(Ground::Guideline), None, Some(rule)) => {
             Ruling::Removed(Basis::Guideline(rule), sanction)
+        }
+        (Some(Outcome::TopicRemoved), Some(Ground::Guideline), None, Some(rule)) => {
+            let topic: Option<String> = row.try_get("topic")?;
+            Ruling::TopicRemoved(rule, topic.ok_or_else(inconsistent)?)
         }
         (Some(Outcome::AppealUpheld), None, None, None) => Ruling::AppealUpheld,
         (Some(Outcome::AppealRejected), None, None, None) => Ruling::AppealRejected,
@@ -426,6 +455,27 @@ impl Restrictions<'_> {
         })
     }
 
+    /// Takes `topic` off the post that `content` is. Returns whom to tell, or
+    /// `None` when the post does not have it. Locks as [`Self::withhold`].
+    async fn take_topic(
+        &self,
+        conn: &mut PgConnection,
+        content: &Content,
+        topic: &str,
+    ) -> Result<Option<Withheld>, Failure> {
+        let Named::Post(id) = &content.named else {
+            return Err(Failure::invalid_decision(
+                "/outcome",
+                "Only a post has a topic to take off.",
+            ));
+        };
+        if !self.posts.take_topic(conn, id, topic).await? {
+            return Ok(None);
+        }
+        let told = self.published(conn, true, content.author).await?;
+        Ok(Some(Withheld { any: false, ..told }))
+    }
+
     /// Withholds the picture the case of `content` is about, if `page` still
     /// has it.
     pub(super) async fn withhold_picture(
@@ -559,12 +609,14 @@ impl Restrictions<'_> {
     }
 }
 
-/// Decides the case `case_id` for `caller`: for a removal withholds the
+/// Decides the case `case_id` for `caller`: takes a topic off a post, see
+/// [`Restrictions::take_topic`], and refuses one that the post does not have
+/// any more, so that nobody loses a topic no moderator saw; for a removal withholds the
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
 /// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`], [`PictureRemoved`] or
-/// [`RequestRemoved`] for a removal that withheld the content, and
+/// [`RequestRemoved`] for a removal that withheld the content or [`PostTopicRemoved`], and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
@@ -611,6 +663,7 @@ pub(crate) async fn decide(
         return Ok(Written::Existing(earlier));
     }
     refuse_match(!known.is_empty(), &content, decision)?;
+    let mut topic_gone = false;
     let withheld = match (&decision.ruling, &content.named) {
         (Ruling::Removed(..), _) => {
             if !known.is_empty()
@@ -620,6 +673,11 @@ pub(crate) async fn decide(
             }
             with.withhold(&mut tx, &content, &decision.fields, case_id)
                 .await?
+        }
+        (Ruling::TopicRemoved(_, topic), _) => {
+            let taken = with.take_topic(&mut tx, &content, topic).await?;
+            topic_gone = taken.is_none();
+            taken.unwrap_or_default()
         }
         (Ruling::NoAction(_), _) => {
             if !known.is_empty() {
@@ -676,6 +734,13 @@ pub(crate) async fn decide(
     // An order that joins the case has its row first, or finds it closed.
     if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
         return Err(Failure::invalid_decision(pointer, detail));
+    }
+    // Only now, since a repeat finds the topic gone too.
+    if topic_gone {
+        return Err(Failure::invalid_decision(
+            "/topic",
+            "The post does not have this topic, or it is deleted or withheld. Read it again.",
+        ));
     }
     mark(&mut tx, case_id, unfounded).await?;
     if let Ruling::Removed(..) = decision.ruling {
@@ -939,8 +1004,8 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     if !appeal_case && appeal_outcome {
         return Err(Failure::invalid_decision(
             "/outcome",
-            "A report case takes no_action or removed, not the outcomes of an \
-             appeal case.",
+            "A report case takes no_action, removed or topic_removed, not the \
+             outcomes of an appeal case.",
         ));
     }
     Ok(())
@@ -1015,6 +1080,7 @@ pub(super) fn refuse_fields(
 /// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`],
 /// [`ProjectRemoved`] or, for its picture alone, [`PictureRemoved`] for each
 /// account it tells of a page it withheld,
+/// [`PostTopicRemoved`] for one that took a topic off a post,
 /// and [`ReportDecided`] for each report that still names its reporter. Keeps
 /// what a removal as terrorist content removes, see [`preserve`].
 /// Returns when the hub recorded it: the latest of the database's clock, the
@@ -1042,11 +1108,11 @@ pub(super) async fn record_decision(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed, owners, terrorist, not_followed, matched)
+              withheld_fields, closed, owners, terrorist, not_followed, matched, topic)
          VALUES ($1, $2, $3, $4, $5, $6,
                  (SELECT started_by FROM moderation.cases WHERE case_id = $1), false, $7, $8,
                  greatest($15, $16, floor(extract(epoch FROM now()))::bigint), $9, $10, $11,
-                 $12, $13, $14, $17, $18, $19, $20)
+                 $12, $13, $14, $17, $18, $19, $20, $21)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -1069,6 +1135,7 @@ pub(super) async fn record_decision(
     .bind(decision.ruling.terrorist())
     .bind(decision.ruling.not_followed().map(NotFollowed::as_str))
     .bind(decision.matched)
+    .bind(decision.ruling.topic())
     .fetch_one(&mut **tx)
     .await?;
     if decision.ruling.terrorist() || decision.matched == Some(true) {
@@ -1086,6 +1153,13 @@ pub(super) async fn record_decision(
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
     let delists = decision.ruling.delists_media();
     let published = match (withheld.any, &content.named, account) {
+        (false, _, Some(account)) if decision.ruling.topic().is_some() => {
+            let event = PostTopicRemoved {
+                case_id: hex(&case_id),
+                account,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
         (false, _, _)
         | (true, Named::Comment { .. } | Named::Profile(_) | Named::Request { .. }, None) => Ok(()),
         // The author reads nothing of it yet, see [`super::tell`].

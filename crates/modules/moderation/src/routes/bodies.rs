@@ -373,6 +373,10 @@ pub struct CasePost {
     pub author: Option<String>,
     /// What moderation decisions left of the post.
     pub state: CasePostState,
+    /// The topic its author gave it, which `topic_removed` can take off.
+    /// Absent for a post without one, deleted or withheld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     /// The post envelope in base64url without padding, null when gone.
     pub post: Option<String>,
     /// The publication record in base64url without padding, null when gone.
@@ -899,8 +903,9 @@ pub struct ComplaintReceived {
 pub struct NewDecision {
     /// What the moderator decides.
     pub outcome: Outcome,
-    /// For `removed` only, and then required: whether the content is
-    /// illegal or breaks the guideline.
+    /// For `removed` and `topic_removed` only, and then required: whether the
+    /// content is illegal or breaks the guideline. A topic only breaks the
+    /// guideline.
     #[serde(default)]
     pub ground: Option<Ground>,
     /// For the ground `illegal` only, and then required: the law the
@@ -955,6 +960,10 @@ pub struct NewDecision {
     /// removes that alone, or nothing for the whole page.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
+    /// For `topic_removed` only, and then required: the topic to take off, as
+    /// the case shows it. Refused if the post has another one by now.
+    #[serde(default)]
+    pub topic: Option<String>,
     /// For `no_action` only: the reports that are manifestly unfounded, by
     /// report id, 32 lowercase hex digits, each with what follows for its
     /// reporter, of the `measures` its `reporter_record` offers.
@@ -1011,6 +1020,9 @@ pub struct DecisionView {
     /// words or the picture of. Absent when it withheld none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld_fields: Vec<ProfileField>,
+    /// For `topic_removed`, the topic. Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     /// The moderator's explanation.
     pub explanation: String,
     /// What started the case.
@@ -1118,6 +1130,10 @@ pub struct Statement {
     /// about that alone, also when it withheld nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld_fields: Vec<ProfileField>,
+    /// For `topic_removed`, the topic the decision took off the post, which
+    /// stays. Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     /// What was decided.
     pub outcome: Outcome,
     /// How far the decision reaches.
@@ -1307,7 +1323,7 @@ pub struct OwnReportDecision {
     /// What was decided.
     pub outcome: Outcome,
     /// For `removed`, whether the post was removed as illegal or as
-    /// against the guideline; otherwise null.
+    /// against the guideline, and `guideline` for `topic_removed`; otherwise null.
     pub ground: Option<Ground>,
     /// Whether automated means decided. Always false: a person decides.
     pub automated: bool,

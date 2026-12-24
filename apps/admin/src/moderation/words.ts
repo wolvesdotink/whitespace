@@ -551,6 +551,8 @@ export type Shown =
   | {
       readonly kind: "post";
       readonly read: PostRead | null;
+      /** The topic a decision can take off it, for a post with one. */
+      readonly topic?: string | undefined;
       readonly seen: number;
       readonly played: number;
     }
@@ -574,7 +576,8 @@ export function reversedOf(view: CaseView): boolean {
  * What a decision did beyond what the moderator gave, on content of
  * `kind`: whether its pictures are those that a list knows, and until when at
  * the latest the author reads nothing of it; for no action, that a complaint reversed it with a removal
- * (`reversed`), and why an order was not followed; for a removal, that it withholds the content, or that a
+ * (`reversed`), and why an order was not followed; for a topic taken off,
+ * which, and that the post stays or that a complaint reversed it; for a removal, that it withholds the content, or that a
  * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
@@ -599,6 +602,10 @@ export function decisionNotes(
     if (reason !== null)
       notes.push(["case.not_followed", { reason: word(t, "not_followed", reason) }]);
     return notes;
+  }
+  if (outcome === "topic_removed") {
+    const id = reversed ? "case.topic_reversed" : "case.topic_removed";
+    return [[id, { topic: decision.topic ?? "" }]];
   }
   if (outcome !== "removed") return [];
   const basis = decision.account_closed ?? null;

@@ -250,6 +250,29 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             Some("/rule"),
         ),
         (
+            "a topic of illegal content",
+            with(json!({"outcome": "topic_removed", "topic": "music"})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/rule"),
+        ),
+        (
+            "no topic",
+            with(
+                json!({"outcome": "topic_removed", "ground": "guideline", "law": null, "rule": "spam"}),
+            ),
+            invalid,
+            Some("invalid_decision"),
+            Some("/topic"),
+        ),
+        (
+            "removal with a topic",
+            with(json!({"topic": "music"})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/topic"),
+        ),
+        (
             "delist_media not a boolean",
             with(json!({"delist_media": "yes"})),
             StatusCode::BAD_REQUEST,

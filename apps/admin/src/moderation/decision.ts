@@ -234,11 +234,24 @@ export function explanationFits(text: string): boolean {
   return fits(text, EXPLANATION_MAX) && !CONTROL_BUT_LINES.test(text);
 }
 
-/** The outcomes the form offers for a case that `startedBy` started, or none for an unknown kind. */
-export function caseOutcomesFor(startedBy: string, kind: string | null = null): readonly Outcome[] {
+/**
+ * The outcomes the form offers for a case that `startedBy` started, or none
+ * for an unknown kind; `topic` says that the decision can take one off.
+ */
+export function caseOutcomesFor(
+  startedBy: string,
+  kind: string | null = null,
+  topic = false,
+): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
-  if (["report", "order", "scan"].includes(startedBy)) return REPORT_OUTCOMES;
+  if (["report", "order", "scan"].includes(startedBy))
+    return topic ? [...REPORT_OUTCOMES, "topic_removed"] : REPORT_OUTCOMES;
   return [];
+}
+
+/** The topic of `content` that a decision can take off, or `null` for a post without one and for anything else. */
+export function topicOf(content: Shown): string | null {
+  return content.kind === "post" ? (content.topic ?? null) : null;
 }
 
 /**
@@ -315,6 +328,7 @@ export function outcomeHintOf(
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
+  if (outcome === "topic_removed") return t("decide.outcome_topic_removed_hint");
   if (outcome !== "removed" || chosen === "no_action") return null;
   if (content.kind === "profile") {
     const { shown } = content;
@@ -481,6 +495,11 @@ export function bodyOf(
   }
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
+  if (outcome === "topic_removed") {
+    // The guidelines name no rule of their own for a topic: the explanation says why.
+    const topic = topicOf(content);
+    return { ok: true, body: { outcome, topic, ground: "guideline", rule: "other", explanation } };
+  }
   const about = known ? { known_images: [...draft.known] } : {};
   if (outcome !== "removed") {
     const why = { ...about, ...(refuses && { not_followed: draft.notFollowed }) };
@@ -544,7 +563,7 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
   const of = removedKind(kind, body.fields);
   const decision =
     body.outcome !== "removed"
-      ? t(`decide.question_${body.outcome}`, { kind })
+      ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "" })
       : body.ground === "guideline"
         ? t("decide.question_guideline", { kind: of, rule: t(`category.${body.rule ?? "other"}`) })
         : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
@@ -639,7 +658,13 @@ export function fieldAt(pointer: string | null, prefix = ""): Field | null {
 }
 
 /** Where the hub refuses a decision that leaves an order of an authority unanswered. */
-const ORDERED = new Set<string | null>(["/not_followed", "/ground", "/terrorist", "/delist_media"]);
+const ORDERED = new Set<string | null>([
+  "/outcome",
+  "/not_followed",
+  "/ground",
+  "/terrorist",
+  "/delist_media",
+]);
 
 /** What the hub's answer to a case's decision means. `case_closed` is a decision made first. */
 export function sentOf(error: ApiError): Sent<Field> {
@@ -662,6 +687,8 @@ export function sentOf(error: ApiError): Sent<Field> {
     // The form keeps these rules of every order it shows, so another joined the case.
     if (ORDERED.has(pointer))
       return { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true };
+    if (pointer === "/topic")
+      return { kind: "refused", refusal: "decide.topic_changed", certain: true };
     const field = fieldAt(pointer);
     return field === null ? null : { kind: "field", field };
   });

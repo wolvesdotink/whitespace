@@ -70,6 +70,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [],
   ],
   [
+    "a topic taken off a post",
+    { kind: "topic_removed", case_id: CASE },
+    "notifications.topicRemoved",
+    ["/decisions"],
+  ],
+  [
     "a removal with a member it does not know",
     { kind: "post_removed", case_id: CASE, post_id: "p" },
     "notifications.unknown",
@@ -451,6 +457,7 @@ it("says what was decided on a complaint about a decision or a report, or only t
 
 it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["a removed post", "post_removed", { case_id: CASE }, /^Whitespace removed a post/, [DECISIONS]],
+  ["a topic", "topic_removed", { case_id: CASE }, /took the topic off a post/, [DECISIONS]],
   ["a removed story", "story_removed", { case_id: CASE }, /removed a story/, [DECISIONS]],
   ["its removed page", "organisation_removed", { case_id: CASE }, /page of the org/, [DECISIONS]],
   ["a removed project", "project_removed", { case_id: CASE }, /page of a project/, [DECISIONS]],

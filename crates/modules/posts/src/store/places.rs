@@ -412,7 +412,8 @@ pub(crate) async fn place(
 /// # Errors
 ///
 /// `post_not_found` unless the account is the author of a post that is neither
-/// deleted nor removed.
+/// deleted nor removed. `topic_removed` for a topic that a moderator took off
+/// it, see [`take_topic`].
 pub(crate) async fn set_topic(
     state: &AppState,
     signed: &SignedRequest,
@@ -423,22 +424,64 @@ pub(crate) async fn set_topic(
     lock_post(&mut tx, post_id).await?;
     let author = acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
     lock_standing(state, &mut tx, &signed.caller().account()).await?;
-    let set = sqlx::query(
+    let removed: Option<bool> = sqlx::query_scalar(
         "UPDATE posts.posts SET topic = $3
-         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL",
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL
+         RETURNING coalesce($3 = ANY(topics_removed), false)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&author.as_bytes()[..])
     .bind(topic.map(Topic::as_str))
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if set.rows_affected() == 0 {
-        return Err(Failure::refuse(
+    match removed {
+        None => Err(Failure::refuse(
             Code::PostNotFound,
             "No post of this account has this id.",
-        ));
+        )),
+        Some(true) => Err(Failure::refuse(
+            Code::TopicRemoved,
+            "A moderator took this topic off the post. Give it another one, or contest the \
+             decision.",
+        )),
+        Some(false) => Ok(tx.commit().await?),
     }
-    tx.commit().await?;
+}
+
+/// Takes `topic` off the post, see [`ws_core::PublishedPosts::take_topic`].
+pub(crate) async fn take_topic(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    topic: &str,
+) -> Result<bool, Failure> {
+    lock_post(conn, post_id).await?;
+    let taken = sqlx::query(
+        "UPDATE posts.posts SET topic = NULL, topics_removed = topics_removed || topic
+         WHERE post_id = $1 AND topic = $2 AND NOT deleted AND NOT kept AND withheld_by IS NULL",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(topic)
+    .execute(conn)
+    .await?;
+    Ok(taken.rows_affected() > 0)
+}
+
+/// Undoes [`take_topic`], see [`ws_core::PublishedPosts::give_topic`].
+pub(crate) async fn give_topic(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    topic: &str,
+) -> Result<(), Failure> {
+    lock_post(conn, post_id).await?;
+    sqlx::query(
+        "UPDATE posts.posts
+         SET topic = coalesce(topic, $2), topics_removed = array_remove(topics_removed, $2)
+         WHERE post_id = $1 AND NOT deleted AND $2 = ANY(topics_removed)",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(topic)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 

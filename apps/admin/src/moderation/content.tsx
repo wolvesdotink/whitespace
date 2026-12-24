@@ -214,6 +214,7 @@ interface Playing {
 export function ReportedPost({
   post,
   state,
+  topic,
   outdated = false,
   frames,
   playing,
@@ -223,6 +224,7 @@ export function ReportedPost({
 }: {
   post: PostRead | null;
   state: string | null;
+  topic?: string | undefined;
   outdated?: boolean;
   frames: ImageFrames;
   /** What plays its videos and recordings. Without it they count as parts not shown. */
@@ -264,6 +266,7 @@ export function ReportedPost({
         {post?.kind === "verified" && state !== null && !outdated && (
           <Text>{t("case.post_state", { state })}</Text>
         )}
+        {topic !== undefined && !outdated && <Text>{t("case.topic", { topic })}</Text>}
         {/* Said both ways: a missing label can be what the report is about. */}
         {post?.kind === "verified" && (
           <Text>

@@ -198,6 +198,7 @@ impl PublishedStories for StoryRecords {
                     (false, true) => StoryStanding::Withheld,
                     (false, false) => StoryStanding::Live,
                 },
+                topic: None,
                 media_key_id: media_key_of(&record)?,
                 envelope,
                 record,

@@ -376,6 +376,11 @@ impl Module for Posts {
                 "the list of highlights",
                 include_str!("../migrations/0019_highlights_index.sql"),
             ),
+            Migration::new(
+                20,
+                "the topics moderators took off",
+                include_str!("../migrations/0020_topics_removed.sql"),
+            ),
         ]
     }
 
@@ -652,6 +657,32 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::lift(tx, post_id, case_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn take_topic<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        topic: &'a str,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::take_topic(conn, post_id, topic)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn give_topic<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        topic: &'a str,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::give_topic(conn, post_id, topic)
                 .await
                 .map_err(lookup_error)
         })

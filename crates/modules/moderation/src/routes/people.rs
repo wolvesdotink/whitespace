@@ -209,6 +209,7 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
             | Named::Profile(_)
             | Named::Request { .. } => decided.withheld.fields,
         },
+        topic: decided.decision.ruling.topic().map(str::to_owned),
         outcome,
         reach: decided.reach,
         ends_at: decided.ends_at,
@@ -434,6 +435,7 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
     match verdict {
         Verdict::NoAction => (Outcome::NoAction, None),
         Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
+        Verdict::TopicRemoved(ground) => (Outcome::TopicRemoved, Some(ground)),
     }
 }
 
@@ -445,7 +447,7 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
 /// the comment and the post it stands under, the story, the account whose
 /// profile it named, or the organisation, the reports of each kind but posts in a list of their own,
 /// and the decision of its case once a moderator decided it: when, no
-/// action or removed, for a removal whether as illegal or as against the
+/// action, removed or only its topic taken off, for a removal whether as illegal or as against the
 /// guideline, that a person decided, and whether the platform takes a
 /// complaint about it. It never names the author of a post, a comment or a
 /// story, the words a profile or an organisation had, another report

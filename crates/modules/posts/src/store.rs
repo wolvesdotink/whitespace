@@ -333,8 +333,8 @@ pub(crate) mod views;
 
 pub(crate) use explore::{draw_explore, explore_page};
 pub(crate) use places::{
-    Audience, Places, author_left, closed_to, detach, leave_project, place, private_project,
-    require_open, set_topic,
+    Audience, Places, author_left, closed_to, detach, give_topic, leave_project, place,
+    private_project, require_open, set_topic, take_topic,
 };
 pub(crate) use search::{Place, index, search_page};
 
@@ -1254,7 +1254,8 @@ pub(crate) async fn delete_row(
              media_key_id = NULL, request_body = NULL, manifest_id = NULL, words = NULL,
              withheld_by = NULL, delete_on_lift = false, kept = false,
              organisation = NULL, project = NULL, placed_with = NULL, highlight = false,
-             topic = NULL
+             topic = NULL,
+             topics_removed = '{}'
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -2245,13 +2246,14 @@ pub(crate) async fn held(
 ) -> Result<Option<HeldPost>, Failure> {
     let row: Option<HeldRow> = sqlx::query_as(
         "SELECT withheld_by IS NOT NULL, delete_on_lift, kept, envelope, record, signer_key_id,
-                media_key_id, manifest_id
+                media_key_id, manifest_id, CASE WHEN withheld_by IS NULL AND NOT kept THEN topic END
          FROM posts.posts WHERE post_id = $1 AND NOT deleted",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((withheld, deleted, kept, envelope, record, signer, media_key, manifest)) = row else {
+    let Some((withheld, deleted, kept, envelope, record, signer, media_key, manifest, topic)) = row
+    else {
         return Ok(None);
     };
     let manifest = match manifest.as_deref().map(text::post_id_from_db).transpose()? {
@@ -2265,6 +2267,7 @@ pub(crate) async fn held(
             (true, false) => PostStanding::Withheld,
             (false, _) => PostStanding::Published,
         },
+        topic,
         envelope,
         record,
         signer_key_id: text::key_id_from_db(&signer)?,
@@ -2275,7 +2278,8 @@ pub(crate) async fn held(
 
 /// A row of a post that is not deleted: whether a decision withholds it and
 /// whether its author deleted it since, whether only a case keeps it, its
-/// envelope, record, signer, media key and manifest id.
+/// envelope, record, signer, media key and manifest id, and the topic a decision
+/// can take off it.
 type HeldRow = (
     bool,
     bool,
@@ -2285,6 +2289,7 @@ type HeldRow = (
     Vec<u8>,
     Vec<u8>,
     Option<Vec<u8>>,
+    Option<String>,
 );
 
 /// Withholds the post `post_id` for the decision of the case `case_id`,

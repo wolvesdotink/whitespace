@@ -123,6 +123,17 @@ describe("the sentences of a report", () => {
       OF_COMMENT,
     ],
     [
+      "of a post that stays without its topic",
+      decided({ outcome: "topic_removed", ground: "guideline" }),
+      [
+        "Whitespace took the topic off the post on January 15, 2027. The post itself stays.",
+        "The decision says the topic of the post breaks the platform's guidelines.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
       "of a comment, removed as illegal",
       decided({ outcome: "removed", ground: "illegal" }),
       [

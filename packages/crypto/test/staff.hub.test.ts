@@ -104,7 +104,7 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
   );
   const published = await author.client.put("/posts/{post_id}", {
     path: { post_id: post.postIdText },
-    body: post.body,
+    body: { ...post.body, topic: "music" },
   });
   if (!published.ok) throw new Error(published.error.message);
   const reporter = await account();
@@ -162,10 +162,8 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
     });
   const shown = await readAs(content.author);
   if (shown.read.kind !== "verified") throw new Error(`the post read as ${shown.read.kind}`);
-  expect([shown.state, shown.read.post.blocks.map((block) => block.text)]).toEqual([
-    "published",
-    ["A post to report."],
-  ]);
+  const text = shown.read.post.blocks.map((block) => block.text);
+  expect([shown.state, shown.topic, text]).toEqual(["published", "music", ["A post to report."]]);
   // The hub's refusal of an image is an answer with its status.
   expect((await owners.caseImage(caseId, post.postIdText)).status).toBe(404);
   // The same answer, read for a case that names another author, shows no post.

@@ -1013,6 +1013,34 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
 
+    /// Takes `topic` off `post_id` for a moderation decision, on the caller's
+    /// transaction. Until [`give_topic`](Self::give_topic) its author can give
+    /// the post any other topic or none, but not this one. Returns whether it
+    /// did: false, and nothing changes, when the post does not have this topic,
+    /// is deleted or a removal withholds it. Locks as
+    /// [`withhold`](Self::withhold).
+    fn take_topic<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _topic: &'a str,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Undoes [`take_topic`](Self::take_topic) once a moderator reversed the
+    /// decision: the author can choose `topic` again, and the post has it unless
+    /// it has another by now. A second call changes nothing for a post whose
+    /// topic stayed as it is. Locks as [`withhold`](Self::withhold).
+    fn give_topic<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _topic: &'a str,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// `post_id` as the hub holds it now, with its manifest from
     /// `manifests`, for a moderator who reads the case that names it, or
     /// `None` when its author or the account deletion removed it. Answers a
@@ -1454,6 +1482,9 @@ pub type HeldStory = HeldContent<StoryStanding>;
 pub struct HeldContent<S> {
     /// Whether the hub serves it now.
     pub standing: S,
+    /// The topic that a decision can take off it. `None` for a story, and for a
+    /// post without one, deleted or withheld.
+    pub topic: Option<String>,
     /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.

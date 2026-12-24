@@ -319,6 +319,19 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
                 "A decision of no action names no ground, law or rule.",
             ));
         }
+        (Outcome::TopicRemoved, Some(Ground::Guideline), None, Some(rule)) => {
+            let topic = body.topic.clone().filter(|topic| one_line(topic, 100));
+            let topic = topic.ok_or_else(|| {
+                Failure::invalid_decision("/topic", "Name the topic that the post has.")
+            })?;
+            Ruling::TopicRemoved(rule, topic)
+        }
+        (Outcome::TopicRemoved, ..) => {
+            return Err(Failure::invalid_decision(
+                "/rule",
+                "Taking a topic off names the ground guideline, a rule and no law.",
+            ));
+        }
         (Outcome::Removed, None, ..) => {
             return Err(Failure::invalid_decision(
                 "/ground",
@@ -393,6 +406,12 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only a removal suspends an author or closes their account.",
         ));
     }
+    if body.topic.as_deref() != ruling.topic() {
+        return Err(Failure::invalid_decision(
+            "/topic",
+            "Only topic_removed names a topic.",
+        ));
+    }
     if body.not_followed != ruling.not_followed() {
         return Err(Failure::invalid_decision(
             "/not_followed",
@@ -424,6 +443,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         suspend_until: None,
         close_account: None,
         fields: body.fields,
+        topic: None,
         unfounded: BTreeMap::new(),
         not_followed: None,
         matched: None,

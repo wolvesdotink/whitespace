@@ -73,6 +73,10 @@ The handler `notifications.notify_picture_removed` writes it.
 
 The handler `notifications.notify_request_removed` writes it.
 
+- `topic_removed`, with `case_id`: a moderator's decision took the topic off one of the account's posts, which stays. The statement is under `statements`. A kind of its own, not `post_removed`, whose event hides the post.
+
+The handler `notifications.notify_topic_removed` writes it.
+
 - `account_suspended`, with `case_id`: a moderator's decision suspended the account for a time. The client leads the person to the statement with this case id at `GET /moderation/statements`, which says until when, why and how to contest it. The notification names none of these.
 
 - `account_closed`, with `case_id`: a moderator's decision closed the account for good. The client leads to the statement in the same way.

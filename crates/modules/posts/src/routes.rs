@@ -2072,6 +2072,13 @@ async fn put_post_pages(
             content_type = "application/problem+json",
         ),
         (
+            status = 409,
+            description = "`topic_removed`: a moderator took this topic off the post, and the \
+                           decision stands. Any other topic, or none, is taken.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 410,
             description = "`account_deleted`: the hub deleted the caller's account.",
             body = Problem,

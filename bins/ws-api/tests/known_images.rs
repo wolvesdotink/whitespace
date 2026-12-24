@@ -291,6 +291,13 @@ async fn who_published_a_known_picture_reads_nothing_of_its_removal_until_an_own
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
         assert_eq!(refused["pointer"], "/matched", "{refused}");
     }
+    // Nor does taking its topic off show the post again.
+    let topic = json!({"outcome": "topic_removed", "topic": "music", "ground": "guideline",
+                       "rule": "other", "explanation": "It is no music."});
+    let topic = Some(about(&photo, topic));
+    let (status, refused) = site.try_staff("POST", &path, topic).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["pointer"], "/topic", "{refused}");
     let mut removal = about(&photo, illegal(true));
     removal["close_account"] = json!("grave");
     let decided = site.decide(&case, removal).await;

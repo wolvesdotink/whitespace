@@ -15,7 +15,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 403, 404, 410, 413 |
 | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows, or with `organisation` one in the voice of an organisation, for its owners and admins | 204, 400, 401, 404, 409, 410, 413 |
 | `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins. With `organisation`, for the owners and admins of an organisation that is owner or admin of the project | 204, 400, 401, 404, 410, 413 |
-| `PUT /posts/{post_id}/topic` | yes | Says what a post of the caller is about, or with `organisation` one in the voice of an organisation, for its editors, admins and owners | 204, 400, 401, 404, 410, 413 |
+| `PUT /posts/{post_id}/topic` | yes | Says what a post of the caller is about, or with `organisation` one in the voice of an organisation, for its editors, admins and owners | 204, 400, 401, 404, 409, 410, 413 |
 | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, newest first, in pages | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
@@ -88,6 +88,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `page_not_found` | 404 | No organisation or project with this id takes from the caller what they ask: they are no member of one they attach a post to, or neither owner nor admin of one they take it off, or the project is archived. The same for every page while the hub has not opened attaching |
 | `page_not_public` | 409 | The post names an organisation the caller may publish for, or the caller attaches it to one they are a member of, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
+| `topic_removed` | 409 | A moderator took this topic off the post, and the decision stands |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
 | `hub_key_unusable` | 503 | `hub_key_unusable` covers signing or directory configuration failures and media keys the hub cannot supply for verification |
 | `busy` | 503 | `busy` covers the directory's work limit or three unsuccessful post eligibility checks and carries `Retry-After: 1` |
@@ -389,6 +390,8 @@ A post has at most one topic of a fixed list, `Topic` in `src/ordering.rs`, or n
 
 No signature of the post covers the topic, so a reader takes the hub's word for it. The hub could name another one, or none. It keeps the first choice with the publication request, and no request for a later one.
 
+A moderator's decision can take a topic off a post that it does not fit, with `PublishedPosts::take_topic` on the transaction of the decision. The post stays as it is. `topics_removed` keeps the word, so that nobody gives the post the same topic again while the decision stands, and `PublishedPosts::give_topic` ends that on a reversal. A post that was deleted and is signed anew starts without the refusal. The current sample of explore keeps the post in its place until the next one is drawn, an hour or less.
+
 `GET /posts/by-topic/{topic}` lists the posts of a topic, `newest_first`, for the same readers as explore: a post in a private project is in no topic's list until the project is public. No answer says how many posts a topic has.
 
 ## Search
@@ -473,6 +476,7 @@ These are the choices of the first version. The project owner may change any of 
 | Topics (owner decision) | One of twelve, in the code | Free words: nobody finds them again, and each is a text to moderate. Several for a post: it would take several places |
 | Who says the topic (owner decision) | The author, beside the post, at any time. The hub vouches for it | A field of the signed post: a new version of the format in every client, and whoever mistook the topic would have to post again |
 | The topic of an organisation's post (owner decision) | Its editors change it, who also publish and delete there | Owners and admins alone, who say where a post shows: a topic puts it on nobody's page |
+| The topic a moderator took off | Refused for this post, any other one is free | Allowing it: the author undoes the decision with one tap, and a statement of reasons would describe a restriction that is gone. Refusing every topic: more than the decision found wrong |
 | Explore: posts without a topic (owner decision) | They share the places that the large topics leave, one in 13 at least | Places by their number: topics would no longer be drawn equally |
 | Explore: a topic with few posts | No place of its own below ten posts | A place for every topic: its two posts would stand first in every sample of the day. Remembering what earlier samples showed: more state for the same end |
 | Explore: drawn once per period | The hub draws the sample once per period, an hour or less, with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
@@ -565,7 +569,6 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 ## Not here yet
 
 - Places in explore, and a filter by topic in the search.
-- A moderator who takes a wrong topic off a post: it needs a route for staff, an entry in the staff log and a statement to the author. Until then they can only remove the post, which a wrong topic alone does not justify.
 - Editorial collections in explore.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.

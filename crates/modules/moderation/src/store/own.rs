@@ -156,7 +156,7 @@ async fn listed(
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
-                d.matched, d.untold,
+                d.matched, d.untold, d.topic,
                 (SELECT coalesce(d.told_at, d.decided_at) + $7 FROM moderation.preserved p
                  WHERE p.case_id = d.case_id
                    AND coalesce(d.told_at, d.decided_at) + $7 > extract(epoch FROM now()))
@@ -165,7 +165,8 @@ async fn listed(
          WHERE (c.author = $1 OR c.organisation = ANY($5) OR c.project = ANY($5))
            AND NOT d.untold
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                OR d.fields <> '{}' OR d.terrorist OR c.started_by = 'appeal')
+                OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist
+                OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
            AND ($6::bytea[] IS NULL OR c.content_id = ANY($6))
          ORDER BY d.decided_at DESC, d.case_id DESC
@@ -341,6 +342,8 @@ pub(crate) enum Verdict {
     /// The moderator decided that the content is removed, on this
     /// ground, also when it was gone before the decision.
     Removed(Ground),
+    /// The post stays and lost its topic, on this ground.
+    TopicRemoved(Ground),
 }
 
 impl Verdict {
@@ -353,6 +356,7 @@ impl Verdict {
         match (Outcome::parse(outcome), ground) {
             (Some(Outcome::NoAction), None) => Ok(Self::NoAction),
             (Some(Outcome::Removed), Some(ground)) => Ok(Self::Removed(ground)),
+            (Some(Outcome::TopicRemoved), Some(ground)) => Ok(Self::TopicRemoved(ground)),
             _ => Err(inconsistent()),
         }
     }
