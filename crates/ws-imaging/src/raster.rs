@@ -117,7 +117,7 @@ pub(crate) struct Working {
 /// position lies inside its frame and every box inside the working image.
 const UNREACHABLE: &str = "the image could not be scaled";
 
-fn unreachable() -> DeriveError {
+pub(crate) fn unreachable() -> DeriveError {
     DeriveError::Preview(UNREACHABLE.into())
 }
 

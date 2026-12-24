@@ -1,6 +1,6 @@
 # 0010: known images of child abuse are found before anybody sees them
 
-Status: proposed, 23 December 2026. Nothing is built. The reading of the law is ours, no lawyer checked it.
+Status: proposed, 23 December 2026. The fingerprint is built, in `crates/ws-imaging`; nothing asks a list. The reading of the law is ours, no lawyer checked it.
 
 The plan says that the hub scans media at publish time (line 418) and that a hit of the scan is a case (line 461). Today the scan reads whether a file is safe to open, not what it shows. This page proposes what looks at the picture, and what the owner has to do for it.
 

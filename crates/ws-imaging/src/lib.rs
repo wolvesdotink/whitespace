@@ -37,6 +37,11 @@
 //! A lossy WebP of the image as shown, at most 128 pixels on its longer
 //! side, with no metadata. See the crate README for the reasons.
 //!
+//! # Fingerprints
+//!
+//! The PDQ hash of the image as shown, by which a list of known pictures
+//! finds it again. They leave the crate with derive and mean nothing here.
+//!
 //! # Smaller versions
 //!
 //! [`MediaProcessor::renditions`] makes a JPEG of 1440 and one of 720 pixels
@@ -81,6 +86,7 @@ mod icc;
 mod info;
 mod jpeg;
 mod limits;
+mod pdq;
 mod png;
 mod raster;
 #[cfg(test)]
@@ -128,6 +134,11 @@ pub struct Derived {
     pub hints: DisplayHints,
     /// The small preview for the feed.
     pub preview: Preview,
+    /// What a list of known pictures is asked with, see "Fingerprints" in the
+    /// crate README: at most two, and none for a picture too flat or too narrow
+    /// to compare. Each is a PDQ hash, its first byte the first two digits of
+    /// the hash as PDQ writes it.
+    pub fingerprints: Vec<[u8; 32]>,
 }
 
 /// A small preview of the image, as shown, with no metadata.
@@ -167,7 +178,7 @@ pub trait MediaProcessor: Send + Sync {
     fn inspect(&self, bytes: &[u8], declared: ImageType) -> Result<ImageInfo, Refusal>;
 
     /// Does what [`inspect`](MediaProcessor::inspect) does and derives the
-    /// display hints and the preview from the first frame.
+    /// display hints, the preview and the fingerprints from the first frame.
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
 
     /// Does what [`inspect`](MediaProcessor::inspect) does with a JPEG and
@@ -230,18 +241,23 @@ impl RustProcessor {
     }
 }
 
+/// The first frame, small and with its fingerprints.
+type Seen = (Working, Vec<[u8; 32]>);
+
 impl MediaProcessor for RustProcessor {
     fn inspect(&self, bytes: &[u8], declared: ImageType) -> Result<ImageInfo, Refusal> {
         self.run(bytes, declared, &mut |_, _| {})
     }
 
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError> {
-        let mut working: Option<Result<Working, DeriveError>> = None;
+        let mut seen: Option<Result<Seen, DeriveError>> = None;
         let info = self.run(bytes, declared, &mut |frame, orientation| {
-            working = Some(raster::downscale(frame, orientation, PREVIEW_MAX_SIDE));
+            let small = raster::downscale(frame, orientation, PREVIEW_MAX_SIDE);
+            seen =
+                Some(small.and_then(|small| Ok((small, pdq::fingerprints(frame, orientation)?))));
         })?;
-        let working =
-            working.ok_or_else(|| DeriveError::Preview("no frame was decoded".into()))??;
+        let (working, fingerprints) =
+            seen.ok_or_else(|| DeriveError::Preview("no frame was decoded".into()))??;
         let (width, height) = info.display_size();
         let (dominant_colour, luminance) = hints::colour_and_luminance(&working)?;
         let flat = raster::flatten(&working, dominant_colour);
@@ -258,6 +274,7 @@ impl MediaProcessor for RustProcessor {
                 luminance,
             },
             preview,
+            fingerprints,
         })
     }
 
