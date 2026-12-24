@@ -57,10 +57,11 @@ export type IconSize = keyof typeof iconSize;
 /** The stroke width of icons at their drawn size. */
 export const strokeWidth = 2;
 
-/** Avatar sizes. `story` is the rounded square in the story row. */
+/** Avatar sizes. `story` is the rounded square in the story row, `page` heads a page. */
 export const avatarSize = {
   small: 32,
   story: 56,
+  page: 88,
 } as const;
 
 export type AvatarSize = keyof typeof avatarSize;

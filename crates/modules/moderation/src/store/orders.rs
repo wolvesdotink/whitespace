@@ -195,20 +195,19 @@ async fn case_of(
         .bind(id)
         .fetch_all(&mut **tx)
         .await?;
-    // The first of several is the one that withholds the content. A profile
-    // hides nothing but a field unless its handle is withheld.
+    // The first of several is the one that withholds the content. A removal
+    // that names fields hides nothing else, unless it is the handle.
     let stands: Option<(Vec<u8>, i64, bool)> = sqlx::query_as(
         "SELECT d.case_id, d.decided_at,
                 EXISTS (SELECT FROM moderation.preserved p WHERE p.case_id = d.case_id)
          FROM moderation.decisions d
          WHERE d.case_id = ANY($1) AND d.outcome = 'removed' AND d.withheld
-           AND ($2 <> 'profile' OR 'handle' = ANY(d.withheld_fields))
+           AND (d.withheld_fields = '{}' OR 'handle' = ANY(d.withheld_fields))
            AND NOT EXISTS (SELECT FROM moderation.complaints k
                            WHERE k.case_id = d.case_id AND k.outcome = 'reversed')
          ORDER BY d.decided_at, d.case_id LIMIT 1",
     )
     .bind(cases)
-    .bind(of.as_str())
     .fetch_optional(&mut **tx)
     .await?;
     let Some((case_id, decided_at, kept)) = stands else {

@@ -175,6 +175,7 @@ it("says that there is no public page, also to a member of a private project", a
 
 it("takes the hub's word for who may read it, not the caller's role", async () => {
   const links = ["https://example.org/"];
+  const picture = `01${"ab".repeat(32)}`;
   const sent = {
     id: ID,
     name: "Night Shift",
@@ -182,11 +183,12 @@ it("takes the hub's word for who may read it, not the caller's role", async () =
     created_at: 1,
     archived_at: 2,
     links,
+    picture,
   };
   const read = (more: object) => projectsApi(answering({ ...sent, ...more })).readPublicPage(ID);
   expect(await read({ is_private: true, role: "owner" })).toMatchObject({ ok: false });
   expect(await read({ is_private: false, role: "owner" })).toEqual({
     ok: true,
-    value: { name: "Night Shift", description: "", links, archived: true, manages: true },
+    value: { name: "Night Shift", description: "", links, picture, archived: true, manages: true },
   });
 });

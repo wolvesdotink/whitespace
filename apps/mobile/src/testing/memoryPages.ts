@@ -31,6 +31,7 @@ type StoredPage<R extends string> = {
   name: string;
   description: string;
   links?: readonly string[];
+  picture?: string;
   /** Only a project can be, and has a day to go public. */
   archived?: boolean;
   publicAt?: number;
@@ -98,6 +99,7 @@ export function memoryOrganisations(
     role,
     description: stored.description,
     links: stored.links ?? [],
+    picture: stored.picture ?? null,
     legalNotice: stored.legalNotice ?? null,
     website: stored.website ?? null,
     verifiedAt: stored.verifiedAt ?? null,
@@ -127,7 +129,8 @@ export function memoryOrganisations(
       hub.requests.push(`GET /organisations/${id}`);
       const stored = pages.get(id);
       if (stored === undefined || stored.pageRemoved) return gone;
-      const { name, description, links = [], legalNotice, website, verifiedAt } = stored;
+      const { name, description, links = [], picture = null } = stored;
+      const { legalNotice, website, verifiedAt } = stored;
       return legalNotice && website && verifiedAt
         ? {
             ok: true,
@@ -135,6 +138,7 @@ export function memoryOrganisations(
               name,
               description,
               links,
+              picture,
               legalNotice,
               website,
               verifiedAt,
@@ -146,17 +150,17 @@ export function memoryOrganisations(
     },
     readFound: async (id) => {
       hub.requests.push(`GET /organisations/${id}/page`);
-      const { name, website, verifiedAt, pageRemoved } = pages.get(id) ?? {};
+      const { name, website, picture = null, verifiedAt, pageRemoved } = pages.get(id) ?? {};
       return name && website && verifiedAt && !pageRemoved
-        ? { ok: true, value: { id, name, website } }
+        ? { ok: true, value: { id, name, website, picture } }
         : gone;
     },
     search: async (query, cursor) => {
       hub.requests.push(`GET /organisations/search?q=${query}`);
       const answer = await hub.queued<Page<FoundOrganisation>>("searchOrganisations");
-      const found = [...pages].flatMap(([id, { name, website, verifiedAt }]) =>
+      const found = [...pages].flatMap(([id, { name, website, picture = null, verifiedAt }]) =>
         website && verifiedAt && name.toLowerCase().includes(query.toLowerCase())
-          ? [{ id, name, website }]
+          ? [{ id, name, website, picture }]
           : [],
       );
       return answer ?? { ok: true, value: hub.page(found, cursor) };
@@ -174,12 +178,13 @@ export function memoryOrganisations(
     },
     readShownBy: async (person, cursor) => {
       hub.requests.push(`GET /organisations/of/${person}`);
-      const shown = [...pages].flatMap(([id, { name, website, verifiedAt, members }]) =>
-        website &&
-        verifiedAt &&
-        members.some(({ account, hidden }) => account === person && hidden !== true)
-          ? [{ id, name, website }]
-          : [],
+      const shown = [...pages].flatMap(
+        ([id, { name, website, picture = null, verifiedAt, members }]) =>
+          website &&
+          verifiedAt &&
+          members.some(({ account, hidden }) => account === person && hidden !== true)
+            ? [{ id, name, website, picture }]
+            : [],
       );
       return { ok: true, value: hub.page(shown, cursor) };
     },
@@ -232,6 +237,7 @@ export function memoryProjects(
       ...entry,
       description: stored?.description ?? "",
       links: stored?.links ?? [],
+      picture: stored?.picture ?? null,
       archived: stored?.archived === true,
       isPrivate: stored?.isPublic !== true || stored.pageRemoved === true,
       publicAt: stored?.publicAt ?? null,
@@ -261,17 +267,17 @@ export function memoryProjects(
       const stored = pages.get(id);
       const answer = await queued<PublicProject>("readPublicPage");
       if (answer !== undefined || stored?.isPublic !== true) return answer ?? gone;
-      const { name, description, links = [], archived = false } = stored;
+      const { name, description, links = [], picture = null, archived = false } = stored;
       const manages = managedBy(hub.own, stored);
-      return { ok: true, value: { name, description, links, archived, manages } };
+      return { ok: true, value: { name, description, links, picture, archived, manages } };
     },
     search: async (query, order, cursor) => {
       hub.requests.push(`GET /projects/search?q=${query}&sort=${order}`);
       const answer = await queued<Page<FoundProject>>("search");
       // The test stores them newest first.
-      const found = [...pages].flatMap(([id, { name, description, isPublic }]) =>
+      const found = [...pages].flatMap(([id, { name, description, picture = null, isPublic }]) =>
         isPublic && name.toLowerCase().includes(query.toLowerCase())
-          ? [{ id, name, description }]
+          ? [{ id, name, description, picture }]
           : [],
       );
       return (

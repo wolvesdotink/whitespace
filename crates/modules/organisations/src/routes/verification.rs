@@ -56,7 +56,7 @@ pub(super) async fn set_legal_notice(
     let changed =
         verification::set_legal_notice(state.pool(), standing(&state)?, &caller, &org, &notice)
             .await?;
-    Ok(Json(view(changed)))
+    Ok(Json(view(&state, changed).await?))
 }
 
 /// Name the website.
@@ -163,7 +163,7 @@ pub(super) async fn check_website(
     let checked =
         verification::check(state.pool(), standing, &*reader, &egress, &caller, &org).await?;
     Ok(match checked {
-        Checked::Verified(org) => Json(view(*org)).into_response(),
+        Checked::Verified(org) => Json(view(&state, *org).await?).into_response(),
         Checked::TooSoon(refusal) => refusal.into_response(),
     })
 }

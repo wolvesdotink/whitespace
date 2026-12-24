@@ -17,6 +17,7 @@ use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
 
+use super::Reply;
 use super::devices::{Device, Setup, hex, now};
 
 /// The provider id of the test provider. A test value.
@@ -146,6 +147,18 @@ pub async fn upload(setup: &Setup, grant: &str, bytes: &[u8]) {
         .unwrap_or_else(|err| panic!("{err}"));
     let reply = setup.send(upload).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+}
+
+/// Sets `picture` as the picture of `page` as `device`.
+pub async fn set_picture(setup: &Setup, device: &Device, page: &str, picture: &[u8]) -> Reply {
+    let path = format!("/media/pictures/{page}");
+    let signature = setup.sign_at(device, device.account, "PUT", &path, picture, setup.now());
+    let put = Request::put(path)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header("whitespace-signature", signature)
+        .body(Body::from(picture.to_vec()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    setup.send(put).await
 }
 
 /// Registers a manifest of `device`'s account, made at `created_at`, that

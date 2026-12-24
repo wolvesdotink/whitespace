@@ -572,6 +572,18 @@ it.each([
   expect(screen.queryByTestId("story-row")).toBeNull();
 });
 
+it("shows the picture of an author at the post and in the story row, and asks for it once", async () => {
+  const hub = world();
+  const picture = `01${"ab".repeat(32)}`;
+  hub.profiles?.set(B, { ...profileOf(B, LONG_HANDLE, LONG_NAME), picture });
+  const memory = memoryApi({ ...hub, stories: new Map([[B, [storyOf(B, 60)]]]) });
+  await renderFeed(memory.api);
+  const hidden = { includeHiddenElements: true };
+  const drawn = [`story-${B}-thumbnail-image`, "page-avatar-image"];
+  for (const id of drawn) await screen.findAllByTestId(id, hidden);
+  expect(memory.count("GET /media/pictures/")).toBe(1);
+});
+
 it("does not read the row again when the feed comes back into view from a viewer", async () => {
   const memory = memoryApi({ ...world(), stories: new Map([[B, [storyOf(B, 60)]]]) });
   await renderFeedWithViewer(memory.api);

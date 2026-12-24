@@ -83,7 +83,8 @@ pub enum Code {
     /// for a deletion, has none of the caller with this id.
     ManifestNotFound,
     /// `not_found`: the hub keeps no delist list for this provider, or the
-    /// list has no entry with this sequence number.
+    /// list has no entry with this sequence number. Or the page does not show
+    /// this picture, or the caller does not edit the page.
     NotFound,
     /// `manifest_in_use`: a post the hub published and the account has not
     /// deleted names the manifest, so the hub keeps it. The caller deletes
@@ -180,11 +181,17 @@ pub enum Code {
     /// `video_not_clean_copy`: the file is not laid out as a clean copy, or
     /// holds what one leaves out, such as a place or a name.
     VideoNotCleanCopy,
+    /// `picture_dimensions`: the picture of a page is no square, or has too few
+    /// or too many pixels.
+    PictureDimensions,
+    /// `picture_removed`: a moderation decision removed these bytes from this
+    /// page.
+    PictureRemoved,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 56] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -239,6 +246,8 @@ impl Code {
         Self::VideoTypeMismatch,
         Self::VideoMalformed,
         Self::VideoNotCleanCopy,
+        Self::PictureDimensions,
+        Self::PictureRemoved,
     ];
 
     /// The codes of a scan's refusal, which the store keeps as verdicts:
@@ -329,6 +338,8 @@ impl Code {
             Self::VideoTypeMismatch => "video_type_mismatch",
             Self::VideoMalformed => "video_malformed",
             Self::VideoNotCleanCopy => "video_not_clean_copy",
+            Self::PictureDimensions => "picture_dimensions",
+            Self::PictureRemoved => "picture_removed",
         }
     }
 
@@ -387,12 +398,14 @@ impl Code {
             | Self::VideoUnsupportedFormat
             | Self::VideoTypeMismatch
             | Self::VideoMalformed
-            | Self::VideoNotCleanCopy => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::VideoNotCleanCopy
+            | Self::PictureDimensions => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ObjectsMissing
             | Self::StorageFull
             | Self::ManifestDeleted
             | Self::ManifestInUse
             | Self::NodeConflict
+            | Self::PictureRemoved
             | Self::ScanPending => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::ManifestNotFound | Self::ScanNotFound | Self::NotFound => StatusCode::NOT_FOUND,

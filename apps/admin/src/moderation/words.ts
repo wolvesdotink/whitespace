@@ -293,8 +293,12 @@ export function storySentence(
   }
 }
 
-/** The words of a profile, as the hub's staff read gives them. */
-export type ProfileWords = components["schemas"]["CaseProfileWords"];
+/** The picture of the page a case is about: at the report and now, by content id. */
+export type Pictures = components["schemas"]["CasePictures"];
+/** The words of a profile, as the hub's staff read gives them, with the content id of its picture. */
+export type ProfileWords = components["schemas"]["CaseProfileWords"] & {
+  readonly picture?: string | null | undefined;
+};
 export type ProfileField = components["schemas"]["ProfileField"];
 
 /** The parts of a profile, in the hub's order. */
@@ -306,6 +310,7 @@ export const PROFILE_FIELDS = [
   "links",
   "title",
   "legal_notice",
+  "picture",
 ] as const satisfies readonly ProfileField[];
 
 /** The label of each part of a profile. */
@@ -317,6 +322,7 @@ export const FIELD_LABELS = {
   links: "case.profile_links",
   title: "case.profile_title",
   legal_notice: "case.profile_legal_notice",
+  picture: "case.picture",
 } as const satisfies Record<ProfileField, AdminMessageId>;
 
 /** What the messages about `fields` of a profile take: their labels, and whether the handle is one. */
@@ -328,6 +334,14 @@ export function fieldValues(
     fields: fields.map((field) => t(FIELD_LABELS[field])).join(", "),
     handle: fields.includes("handle") ? "yes" : "no",
   };
+}
+
+/**
+ * What a removal of `kind` that names `fields` is called in the messages: the
+ * page of an organisation or a project can lose its picture alone.
+ */
+export function removedKind(kind: Kind, fields: readonly ProfileField[] = []): Kind | "picture" {
+  return kind !== "profile" && fields.includes("picture") ? "picture" : kind;
 }
 
 /**
@@ -352,9 +366,16 @@ export type ProfileShown =
 
 export function profileShown(read: Awaited<ReturnType<StaffClient["caseProfile"]>>): ProfileShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
-  const { state, reported, now, withheld_fields } = read.data;
-  if (reported == null) return { kind: "gone" };
-  return { kind: "profile", reported, now: now ?? null, withheld: withheld_fields, state };
+  const { state, now, withheld_fields, pictures } = read.data;
+  if (read.data.reported == null) return { kind: "gone" };
+  const reported = { ...read.data.reported, picture: pictures.reported };
+  return {
+    kind: "profile",
+    reported,
+    now: now == null ? null : { ...now, picture: pictures.now },
+    withheld: withheld_fields,
+    state,
+  };
 }
 
 type ReportedWords = Extract<ProfileShown, { readonly kind: "profile" }>;
@@ -406,6 +427,7 @@ export type PageShown =
       readonly reported: PageWords;
       /** What the page says now when that differs from `reported`, else `null`. */
       readonly changed: PageWords | null;
+      readonly pictures: Pictures;
       /** Read as a string, as a comment's. */
       readonly state: string;
     }
@@ -421,7 +443,7 @@ export function pageShown(
   const now = read.data.now ?? null;
   const said = (words: PageWords) => JSON.stringify(pageRows("organisation", words));
   const changed = now !== null && said(now) !== said(reported) ? now : null;
-  return { kind: "page", reported, changed, state };
+  return { kind: "page", reported, changed, pictures: read.data.pictures, state };
 }
 
 /** Each part of the page of a `kind` under its label, or the sentence that it has none, with `null`. */
@@ -562,17 +584,18 @@ export function decisionNotes(
   }
   if (outcome !== "removed") return [];
   const basis = decision.account_closed ?? null;
+  const of = removedKind(kind, decision.fields);
   if (!decision.withheld) {
-    notes.push(["case.not_withheld", { kind, delist: decision.delist_media ? "yes" : "no" }]);
+    notes.push(["case.not_withheld", { kind: of, delist: decision.delist_media ? "yes" : "no" }]);
   } else {
     const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);
-    notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden, closed }]);
+    notes.push([reversed ? "case.reversed" : "case.withheld", { kind: of, ...hidden, closed }]);
     if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
   if (decision.terrorist) notes.push(["case.terrorist", {}]);
   const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
-  if (kept.length > 0) notes.push(["case.fields_kept", fieldValues(t, kept)]);
+  if (kept.length > 0 && of !== "picture") notes.push(["case.fields_kept", fieldValues(t, kept)]);
   if (decision.suspended_until != null) {
     const until = decision.suspended_until * 1000;
     const end = decision.suspension_end;

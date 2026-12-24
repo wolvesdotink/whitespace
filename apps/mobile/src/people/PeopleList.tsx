@@ -23,6 +23,7 @@ import {
   withBylines,
 } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { pictureOf } from "../state/pictures";
 import { OwnViews } from "../views/OwnViews";
 import { FollowControl, StateNotice } from "./FollowControl";
 import { pageHref } from "./routes";
@@ -287,7 +288,8 @@ function holdsUnfollow({ page, byline }: Person): boolean {
 
 /** The line that names a followed organisation or project, which leads to its page. */
 function pageByline(
-  { kind, name }: NonNullable<Person["page"]>,
+  id: string,
+  { kind, name, picture }: NonNullable<Person["page"]>,
   intl: IntlShape,
   open: LinkTarget,
 ): TimelineByline {
@@ -297,6 +299,7 @@ function pageByline(
     : {
         // The space keeps the name apart from the word where both are read as one text.
         name: `${name} `,
+        ...pictureOf(id, picture),
         handle: what,
         open: {
           label: intl.formatMessage({ id: "people.openPage" }, { name: isolate(name), what }),
@@ -312,7 +315,7 @@ export function personByline(
   linkTo: ReturnType<typeof useLinkTo>,
 ): TimelineByline {
   return page
-    ? pageByline(page, intl, linkTo(PAGE_HREFS[page.kind](id)))
+    ? pageByline(id, page, intl, linkTo(PAGE_HREFS[page.kind](id)))
     : bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, id)));
 }
 
@@ -321,6 +324,19 @@ export function personName({ page, byline }: Person, intl: IntlShape): string {
   return page
     ? (page.name ?? intl.formatMessage({ id: `people.${page.kind}` }))
     : nameOf(byline, intl);
+}
+
+/** The picture of whom a line names, as a member to spread, or nothing. */
+export function pictureOfByline(byline: Byline): ReturnType<typeof pictureOf> {
+  switch (byline.kind) {
+    case "profile":
+      return pictureOf(byline.profile.account, byline.profile.picture);
+    case "organisation":
+      return pictureOf(byline.id, byline.picture);
+    case "none":
+    case "unknown":
+      return {};
+  }
 }
 
 /** The name an account shows under: its display name, or a stand-in when it has none. */
@@ -350,6 +366,7 @@ export function bylineOf(
       const name = nameOf(byline, intl);
       return {
         name,
+        ...pictureOfByline(byline),
         handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
         open: {
           label: intl.formatMessage(
@@ -362,8 +379,8 @@ export function bylineOf(
     }
     case "organisation":
       return openPage === undefined
-        ? { name: byline.name }
-        : pageByline(byline, intl, openPage(byline.id));
+        ? { name: byline.name, ...pictureOfByline(byline) }
+        : pageByline(byline.id, byline, intl, openPage(byline.id));
     case "none":
       return { name: intl.formatMessage({ id: "people.noProfile" }) };
     case "unknown":

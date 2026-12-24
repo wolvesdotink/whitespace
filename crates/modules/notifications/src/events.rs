@@ -14,9 +14,9 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked,
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
     KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
-    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
-    SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
+    PictureRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
+    ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
+    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -217,6 +217,13 @@ impl Notice for RequestRemoved {
     }
 }
 
+impl Notice for PictureRemoved {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::PictureRemoved(self.case()?)))
+    }
+}
+
 impl Notice for AccountSuspended {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
@@ -286,8 +293,8 @@ impl<E: Notice> Event for Raw<E> {
 ///
 /// `moderation.post_removed`, `moderation.comment_removed`,
 /// `moderation.story_removed`, `moderation.profile_removed`,
-/// `moderation.organisation_removed`, `moderation.project_removed` and
-/// `moderation.request_removed` exist only if a decision withheld the
+/// `moderation.organisation_removed`, `moderation.project_removed`,
+/// `moderation.request_removed` and `moderation.picture_removed` exist only if a decision withheld the
 /// content, so a removal of
 /// content its author had deleted makes none. `moderation.account_suspended`
 /// comes beside it for a decision that also suspended the author.

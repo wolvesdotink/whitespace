@@ -40,11 +40,13 @@ type QueryOption<O> =
 
 type BodyOption<O> = O extends { requestBody: { content: { "application/json": infer B } } }
   ? { body: B }
-  : O extends { requestBody?: never }
-    ? { body?: never }
-    : O extends { requestBody?: { content: { "application/json": infer B } } }
-      ? { body?: B }
-      : { body?: never };
+  : O extends { requestBody: { content: { "application/octet-stream": unknown } } }
+    ? { body: Uint8Array }
+    : O extends { requestBody?: never }
+      ? { body?: never }
+      : O extends { requestBody?: { content: { "application/json": infer B } } }
+        ? { body?: B }
+        : { body?: never };
 
 /** What a call takes besides the path: parameters, body, an abort signal and the cache. */
 export type RequestOptions<O> = PathOption<O> &

@@ -440,6 +440,7 @@ pub fn state(
         .with_export_signer(export_signer)
         .with_manifest_records(MediaRecords)
         .with_connected_nodes(MediaRecords)
+        .with_page_pictures(MediaRecords)
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),

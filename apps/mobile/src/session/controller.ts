@@ -65,7 +65,7 @@ import { collaborationsApi, type OwnCollaborationsApi } from "../collaborations/
 import { problemOfMediaStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
-import { type PostImage, readImage } from "../images/read";
+import { type DecodedImage, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId, type MembershipsApi } from "../members/api";
@@ -73,6 +73,7 @@ import { PLACES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
+import { PUBLISH_TYPE } from "../photos/plan";
 import {
   type FileBytes,
   type PhotoEncoder,
@@ -93,6 +94,7 @@ import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { ImageGate, ReadImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
+import type { PagePicture } from "../state/pictures";
 import type { OpenedStorage } from "../stories/opened";
 import { type VoiceApi, voiceApi } from "../voice/api";
 import {
@@ -589,8 +591,8 @@ export type MediaStoryOutcome =
 export type PhotoKit = {
   /** The platform's picker, for one file with `multiple` false: the files chosen, in their order, or none. */
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
-  /** The copy of a picked file in the frame `aspect`, or in the nearest one (`preparePhoto`). */
-  prepare(source: FileBytes, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
+  /** The copy of a picked file in the frame `aspect`, or in the nearest one, its longer side at most `longSide` (`preparePhoto`). */
+  prepare(source: FileBytes, aspect: AspectRatioCode | null, longSide?: number): Promise<PhotoPrep>;
 };
 
 /** What an organisation publishes in its voice. */
@@ -1121,6 +1123,15 @@ export interface AccountApi extends BlocksApi {
    * computer, so an operator's `WS_STORAGE_BASE_URL` must name the hub's.
    */
   readImage: ReadImage;
+  /**
+   * Reads the picture of a page for the screen, or `null` where the hub or
+   * the decoder gives none. `PictureStore` alone calls it.
+   */
+  readPicture(picture: PagePicture, signal: AbortSignal): Promise<DecodedImage | null>;
+  /** Shows `copy` as the picture of a page the account may edit, and answers its content id. Repeating it is safe. */
+  setPicture(page: string, copy: PreparedPhoto): Promise<Outcome<string>>;
+  /** Takes the picture off such a page. Doing it twice is safe. */
+  removePicture(page: string): Promise<Outcome<null>>;
 }
 
 /**
@@ -1137,6 +1148,7 @@ export type VisitorApi = Pick<
   | "readPost"
   | "readComments"
   | "readImage"
+  | "readPicture"
 > & { readonly account: null; readonly money: Pick<MoneyApi, "readRaised" | "readSupporters"> };
 
 /** Whoever reads a public page. */
@@ -3928,6 +3940,36 @@ export class SessionController {
           signal,
         );
       },
+      readPicture: async ({ page, id, member }, signal) => {
+        if (!live() || env.decodeImage === undefined) return null;
+        const input = { path: { page, content_id: id }, signal };
+        const answer = await (member === true
+          ? hub.get("/media/member-pictures/{page}/{content_id}", input)
+          : hub.get("/media/pictures/{page}/{content_id}", input));
+        if (!answer.ok) return null;
+        try {
+          return await env.decodeImage(
+            new Uint8Array(await answer.data.arrayBuffer()),
+            PUBLISH_TYPE,
+          );
+        } catch {
+          // The answer broke off.
+          return null;
+        }
+      },
+      setPicture: async (page, copy) => {
+        const body = new Uint8Array(await copy.blob.arrayBuffer());
+        const answer = await hub.put("/media/pictures/{page}", { path: { page }, body });
+        return answer.ok
+          ? { ok: true, value: answer.data.picture }
+          : { ok: false, problem: problemOf(answer.error, "picture") };
+      },
+      removePicture: async (page) => {
+        const answer = await hub.delete("/media/pictures/{page}", { path: { page } });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "picture") };
+      },
     };
     return api;
   }
@@ -4986,7 +5028,11 @@ function photoKit(
   encode: PhotoEncoder,
   contentId: (bytes: Uint8Array) => string,
 ): PhotoKit {
-  return { pick, prepare: (source, aspect) => preparePhoto(source, aspect, { encode, contentId }) };
+  const tools = { encode, contentId };
+  return {
+    pick,
+    prepare: (source, aspect, longSide) => preparePhoto(source, aspect, tools, longSide),
+  };
 }
 
 /**

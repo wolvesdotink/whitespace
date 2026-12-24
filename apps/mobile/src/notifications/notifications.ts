@@ -299,6 +299,15 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       voice: { sentence: "notifications.voice.projectRemoved", links: VOICE_DECISIONS },
     },
   ],
+  [
+    "picture_removed",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.pictureRemoved",
+      links: [{ label: "statements.link", href: "/decisions" }],
+      voice: { sentence: "notifications.voice.pictureRemoved", links: VOICE_DECISIONS },
+    },
+  ],
   // Also in a build without the requests: a decision reaches the person it is about.
   [
     "request_removed",

@@ -6,6 +6,7 @@ import {
   managesPage,
   type OnAccountDeletion,
   type PagesApi,
+  type Pictured,
   type PublicWords,
   pageFrom,
   pagesApi,
@@ -43,16 +44,17 @@ export type OrganisationEntry = Entry<Role> & {
   /** Whether the account hides its membership from everyone but the owners and admins. */
   readonly hidden: boolean;
 };
-export type Organisation = OrganisationEntry & {
-  readonly description: string;
-  readonly links: readonly string[];
-  readonly legalNotice: LegalNotice | null;
-  readonly website: string | null;
-  /** When its website was verified, in seconds since the Unix epoch. The page is public since then, unless a moderator removed it. */
-  readonly verifiedAt: number | null;
-  /** Whether a moderator's decision removed the public page, which then only members see. */
-  readonly pageRemoved: boolean;
-};
+export type Organisation = OrganisationEntry &
+  Pictured & {
+    readonly description: string;
+    readonly links: readonly string[];
+    readonly legalNotice: LegalNotice | null;
+    readonly website: string | null;
+    /** When its website was verified, in seconds since the Unix epoch. The page is public since then, unless a moderator removed it. */
+    readonly verifiedAt: number | null;
+    /** Whether a moderator's decision removed the public page, which then only members see. */
+    readonly pageRemoved: boolean;
+  };
 /** Whether everyone who is signed in reads the page now. */
 export const isPublic = ({ verifiedAt, pageRemoved }: Organisation) =>
   verifiedAt !== null && !pageRemoved;
@@ -71,6 +73,7 @@ export type FoundOrganisation = {
   readonly id: string;
   readonly name: string;
   readonly website: string;
+  readonly picture?: string | null;
 };
 export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Organisation> {
   /** Reads the public page. One that is not public is gone, also for a member. */
@@ -123,6 +126,7 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   role,
   description: sent.description,
   links: sent.links ?? [],
+  picture: sent.picture ?? null,
   legalNotice: sent.legal_notice ?? null,
   website: sent.website ?? null,
   verifiedAt: sent.verified_at ?? null,
@@ -152,7 +156,8 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       if (!isPageId(id)) return gone;
       const answer = await hub.get("/organisations/{id}", { path: { id } });
       if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
-      const { name, description, links = [], website, verified_at, legal_notice } = answer.data;
+      const { name, description, links = [], picture = null } = answer.data;
+      const { website, verified_at, legal_notice } = answer.data;
       if (typeof verified_at !== "number" || isRemoved(answer.data)) return gone;
       if (!legal_notice || !website || !WEBSITE.test(website))
         return failed({ kind: "unexpected" });
@@ -160,6 +165,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         name,
         description,
         links,
+        picture,
         website,
         verifiedAt: verified_at,
         legalNotice: legal_notice,

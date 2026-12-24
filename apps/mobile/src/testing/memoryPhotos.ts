@@ -60,11 +60,13 @@ export function memoryPhotos() {
 
   const kit: PhotoKit = {
     pick: async () => (await picks.shift()) ?? [],
-    prepare: (source, aspect) =>
-      preparePhoto(source, aspect, {
-        encode,
-        contentId: (bytes) => createHash("sha256").update(bytes).digest("hex"),
-      }),
+    prepare: (source, aspect, longSide) =>
+      preparePhoto(
+        source,
+        aspect,
+        { encode, contentId: (bytes) => createHash("sha256").update(bytes).digest("hex") },
+        longSide,
+      ),
   };
 
   return {

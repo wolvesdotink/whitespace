@@ -1,4 +1,5 @@
 import { isolate } from "../i18n/isolate";
+import { managesPage } from "../members/api";
 import { MemberScreen } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
 import { OrganisationMoney } from "../money/ReceiveScreen";
@@ -46,6 +47,7 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
           .map((id) => intl.formatMessage({ id }))
           .join(" ")
       }
+      pictured={managesPage}
       editable={(page) =>
         page.role !== "owner"
           ? null

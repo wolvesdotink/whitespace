@@ -1564,6 +1564,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/member-pictures/{page}/{content_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the picture of a page as one of its members.
+         * @description As `GET /media/pictures/{page}/{content_id}`, and also for a page that only
+         *     its members read: a private project, an organisation that is not verified,
+         *     a page that a decision removed, and the caller's own.
+         */
+        get: operations["get_member_picture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/nodes": {
         parameters: {
             query?: never;
@@ -1610,6 +1632,60 @@ export interface paths {
          *     node is connected.
          */
         delete: operations["delete_node"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/pictures/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the picture of a page.
+         * @description The page is the caller's own, by their account id, or that of an
+         *     organisation or a project the caller is an owner or an admin of, a project
+         *     also through an organisation they are one of. The body is the picture
+         *     itself: a baseline JPEG, square, 64 to 384 pixels on a side, at most
+         *     128 KiB, without metadata that names a place, a person or a device. The app
+         *     crops it. The hub checks it as an image of a post and keeps it for no
+         *     account, so it counts to nobody's storage. Setting the picture the page has
+         *     changes nothing.
+         */
+        put: operations["put_picture"];
+        post?: never;
+        /**
+         * Remove the picture of a page.
+         * @description For who may set it. Succeeds for a page without one.
+         */
+        delete: operations["delete_picture"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/pictures/{page}/{content_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the picture of a page.
+         * @description For whoever reads the page: the picture of an organisation or a project
+         *     needs a reading pass, and so does that of a person who shows their page only
+         *     to people who are signed in. Only the picture the page names now is
+         *     answered. The hub writes nothing about who read it.
+         */
+        get: operations["get_picture"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2008,7 +2084,9 @@ export interface paths {
          *     name, bio, goal, title or legal notice and removed links are shown to their
          *     owner alone, with the handle in place of the name, and with a removed handle
          *     the whole profile is, until its owner saves
-         *     another value. A removal of content its author or the account deletion
+         *     another value. A removed picture is shown to nobody, and its page does not
+         *     take the same bytes again. A removal of a page of an organisation or a
+         *     project with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion
          *     removed before, of a story that ended, or of fields that say other words
          *     than the case is about still decides the case, and answers `withheld`
          *     false: nothing is withheld or delisted.
@@ -2047,8 +2125,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The bytes of an image of the post or the story a case is about, or of an
-         *     object the hub derived from its video or sound. Requires `moderate`.
+         * The bytes of an image of the post or the story a case is about, of an
+         *     object the hub derived from its video or sound, or of the picture of the
+         *     page a case is about. Requires `moderate`.
          * @description Also of one that a removal withholds, that its author deleted or that
          *     ended, whose images storage serves to nobody else. The caller checks the bytes against
          *     the content id and the size in the manifest or the derivation. The staff
@@ -2625,7 +2704,8 @@ export interface paths {
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
-         *     `organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,
+         *     `organisation_removed`, `project_removed`, `request_removed`,
+         *     `picture_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -3043,7 +3123,7 @@ export interface paths {
         };
         /**
          * Read what names an organisation.
-         * @description Returns the name and the website of an organisation whose public page
+         * @description Returns the name, the website and the picture of an organisation whose public page
          *     everyone who is signed in can read. For any other, and for an id that does
          *     not exist, the same 404, also to its members.
          *
@@ -5470,6 +5550,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "picture_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "account_suspended";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -5908,6 +5993,8 @@ export interface components {
             now?: components["schemas"]["PageWords"] | null;
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation_id: string;
+            /** @description The picture of its page. */
+            pictures: components["schemas"]["CasePictures"];
             /** @description The words its public page had when the case opened. */
             reported: components["schemas"]["PageWords"];
             /** @description Who reads its page now. */
@@ -5918,6 +6005,21 @@ export interface components {
          * @enum {string}
          */
         CaseOrganisationState: "shown" | "unverified" | "withheld" | "gone";
+        /**
+         * @description The picture of the page a case names, by content id. The bytes of both are
+         *     at `GET /moderation/cases/{case_id}/images/{content_id}`.
+         */
+        CasePictures: {
+            /** @description The one the page has now, also a removed one. Null without one. */
+            now?: string | null;
+            /** @description Whether a removal withholds `now`. */
+            removed: boolean;
+            /**
+             * @description The one the page showed when the case opened, which the case is about.
+             *     Null without one.
+             */
+            reported?: string | null;
+        };
         /**
          * @description The post a case is about, as the hub holds it now. The hub does not vouch
          *     for it: a client verifies the signatures as for `GET /posts/{post_id}`.
@@ -5970,6 +6072,8 @@ export interface components {
              */
             account?: string | null;
             now?: components["schemas"]["CaseProfileWords"] | null;
+            /** @description The picture of its page. */
+            pictures: components["schemas"]["CasePictures"];
             reported?: components["schemas"]["CaseProfileWords"] | null;
             /** @description Whether the hub shows the profile now. */
             state: components["schemas"]["CaseProfileState"];
@@ -6013,6 +6117,8 @@ export interface components {
          */
         CaseProject: {
             now?: components["schemas"]["PageWords"] | null;
+            /** @description The picture of its page. */
+            pictures: components["schemas"]["CasePictures"];
             /** @description The project's id, 32 lowercase hex digits. */
             project_id: string;
             /** @description The words its public page had when the case opened. */
@@ -7046,9 +7152,10 @@ export interface components {
             /** @description The moderator's explanation. */
             explanation: string;
             /**
-             * @description For the removal of a profile only: the fields it names, in the order
+             * @description For the removal of a profile: the fields it names, in the order
              *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`,
-             *     `legal_notice`. Absent for every other decision.
+             *     `legal_notice`, `picture`. For the removal of the picture of a page
+             *     alone `picture`. Absent for every other decision.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -7085,7 +7192,7 @@ export interface components {
             withheld: boolean;
             /**
              * @description Those of `fields` it withheld: the ones the profile still had the
-             *     words of. Absent when it withheld none.
+             *     words or the picture of. Absent when it withheld none.
              */
             withheld_fields?: components["schemas"]["ProfileField"][];
         };
@@ -7413,6 +7520,11 @@ export interface components {
             id: string;
             /** @description Its name. */
             name: string;
+            /**
+             * @description The content id of its picture, whose bytes are at
+             *     `GET /media/pictures/{id}/{picture}`. Absent without one.
+             */
+            picture?: string;
             /** @description The website it verified. */
             website: string;
         };
@@ -7434,6 +7546,11 @@ export interface components {
             id: string;
             /** @description Its name. */
             name: string;
+            /**
+             * @description The content id of its picture, whose bytes are at
+             *     `GET /media/pictures/{id}/{picture}`. Absent without one.
+             */
+            picture?: string;
         };
         /** @description One page of the matches of a search. */
         FoundProjectPage: {
@@ -8247,10 +8364,12 @@ export interface components {
              */
             explanation: string;
             /**
-             * @description For the removal of a profile only, and then required: the fields at
+             * @description For the removal of a profile, and then required: the fields at
              *     fault. The hub withholds each that still says what the case is about,
              *     and with the handle the whole profile. A profile without a bio, a goal,
-             *     links, a title or a legal notice has none to name.
+             *     links, a title, a legal notice or a picture has none to name. For the
+             *     removal of a page of an organisation or a project: only `picture`, which
+             *     removes that alone, or nothing for the whole page.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -8453,7 +8572,7 @@ export interface components {
              */
             explanation: string;
             /**
-             * @description For a profile only, and then required: the fields at fault, as a
+             * @description For a profile, and then required, or a page: the fields at fault, as a
              *     case's removal names them.
              */
             fields?: components["schemas"]["ProfileField"][];
@@ -8995,6 +9114,13 @@ export interface components {
             /** @description The name. */
             name: string;
             /**
+             * @description The content id of the picture, whose bytes are at
+             *     `GET /media/pictures/{id}/{picture}`, for a page that not everyone
+             *     reads at `GET /media/member-pictures/{id}/{picture}`. Absent without
+             *     one, and while a decision removes it.
+             */
+            picture?: string;
+            /**
              * @description The ids of the moderation cases whose decisions removed the page, so
              *     that only members read it. An owner reads why in the statement with the
              *     case id at `GET /moderation/statements`. Only for a member, and absent
@@ -9181,11 +9307,19 @@ export interface components {
              */
             next_handle_change_at?: number | null;
             /**
+             * @description The content id of the picture, whose bytes are at
+             *     `GET /media/pictures/{account}/{picture}`. Absent without one, and
+             *     while a decision removes it.
+             */
+            picture?: string;
+            /**
              * @description The fields whose value a moderation decision removed, in the order
-             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`.
+             *     `handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`, `picture`.
              *     Only this account reads such a value, and with a removed handle the whole profile. Another
              *     value saved in its place is shown at once. The words of a goal are no
-             *     member here: `/payments/goal` answers and replaces them.
+             *     member here: `/payments/goal` answers and replaces them. A removed
+             *     picture is no longer answered to anybody. Another one takes its place at
+             *     `PUT /media/pictures/{account}`.
              */
             removed_fields: components["schemas"]["RemovedFieldView"][];
             /** @description What the person says they are. Absent when they say nothing. */
@@ -9507,6 +9641,14 @@ export interface components {
          * @enum {string}
          */
         Permission: "manage_staff" | "moderate" | "operate_infrastructure" | "enter_costs" | "read_staff_log";
+        /** @description The picture of a page. */
+        PictureView: {
+            /**
+             * @description The content id of the picture, 66 lowercase hex digits. The page names
+             *     it as its `picture` from now on.
+             */
+            picture: string;
+        };
         /** @description On which terms anybody with an account can support the platform. */
         PlatformTermsView: {
             /**
@@ -9708,7 +9850,7 @@ export interface components {
          *     takes away. The order is the one in which lists of fields name them.
          * @enum {string}
          */
-        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links" | "title" | "legal_notice";
+        ProfileField: "handle" | "display_name" | "bio" | "goal" | "links" | "title" | "legal_notice" | "picture";
         /**
          * @description A profile, as the caller wants it to be.
          *
@@ -9774,8 +9916,6 @@ export interface components {
          *
          *     It names no counts of any kind: counts are visible only to the account
          *     they belong to, and no other module's data is part of a profile.
-         *     There is no avatar yet. It arrives with hosted storage, as a new member
-         *     here.
          */
         ProfileView: {
             /**
@@ -9819,6 +9959,12 @@ export interface components {
              *     Show each address itself, so that a reader knows where it leads.
              */
             links?: string[];
+            /**
+             * @description The content id of the picture, whose bytes are at
+             *     `GET /media/pictures/{account}/{picture}`. Absent without one, and
+             *     while a decision removes it.
+             */
+            picture?: string;
             /**
              * @description What the person says they are. Absent when they say nothing. Nobody
              *     checked it, so show it as the person's own word, also beside a member
@@ -9985,6 +10131,13 @@ export interface components {
             /** @description The name. */
             name: string;
             owner?: components["schemas"]["ProjectOwner"] | null;
+            /**
+             * @description The content id of the picture, whose bytes are at
+             *     `GET /media/pictures/{id}/{picture}`, for a page that not everyone
+             *     reads at `GET /media/member-pictures/{id}/{picture}`. Absent without
+             *     one, and while a decision removes it.
+             */
+            picture?: string;
             /**
              * Format: int64
              * @description Since when everyone may read it, or from when on, in seconds since the
@@ -10841,7 +10994,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -10958,9 +11111,10 @@ export interface components {
              */
             terrorist?: boolean;
             /**
-             * @description For a profile only: the fields whose words the decision removed.
-             *     Absent when it removed none, because the profile said other words in
-             *     each of them by then.
+             * @description For a profile: the fields the decision removed. Absent when it removed
+             *     none, because the profile said other words in each of them by then. For
+             *     the page of an organisation or a project: `picture` if the decision is
+             *     about that alone, also when it withheld nothing.
              */
             withheld_fields?: components["schemas"]["ProfileField"][];
             /**
@@ -15684,6 +15838,68 @@ export interface operations {
             };
         };
     };
+    get_member_picture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, organisation or project, 32 lowercase hex digits. */
+                page: string;
+                /** @description The `picture` that the page names, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The JPEG file, with `Cache-Control: private, max-age=300`. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description The picture is the one `If-None-Match` names. */
+            304: {
+                content?: never;
+            };
+            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the page does not show this picture, or the hub does not show the caller this page. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_node: {
         parameters: {
             query?: {
@@ -15883,6 +16099,210 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_picture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, organisation or project, 32 lowercase hex digits. */
+                page: string;
+            };
+            cookie?: never;
+        };
+        /** @description The JPEG file. */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description The page shows this picture. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PictureView"];
+                };
+            };
+            /** @description `malformed`: the path does not parse, or the request has a query. `over_limit`: more than 128 KiB. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `delisted`: the hub delisted these bytes. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the caller edits no page with this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `picture_removed`: a moderation decision removed these bytes from this page. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `picture_dimensions`: no square, or fewer than 64 or more than 384 pixels on a side. Or a code that starts with `image_`, as for an image of a post. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_picture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, organisation or project, 32 lowercase hex digits. */
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page has no picture. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the caller edits no page with this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_picture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, organisation or project, 32 lowercase hex digits. */
+                page: string;
+                /** @description The `picture` that the page names, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The JPEG file. */
+            200: {
+                headers: {
+                    /** @description `private, max-age=300` */
+                    "Cache-Control"?: string;
+                    /** @description The content id in quotes. */
+                    ETag?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description The picture is the one `If-None-Match` names. */
+            304: {
+                content?: never;
+            };
+            /** @description `malformed`: the path does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the page does not show this picture, or the hub shows no such page. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `picture_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16987,7 +17407,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_not_found`: no case has this id. `image_not_found`: the hub holds no such image and no such derived object of the post or the story the case is about, or delisted it. */
+            /** @description `case_not_found`: no case has this id. `image_not_found`: the hub holds no such image, no such derived object and no such picture of what the case is about, or delisted it. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

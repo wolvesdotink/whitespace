@@ -22,8 +22,9 @@ use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, LimitClass, OrganisationAccounts, PathId, Problem,
     SignedRequest, created, hex, limited, no_query, open_to_suspended, page_query, parse_hex,
-    path_id,
+    path_id, shown_pictures,
 };
+use ws_protocol::AccountId;
 
 pub use bodies::*;
 
@@ -174,8 +175,9 @@ fn role(name: &str) -> Result<i16, Failure> {
     })
 }
 
-fn view(org: store::Organisation) -> OrganisationView {
-    OrganisationView {
+async fn view(state: &AppState, org: store::Organisation) -> Result<OrganisationView, Failure> {
+    Ok(OrganisationView {
+        picture: picture(state, &org.id).await?,
         id: hex(&org.id),
         name: org.name,
         description: org.description,
@@ -191,7 +193,15 @@ fn view(org: store::Organisation) -> OrganisationView {
         },
         role: org.role.map(|role| store::role_name(role).to_owned()),
         hidden: org.hidden,
-    }
+    })
+}
+
+/// The picture the page of `org` shows.
+async fn picture(state: &AppState, org: &[u8; 16]) -> Result<Option<String>, Failure> {
+    let page = AccountId::from_bytes(*org);
+    let mut conn = state.pool().acquire().await?;
+    let mut shown = shown_pictures(state, &mut conn, &[page]).await?;
+    Ok(shown.remove(&page))
 }
 
 /// Create an organisation.
@@ -242,7 +252,7 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
         &description,
     )
     .await?;
-    let view = view(stored);
+    let view = view(&state, stored).await?;
     if new {
         created(&format!("/organisations/{}", view.id), view)
     } else {
@@ -283,7 +293,7 @@ async fn get_one(
     no_query::<Code>(&signed)?;
     let caller = signed.caller().account();
     let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
-    Ok(Json(view(found)))
+    Ok(Json(view(&state, found).await?))
 }
 
 /// Change the name, the description and the links.
@@ -341,7 +351,7 @@ async fn set_words(
         (&old.name, &old.description, old.links.as_deref()),
     )
     .await?;
-    Ok(Json(view(changed)))
+    Ok(Json(view(&state, changed).await?))
 }
 
 /// Delete an organisation.

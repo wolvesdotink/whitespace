@@ -58,6 +58,9 @@ pub(super) async fn preserve(
     if let Named::Post(id) | Named::Story(id) = &content.named {
         with.delisting.keep_media(conn, id, case_id).await?;
     }
+    if let (Some(pictures), Some(picture)) = (with.pictures, &content.picture) {
+        pictures.keep(conn, picture, case_id).await?;
+    }
     Ok(())
 }
 
@@ -68,6 +71,7 @@ async fn copy(
     content: &Content,
 ) -> Result<Option<Value>, Failure> {
     let unread = |_| Failure::Internal("stored content does not parse");
+    let picture = content.picture.map(|picture| picture.to_text());
     Ok(match &content.named {
         Named::Post(id) => {
             let unwired = Failure::Internal("the app has no manifest records");
@@ -125,7 +129,7 @@ async fn copy(
                     "links": words.links,
                     "title": words.title,
                     "legal_notice": words.legal_notice,
-                }})
+                }, "picture": picture})
             })
         }
         Named::Page { of, id, words } => {
@@ -138,7 +142,9 @@ async fn copy(
             };
             let owners = owners.iter().map(|owner| hex(owner.as_bytes()));
             let owners: Vec<_> = owners.collect();
-            Some(json!({"id": hex(id), "words": words, "owners": owners}))
+            Some(json!({
+                "id": hex(id), "words": words, "picture": picture, "owners": owners,
+            }))
         }
         Named::Request { id, words } => {
             let held = match &content.author {

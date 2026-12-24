@@ -28,7 +28,7 @@ use crate::store::{self, Named, PageOf, PageSources, Written};
 
 pub use bodies::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
-    CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
+    CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile,
     CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
     CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
     ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal,
@@ -188,6 +188,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         stories: stories(state)?,
         profiles: profiles(state)?,
         pages: pages(state)?,
+        pictures: state.page_pictures(),
         read: state.pages(),
         requests: requests(state)?,
         standing: standing(state)?,
@@ -202,6 +203,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         stories: stories(state)?,
         profiles: profiles(state)?,
         pages: pages(state)?,
+        pictures: state.page_pictures(),
         requests: requests(state)?,
         manifests: state.manifest_records(),
         delisting: wired(state.media_delisting(), "the app has no delist list")?,

@@ -187,6 +187,15 @@ const PAGE_MESSAGES = {
   >,
 };
 
+/** Why the hub did not take a picture. The app writes the file, so a person can only choose another one. */
+const PICTURE_MESSAGES = {
+  picture_removed: "picture.error.removed",
+  delisted: "picture.error.removed",
+  not_found: "picture.error.page",
+  hosted_storage_off: "picture.error.off",
+  picture_dimensions: "picture.error.file",
+} as const satisfies Partial<Record<MediaProblemCode, MessageId>>;
+
 /**
  * What the hub says of a connect code, `POST /media/nodes`, with the words
  * that say what to do next. Every way a code can be no code reads the same.
@@ -574,6 +583,8 @@ export type Problem =
   | { readonly kind: "project"; readonly code: ProjectRefusal }
   /** The hub refused a connect code, or could not check the computer it names. */
   | { readonly kind: "node"; readonly code: keyof typeof NODE_MESSAGES }
+  /** The hub refused the picture of a page. */
+  | { readonly kind: "picture"; readonly code: keyof typeof PICTURE_MESSAGES }
   /** The hub checks no code of this account before `retryAt`, in seconds since the Unix epoch (429). */
   | { readonly kind: "node_wait"; readonly retryAt: number }
   /** The hub refused a request about money. */
@@ -630,6 +641,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `report`: a report, `POST /moderation/reports`, signed.
  * - `organisation`, `project`, `payment`, `collaboration`: any request of that module, signed.
  * - `node`: any request about the account's own computer, signed.
+ * - `picture`: setting or removing the picture of a page, signed.
  */
 export type ProblemContext =
   | "signed"
@@ -646,7 +658,8 @@ export type ProblemContext =
   | "project"
   | "payment"
   | "collaboration"
-  | "node";
+  | "node"
+  | "picture";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -695,6 +708,11 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "collaboration" && has(COLLABORATION_MESSAGES, code)) {
         return { kind: "collaboration", code };
       }
+      if (context === "picture") {
+        if (has(PICTURE_MESSAGES, code)) return { kind: "picture", code };
+        // Every other fault of the file, whatever the hub calls it.
+        if (error.status === 422) return { kind: "picture", code: "picture_dimensions" };
+      }
       if (error.status >= 500) return { kind: "server" };
       if (error.status === 429 && code === "rate_limited") {
         // The hub's limits refill within minutes. A wait of more than a
@@ -728,6 +746,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           context === "organisation" ||
           context === "project" ||
           context === "node" ||
+          context === "picture" ||
           context === "payment" ||
           context === "collaboration") &&
         error.status === 401 &&
@@ -1105,6 +1124,8 @@ export function messageOf(problem: Problem): {
       return { id: PAGE_MESSAGES.project[problem.code] };
     case "node":
       return { id: NODE_MESSAGES[problem.code] };
+    case "picture":
+      return { id: PICTURE_MESSAGES[problem.code] };
     case "node_wait":
       return { id: "computer.error.wait", values: { date: new Date(problem.retryAt * 1000) } };
     case "payment":

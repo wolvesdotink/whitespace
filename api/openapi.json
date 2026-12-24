@@ -6820,6 +6820,122 @@
         "x-whitespace-limit-class": "media_manifest"
       }
     },
+    "/media/member-pictures/{page}/{content_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Read the picture of a page as one of its members.",
+        "description": "As `GET /media/pictures/{page}/{content_id}`, and also for a page that only\nits members read: a private project, an organisation that is not verified,\na page that a decision removed, and the caller's own.",
+        "operationId": "get_member_picture",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "The account, organisation or project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "description": "The `picture` that the page names, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The JPEG file, with `Cache-Control: private, max-age=300`.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The picture is the one `If-None-Match` names."
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the page does not show this picture, or the hub does not show the caller this page.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/media/nodes": {
       "get": {
         "tags": [
@@ -7171,6 +7287,378 @@
           }
         ],
         "x-whitespace-limit-class": "media_manifest"
+      }
+    },
+    "/media/pictures/{page}": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Set the picture of a page.",
+        "description": "The page is the caller's own, by their account id, or that of an\norganisation or a project the caller is an owner or an admin of, a project\nalso through an organisation they are one of. The body is the picture\nitself: a baseline JPEG, square, 64 to 384 pixels on a side, at most\n128 KiB, without metadata that names a place, a person or a device. The app\ncrops it. The hub checks it as an image of a post and keeps it for no\naccount, so it counts to nobody's storage. Setting the picture the page has\nchanges nothing.",
+        "operationId": "put_picture",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "The account, organisation or project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The JPEG file.",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The page shows this picture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse, or the request has a query. `over_limit`: more than 128 KiB. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`delisted`: the hub delisted these bytes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the caller edits no page with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`picture_removed`: a moderation decision removed these bytes from this page.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`picture_dimensions`: no square, or fewer than 64 or more than 384 pixels on a side. Or a code that starts with `image_`, as for an image of a post.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
+      },
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Remove the picture of a page.",
+        "description": "For who may set it. Succeeds for a page without one.",
+        "operationId": "delete_picture",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "The account, organisation or project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The page has no picture."
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the caller edits no page with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
+      }
+    },
+    "/media/pictures/{page}/{content_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Read the picture of a page.",
+        "description": "For whoever reads the page: the picture of an organisation or a project\nneeds a reading pass, and so does that of a person who shows their page only\nto people who are signed in. Only the picture the page names now is\nanswered. The hub writes nothing about who read it.",
+        "operationId": "get_picture",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "The account, organisation or project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "description": "The `picture` that the page names, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The JPEG file.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`private, max-age=300`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The content id in quotes."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`whitespace-reading-pass`"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The picture is the one `If-None-Match` names."
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the page does not show this picture, or the hub shows no such page.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `picture_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "picture_read"
       }
     },
     "/media/scans/{media_type}/{content_id}": {
@@ -8920,7 +9408,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -9048,7 +9536,7 @@
         "tags": [
           "moderation"
         ],
-        "summary": "The bytes of an image of the post or the story a case is about, or of an\nobject the hub derived from its video or sound. Requires `moderate`.",
+        "summary": "The bytes of an image of the post or the story a case is about, of an\nobject the hub derived from its video or sound, or of the picture of the\npage a case is about. Requires `moderate`.",
         "description": "Also of one that a removal withholds, that its author deleted or that\nended, whose images storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest or the derivation. The staff\nlog holds an entry `case_read` of this opening of the case before it\nanswers.",
         "operationId": "get_case_image",
         "parameters": [
@@ -9118,7 +9606,7 @@
             }
           },
           "404": {
-            "description": "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image and no such derived object of the post or the story the case is about, or delisted it.",
+            "description": "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image, no such derived object and no such picture of what the case is about, or delisted it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11365,7 +11853,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -13770,7 +14258,7 @@
           "organisations"
         ],
         "summary": "Read what names an organisation.",
-        "description": "Returns the name and the website of an organisation whose public page\neveryone who is signed in can read. For any other, and for an id that does\nnot exist, the same 404, also to its members.\n\nThe route is unsigned, so the hub does not learn who reads what an\norganisation published, and needs a reading pass, as its page needs an\naccount.",
+        "description": "Returns the name, the website and the picture of an organisation whose public page\neveryone who is signed in can read. For any other, and for an id that does\nnot exist, the same 404, also to its members.\n\nThe route is unsigned, so the hub does not learn who reads what an\norganisation published, and needs a reading pass, as its page needs an\naccount.",
         "operationId": "organisation_page",
         "parameters": [
           {
@@ -26530,6 +27018,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision removed the picture, and nothing else, of the page\nof an organisation or a project, for who reads the decisions about it.\nIts statement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "picture_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision suspended the caller's account for a time.\nIts statement of reasons, with the end, is the one with this\n`case_id` at `GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -27590,7 +28098,8 @@
         "required": [
           "organisation_id",
           "state",
-          "reported"
+          "reported",
+          "pictures"
         ],
         "properties": {
           "now": {
@@ -27607,6 +28116,10 @@
           "organisation_id": {
             "type": "string",
             "description": "The organisation's id, 32 lowercase hex digits."
+          },
+          "pictures": {
+            "$ref": "#/components/schemas/CasePictures",
+            "description": "The picture of its page."
           },
           "reported": {
             "$ref": "#/components/schemas/PageWords",
@@ -27627,6 +28140,33 @@
           "withheld",
           "gone"
         ]
+      },
+      "CasePictures": {
+        "type": "object",
+        "description": "The picture of the page a case names, by content id. The bytes of both are\nat `GET /moderation/cases/{case_id}/images/{content_id}`.",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "now": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one the page has now, also a removed one. Null without one."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "Whether a removal withholds `now`."
+          },
+          "reported": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one the page showed when the case opened, which the case is about.\nNull without one."
+          }
+        }
       },
       "CasePost": {
         "type": "object",
@@ -27705,7 +28245,8 @@
         "description": "The profile a case names: the words the case is about, beside what the\nprofile says now. A profile is not signed, so the hub vouches for both.",
         "required": [
           "state",
-          "withheld_fields"
+          "withheld_fields",
+          "pictures"
         ],
         "properties": {
           "account": {
@@ -27725,6 +28266,10 @@
                 "type": "null"
               }
             ]
+          },
+          "pictures": {
+            "$ref": "#/components/schemas/CasePictures",
+            "description": "The picture of its page."
           },
           "reported": {
             "oneOf": [
@@ -27818,7 +28363,8 @@
         "required": [
           "project_id",
           "state",
-          "reported"
+          "reported",
+          "pictures"
         ],
         "properties": {
           "now": {
@@ -27831,6 +28377,10 @@
                 "type": "null"
               }
             ]
+          },
+          "pictures": {
+            "$ref": "#/components/schemas/CasePictures",
+            "description": "The picture of its page."
           },
           "project_id": {
             "type": "string",
@@ -29670,7 +30220,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For the removal of a profile only: the fields it names, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`,\n`legal_notice`. Absent for every other decision."
+            "description": "For the removal of a profile: the fields it names, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`,\n`legal_notice`, `picture`. For the removal of the picture of a page\nalone `picture`. Absent for every other decision."
           },
           "ground": {
             "oneOf": [
@@ -29760,7 +30310,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "Those of `fields` it withheld: the ones the profile still had the\nwords of. Absent when it withheld none."
+            "description": "Those of `fields` it withheld: the ones the profile still had the\nwords or the picture of. Absent when it withheld none."
           }
         }
       },
@@ -30274,6 +30824,10 @@
             "type": "string",
             "description": "Its name."
           },
+          "picture": {
+            "type": "string",
+            "description": "The content id of its picture, whose bytes are at\n`GET /media/pictures/{id}/{picture}`. Absent without one."
+          },
           "website": {
             "type": "string",
             "description": "The website it verified."
@@ -30323,6 +30877,10 @@
           "name": {
             "type": "string",
             "description": "Its name."
+          },
+          "picture": {
+            "type": "string",
+            "description": "The content id of its picture, whose bytes are at\n`GET /media/pictures/{id}/{picture}`. Absent without one."
           }
         }
       },
@@ -31853,7 +32411,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For the removal of a profile only, and then required: the fields at\nfault. The hub withholds each that still says what the case is about,\nand with the handle the whole profile. A profile without a bio, a goal,\nlinks, a title or a legal notice has none to name."
+            "description": "For the removal of a profile, and then required: the fields at\nfault. The hub withholds each that still says what the case is about,\nand with the handle the whole profile. A profile without a bio, a goal,\nlinks, a title, a legal notice or a picture has none to name. For the\nremoval of a page of an organisation or a project: only `picture`, which\nremoves that alone, or nothing for the whole page."
           },
           "ground": {
             "oneOf": [
@@ -32252,7 +32810,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For a profile only, and then required: the fields at fault, as a\ncase's removal names them."
+            "description": "For a profile, and then required, or a page: the fields at fault, as a\ncase's removal names them."
           },
           "ground": {
             "oneOf": [
@@ -33222,6 +33780,10 @@
             "type": "string",
             "description": "The name."
           },
+          "picture": {
+            "type": "string",
+            "description": "The content id of the picture, whose bytes are at\n`GET /media/pictures/{id}/{picture}`, for a page that not everyone\nreads at `GET /media/member-pictures/{id}/{picture}`. Absent without\none, and while a decision removes it."
+          },
           "removed_by_cases": {
             "type": "array",
             "items": {
@@ -33575,12 +34137,16 @@
             "description": "When the handle can change again, in seconds since the Unix epoch,\nor null if it can change now.",
             "minimum": 0
           },
+          "picture": {
+            "type": "string",
+            "description": "The content id of the picture, whose bytes are at\n`GET /media/pictures/{account}/{picture}`. Absent without one, and\nwhile a decision removes it."
+          },
           "removed_fields": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RemovedFieldView"
             },
-            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`.\nOnly this account reads such a value, and with a removed handle the whole profile. Another\nvalue saved in its place is shown at once. The words of a goal are no\nmember here: `/payments/goal` answers and replaces them."
+            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`, `picture`.\nOnly this account reads such a value, and with a removed handle the whole profile. Another\nvalue saved in its place is shown at once. The words of a goal are no\nmember here: `/payments/goal` answers and replaces them. A removed\npicture is no longer answered to anybody. Another one takes its place at\n`PUT /media/pictures/{account}`."
           },
           "title": {
             "type": [
@@ -34265,6 +34831,19 @@
           "read_staff_log"
         ]
       },
+      "PictureView": {
+        "type": "object",
+        "description": "The picture of a page.",
+        "required": [
+          "picture"
+        ],
+        "properties": {
+          "picture": {
+            "type": "string",
+            "description": "The content id of the picture, 66 lowercase hex digits. The page names\nit as its `picture` from now on."
+          }
+        }
+      },
       "PlatformTermsView": {
         "type": "object",
         "description": "On which terms anybody with an account can support the platform.",
@@ -34574,7 +35153,8 @@
           "goal",
           "links",
           "title",
-          "legal_notice"
+          "legal_notice",
+          "picture"
         ]
       },
       "ProfileInput": {
@@ -34628,7 +35208,7 @@
       },
       "ProfileView": {
         "type": "object",
-        "description": "A profile as anyone sees it.\n\nIt names no counts of any kind: counts are visible only to the account\nthey belong to, and no other module's data is part of a profile.\nThere is no avatar yet. It arrives with hosted storage, as a new member\nhere.",
+        "description": "A profile as anyone sees it.\n\nIt names no counts of any kind: counts are visible only to the account\nthey belong to, and no other module's data is part of a profile.",
         "required": [
           "account",
           "handle",
@@ -34676,6 +35256,10 @@
               "type": "string"
             },
             "description": "The links, in the order of their owner. Absent when there are none.\nShow each address itself, so that a reader knows where it leads."
+          },
+          "picture": {
+            "type": "string",
+            "description": "The content id of the picture, whose bytes are at\n`GET /media/pictures/{account}/{picture}`. Absent without one, and\nwhile a decision removes it."
           },
           "title": {
             "type": [
@@ -35060,6 +35644,10 @@
                 "type": "null"
               }
             ]
+          },
+          "picture": {
+            "type": "string",
+            "description": "The content id of the picture, whose bytes are at\n`GET /media/pictures/{id}/{picture}`, for a page that not everyone\nreads at `GET /media/member-pictures/{id}/{picture}`. Absent without\none, and while a decision removes it."
           },
           "public_at": {
             "type": [
@@ -36697,6 +37285,7 @@
           "links_remove",
           "title_remove",
           "legal_notice_remove",
+          "picture_remove",
           "complaint_decide",
           "server_reboot",
           "costs_enter",
@@ -36934,7 +37523,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "For a profile only: the fields whose words the decision removed.\nAbsent when it removed none, because the profile said other words in\neach of them by then."
+            "description": "For a profile: the fields the decision removed. Absent when it removed\nnone, because the profile said other words in each of them by then. For\nthe page of an organisation or a project: `picture` if the decision is\nabout that alone, also when it withheld nothing."
           },
           "withheld_nothing": {
             "type": "boolean",

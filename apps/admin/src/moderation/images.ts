@@ -35,6 +35,8 @@ export type ImageFailure =
   | "unshowable"
   /** The hub holds neither the image of a case nor a preview of it. */
   | "no_preview"
+  /** The hub keeps the picture of a page no more: it was replaced, or went with the page. */
+  | "no_picture"
   /** The hub delisted the image: it is neither fetched nor shown. */
   | "delisted";
 
@@ -131,8 +133,28 @@ export async function openImage(
   return decodedFrame(deps, result.bytes, mediaType, signal);
 }
 
+/**
+ * The picture of a reported page, from the hub's answer to `read`. Nobody
+ * signed it: that it is the page's is the hub's word, as with the page's name.
+ */
+export async function openPicture(
+  read: (signal: AbortSignal) => Promise<Response>,
+  decode: ImageDecoder,
+  signal: AbortSignal,
+): Promise<Frame | null> {
+  let bytes: Uint8Array;
+  try {
+    const answer = await read(signal);
+    if (!answer.ok) return failed("no_picture");
+    bytes = new Uint8Array(await answer.arrayBuffer());
+  } catch {
+    return signal.aborted ? null : failed("unreachable");
+  }
+  return decodedFrame({ decode }, bytes, "image/jpeg", signal);
+}
+
 async function decodedFrame(
-  deps: OpenDeps,
+  deps: Pick<OpenDeps, "decode">,
   bytes: Uint8Array,
   mediaType: string,
   signal: AbortSignal,

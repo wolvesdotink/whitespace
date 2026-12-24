@@ -25,6 +25,7 @@ export const FAILURES: Record<ImageFailure, AdminMessageId> = {
   elsewhere: "case.image_elsewhere",
   unshowable: "case.image_unshowable",
   no_preview: "case.image_no_preview",
+  no_picture: "case.image_no_picture",
   delisted: "case.image_delisted",
 };
 
@@ -110,13 +111,18 @@ export function useImageFrames(open: Open | null, delisted: ReadonlySet<string>)
   return { frameOf, seen: seen.size, show, cover };
 }
 
-/** Each image of the post in its order, in the frame its author signed. */
+/**
+ * Each image of the post in its order, in the frame its author signed. The
+ * picture of a page is not `described`: nobody can write a text for it.
+ */
 export function PostImages({
   images,
   frames,
+  described = true,
 }: {
   images: readonly VerifiedImage[];
   frames: ImageFrames;
+  described?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -129,6 +135,7 @@ export function PostImages({
           count={images.length}
           frame={frames.frameOf(image)}
           frames={frames}
+          described={described}
         />
       ))}
     </View>
@@ -141,12 +148,14 @@ function ImageFrame({
   count,
   frame,
   frames,
+  described,
 }: {
   image: VerifiedImage;
   position: number;
   count: number;
   frame: Frame;
   frames: ImageFrames;
+  described: boolean;
 }) {
   const t = useText();
   const theme = useTheme();
@@ -186,7 +195,7 @@ function ImageFrame({
         testID={`image-${position}-frame`}
       />
       <Text aria-live="polite">{status}</Text>
-      <AltText text={image.altText} />
+      {described && <AltText text={image.altText} />}
       {!delisted && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
           <PillButton

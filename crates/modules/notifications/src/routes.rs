@@ -101,6 +101,14 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision removed the picture, and nothing else, of the page
+    /// of an organisation or a project, for who reads the decisions about it.
+    /// Its statement of reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    PictureRemoved {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// A moderator's decision suspended the caller's account for a time.
     /// Its statement of reasons, with the end, is the one with this
     /// `case_id` at `GET /moderation/statements`.
@@ -362,6 +370,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::RequestRemoved(case) => About::RequestRemoved {
             case_id: hex(&case),
         },
+        Subject::PictureRemoved(case) => About::PictureRemoved {
+            case_id: hex(&case),
+        },
         Subject::AccountSuspended(case) => About::AccountSuspended {
             case_id: hex(&case),
         },
@@ -517,7 +528,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
-/// `organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,
+/// `organisation_removed`, `project_removed`, `request_removed`,
+/// `picture_removed`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,

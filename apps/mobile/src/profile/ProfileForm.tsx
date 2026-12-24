@@ -6,8 +6,10 @@ import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { LinksField, linesOf, linksFrom } from "../page/links";
+import { PicturePart } from "../page/PicturePart";
 import type { AccountApi, OwnProfile } from "../session/controller";
 import { messageOf, type Problem, type ProfileField as Refusable } from "../session/problems";
+import { pictureOf } from "../state/pictures";
 import { checkProfile, normalizeHandle } from "./rules";
 
 export type ProfileFormProps = {
@@ -45,7 +47,8 @@ const REMOVED = {
  * can before it sends, then turns each refusal of the hub into a sentence
  * under the field it concerns, such as a handle that is taken. A value that a
  * moderation decision removed says so until the person changes it, and is not
- * sent, since the hub would refuse it and with it the other fields.
+ * sent, since the hub would refuse it and with it the other fields. The
+ * picture is sent by itself, once there is a profile to show it on.
  */
 export function ProfileForm({
   api,
@@ -72,6 +75,7 @@ export function ProfileForm({
   const [bio, setBio] = useState(before.bio);
   const [links, setLinks] = useState(before.links);
   const [personTitle, setPersonTitle] = useState(before.title);
+  const [picture, setPicture] = useState(initial?.picture ?? null);
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -164,6 +168,18 @@ export function ProfileForm({
           {title}
         </Text>
         {intro !== undefined && <Text tone="muted">{intro}</Text>}
+        {withBio && initial != null && (
+          <PicturePart
+            api={api}
+            page={api.account}
+            name={initial.display_name}
+            {...pictureOf(api.account, picture, true)}
+            removed={
+              picture === null && initial.removed_fields.some(({ field }) => field === "picture")
+            }
+            onChanged={setPicture}
+          />
+        )}
         <TextField
           testID="profile-handle"
           label={intl.formatMessage({ id: "profileForm.handle" })}

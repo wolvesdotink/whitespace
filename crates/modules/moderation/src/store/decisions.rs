@@ -5,10 +5,10 @@ use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
     CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, OrganisationRemoved,
-    PostRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided, RequestRemoved,
-    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
-    StoryRemoved,
+    PagePictures, PictureRemoved, PostRemoved, ProfileField, ProfileRemoved, ProfileWords,
+    ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -150,8 +150,8 @@ impl Ruling {
 pub(crate) struct Decision {
     pub(crate) ruling: Ruling,
     pub(crate) explanation: String,
-    /// The fields a removal of a profile names, in order; empty for every
-    /// other decision.
+    /// The fields a removal of a profile names, in order, or the picture for a
+    /// removal of a page's picture alone; empty for every other decision.
     pub(crate) fields: Vec<ProfileField>,
 }
 
@@ -161,7 +161,8 @@ pub(crate) struct Withheld {
     /// Whether it withheld the content, or a field of the profile: false for
     /// no action, and for a removal of content that was gone before it.
     pub(crate) any: bool,
-    /// The fields of the profile it withheld, in order.
+    /// The fields of the profile it withheld, in order, or the picture of a
+    /// page that it withheld alone.
     pub(crate) fields: Vec<ProfileField>,
     /// Whom to tell of a page it withheld: the organisation, or its owners
     /// while it has no account. Empty for a decision read later.
@@ -314,6 +315,8 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) pages: PageSources<'a>,
+    /// `None` in an app whose pages have no pictures.
+    pub(crate) pictures: Option<&'a dyn PagePictures>,
     pub(crate) requests: &'a dyn CollaborationRequests,
     /// For what a removal as terrorist content keeps, and nothing else.
     pub(crate) manifests: Option<&'a dyn ManifestRecords>,
@@ -325,9 +328,10 @@ pub(crate) struct Restrictions<'a> {
 }
 
 impl Restrictions<'_> {
-    /// Withholds `content`, or `fields` of a profile, for the case
+    /// Withholds `content`, or `fields` of a profile or a page, for the case
     /// `case_id`. Returns what is withheld: nothing of content that is gone,
-    /// of a story that ended, and of a field that says other words by now.
+    /// of a story that ended, and of a field that says other words or a picture
+    /// that is another one by now.
     pub(super) async fn withhold(
         &self,
         conn: &mut Transaction<'static, Postgres>,
@@ -351,10 +355,21 @@ impl Restrictions<'_> {
             }
             Named::Profile(words) => match (&content.author, words) {
                 (Some(account), Some(words)) => {
-                    let fields = self
+                    let of_words = fields.iter().filter(|f| **f != ProfileField::Picture);
+                    let of_words: Vec<_> = of_words.copied().collect();
+                    let withheld = self
                         .profiles
-                        .withhold(conn, account, words, fields, case_id)
-                        .await?;
+                        .withhold(conn, account, words, &of_words, case_id);
+                    let mut withheld = withheld.await?;
+                    // The last of the fields in their order.
+                    if of_words.len() < fields.len()
+                        && self
+                            .withhold_picture(conn, account, content, case_id)
+                            .await?
+                    {
+                        withheld.push(ProfileField::Picture);
+                    }
+                    let fields = withheld;
                     Withheld {
                         any: !fields.is_empty(),
                         fields,
@@ -369,21 +384,29 @@ impl Restrictions<'_> {
                     PageOf::Organisation => self.owners_of_voice(conn, &organisation).await?,
                     PageOf::Project => None,
                 };
+                let pages = self.pages.of(*of);
                 let website = words.website.as_deref();
-                let withheld = self.pages.of(*of).withhold(conn, id, website, case_id);
-                match (withheld.await?, voice) {
-                    (None, _) => Withheld::default(),
-                    (Some(_), Some(owners)) => Withheld {
-                        any: true,
-                        told: vec![organisation],
-                        owners,
-                        ..Withheld::default()
-                    },
-                    (Some(told), None) => Withheld {
-                        any: true,
-                        told,
-                        ..Withheld::default()
-                    },
+                let withheld = if fields.is_empty() {
+                    pages.withhold(conn, id, website, case_id).await?
+                } else {
+                    let owners = pages.owners(conn, id).await?;
+                    let owners = self.standing_owners(conn, owners).await?;
+                    self.withhold_picture(conn, &organisation, content, case_id)
+                        .await?
+                        .then_some(owners)
+                };
+                let Some(told) = withheld else {
+                    return Ok(Withheld::default());
+                };
+                let (told, owners) = match voice {
+                    Some(owners) => (vec![organisation], owners),
+                    None => (told, Vec::new()),
+                };
+                Withheld {
+                    any: true,
+                    fields: fields.to_vec(),
+                    told,
+                    owners,
                 }
             }
             Named::Request { id, .. } => {
@@ -391,6 +414,36 @@ impl Restrictions<'_> {
                 self.published(conn, any, content.author).await?
             }
         })
+    }
+
+    /// Withholds the picture the case of `content` is about, if `page` still
+    /// has it.
+    async fn withhold_picture(
+        &self,
+        conn: &mut PgConnection,
+        page: &AccountId,
+        content: &Content,
+        case_id: [u8; 16],
+    ) -> Result<bool, Failure> {
+        Ok(match (self.pictures, &content.picture) {
+            (Some(pictures), Some(picture)) => {
+                pictures.withhold(conn, page, picture, case_id).await?
+            }
+            (None, _) | (_, None) => false,
+        })
+    }
+
+    /// Those of `owners` whose accounts stand, with their standing locked, so
+    /// that a deletion comes after the event that tells them.
+    async fn standing_owners(
+        &self,
+        conn: &mut PgConnection,
+        owners: Vec<AccountId>,
+    ) -> Result<Vec<AccountId>, Failure> {
+        let standings = self.standing.lock_standing(conn, &owners).await?;
+        let owners = owners.into_iter().zip(standings);
+        let owners = owners.filter(|(_, standing)| *standing != Standing::Deleted);
+        Ok(owners.map(|(owner, _)| owner).collect())
     }
 
     /// What a removal of something that `author` published or sent withheld, if
@@ -438,6 +491,18 @@ impl Restrictions<'_> {
         Ok(Some(owners.map(|(owner, _)| owner).collect()))
     }
 
+    async fn lift_picture(
+        &self,
+        conn: &mut PgConnection,
+        page: &AccountId,
+        case_id: [u8; 16],
+    ) -> Result<(), Failure> {
+        if let Some(pictures) = self.pictures {
+            pictures.lift(conn, page, case_id).await?;
+        }
+        Ok(())
+    }
+
     /// Lifts the withholding of `content` by the case `case_id`.
     pub(super) async fn lift(
         &self,
@@ -454,9 +519,14 @@ impl Restrictions<'_> {
             Named::Profile(_) => {
                 if let Some(account) = &content.author {
                     self.profiles.lift(tx, account, case_id).await?;
+                    self.lift_picture(tx, account, case_id).await?;
                 }
             }
-            Named::Page { of, id, .. } => self.pages.of(*of).lift(tx, id, case_id).await?,
+            Named::Page { of, id, .. } => {
+                self.pages.of(*of).lift(tx, id, case_id).await?;
+                self.lift_picture(tx, &AccountId::from_bytes(*id), case_id)
+                    .await?;
+            }
             Named::Request { id, .. } => self.requests.lift_request(tx, id, case_id).await?,
         }
         Ok(())
@@ -467,7 +537,7 @@ impl Restrictions<'_> {
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
-/// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`] or
+/// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`], [`PictureRemoved`] or
 /// [`RequestRemoved`] for a removal that withheld the content, and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
@@ -477,7 +547,9 @@ impl Restrictions<'_> {
 /// content that is gone, of a story that ended or of fields of a profile that
 /// say other words by now stands as the case's decision and withholds and
 /// lists nothing. A comment, a profile and an organisation have no media, so
-/// `delist_media` on their cases is refused, and only a removal of a profile names fields.
+/// `delist_media` on their cases is refused: a picture is refused for its page
+/// alone, see [`ws_core::PagePictures::withhold`]. See [`refuse_fields`] for
+/// the fields a removal names.
 /// The reports in `unfounded` are marked, see [`mark`], and one that sets
 /// reports aside has an entry of its own in the staff log. A removal lifts the
 /// earlier marks of the same content, see [`lift_of_removed`]. If
@@ -843,27 +915,39 @@ pub(super) fn refuse_delisting(
     }
 }
 
-/// Refuses, at `pointer`, a removal of a profile that names no field or the
-/// bio, goal, links, title or legal notice of a profile without any, and any other decision that names a
-/// field.
+/// Refuses, at `pointer`, a removal of a profile that names no field or one the
+/// profile does not have, a removal of a page that names another field than the
+/// picture the page has, and any other decision that names a field.
 pub(super) fn refuse_fields(
     content: &Content,
     decision: &Decision,
     pointer: &'static str,
 ) -> Result<(), Failure> {
-    let of_profile = matches!(content.named, Named::Profile(_))
-        && matches!(decision.ruling, Ruling::Removed(..));
-    let missing = |words: &ProfileWords| decision.fields.iter().any(|f| words.of(*f).is_none());
-    let detail = match (of_profile, decision.fields.is_empty()) {
-        (true, true) => {
+    let removal = matches!(decision.ruling, Ruling::Removed(..));
+    let missing = |words: &ProfileWords| {
+        decision.fields.iter().any(|field| match field {
+            ProfileField::Picture => content.picture.is_none(),
+            field => words.of(*field).is_none(),
+        })
+    };
+    let detail = match (&content.named, decision.fields.as_slice()) {
+        (Named::Profile(_), []) if removal => {
             "A removal of a profile names the handle, the display name, the bio, the goal, the \
-             links, the title or the legal notice."
+             links, the title, the legal notice or the picture."
         }
-        (true, false) if content.words().is_some_and(missing) => {
+        (Named::Profile(_), _) if removal && content.words().is_some_and(missing) => {
             "The profile this case is about does not have this field."
         }
-        (false, false) => "Only a removal of a profile names fields.",
-        (true, false) | (false, true) => return Ok(()),
+        (Named::Profile(_), _) if removal => return Ok(()),
+        (_, []) => return Ok(()),
+        (Named::Page { .. }, [ProfileField::Picture]) if removal => match content.picture {
+            Some(_) => return Ok(()),
+            None => "The page this case is about does not have a picture.",
+        },
+        (Named::Page { .. }, _) if removal => {
+            "A removal of a page names the picture, or nothing for the whole page."
+        }
+        _ => "Only a removal of a profile or a page names fields.",
     };
     Err(Failure::invalid_decision(pointer, detail))
 }
@@ -872,8 +956,9 @@ pub(super) fn refuse_fields(
 /// closes the case, publishes [`PostRemoved`] for a removal that
 /// withheld a post, [`StoryRemoved`] for one that withheld a story,
 /// [`CommentRemoved`], [`ProfileRemoved`] or [`RequestRemoved`] for one that
-/// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`] or
-/// [`ProjectRemoved`] for each account it tells of a page it withheld,
+/// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`],
+/// [`ProjectRemoved`] or, for its picture alone, [`PictureRemoved`] for each
+/// account it tells of a page it withheld,
 /// and [`ReportDecided`] for each report that still names its reporter. Keeps
 /// what a removal as terrorist content removes, see [`preserve`].
 /// Returns when the hub recorded it: the latest of the database's clock, the
@@ -949,6 +1034,15 @@ pub(super) async fn record_decision(
             let told = withheld.told.iter().map(|to| hex(to.as_bytes()));
             let case_id = hex(&case_id);
             match of {
+                // Whoever ends something with a page, such as its support, goes
+                // on while only the picture is gone.
+                _ if !withheld.fields.is_empty() => {
+                    let told = told.map(|account| PictureRemoved {
+                        case_id: case_id.clone(),
+                        account,
+                    });
+                    ws_core::publish_all(tx, &told.collect::<Vec<_>>()).await
+                }
                 PageOf::Organisation => {
                     let told = told.map(|account| OrganisationRemoved {
                         case_id: case_id.clone(),
@@ -1046,13 +1140,13 @@ pub(super) struct Made {
     pub(super) delisted: bool,
     /// What it did to the author's account.
     pub(super) sanction: Option<Sanction>,
-    /// The fields of a profile it withheld.
+    /// The fields of a profile it withheld, or the picture of a page.
     pub(super) fields: Vec<ProfileField>,
 }
 
 /// Appends the entry `case_decide` of the decision `made` to the staff log,
 /// and after it one for each delisting, suspension, closing and withheld field
-/// of a profile: entries of their own, so an auditor can count the delistings,
+/// of a profile or picture of a page: entries of their own, so an auditor can count the delistings,
 /// which cannot be undone, the suspensions and the closings, and sees which
 /// field is gone.
 pub(super) async fn log_decision(
@@ -1090,6 +1184,7 @@ pub(super) async fn log_decision(
             withheld(ProfileField::LegalNotice),
             StaffAction::LegalNoticeRemove,
         ),
+        (withheld(ProfileField::Picture), StaffAction::PictureRemove),
     ];
     for (_, action) in actions.into_iter().filter(|(taken, _)| *taken) {
         let entry = StaffLogEntry {

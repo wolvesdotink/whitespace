@@ -19,6 +19,7 @@ import {
   readPost,
   type StaffClient,
   storyImageOf,
+  type VerifiedImage,
   type ViewerState,
 } from "@whitespace/crypto";
 import type { LoadObject } from "@whitespace/crypto/feed";
@@ -29,7 +30,7 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
-import { openImage } from "./images";
+import { openImage, openPicture } from "./images";
 import { type ImageFrames, type Open, PostImages } from "./PostImages";
 import { PostRecording, type PostRecordingProps } from "./PostRecording";
 import {
@@ -46,6 +47,7 @@ import {
   type PageKind,
   type PageShown,
   type PageWords,
+  type Pictures,
   type ProfileShown,
   type ProfileWords,
   pageRows,
@@ -591,9 +593,11 @@ export function ReportedStory({
 export function ReportedProfile({
   view,
   profile,
+  frames,
 }: {
   view: CaseView;
   profile: CaseRead<ProfileShown>;
+  frames: ImageFrames;
 }) {
   const t = useText();
   const { shown } = profile;
@@ -609,6 +613,15 @@ export function ReportedProfile({
         {shown?.kind === "profile" && (
           <>
             <Words words={shown.reported} />
+            <PagePictures
+              pictures={{
+                reported: shown.reported.picture ?? null,
+                now: shown.now?.picture ?? null,
+                removed: shown.withheld.includes("picture"),
+              }}
+              outdated={profile.outdated}
+              frames={frames}
+            />
             {!profile.outdated && <Text>{t(...profileSentence(shown))}</Text>}
             {!profile.outdated && shown.withheld.length > 0 && (
               <Text>{t("case.profile_withheld", fieldValues(t, shown.withheld))}</Text>
@@ -668,10 +681,12 @@ export function ReportedPage({
   kind,
   view,
   page: { shown, outdated, retry },
+  frames,
 }: {
   kind: PageKind;
   view: CaseView;
   page: CaseRead<PageShown>;
+  frames: ImageFrames;
 }) {
   const t = useText();
   return (
@@ -689,6 +704,7 @@ export function ReportedPage({
         {shown?.kind === "page" && (
           <>
             <PageText kind={kind} words={shown.reported} />
+            <PagePictures pictures={shown.pictures} outdated={outdated} frames={frames} />
             {!outdated && <Text>{t(`case.${kind}_state`, { state: shown.state })}</Text>}
             {shown.changed !== null && (
               <>
@@ -750,6 +766,50 @@ export function ReportedRequest({
           />
         )}
       </Panel>
+    </>
+  );
+}
+
+/** What opens the pictures of the page the case `caseId` names, as the hub's staff read gives them. */
+export function pictureOpener(staff: StaffClient, caseId: string): Open {
+  return ({ original }, signal) =>
+    openPicture((stop) => staff.caseImage(caseId, original, stop), webDecoder, signal);
+}
+
+/** A picture as `PostImages` takes one, at the place `block`: square, aspect ratio code 1, which the hub checked. */
+function pageImage(block: number, original: string): VerifiedImage {
+  return {
+    ...{ block, original, size: 0, mediaType: "image/jpeg", locations: [] },
+    ...{ altText: null, aspectRatio: 1, hub: null },
+  };
+}
+
+/** The picture of the reported page, as it was at the report, and the one it has now if that is another. */
+function PagePictures({
+  pictures: { reported, now, removed },
+  outdated,
+  frames,
+}: {
+  pictures: Pictures;
+  outdated: boolean;
+  frames: ImageFrames;
+}) {
+  const t = useText();
+  return (
+    <>
+      <Text variant="caption" tone="muted">
+        {t(reported == null ? "case.picture_none" : "case.picture_reported")}
+      </Text>
+      {reported != null && (
+        <PostImages images={[pageImage(0, reported)]} frames={frames} described={false} />
+      )}
+      {!outdated && removed && <Text>{t("case.picture_removed")}</Text>}
+      {!outdated && now !== reported && (
+        <Notice text={t(now == null ? "case.picture_gone" : "case.picture_changed")} />
+      )}
+      {!outdated && now != null && now !== reported && (
+        <PostImages images={[pageImage(1, now)]} frames={frames} described={false} />
+      )}
     </>
   );
 }

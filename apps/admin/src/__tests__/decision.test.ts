@@ -119,7 +119,13 @@ const aComment: Shown = { kind: "comment", shown: null };
 const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0, played: 0 };
 const closedOrganisation: Shown = {
   kind: "organisation",
-  shown: { kind: "page", reported: {} as PageWords, changed: null, state: "gone" },
+  shown: {
+    kind: "page",
+    reported: {} as PageWords,
+    changed: null,
+    pictures: { removed: false },
+    state: "gone",
+  },
 };
 const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   kind: "story",
@@ -830,7 +836,10 @@ const profile = (
   now: ProfileWords | null,
   reported: ProfileWords | null = old,
   withheld_fields: ProfileField[] = [],
-) => ({ ok: true, data: { state, reported, now, withheld_fields } }) as ProfileRead;
+) => {
+  const pictures = { removed: false };
+  return { ok: true, data: { state, reported, now, withheld_fields, pictures } } as ProfileRead;
+};
 const shows = /everyone could see the profile/;
 const hides =
   /^Removing hides what you choose at once .+ The account, its posts and its comments stay\./;
@@ -893,8 +902,11 @@ const words = {
   website: "https://example.org",
   legal_notice: notice,
 };
-const organisation = (state: string, now: PageWords | null) =>
-  ({ ok: true, data: { organisation_id: "0f", state, reported: words, now } }) as OrganisationRead;
+const organisation = (state: string, now: PageWords | null, reported?: string) => {
+  const pictures = { reported, removed: false };
+  const data = { organisation_id: "0f", state, reported: words, now, pictures };
+  return { ok: true, data } as OrganisationRead;
+};
 const moved = { ...words, legal_notice: { ...notice, address: "2 Example Street" } };
 const withholds = /^Removing hides the page at once .+ It suspends nobody and closes no account/;
 test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
@@ -916,6 +928,25 @@ test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   expect(shown.kind === "page" ? shown.changed : null).toEqual(changed);
   expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect(unseenOf(t, content) !== null).toBe(unseen);
+});
+
+test("of a page with a picture the picture can go alone, and the question says so", () => {
+  const read = organisation("shown", words, "f1".repeat(33));
+  const content = { kind: "organisation", shown: pageShown(read) } as const;
+  expect(offeredFields(content)).toEqual(["picture"]);
+  expect(offeredFields({ ...content, shown: pageShown(organisation("shown", words)) })).toEqual([]);
+  const asked = (fields: ProfileField[]) => {
+    const made = bodyOf(draft({ ...guideline, fields }), content, NOW);
+    if (!made.ok) throw new Error(made.fields.join());
+    return [made.body.fields, questionOf(t, made.body, "organisation", "")];
+  };
+  expect(asked([])).toEqual([undefined, expect.stringContaining("remove the organisation's page")]);
+  expect(asked(["picture"])).toEqual([
+    ["picture"],
+    expect.stringMatching(
+      /^Decide: remove the picture of the page as against [^.]+\. A case is decided once/,
+    ),
+  ]);
 });
 
 // A removal of a request ends all of it, also newer terms than the reported ones.

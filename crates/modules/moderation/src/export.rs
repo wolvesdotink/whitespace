@@ -174,6 +174,7 @@ async fn write(
             links,
             title,
             legal_notice,
+            picture,
             fields,
             decided_at,
         ) in &page
@@ -187,6 +188,7 @@ async fn write(
                 "links": links,
                 "title": title,
                 "legal_notice": legal_notice,
+                "picture": picture.as_deref().map(crate::hex),
                 "removed_fields": fields,
                 "decided_at": decided_at,
             });

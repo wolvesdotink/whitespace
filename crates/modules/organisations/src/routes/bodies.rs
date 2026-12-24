@@ -65,6 +65,13 @@ pub struct OrganisationView {
     /// that a reader knows where it leads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// The content id of the picture, whose bytes are at
+    /// `GET /media/pictures/{id}/{picture}`, for a page that not everyone
+    /// reads at `GET /media/member-pictures/{id}/{picture}`. Absent without
+    /// one, and while a decision removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub picture: Option<String>,
     /// Whether the organisation is verified: it has a legal notice and
     /// proved that it controls its website.
     pub verified: bool,
@@ -297,6 +304,11 @@ pub struct FoundOrganisation {
     pub name: String,
     /// The website it verified.
     pub website: String,
+    /// The content id of its picture, whose bytes are at
+    /// `GET /media/pictures/{id}/{picture}`. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub picture: Option<String>,
 }
 
 /// The response of `GET /organisations/search` and `GET /organisations/of/{account}`.

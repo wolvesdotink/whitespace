@@ -6,10 +6,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, CollaborationRequests, CommentStanding, HeldComment, HeldManifest, HeldPage,
-    HeldPost, HeldProfile, HeldRequest, HeldStory, LookupError, ManifestRecords, PageWords,
-    ProfileWords, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
-    PublishedStories, RequestWords, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource,
+    HeldPicture, HeldPost, HeldProfile, HeldRequest, HeldStory, LookupError, ManifestRecords,
+    PagePictures, PageWords, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
+    PublishedProfiles, PublishedStories, RequestWords, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -520,10 +520,11 @@ pub(crate) async fn read_case_story(
 }
 
 /// The manifest of the post or the story the case `case_id` is about, `None`
-/// for one without, when it is gone and for a case of other content. Writes
-/// the entry `case_read` as [`read_case_comment`] does: a player reads a
+/// for one without, when it is gone and for a case of other content, and for a
+/// profile or a page the picture the case is about and the one it has now.
+/// Writes the entry `case_read` as [`read_case_comment`] does: a player reads a
 /// video in many pieces.
-pub(crate) async fn read_case_manifest(
+pub(crate) async fn read_case_media(
     pool: &PgPool,
     log: &dyn StaffLog,
     (posts, stories, manifests): (
@@ -531,14 +532,24 @@ pub(crate) async fn read_case_manifest(
         &dyn PublishedStories,
         &dyn ManifestRecords,
     ),
+    pictures: Option<&dyn PagePictures>,
     standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
-) -> Result<Option<HeldManifest>, Failure> {
+) -> Result<(Option<HeldManifest>, CasePictures), Failure> {
     let mut tx = begin(pool).await?;
     let (content, _) = case_content(&mut tx, case_id).await?;
     let author: Vec<AccountId> = content.author.into_iter().collect();
     let gone = author.is_empty() || !standing.deleted(&mut tx, &author).await?.is_empty();
+    let page = match (&content.named, author.first()) {
+        (Named::Page { id, .. }, _) => Some(AccountId::from_bytes(*id)),
+        (Named::Profile(_), Some(account)) if !gone => Some(*account),
+        _ => None,
+    };
+    let held = match page {
+        Some(page) => pictures_of(&mut tx, pictures, &page, content.picture).await?,
+        None => CasePictures::default(),
+    };
     let manifest = match content.named {
         _ if gone => None,
         Named::Post(id) => {
@@ -554,7 +565,39 @@ pub(crate) async fn read_case_manifest(
         }
     };
     commit_read(tx, log, caller, case_id).await?;
-    Ok(manifest)
+    Ok((manifest, held))
+}
+
+/// The picture a case is about, and the one its page has now, also a removed
+/// one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CasePictures {
+    pub(crate) reported: Option<ContentId>,
+    pub(crate) now: Option<HeldPicture>,
+}
+
+impl CasePictures {
+    /// Whether `picture` is one of the two.
+    pub(crate) fn hold(&self, picture: &ContentId) -> bool {
+        self.reported.as_ref() == Some(picture)
+            || self.now.is_some_and(|now| now.picture == *picture)
+    }
+}
+
+async fn pictures_of(
+    conn: &mut PgConnection,
+    pictures: Option<&dyn PagePictures>,
+    page: &AccountId,
+    reported: Option<ContentId>,
+) -> Result<CasePictures, Failure> {
+    let held = match pictures {
+        Some(pictures) => pictures.held(conn, &[*page]).await?,
+        None => Vec::new(),
+    };
+    Ok(CasePictures {
+        reported,
+        now: held.into_iter().next(),
+    })
 }
 
 /// What a moderator reads of the profile a case names.
@@ -565,10 +608,11 @@ pub(crate) struct CaseProfile {
     pub(crate) reported: Option<ProfileWords>,
     /// The profile now, `None` when there is none.
     pub(crate) now: Option<HeldProfile>,
+    pub(crate) pictures: CasePictures,
 }
 
-/// The words the case `case_id` is about, and the profile as the profiles
-/// module holds it now. Both of a deleted account are gone, also before
+/// The words and the picture the case `case_id` is about, and the profile as
+/// the hub holds it now. All of a deleted account are gone, also before
 /// [`unlink`](super::unlink) ran. Writes the entry `case_read` as
 /// [`read_case_comment`] does. Refuses an unknown case with
 /// `case_not_found` and a case of other content with `profile_not_found`,
@@ -576,7 +620,7 @@ pub(crate) struct CaseProfile {
 pub(crate) async fn read_case_profile(
     pool: &PgPool,
     log: &dyn StaffLog,
-    profiles: &dyn PublishedProfiles,
+    (profiles, pictures): (&dyn PublishedProfiles, Option<&dyn PagePictures>),
     standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
@@ -596,25 +640,27 @@ pub(crate) async fn read_case_profile(
             ));
         }
     };
-    let (reported, now) = match content.author {
+    let (reported, now, pictures) = match content.author {
         Some(account) if standing.deleted(&mut tx, &[account]).await?.is_empty() => {
             let now = profiles.held_profile(&mut tx, &account, words.as_ref());
             let now = now.await?;
-            (words, now)
+            let pictures = pictures_of(&mut tx, pictures, &account, content.picture).await?;
+            (words, now, pictures)
         }
-        Some(_) | None => (None, None),
+        Some(_) | None => (None, None, CasePictures::default()),
     };
     commit_read(tx, log, caller, case_id).await?;
     Ok(CaseProfile {
         account: content.author,
         reported,
         now,
+        pictures,
     })
 }
 
 /// The id of the organisation or the project, as `of` says, the case `case_id`
-/// is about, the words the case is about, and the page as its module holds it
-/// now, `None` once it closed. Writes the entry `case_read` as [`read_case_comment`] does.
+/// is about, the words the case is about, the page as its module holds it
+/// now, `None` once it closed, and its pictures. Writes the entry `case_read` as [`read_case_comment`] does.
 /// Refuses an unknown case with `case_not_found` and a case of other content
 /// with `organisation_not_found` or `project_not_found`, and then writes
 /// nothing.
@@ -622,9 +668,10 @@ pub(crate) async fn read_case_page(
     pool: &PgPool,
     log: &dyn StaffLog,
     (sources, of): (PageSources<'_>, PageOf),
+    pictures: Option<&dyn PagePictures>,
     caller: StaffCaller,
     case_id: [u8; 16],
-) -> Result<([u8; 16], PageWords, Option<HeldPage>), Failure> {
+) -> Result<([u8; 16], PageWords, Option<HeldPage>, CasePictures), Failure> {
     let mut tx = begin(pool).await?;
     let (content, _) = case_content(&mut tx, case_id).await?;
     let (id, reported) = match content.named {
@@ -651,8 +698,10 @@ pub(crate) async fn read_case_page(
         }
     };
     let now = sources.of(of).held_page(&mut tx, &id).await?;
+    let page = AccountId::from_bytes(id);
+    let pictures = pictures_of(&mut tx, pictures, &page, content.picture).await?;
     commit_read(tx, log, caller, case_id).await?;
-    Ok((id, reported, now))
+    Ok((id, reported, now, pictures))
 }
 
 /// The id of the request to work together the case `case_id` is about, the words
@@ -701,6 +750,43 @@ pub(crate) async fn read_case_request(
 pub(crate) const COMPLAINT_DAYS: u32 = 184;
 pub(super) const COMPLAINT_SECS: i64 = COMPLAINT_DAYS as i64 * 86_400;
 
+/// Whether the case `c` with the decision `d` still needs its content, with
+/// [`COMPLAINT_SECS`] as `$2` and whether the author deleted it as `$3`.
+macro_rules! still_needed {
+    () => {
+        "(d.case_id IS NULL
+          OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
+             AND (NOT $3 OR d.outcome = 'removed'
+                  AND NOT EXISTS (SELECT FROM moderation.complaints k
+                                  WHERE k.case_id = c.case_id AND k.outcome = 'reversed'))
+          OR EXISTS (SELECT FROM moderation.complaints k
+                     WHERE k.case_id = c.case_id AND k.state = 'open'))"
+    };
+}
+
+/// For [`ws_core::ContentCases::needed_pictures`].
+pub(crate) async fn needed_pictures(
+    conn: &mut PgConnection,
+    pictures: &[ContentId],
+) -> Result<Vec<ContentId>, LookupError> {
+    let ids: Vec<Vec<u8>> = pictures.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let needed: Vec<Vec<u8>> = sqlx::query_scalar(concat!(
+        "SELECT DISTINCT c.picture
+         FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
+         WHERE c.picture = ANY($1) AND ",
+        still_needed!()
+    ))
+    .bind(&ids)
+    .bind(COMPLAINT_SECS)
+    .bind(true)
+    .fetch_all(conn)
+    .await?;
+    let needed = needed.iter().map(|id| ContentId::from_bytes(id));
+    needed
+        .collect::<Result<_, _>>()
+        .map_err(|_| LookupError::Internal("a stored id does not parse"))
+}
+
 /// For [`ws_core::ContentCases::needed`].
 pub(crate) async fn needed(
     conn: &mut PgConnection,
@@ -711,18 +797,12 @@ pub(crate) async fn needed(
         .iter()
         .map(|id| id.to_bytes().to_vec())
         .collect();
-    let needed: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+    let needed: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(concat!(
         "SELECT DISTINCT ON (c.content_id) c.content_id, c.case_id
          FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
-         WHERE c.kind IN ('post', 'comment', 'story') AND c.content_id = ANY($1)
-           AND (d.case_id IS NULL
-                OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
-                   AND (NOT $3 OR d.outcome = 'removed'
-                        AND NOT EXISTS (SELECT FROM moderation.complaints k
-                                        WHERE k.case_id = c.case_id AND k.outcome = 'reversed'))
-                OR EXISTS (SELECT FROM moderation.complaints k
-                           WHERE k.case_id = c.case_id AND k.state = 'open'))",
-    )
+         WHERE c.kind IN ('post', 'comment', 'story') AND c.content_id = ANY($1) AND ",
+        still_needed!()
+    ))
     .bind(&ids)
     .bind(COMPLAINT_SECS)
     .bind(deleted)

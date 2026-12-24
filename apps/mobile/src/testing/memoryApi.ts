@@ -27,7 +27,7 @@ import {
   storedDismissed,
 } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
-import type { ImageRead, PostImage } from "../images/read";
+import type { DecodedImage, ImageRead, PostImage } from "../images/read";
 import type { LegalText } from "../legal/useLegalText";
 import {
   type GivenPayment,
@@ -1707,6 +1707,24 @@ export function memoryApi(
         },
         hintsFit: image.hints !== null,
       };
+    },
+    readPicture: async ({ page, id, member }) => {
+      requests.push(`GET /media/${member ? "member-pictures" : "pictures"}/${page}/${id}`);
+      const answer = queued<DecodedImage | null>("readPicture");
+      if (answer !== undefined) {
+        const read = await answer;
+        return read.ok ? read.value : null;
+      }
+      const uri = `memory:${id}`;
+      return { uri, width: 384, height: 384, bytes: 1, release: () => released.push(uri) };
+    },
+    setPicture: async (page, copy) => {
+      requests.push(`PUT /media/pictures/${page} ${copy.width}x${copy.height}`);
+      return queued<string>("setPicture") ?? { ok: true, value: copy.contentId };
+    },
+    removePicture: async (page) => {
+      requests.push(`DELETE /media/pictures/${page}`);
+      return queued<null>("removePicture") ?? { ok: true, value: null };
     },
   };
 

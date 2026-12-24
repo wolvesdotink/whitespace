@@ -42,6 +42,15 @@ export const PUBLISH_SHORT_SIDE = 64;
  */
 export const PUBLISH_QUALITY = 0.9;
 
+/**
+ * The sides the picture of a page is written in, the first that fits, and its
+ * most bytes: `SIDES` and `MAX_BYTES` of
+ * `crates/modules/media/src/store/pictures.rs`. The side is `avatarSize.page` of
+ * `packages/ui` at 3 device pixels to a point, with room to spare.
+ */
+export const PICTURE_SIDES = [384, 256] as const;
+export const PICTURE_MAX_BYTES = 128 * 1024;
+
 /** The one type the composer writes. JPEG is the type every platform's encoder writes as the hub's scan accepts it. */
 export const PUBLISH_TYPE = "image/jpeg";
 
@@ -171,18 +180,23 @@ export type Crop = {
 /**
  * The largest rectangle of the frame `aspect` inside a photo of `width` by
  * `height`, centred, and the copy's size: its longer side the rectangle's,
- * at most `PUBLISH_LONG_SIDE`, and its shorter side rounded to whole
+ * at most `longSide`, and its shorter side rounded to whole
  * pixels, so the copy matches the frame as section 10.5 counts it (one side
  * rounded, nothing more). Each side is at least 1.
  */
-export function cropFor(width: number, height: number, aspect: AspectRatioCode): Crop {
+export function cropFor(
+  width: number,
+  height: number,
+  aspect: AspectRatioCode,
+  longSide = PUBLISH_LONG_SIDE,
+): Crop {
   const [a, b] = ASPECTS[aspect];
   // The rectangle: the photo's full width, or its full height, whichever
   // keeps the frame inside the photo.
   const cropWidth = Math.min(width, (height * a) / b);
   const cropHeight = (cropWidth * b) / a;
   const wide = a >= b;
-  const long = Math.max(1, Math.min(PUBLISH_LONG_SIDE, Math.round(wide ? cropWidth : cropHeight)));
+  const long = Math.max(1, Math.min(longSide, Math.round(wide ? cropWidth : cropHeight)));
   const short = Math.max(1, Math.round((long * Math.min(a, b)) / Math.max(a, b)));
   return {
     x: (width - cropWidth) / 2,

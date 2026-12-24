@@ -38,6 +38,7 @@ import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
 import { PagedList } from "../state/pagedList";
+import { pictureOf } from "../state/pictures";
 import { StoriesLink } from "../stories/StoriesLink";
 import { useVisitorImages } from "../visitor/useVisitorImages";
 import { VisitorLine } from "../visitor/VisitorLine";
@@ -401,6 +402,7 @@ function PostsPage({
             <PageHeader
               testID="account-header"
               name={name}
+              avatar={pictureOf(profile.account, profile.picture)}
               identifier={intl.formatMessage(
                 { id: "ownProfile.handle" },
                 { handle: profile.handle },

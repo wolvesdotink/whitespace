@@ -2,6 +2,7 @@
 
 use sqlx::{PgConnection, Row};
 use ws_core::{ProfileField, ProfileWords};
+use ws_protocol::ContentId;
 
 use super::cases::COMPLAINT_SECS;
 use super::decisions::profile_fields;
@@ -80,12 +81,14 @@ struct Sent {
     at: Option<i64>,
     /// The words of a profile at the report.
     words: Option<ProfileWords>,
+    /// The picture of the profile at the report.
+    picture: Option<ContentId>,
     /// The fields of the profile that are at fault.
     fields: Vec<ProfileField>,
     opened_at: i64,
 }
 
-const FIELDS: [ProfileField; 7] = [
+const FIELDS: [ProfileField; 8] = [
     ProfileField::Handle,
     ProfileField::DisplayName,
     ProfileField::Bio,
@@ -93,25 +96,32 @@ const FIELDS: [ProfileField; 7] = [
     ProfileField::Links,
     ProfileField::Title,
     ProfileField::LegalNotice,
+    ProfileField::Picture,
 ];
 
 impl Sent {
+    /// What `field` of the profile was at the report.
+    fn of(&self, field: ProfileField) -> Option<String> {
+        match (field, &self.words) {
+            (ProfileField::Picture, _) => self.picture.map(|picture| picture.to_text()),
+            (field, Some(words)) => words.of(field).map(str::to_owned),
+            (_, None) => None,
+        }
+    }
+
     /// When the author sent each part. A profile has one time for all its
-    /// fields, so a field whose words one of `cases` shows in the same field is
+    /// fields, so a field that was the same in one of `cases` is
     /// at least as old as its opening, whatever that time says.
     fn parts(&self, cases: &[&Sent]) -> Parts {
         let Some(at) = self.at else {
             return Vec::new();
         };
-        let Some(words) = &self.words else {
+        if self.words.is_none() {
             return vec![(None, at)];
-        };
+        }
         let part = |field: &ProfileField| {
-            let value = words.of(*field)?;
-            let shown = cases.iter().filter(|case| {
-                let words = case.words.as_ref();
-                words.is_some_and(|words| words.of(*field) == Some(value))
-            });
+            let value = Some(self.of(*field)?);
+            let shown = cases.iter().filter(|case| case.of(*field) == value);
             let times = shown.map(|case| case.opened_at).chain([at]);
             Some((Some(*field), times.min()?))
         };
@@ -173,9 +183,11 @@ pub(super) async fn earlier(
     let (mut illegal, mut suspended, mut measures) = (None, None, Vec::new());
     let mut present = None;
     for row in &rows {
+        let content = content(row)?;
         let mut sent = Sent {
             at: row.try_get("sent_at")?,
-            words: match content(row)?.named {
+            picture: content.picture,
+            words: match content.named {
                 Named::Profile(words) => words,
                 _ => None,
             },

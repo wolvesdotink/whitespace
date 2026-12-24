@@ -7,8 +7,9 @@ import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
 import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
+import { usePictures } from "../page/PageAvatar";
 import { Timeline } from "../page/Timeline";
-import { nameOf } from "../people/PeopleList";
+import { nameOf, pictureOfByline } from "../people/PeopleList";
 import { storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -82,6 +83,13 @@ export function FeedScreen({ api }: { api: AccountApi }) {
       }),
     [entryItems, runs, intl],
   );
+  const stories = useMemo(() => unopenedFirst(row), [row]);
+  const pictureUri = usePictures(
+    useMemo(
+      () => stories.flatMap(({ byline }) => pictureOfByline(byline).picture ?? []),
+      [stories],
+    ),
+  );
   const newest = newestOf(snapshot.items);
   // The time never goes back, also when another tab has seen more.
   const onReached = useCallback(() => {
@@ -112,13 +120,16 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           <StoryRow
             testID="story-row"
             label={intl.formatMessage({ id: "storyRow.label" })}
-            items={unopenedFirst(row).map(({ account, newestStoryId, byline }) => {
+            items={stories.map(({ account, newestStoryId, byline }) => {
               const name = nameOf(byline, intl);
               // The ring shows a new story to the eye only, so the name says it too.
               const seen = openedIds.has(newestStoryId);
+              const { picture } = pictureOfByline(byline);
+              const uri = picture && pictureUri(picture);
               return {
                 key: account,
                 name,
+                ...(uri !== undefined && { uri }),
                 state: seen ? "none" : "unopened",
                 label: intl.formatMessage(
                   { id: seen ? "storyRow.open" : "storyRow.openNew" },

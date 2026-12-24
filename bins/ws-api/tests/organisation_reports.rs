@@ -129,7 +129,7 @@ async fn a_case_is_about_the_page_of_its_first_report(pool: PgPool) {
     site.verify(&org).await;
     let (first, second) = ("office@example.org", "moss@example.org");
     let case_id = site.case(&org).await;
-    let read = |state: &str, now: Value| json!({"organisation_id": org, "state": state, "reported": page(first), "now": now});
+    let read = |state: &str, now: Value| json!({"organisation_id": org, "state": state, "reported": page(first), "now": now, "pictures": {"reported": null, "now": null, "removed": false}});
     assert_eq!(site.read(&case_id).await, read("shown", page(first)));
 
     // Another page is a case of its own, and the first page joins its case.

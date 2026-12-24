@@ -121,7 +121,7 @@ use ws_protocol::ContentId;
 
 pub use routes::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
-    CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
+    CaseOrganisation, CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile,
     CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
     CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
     ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView,
@@ -486,6 +486,14 @@ impl ContentCases for Cases {
     ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>> {
         Box::pin(store::needed(conn, content_ids, deleted))
     }
+
+    fn needed_pictures<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        pictures: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(store::needed_pictures(conn, pictures))
+    }
 }
 
 /// How long the hub keeps the name and email address of a report of illegal
@@ -764,6 +772,11 @@ impl Module for Moderation {
                 38,
                 "the legal notice of a person",
                 include_str!("../migrations/0038_legal_notice.sql"),
+            ),
+            Migration::new(
+                39,
+                "the picture of a page",
+                include_str!("../migrations/0039_picture.sql"),
             ),
         ]
     }

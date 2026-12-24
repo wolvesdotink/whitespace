@@ -515,7 +515,8 @@ function AccountClosing({
 /**
  * The parts of the reported profile, each with its reported words, of which
  * the moderator chooses what is at fault. A part the profile says otherwise
- * by now can still be chosen, and says that this hides nothing.
+ * by now can still be chosen, and says that this hides nothing. For the page of
+ * an organisation or a project, whether its picture goes alone.
  */
 function ProfileParts({
   content,
@@ -536,18 +537,21 @@ function ProfileParts({
   const theme = useTheme();
   const words =
     content.kind === "profile" && content.shown?.kind === "profile" ? content.shown : null;
+  const heading = t(content.kind === "profile" ? "decide.fields" : "decide.page_fields");
   return (
-    <View role="group" aria-label={name(t("decide.fields"))} style={{ gap: theme.space.sm }}>
-      <Text variant="label">{t("decide.fields")}</Text>
+    <View role="group" aria-label={name(heading)} style={{ gap: theme.space.sm }}>
+      <Text variant="label">{heading}</Text>
       {offeredFields(content).map((field) => (
         <View key={field} style={{ gap: theme.space.xs }}>
           <Checkbox
-            label={t(FIELD_LABELS[field])}
+            label={t(content.kind === "profile" ? FIELD_LABELS[field] : "decide.picture_alone")}
             checked={chosen.includes(field)}
             onChange={(on) => onChoose(on ? [...chosen, field] : chosen.filter((f) => f !== field))}
             disabled={locked}
           />
-          {words !== null && <Text variant="caption">{plain(words.reported[field] ?? "")}</Text>}
+          {words !== null && field !== "picture" && (
+            <Text variant="caption">{plain(words.reported[field] ?? "")}</Text>
+          )}
           {words !== null && saysOther(words, field) && (
             <Text variant="caption" tone="muted">
               {t("decide.field_changed")}
@@ -594,7 +598,7 @@ export function RemovalFields({
   const lawError = errorOf("law");
   return (
     <>
-      {kind === "profile" && (
+      {offeredFields(content).length > 0 && (
         <ProfileParts
           content={content}
           chosen={draft.fields}

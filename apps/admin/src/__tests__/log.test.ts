@@ -144,6 +144,12 @@ test.each([
     `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} das Impressum entfernt.`,
   ],
   [
+    "picture_remove",
+    A,
+    `A decision of member ${A} removed the picture of a page in case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} das Bild einer Seite entfernt.`,
+  ],
+  [
     "complaint_decide",
     A,
     `Member ${A} decided a complaint about case ${R}.`,

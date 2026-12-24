@@ -17,6 +17,7 @@ use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::organisations::{ActsFor, OrganisationAccounts, VoicesOpen};
 use crate::pages::{PageKind, Pages};
+use crate::pictures::PagePictures;
 use crate::project_members::ProjectFounding;
 use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
@@ -75,6 +76,7 @@ pub struct AppState {
     published_profiles: Option<Arc<dyn PublishedProfiles>>,
     published_organisations: Option<Arc<dyn PublishedPages>>,
     published_projects: Option<Arc<dyn PublishedPages>>,
+    page_pictures: Option<Arc<dyn PagePictures>>,
     content_cases: Option<Arc<dyn ContentCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
@@ -123,6 +125,7 @@ impl AppState {
             published_profiles: None,
             published_organisations: None,
             published_projects: None,
+            page_pictures: None,
             content_cases: None,
             media_delisting: None,
             hub_directory: None,
@@ -324,6 +327,12 @@ impl AppState {
         self
     }
 
+    /// Sets the pictures of pages.
+    pub fn with_page_pictures(mut self, pictures: impl PagePictures) -> Self {
+        self.page_pictures = Some(Arc::new(pictures));
+        self
+    }
+
     /// Sets the source of which content a moderation case still needs.
     pub fn with_content_cases(mut self, cases: impl ContentCases) -> Self {
         self.content_cases = Some(Arc::new(cases));
@@ -459,10 +468,15 @@ impl AppState {
     /// [`VoicesOpen`] not those of organisations.
     pub fn pages(&self) -> Vec<&dyn Pages> {
         let voices = self.extension::<VoicesOpen>().is_some();
-        let pages = self.pages.iter().map(|pages| &**pages);
-        pages
+        self.all_pages()
             .filter(|pages| voices || pages.kind() != PageKind::Organisation)
             .collect()
+    }
+
+    /// The same with those of organisations, also without [`VoicesOpen`]: what
+    /// a page has before anything is published there, such as its picture.
+    pub fn all_pages(&self) -> impl Iterator<Item = &dyn Pages> {
+        self.pages.iter().map(|pages| &**pages)
     }
 
     /// The sections of the account export, in bundle order.
@@ -528,6 +542,11 @@ impl AppState {
     /// The source of the pages of projects, if one is set.
     pub fn published_projects(&self) -> Option<&dyn PublishedPages> {
         self.published_projects.as_deref()
+    }
+
+    /// The pictures of pages, if they are set.
+    pub fn page_pictures(&self) -> Option<&dyn PagePictures> {
+        self.page_pictures.as_deref()
     }
 
     /// The source of which content a moderation case needs, if one is set.
@@ -621,6 +640,7 @@ impl fmt::Debug for AppState {
                 &self.published_organisations.is_some(),
             )
             .field("published_projects", &self.published_projects.is_some())
+            .field("page_pictures", &self.page_pictures.is_some())
             .field("content_cases", &self.content_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())

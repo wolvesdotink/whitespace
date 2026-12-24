@@ -171,6 +171,7 @@ mod payment;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 pub mod payment_double;
+mod pictures;
 mod posts;
 mod problem;
 mod project_members;
@@ -221,8 +222,9 @@ pub use limit::{
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PostRemoved,
-    ProfileRemoved, ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved, SuspensionEnded,
+    AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PictureRemoved,
+    PostRemoved, ProfileRemoved, ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved,
+    SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -237,6 +239,7 @@ pub use page::{
     unsigned_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
+pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};

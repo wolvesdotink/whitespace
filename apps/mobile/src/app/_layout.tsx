@@ -45,6 +45,7 @@ import { FREE_SOFTWARE_PATH, LEGAL_PATH, TRANSPARENCY_PATH } from "../legal/rout
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
+import { Pictures } from "../page/PageAvatar";
 import { OPEN_REPORT_PATH } from "../report/openReport";
 import {
   isVisitor,
@@ -122,7 +123,9 @@ export default function RootLayout() {
   return (
     <I18nProvider>
       <SessionProvider>
-        <ThemedApp />
+        <Pictures>
+          <ThemedApp />
+        </Pictures>
       </SessionProvider>
     </I18nProvider>
   );

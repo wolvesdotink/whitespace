@@ -501,6 +501,29 @@ describe("the page", () => {
     expect(memory.requests).toEqual(["GET /moderation/statements"]);
   });
 
+  it("says that the picture alone went from a page it names, and what the page can do", async () => {
+    const alone = { ...ABOUT_PAGE, withheld_fields: ["picture"] };
+    const memory = memoryApi({
+      statements: [
+        statement(alone),
+        statement({ ...alone, case_id: "8".repeat(32), withheld_nothing: true }),
+        statement({ ...alone, ...REVERSED, case_id: "7".repeat(32) }),
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    expect(says(/^Whitespace removed your page's picture on/)).toEqual([1, 0, 1]);
+    expect(says(/decided to remove your page's picture\. It was already gone/)).toEqual([0, 1, 0]);
+    expect(says(/^The page, as it was reported: \W*Fern Works/)).toEqual([1, 1, 1]);
+    expect(says(en["statements.pictureWayBack"])).toEqual([1, 0, 0]);
+    expect(says(/^The reversal showed the picture again/)).toEqual([0, 0, 1]);
+    expect(says(en["statements.organisationWayBack"])).toEqual([0, 0, 0]);
+    expect(says(ABOUT_PAGE.organisation.description)).toEqual([0, 0, 0]);
+    expect(says(en["statements.incomplete"])).toEqual([0, 0, 0]);
+  });
+
   it("shows the words of a removed page of a project, and no word of a legal notice", async () => {
     const memory = memoryApi({
       statements: [
@@ -772,11 +795,12 @@ describe("a complaint", () => {
 
 describe("the decisions about an organisation", () => {
   const NORTH = "b".repeat(32);
-  const ref = (kind: "post" | "story" | "organisation" | "project" | "request") => ({
+  const ref = (kind: "post" | "story" | "organisation" | "project" | "request" | "picture") => ({
+    ...(kind === "picture" && { withheld_fields: ["picture"] }),
     content: {
-      kind,
+      kind: kind === "picture" ? "project" : kind,
       ...(kind === "organisation" && { organisation_id: NORTH }),
-      ...(kind === "project" && { project_id: NORTH }),
+      ...((kind === "project" || kind === "picture") && { project_id: NORTH }),
       ...((kind === "post" || kind === "story" || kind === "request") && { author: NORTH }),
       ...(kind === "request" && { collaboration_request_id: NORTH }),
       ...(kind === "post" && { post_id: POST }),
@@ -784,7 +808,7 @@ describe("the decisions about an organisation", () => {
     },
   });
 
-  it.each(["post", "story", "organisation", "project", "request"] as const)(
+  it.each(["post", "story", "organisation", "project", "request", "picture"] as const)(
     "speak of a %s as such, and as nothing of the reader's own",
     (kind) => {
       const intl = createIntl({ locale: "en", messages: en });

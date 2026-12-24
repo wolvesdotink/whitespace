@@ -24,6 +24,7 @@ import {
   fieldValues,
   type Kind,
   kindOf,
+  removedKind,
   reversedOf,
   type Shown,
 } from "./words";
@@ -212,7 +213,7 @@ function happens(
       return t("complaint.question_reversed", { kind });
     case "remove":
       return t("complaint.question_removal", {
-        kind,
+        kind: removedKind(kind, body.removal?.fields),
         delist: body.removal?.delist_media === true ? "yes" : "no",
         ...fieldValues(t, body.removal?.fields ?? []),
       });

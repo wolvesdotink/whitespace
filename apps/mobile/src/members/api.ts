@@ -34,8 +34,10 @@ export type SentInvitation<R extends string> = Membership<R> & { readonly id: st
 /** What a form asks for to make a new one, and later changes. */
 export type NameWords = { readonly name: string; readonly description: string };
 export type Words = NameWords & { readonly links: readonly string[] };
+/** The content id of the page's picture, or null for a page without one. */
+export type Pictured = { readonly picture: string | null };
 /** `manages`: whether the account may take the posts of others off this page. */
-export type PublicWords = Words & { readonly manages: boolean };
+export type PublicWords = Words & Pictured & { readonly manages: boolean };
 export type Draft = NameWords & {
   /** 32 hex digits, drawn once per form: a repeat with the same key makes no second one. */
   readonly creationKey: string;
@@ -96,6 +98,7 @@ export type SentPage = Omit<SentEntry, "role"> & {
   readonly description: string;
   /** Missing when there are none. */
   readonly links?: readonly string[];
+  readonly picture?: string | null;
   readonly verified_at?: number | null;
   readonly website?: string | null;
   readonly legal_notice?: {
