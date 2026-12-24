@@ -64,7 +64,7 @@ export type PublicPage = PublicWords & {
   readonly website: string;
   readonly verifiedAt: number;
 };
-/** An organisation in a list that everyone who is signed in can open, such as a match of the search. */
+/** What names an organisation that everyone who is signed in can open. */
 export type FoundOrganisation = {
   readonly id: string;
   readonly name: string;
@@ -73,6 +73,8 @@ export type FoundOrganisation = {
 export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Organisation> {
   /** Reads the public page. One that is not public is gone, also for a member. */
   readPublicPage(id: string): Promise<Outcome<PublicPage>>;
+  /** What names one with a public page. Unsigned: the hub does not learn whose post or story somebody reads. */
+  readFound(id: string): Promise<Outcome<FoundOrganisation>>;
   /**
    * One page of the public pages whose name matches `query`, the newest
    * verification first. Unsigned: the hub does not learn who searched.
@@ -126,12 +128,15 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   hidden: sent.hidden === true,
 });
 
+const canShow = ({ id, name, website }: FoundOrganisation) =>
+  isPageId(id) && name !== "" && WEBSITE.test(website);
+
 /** Organisations with a public page, each with an address the app can show. */
 const foundFrom = ({
   organisations: items,
   next_cursor,
 }: components["schemas"]["FoundPage"]): Outcome<Page<FoundOrganisation>> =>
-  items.every(({ id, name, website }) => isPageId(id) && name && WEBSITE.test(website))
+  items.every(canShow)
     ? { ok: true, value: { items, nextCursor: next_cursor ?? null } }
     : failed({ kind: "unexpected" });
 
@@ -159,6 +164,13 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         manages: managesPage(answer.data),
       };
       return { ok: true, value: page };
+    },
+    readFound: async (id) => {
+      const answer = await hub.get("/organisations/{id}/page", { path: { id } });
+      if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
+      return answer.data.id === id && canShow(answer.data)
+        ? { ok: true, value: answer.data }
+        : failed({ kind: "unexpected" });
     },
     search: async (query, cursor, signal) => {
       const answer = await hub.get("/organisations/search", {

@@ -1044,6 +1044,15 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/{id}/page": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations/{id}/shown-members": {
     "get": {
       "signed": true,

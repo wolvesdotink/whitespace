@@ -17,8 +17,8 @@
 //!
 //! # Routes
 //!
-//! Every route is signed, and the account that acts is always the one
-//! that signed. Every answer carries `Cache-Control: no-store`.
+//! Every route but the two that need a reading pass is signed, and the
+//! account that acts is always the one that signed. Every answer carries `Cache-Control: no-store`.
 //!
 //! | Route | What it does |
 //! |---|---|
@@ -27,6 +27,7 @@
 //! | `PUT /organisations/{id}` | An owner changes the name, the description and the links |
 //! | `DELETE /organisations/{id}` | An owner closes the organisation |
 //! | `GET /organisations/search` | The public pages whose name matches, for anyone with a reading pass |
+//! | `GET /organisations/{id}/page` | The name and the website of a public page, for anyone with a reading pass |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
 //! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
 //! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |

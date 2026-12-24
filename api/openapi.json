@@ -13568,6 +13568,86 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/organisations/{id}/page": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Read what names an organisation.",
+        "description": "Returns the name and the website of an organisation whose public page\neveryone who is signed in can read. For any other, and for an id that does\nnot exist, the same 404, also to its members.\n\nThe route is unsigned, so the hub does not learn who reads what an\norganisation published, and needs a reading pass, as its page needs an\naccount.",
+        "operationId": "organisation_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organisation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundOrganisation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "handle_lookup"
+      }
+    },
     "/organisations/{id}/shown-members": {
       "get": {
         "tags": [
@@ -29400,7 +29480,7 @@
       },
       "FoundOrganisation": {
         "type": "object",
-        "description": "One match of `GET /organisations/search`.",
+        "description": "What names an organisation: a match of `GET /organisations/search`, and\nthe response of `GET /organisations/{id}/page`.",
         "required": [
           "id",
           "name",

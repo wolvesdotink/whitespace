@@ -1,4 +1,4 @@
-//! Who a search by name finds, and how it reads on.
+//! Which public pages a reader with a pass is told of, by a search and by an id.
 
 mod common;
 
@@ -10,7 +10,11 @@ use sqlx::PgPool;
 
 /// What a search answers a reader with a pass.
 async fn search(site: &Site, query: &str) -> Reply {
-    let request = Request::get(format!("/organisations/search?{query}"))
+    read(site, &format!("search?{query}")).await
+}
+
+async fn read(site: &Site, path: &str) -> Reply {
+    let request = Request::get(format!("/organisations/{path}"))
         .header(ws_core::READING_PASS_HEADER, "any")
         .body(Body::empty());
     site.send(request.unwrap()).await
@@ -18,10 +22,13 @@ async fn search(site: &Site, query: &str) -> Reply {
 
 /// Verifies every organisation, each for a website of its own and later than
 /// the one before it by name.
-const VERIFY: &str = "INSERT INTO organisations.verified_websites
-     SELECT 'https://' || lower(split_part(name, ' ', 1)) || '.example', id,
-            to_timestamp(row_number() OVER (ORDER BY name))
-     FROM organisations.organisations";
+const VERIFY: &str = "WITH named AS (
+         UPDATE organisations.organisations
+         SET website = 'https://' || lower(split_part(name, ' ', 1)) || '.example',
+             website_code = 'code'
+         RETURNING id, name, website)
+     INSERT INTO organisations.verified_websites
+     SELECT website, id, to_timestamp(row_number() OVER (ORDER BY name)) FROM named";
 
 #[sqlx::test]
 async fn only_a_page_that_everyone_signed_in_reads_is_found(pool: PgPool) {
@@ -29,6 +36,12 @@ async fn only_a_page_that_everyone_signed_in_reads_is_found(pool: PgPool) {
     let org = site.org_of(1).await;
     let found = async |state: &str, shown: bool| {
         let acme = json!({"id": org, "name": "Acme", "website": "https://acme.example"});
+        let named = read(&site, &format!("{org}/page")).await;
+        if shown {
+            assert_eq!(named.assert_status(StatusCode::OK), &acme, "{state}");
+        } else {
+            named.assert_refused(StatusCode::NOT_FOUND, "not_found");
+        }
         let expected = if shown { vec![acme] } else { vec![] };
         let reply = search(&site, "q=acme").await;
         let page = json!({"organisations": expected, "next_cursor": null});
@@ -37,9 +50,11 @@ async fn only_a_page_that_everyone_signed_in_reads_is_found(pool: PgPool) {
     found("not verified", false).await;
     site.run(&[VERIFY]).await;
     found("verified", true).await;
-    let request = Request::get("/organisations/search?q=acme").body(Body::empty());
-    let visitor = site.send(request.unwrap()).await;
-    visitor.assert_refused(StatusCode::UNAUTHORIZED, "sign_in_required");
+    for path in ["search?q=acme".to_owned(), format!("{org}/page")] {
+        let request = Request::get(format!("/organisations/{path}")).body(Body::empty());
+        let visitor = site.send(request.unwrap()).await;
+        visitor.assert_refused(StatusCode::UNAUTHORIZED, "sign_in_required");
+    }
     site.run(&["UPDATE organisations.organisations SET removed_by = ARRAY['\\x01'::bytea]"])
         .await;
     found("removed by a moderator", false).await;
@@ -86,6 +101,10 @@ async fn a_search_matches_the_start_of_every_word_and_reads_on(pool: PgPool) {
     let only = search(&site, "q=moss&limit=1").await;
     assert_eq!(only.column("organisations", "name"), ["Moss North"]);
     assert!(only.body["next_cursor"].is_null());
+    let works = first.body["organisations"][0]["id"].as_str().unwrap();
+    let works = format!("{works}/page");
+    let closed = read(&site, &works).await;
+    closed.assert_refused(StatusCode::NOT_FOUND, "not_found");
     site.run(&[
         "INSERT INTO organisations.members (organisation, account, role)
          SELECT id, decode(repeat('01', 16), 'hex'), 3
@@ -94,6 +113,7 @@ async fn a_search_matches_the_start_of_every_word_and_reads_on(pool: PgPool) {
     .await;
     let both = search(&site, "q=moss").await;
     assert_eq!(both.column("organisations", "name").len(), 2);
+    read(&site, &works).await.assert_status(StatusCode::OK);
 
     for (query, code) in [
         ("q=m", "query_too_short"),

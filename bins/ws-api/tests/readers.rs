@@ -58,8 +58,18 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /storage/v1/providers/{provider_id}/delistings",
 ];
 
-/// The unsigned operations that nobody reads without a pass.
-const ONLY_WITH_A_PASS: &[&str] = &["GET /organisations/search", "GET /projects/search"];
+/// The unsigned operations that nobody reads without a pass, with what follows
+/// their path up to its parameter and what they answer a reader with a pass.
+/// No organisation has the id.
+const ONLY_WITH_A_PASS: &[(&str, &str, StatusCode)] = &[
+    ("GET /organisations/search", "?q=fern", StatusCode::OK),
+    ("GET /projects/search", "?q=fern", StatusCode::OK),
+    (
+        "GET /organisations/{id}/page",
+        "00000000000000000000000000000000/page",
+        StatusCode::NOT_FOUND,
+    ),
+];
 
 /// Turns payments on.
 fn take_payments(setup: &mut Setup) {
@@ -244,18 +254,18 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
         }
     }
     let mut known: BTreeSet<String> = NO_CONTENT_OF_AN_ACCOUNT.iter().map(|&r| r.into()).collect();
-    known.extend(ONLY_WITH_A_PASS.iter().map(|&read| read.to_owned()));
+    known.extend(ONLY_WITH_A_PASS.iter().map(|read| read.0.to_owned()));
     known.extend(site.direct(1).map(|read| read.0.to_owned()));
     known.extend(site.lists().map(|read| read.0.to_owned()));
     assert_eq!(unsigned, known);
 
     let pass = site.pass(&site.setup, 0).await;
-    for route in ONLY_WITH_A_PASS {
-        let target = target(route, "?q=fern");
+    for (route, names, answer) in ONLY_WITH_A_PASS {
+        let target = target(route, names);
         let refused = site.read(&target, None).await;
         assert_eq!(refused.json()["code"], "sign_in_required", "{route}");
         let opened = site.read(&target, Some(&pass)).await;
-        assert_eq!(opened.status, StatusCode::OK, "{route}");
+        assert_eq!(opened.status, *answer, "{route}");
     }
     for readers in ["signed_in", "everybody"] {
         site.set(readers).await;

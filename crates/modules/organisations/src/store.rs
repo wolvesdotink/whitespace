@@ -386,17 +386,29 @@ pub(crate) async fn with_open_owner(
     Ok(owners.iter().filter(open).map(|o| o.0).collect())
 }
 
-/// Refuses unless everyone who is signed in reads the page of the organisation.
+/// The organisation, or a refusal unless everyone who is signed in reads its page.
 pub(crate) async fn require_public(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     org: &[u8; 16],
-) -> Result<(), Failure> {
-    let shown = load(conn, None, org).await?.is_some_and(|org| org.shown());
-    if shown && !with_open_owner(conn, standing, &[*org]).await?.is_empty() {
-        return Ok(());
+) -> Result<Organisation, Failure> {
+    let found = load(conn, None, org).await?.filter(Organisation::shown);
+    let found = found.ok_or_else(not_a_member)?;
+    if with_open_owner(conn, standing, &[*org]).await?.is_empty() {
+        return Err(not_a_member());
     }
-    Err(not_a_member())
+    Ok(found)
+}
+
+/// Reads the public page of one organisation for somebody the hub does not
+/// know.
+pub(crate) async fn public_page(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    org: &[u8; 16],
+) -> Result<Organisation, Failure> {
+    let mut conn = pool.acquire().await?;
+    require_public(&mut conn, standing, org).await
 }
 
 /// Reads one organisation for a member, or for anyone once it is verified and

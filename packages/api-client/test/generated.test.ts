@@ -88,6 +88,7 @@ describe("generated files", () => {
       "get /legal/{document}/{language}",
       "get /moderation/transparency",
       "get /organisations/search",
+      "get /organisations/{id}/page",
       "get /payments/goals/{account}",
       "get /payments/platform",
       "get /posts/by-account/{account}",

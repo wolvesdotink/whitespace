@@ -59,7 +59,7 @@ const hub = () =>
   });
 
 it("leads from a post under its name in the feed to its page, and from there to its stories", async () => {
-  const { api } = hub();
+  const { api, requests } = hub();
   await renderScreens(api, {
     index: () => <FeedScreen api={api} />,
     "organisation-page/[organisation]": () => <PublicPageScreen api={api} id={NORTH} />,
@@ -69,6 +69,8 @@ it("leads from a post under its name in the feed to its page, and from there to 
   await screen.findByText("Doors open at eight");
   // The other author has neither a profile nor a page.
   expect(screen.getByText(en["feed.unnamed"])).toBeOnTheScreen();
+  // The signed read of the page would tell the hub who reads its posts.
+  expect(requests).not.toContain(`GET /organisations/${NORTH}`);
   const name = en["people.openPage"]
     .replace("{name}", inSentence("Studio North"))
     .replace("{what}", en["people.organisation"]);
