@@ -13,7 +13,7 @@ use ws_protocol::{ContentId, ProviderId};
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
 use crate::routes::{derivation_views, directory};
-use crate::store::{self, nodes, preserved, previews};
+use crate::store::{self, nodes, photos, preserved, previews};
 
 /// The media module's [`ManifestRecords`] and [`ConnectedNodes`]. The
 /// binary puts it into the [`ws_core::AppState`] with
@@ -92,6 +92,14 @@ impl ManifestRecords for MediaRecords {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ObjectHints>> {
         Box::pin(async move { store::image_hints(conn, manifest_ids).await.map_err(lookup) })
+    }
+
+    fn image_versions<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, Vec<u8>)>> {
+        Box::pin(async move { photos::served(conn, manifest_ids).await.map_err(lookup) })
     }
 
     fn recordings<'a>(

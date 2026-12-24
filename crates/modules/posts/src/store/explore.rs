@@ -279,7 +279,7 @@ pub(crate) async fn explore_page(
             .find(|(post_id, _)| *post_id == row.post_id)
             .map(|(_, position)| *position)
     });
-    let media = media_data(&mut tx, records, &rows).await?;
+    let media = media_data(&mut tx, directory, hub, records, &rows).await?;
     tx.commit().await?;
     let page = Page {
         served: served(rows, &media)?,

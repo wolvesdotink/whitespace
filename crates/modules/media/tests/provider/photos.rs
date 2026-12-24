@@ -51,6 +51,12 @@ impl World {
         self.count("SELECT count(*) FROM media.photo_jobs").await
     }
 
+    /// What the posts module gets of the manifest `id`.
+    async fn image_versions(&self, id: ContentId) -> Vec<(ContentId, Vec<u8>)> {
+        let mut conn = self.pool.acquire().await.unwrap();
+        MediaRecords.image_versions(&mut conn, &[id]).await.unwrap()
+    }
+
     async fn has_versions(&self, envelope: &[u8]) -> bool {
         let read = self.site.read(&manifest_id(envelope)).await;
         let read = read.assert_status(StatusCode::OK);
@@ -79,6 +85,35 @@ async fn a_posted_photo_gets_its_smaller_versions(pool: PgPool) {
     assert_eq!(ContentId::of(&version), objects[0].id());
     let paid = (bytes.len() + version.len()) as u64;
     assert_eq!(world.usage(quill.account).await.stored_bytes, paid);
+}
+
+/// The posts module gets the versions for its lists, and not among what plays.
+/// One that nobody can fetch takes the derivation with it.
+#[sqlx::test(migrations = false)]
+async fn versions_are_served_while_every_one_is_there(pool: PgPool) {
+    let (world, quill) = start(pool, 10_000_000).await;
+    let envelope = world.photo(&quill, &photo(0), None).await;
+    world.show(&envelope).await;
+    assert_eq!(world.make_versions().await, 0);
+    let id = ContentId::of(&envelope);
+    let derivation = world.derivation(&envelope).await;
+    let signed = unb64(derivation["derivation"].as_str().unwrap());
+    assert_eq!(world.image_versions(id).await, [(id, signed.clone())]);
+    let plays = MediaRecords.derivations(&world.site.state, id).await;
+    assert!(plays.unwrap().is_empty());
+
+    world
+        .sql("UPDATE media.manifest_objects SET lost_at = 1 WHERE source IS NOT NULL")
+        .await;
+    assert_eq!(world.image_versions(id).await, []);
+    world
+        .sql("UPDATE media.manifest_objects SET lost_at = NULL")
+        .await;
+    assert_eq!(world.image_versions(id).await, [(id, signed)]);
+    let original = "INSERT INTO media.delisted (content_id)
+                    SELECT content_id FROM media.manifest_objects WHERE source IS NULL";
+    world.sql(original).await;
+    assert_eq!(world.image_versions(id).await, []);
 }
 
 /// The versions would fit, but not leave a tenth of the account's room free.

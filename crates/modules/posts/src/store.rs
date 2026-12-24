@@ -312,7 +312,7 @@ use ws_core::{
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
-use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, SignedDerivation, UnixTime};
 
 use crate::check::{self, Media, Scans};
 use crate::env::Env;
@@ -372,6 +372,9 @@ pub(crate) struct ServedPost {
     /// The objects of the manifest that the hub delisted, in no
     /// particular order.
     pub(crate) delisted: Vec<ContentId>,
+    /// The derivations that list the smaller versions of its images, each
+    /// with the hub media key that signed it.
+    pub(crate) versions: Vec<(KeyId, Vec<u8>)>,
     /// Where it shows, for anybody but its author the public places alone.
     pub(crate) places: Places,
     /// Who reads it, in the author's own list alone.
@@ -1348,18 +1351,21 @@ async fn servable(
 }
 
 /// What the media module holds about the manifests of a page: the display
-/// hints of their originals, and their delisted objects, each by manifest
-/// id.
+/// hints of their originals, their delisted objects, and the derivations of
+/// their images with the keys that signed them, each by manifest id.
 #[derive(Default)]
 struct MediaData {
     hints: Vec<ws_core::ObjectHints>,
     delisted: Vec<(ContentId, ContentId)>,
+    versions: Vec<(ContentId, KeyId, Vec<u8>)>,
 }
 
 /// The [`MediaData`] of the manifests of `rows`, read in the caller's
 /// snapshot.
 async fn media_data(
     conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     rows: &[Row],
 ) -> Result<MediaData, Failure> {
@@ -1375,7 +1381,36 @@ async fn media_data(
     Ok(MediaData {
         hints: records.image_hints(conn, &ids).await?,
         delisted: records.delisted(conn, &ids).await?,
+        versions: image_versions(conn, directory, hub, records, &ids).await?,
     })
+}
+
+/// The derivations of the images of the manifests `ids` that a viewer can
+/// verify now. One whose key no verifier uses any more is left out, so the
+/// image shows as its original. A publication record under such a key refuses
+/// the read instead, because nothing stands in for it.
+async fn image_versions(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    ids: &[ContentId],
+) -> Result<Vec<(ContentId, KeyId, Vec<u8>)>, Failure> {
+    let found = records.image_versions(conn, ids).await?;
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = directory.peek_hub_clock(conn).await?;
+    let mut versions = Vec::with_capacity(found.len());
+    for (manifest, envelope) in found {
+        let signer = SignedDerivation::from_bytes(&envelope)
+            .map_err(|_| Failure::Internal("a stored derivation does not parse"))?
+            .signer_key_id();
+        if hub.check_hub_keys(&[signer], now).is_ok() {
+            versions.push((manifest, signer, envelope));
+        }
+    }
+    Ok(versions)
 }
 
 /// The posts of `rows`, which [`servable`] passed, with what `media`
@@ -1409,6 +1444,12 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                     .iter()
                     .filter(|(manifest, _)| Some(*manifest) == own)
                     .map(|(_, object)| *object)
+                    .collect(),
+                versions: media
+                    .versions
+                    .iter()
+                    .filter(|(manifest, ..)| Some(*manifest) == own)
+                    .map(|(_, signer, envelope)| (*signer, envelope.clone()))
                     .collect(),
                 places: row.places,
                 readers: None,
@@ -1530,7 +1571,7 @@ async fn serve_one(
     {
         return Err(Failure::SignInRequired);
     }
-    let media = media_data(&mut tx, records, &rows).await?;
+    let media = media_data(&mut tx, directory, hub, records, &rows).await?;
     tx.commit().await?;
     if rows.is_empty() {
         return Ok(None);
@@ -1698,7 +1739,7 @@ async fn page(
     let following = rows.get(take).map(|row| row.seq);
     let following_post = rows.get(take).map(Eligibility::of);
     rows.truncate(take);
-    let media = media_data(conn, records, &rows).await?;
+    let media = media_data(conn, directory, hub, records, &rows).await?;
 
     // The rule's function decides the order of what was selected.
     let ordered = RULE.order(OrderingInput {

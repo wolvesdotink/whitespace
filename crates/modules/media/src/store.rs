@@ -2513,7 +2513,8 @@ pub(crate) async fn derivations(
     manifest_id: &ContentId,
 ) -> Result<Vec<ServedDerivation>, Failure> {
     let mut tx = begin_read(pool).await?;
-    let rows = own_objects(&mut tx, manifest_id).await?;
+    let mut rows = own_objects(&mut tx, manifest_id).await?;
+    rows.retain(|(_, _, media_type, ..)| *media_type != i32::from(MediaType::Jpeg.code()));
     let mut derivations = derivation::served(&mut tx, manifest_id, &rows).await?;
     if derivations.is_empty() {
         return Ok(derivations);
