@@ -1237,6 +1237,7 @@ export function memoryApi(
         paidPartnership: post.paidPartnership,
         pages: pagesOf(post.places),
         comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
+        organisation: null,
         provider: null,
         uploads: from?.uploads ?? {},
         manifest: null,

@@ -141,6 +141,9 @@ test("a member's device gets the key once an owner compared the code, and others
   await keys.confirm(org, editor.account, editor.code, "voice");
   expect(await keys.share(org, "voice", listed.devices)).toBe("shared");
   expect((await editor.keys().receive(org)).held).toEqual(["voice"]);
+  const voice = await editor.keys().voice(org);
+  expect(voice?.session.accountText).toBe(org);
+  expect((voice?.createdAt ?? 1) % 60).toBe(0);
   // A new start of the app reads it from the device, and nobody else can.
   expect((await editor.keys().read(org)).held).toEqual(["voice"]);
   const other = editor.keys(undefined, editor.second, editor.store);
@@ -164,7 +167,8 @@ test("a member's device gets the key once an owner compared the code, and others
       done(await client.delete("/identity/key-shares", { query: { ...query, key_id } }));
     }
   }
-  expect((await editor.keys().receive(org)).held).toEqual([]);
+  expect(await editor.keys().voice(org)).toBeNull();
+  expect((await editor.keys().read(org)).held).toEqual([]);
   expect((await keys.receive(org)).held).toEqual(["root"]);
   expect([await keys.holdsRootKey(), await editor.keys().holdsRootKey()]).toEqual([true, false]);
   expect(await keys.holdsRootKey(org)).toBe(true);

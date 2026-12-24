@@ -236,6 +236,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `confirm(organisation, account, code, kind)` | Remembers, on this device only, that the person compared the code, and for `root` also that they know the member to be an owner. |
 | `dueSince(organisation)` | For an owner: since which day the voice key should be replaced, as the hub knows it, or `null`. |
 | `replace(organisation)` | For an owner whose device holds the root key: puts a new voice key in the place of the current one. The hub gets the share for this device first, since otherwise it could not count this device among those that had the key. Then those of everybody the person confirmed here follow, and the old key ends last. A repeated call goes on with the same key. `other_owner` says that another owner replaced it meanwhile. |
+| `voice(organisation)` | For one post: does what `receive` does, and answers a `Voice`, a session of the voice key with the hub's time rounded down to the minute, or `null` if the device has none. Who gets it disposes of the session. |
 | `share(organisation, kind, devices)` | Shares a key it holds. `unconfirmed` stops it at an account whose root key has another code than the one confirmed, or that was confirmed for `voice` only and would get `root`. |
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
@@ -300,10 +301,10 @@ This package holds the client side of media below the app's screens: signing man
 
 | Function | What it does |
 |---|---|
-| `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. `pages` beside the draft say where the post shows; without them, on the author's profile alone. |
-| `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused while a signed post may be at the hub, and after an abandon. |
+| `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. `pages` beside the draft say where the post shows; without them, on the author's profile alone. `organisation` makes it a post by that one, see "A post by an organisation". |
+| `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up, and a change of the author the uploads too. Refused while a signed post may be at the hub, and after an abandon. |
 | `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
-| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, for one with `pages` also in the author's own list, since the public read serves no post that only some may read, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
+| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, for one with `pages` or by an organisation also in the author's own list, since the public read serves no post that only some may read, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `pictureOf(block, displayHints)` | The same of one block: an image, the poster of a video or the cover of a recording. |
 | `ViewerState.verifyDerivation(input, original, derivation)` | The playlists and segments a player may load for a video or a recording, from the derivation the hub signed for its original and no other. |
@@ -344,7 +345,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 
 | Request | Answer | Result | Tests |
 |---|---|---|---|
-| any hub request | 401 or 403 `wrong_signer`: the request's key, or the key that signed the manifest or post | `refused`, `device_not_accepted`: the device was signed out or revoked | fake |
+| any hub request | 401 or 403 `wrong_signer`: the request's key, or the key that signed the manifest or post | `refused`, `device_not_accepted`: the device was signed out or revoked. A 403 for a post by an organisation is about its voice key, see "A post by an organisation" | fake |
 | any hub request but a read and a deletion | 403 `account_suspended` | `refused`, `account_suspended`: a moderator suspended the account for a time | fake |
 | any hub request of this package but a deletion | 403 `account_closed` | `refused`, `account_closed`: a moderator closed the account | fake |
 | any hub request of this package | 403 `device_paused` | `refused`, `device_paused`: another device of the account blocked this one | fake |
@@ -390,7 +391,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | a text post that may still arrive by the answer's `Date`: `in_flight`; no `Date` to read: `retry`; otherwise the manifests are given up | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | anything else | `retry` | fake |
-| `GET /posts/own`, by `abandonPost` after the 404 of a post with `pages` | the post is in the list; or no list | `published`; or `retry` | fake |
+| `GET /posts/own`, by `abandonPost` after the 404 of a post with `pages` or by an organisation | the post is in the list; or no list | `published`; or `retry` | fake |
 
 The real hub reaches no answer the fake covers alone without a wait or a fault the test cannot cause: an expired grant at the provider needs 15 minutes, and `reservation_lost` and `provider_failure` need a failing store.
 
@@ -540,6 +541,20 @@ Decision: the app's draft store owns `PendingPost`, and the bytes stay with the 
 Decision: once the composer sends through `publishPost`, `PendingPost` replaces the send states of the app's `Draft` (`sending`, `unknown`, `resending` and `checking` in `apps/mobile/README.md`) for the signed post, and "Edit the post" becomes `abandonPost`. So one owner holds the signed post and whether it may be at the hub. Rejected: keeping both, two copies of one signed post that can drift, such as a `Draft` that says `idle` while `PendingPost` holds a post sent without an answer. That change belongs to the composer, which does not use `publishPost` yet.
 
 Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the objects leased and charged to the account until someone deletes it.
+
+#### A post by an organisation
+
+`organisation` in a `PendingPost` is its author. The organisation's voice signs the manifest and the post, the person's device signs every request, and the media requests name the organisation in their query, so the uploads count for its account (docs/decisions/0007-organisation-voice.md). A run asks `PublishOptions.voice` for the key when it has something to sign, and once more after a 403 `wrong_signer`: a key that ended then costs the person nothing.
+
+| Hub answer | Result |
+|---|---|
+| 403 `wrong_signer` for the manifest, or for the first copy of a post | signed again with the key that `voice` answers then, a post with files also with a new manifest, since only the key of its manifest signs it; the old one is given up. A second one: `refused`, `voice_key_ended` |
+| 403 `wrong_signer` for a later copy | `refused`, `voice_key_ended`, and the post is kept, since an earlier copy may be published |
+| `voice` answers `null` | `refused`, `voice_key_ended` |
+| 404 `organisation_not_found` for a media request or from `voice`, 403 `wrong_account` for the post | `refused`, `wrong_account`: the person may not publish for it any more |
+| 404 `organisation_not_found`, by a run or an abandon that gives a manifest up | gone: only somebody who may still act for the organisation can delete it |
+
+Decision: `voice` asks the hub each time. Rejected: the key as the device has it, which signs with an old one until the hub refuses it, so that every rotation would cost each editor a second registration.
 
 ### What an observer sees
 

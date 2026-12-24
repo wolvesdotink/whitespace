@@ -16,6 +16,7 @@ import {
   ApiProblem,
   DEVICE_PAUSED,
   type FetchFunction,
+  isApiError,
   knownCode,
   type MediaProblemCode,
   mediaProblemCodes,
@@ -198,6 +199,10 @@ export interface PendingManifest {
   readonly id: string;
   readonly registered: boolean;
   readonly sentAt: number | null;
+  /** The organisation whose manifest it is, or null for the person's own. */
+  readonly organisation: string | null;
+  /** The key id of its signer, hex. No other key signs a post that names it. */
+  readonly signer: string;
 }
 
 /**
@@ -240,6 +245,8 @@ export interface PendingPost {
   readonly pages: PostPages | null;
   /** Whose comments the post takes from its publication on, or null for everyone's. No signature covers it. */
   readonly comments: CommentLimit | null;
+  /** The organisation the post is by, 32 lowercase hex digits, or null for the person. */
+  readonly organisation: string | null;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -268,11 +275,13 @@ export type CommentLimit = NonNullable<NewPostBody["comments"]>;
 
 /**
  * What a person means to publish, and where. Without `pages`, on their
- * profile alone; without `comments`, for comments of everyone.
+ * profile alone; without `comments`, for comments of everyone. With
+ * `organisation` it is by that one, and shows on its page.
  */
 export type PlacedDraft = PostDraft & {
   readonly pages?: PostPages | null;
   readonly comments?: CommentLimit | null;
+  readonly organisation?: string | null;
 };
 
 /** What `preparePost` and `revisePost` return. */
@@ -394,6 +403,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       paidPartnership: draft.paidPartnership ?? false,
       pages: draft.pages ?? null,
       comments: draft.comments ?? null,
+      organisation: draft.organisation ?? null,
       provider: null,
       uploads: Object.freeze(uploads),
       manifest: null,
@@ -409,7 +419,8 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
  * Text, alt text, language, label, pages and whose comments it takes may
  * change at any step before the post is signed: the manifest stays. A change of the files keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
- * or the next `publishPost` deletes at the hub. Once the post is signed it
+ * or the next `publishPost` deletes at the hub. Another author keeps neither,
+ * since the uploads count for the account that asked for them. Once the post is signed it
  * may be published, so a revision fails with `post_signed` until an answer
  * of the hub proved that it holds no copy (`postAnswers`). An abandoned
  * value fails with `abandoned`. The new value is one revision past
@@ -425,6 +436,10 @@ export function revisePost(
   const prepared = preparePost(crypto, draft);
   if (!prepared.ok) return prepared;
   const next = prepared.pending;
+  if (next.organisation !== pending.organisation) {
+    const { revision, retired } = { revision: pending.revision + 1, retired: retire(pending) };
+    return { ok: true, pending: Object.freeze({ ...next, revision, retired }) };
+  }
   if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
     return {
       ok: true,
@@ -537,6 +552,8 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  * - `device_not_accepted`: the hub no longer accepts this device's key, for
  *   the request or for what it signed (`wrong_signer`): it was signed out or
  *   revoked. Only signing in again helps.
+ * - `voice_key_ended`: this device holds no key with which the hub takes a post
+ *   of the organisation. An owner or admin can let the device in again.
  * - `device_clock`: the device clock and the hub's disagree: the hub found a
  *   request or a signed time outside its window (`expired`,
  *   `not_yet_valid`), or a grant the hub gave in this run had expired by the
@@ -552,6 +569,7 @@ export type LocalCode =
   | "upload_too_slow"
   | "unsafe_address"
   | "device_not_accepted"
+  | "voice_key_ended"
   | "device_clock"
   | typeof ACCOUNT_SUSPENDED
   | typeof ACCOUNT_CLOSED
@@ -683,12 +701,27 @@ export class MemoryPendingStore {
   };
 }
 
+/** What signs for an organisation, for one post or manifest. */
+export interface Voice {
+  /** A session of its voice key. Who gets it disposes of it. */
+  readonly session: Session;
+  /** The hub's time, rounded down to the minute, so that the signed time does not show whose clock it was. */
+  readonly createdAt: UnixSeconds;
+}
+
 export interface PublishOptions {
   readonly crypto: WhitespaceCrypto;
   /** The session of the account that publishes. It signs the manifest and the post. */
   readonly session: Session;
   /** A client of the hub that signs with `session`. */
   readonly client: ApiClient;
+  /**
+   * The voice of an organisation as the hub shares it with this device now
+   * (`OrganisationKeys.voice`), or null if it shares none. It signs a post by
+   * an organisation in the place of `session`, which still signs the requests.
+   * Without it, such a post is refused with `voice_key_ended`.
+   */
+  readonly voice?: (organisation: string) => Promise<Voice | null>;
   /** The `fetch` for the provider. Defaults to `globalThis.fetch`. */
   readonly fetch?: FetchFunction;
   /**
@@ -860,7 +893,7 @@ export function isSafeAddress(address: string): boolean {
  * The hub's time in whole seconds from the `Date` of an answer, or null
  * if it carries none in the form HTTP sends (RFC 9110 section 5.6.7).
  */
-function hubTime(headers: Headers): number | null {
+export function hubTime(headers: Headers): number | null {
   const value = headers.get("date");
   if (
     value === null ||
@@ -962,14 +995,23 @@ function neverRegisters(error: ApiProblem): boolean {
   );
 }
 
+/** The query with which a request acts for an organisation in the place of the caller. */
+const actingFor = (organisation: string | null | undefined) =>
+  organisation == null ? {} : { organisation };
+
 /** Sends the registration of a signed manifest. A repeat gets the first receipt. */
 export function registerManifest(
   client: ApiClient,
-  manifest: { readonly id: string; readonly envelope: string },
+  manifest: {
+    readonly id: string;
+    readonly envelope: string;
+    readonly organisation?: string | null;
+  },
   signal: AbortSignal | undefined,
 ) {
   return client.put("/media/manifests/{manifest_id}", {
     path: { manifest_id: manifest.id },
+    query: actingFor(manifest.organisation),
     body: { manifest: manifest.envelope },
     ...(signal !== undefined && { signal }),
   });
@@ -1051,7 +1093,9 @@ async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<G
         return { kind: "superseded" };
       }
       if (!(error instanceof ApiProblem)) return { kind: "failed", error };
-      if (error.is("manifest_deleted") || neverRegisters(error)) return { kind: "gone" };
+      if (error.is("manifest_deleted") || neverRegisters(error) || isRoleGone(error)) {
+        return { kind: "gone" };
+      }
       if (error.status === 401 || error.status === 429 || error.status >= 500) {
         return { kind: "failed", error };
       }
@@ -1064,6 +1108,7 @@ async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<G
   if (!manifest.registered && manifest.sentAt === null) return { kind: "gone" };
   const answer = await client.delete("/media/manifests/{manifest_id}", {
     path: { manifest_id: manifest.id },
+    query: actingFor(manifest.organisation),
     ...(signal !== undefined && { signal }),
   });
   if (answer.ok) return { kind: "gone" };
@@ -1072,8 +1117,16 @@ async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<G
   // Registered and then not found: the account's rows were erased. Not
   // registered: no copy can arrive any more.
   if (error instanceof ApiProblem && error.is("manifest_not_found")) return { kind: "gone" };
+  if (isRoleGone(error)) return { kind: "gone" };
   return { kind: "failed", error };
 }
+
+/**
+ * Whether the caller may no longer act for the organisation. What they left
+ * there is its own, and only whoever may still act for it can take it back.
+ */
+const isRoleGone = (error: ApiError) =>
+  error instanceof ApiProblem && error.status === 404 && error.is("organisation_not_found");
 
 /** `list` with `manifest` in place of the entry with its id. */
 function replaced(
@@ -1149,6 +1202,7 @@ export function hubHalt<C extends string>(
       if (error.is(ACCOUNT_SUSPENDED)) return refused(ACCOUNT_SUSPENDED);
       if (error.is(ACCOUNT_CLOSED)) return refused(ACCOUNT_CLOSED);
       if (error.is(DEVICE_PAUSED)) return refused(DEVICE_PAUSED);
+      if (isRoleGone(error)) return refused("wrong_account");
       const code = knownCode(error, mediaProblemCodes) ?? knownCode(error, codes) ?? "unexpected";
       return refused(code, data.objects ?? [], data.block);
     }
@@ -1172,6 +1226,8 @@ export interface OriginalUploadOptions
   readonly contentId: string;
   readonly size: number;
   readonly mediaType: string;
+  /** The organisation for which it is uploaded, or null for the person. */
+  readonly organisation?: string | null;
   readonly state: () => UploadState;
   /** Called before every request that the new state describes. */
   readonly setState: (state: UploadState) => Promise<void>;
@@ -1226,13 +1282,14 @@ export class OriginalUpload {
   }
 
   async #grant(altered: number): Promise<Halt<UploadRefusalCode> | null> {
-    const { contentId: id, size, mediaType, signal } = this.#o;
+    const { contentId: id, size, mediaType, organisation, signal } = this.#o;
     // One grant per original and run, and one more to replace a grant that
     // the provider refused or that expired (binding section 5.5, step 4).
     if (this.#grants === 2) return refused("unexpected", [id]);
     const code = this.#o.crypto.mediaTypeCode(mediaType);
     if (code === null) return refused("unknown_media_type", [id]);
     const answer = await this.#o.client.post("/media/grants", {
+      query: actingFor(organisation),
       body: { content_id: id, size, media_type: code, role: ORIGINAL },
       ...(signal !== undefined && { signal }),
     });
@@ -1402,18 +1459,71 @@ export class OriginalUpload {
   }
 }
 
+/** Who signs in one run: the person's session, or the voice of the organisation the content is by. */
+export class Author {
+  readonly #o: Pick<PublishOptions, "session" | "clock" | "voice">;
+  readonly #organisation: string | null;
+  #voice: Voice | null = null;
+  /** How many signatures of a voice key the hub refused. */
+  #refusals = 0;
+
+  constructor(
+    options: Pick<PublishOptions, "session" | "clock" | "voice">,
+    organisation: string | null,
+  ) {
+    this.#o = options;
+    this.#organisation = organisation;
+  }
+
+  /** What signs now, and the time to sign, or why nothing can. */
+  async signer(): Promise<Voice | Halt<UploadRefusalCode>> {
+    if (this.#organisation === null) {
+      return { session: this.#o.session, createdAt: this.#o.clock() };
+    }
+    if (this.#refusals > 1) return refused("voice_key_ended");
+    if (this.#voice === null) {
+      try {
+        this.#voice = (await this.#o.voice?.(this.#organisation)) ?? null;
+      } catch (error: unknown) {
+        if (!isApiError(error)) throw error;
+        return hubHalt(error, mediaProblemCodes);
+      }
+    }
+    return this.#voice ?? refused("voice_key_ended");
+  }
+
+  /**
+   * Whether `error` refuses the signature of a voice key. The next `signer`
+   * then asks for the key that took its place, once in a run.
+   */
+  lostKey(error: ApiError): boolean {
+    if (this.#organisation === null || !(error instanceof ApiProblem)) return false;
+    if (error.status !== 403 || !error.is("wrong_signer")) return false;
+    this.dispose();
+    this.#refusals += 1;
+    return true;
+  }
+
+  dispose(): void {
+    this.#voice?.session.dispose();
+    this.#voice = null;
+  }
+}
+
 /** A run of `publishPost`, with the value it advances. */
 class Run {
   pending: PendingPost;
   readonly #o: PublishOptions;
   /** Registration refusals that reset uploads in this run, to stop a loop. */
   #resets = 0;
+  readonly author: Author;
   /** This run's upload of each original, by content id. */
   readonly #uploads = new Map<string, OriginalUpload>();
 
   constructor(options: PublishOptions) {
     this.#o = options;
     this.pending = options.pending;
+    this.author = new Author(options, options.pending.organisation);
   }
 
   /**
@@ -1455,6 +1565,12 @@ class Run {
   /** The stop for a hub call that failed with `error`. */
   failed(error: ApiError): never {
     this.stop(hubHalt(error, postProblemCodes));
+  }
+
+  /** What signs the manifest and the post now. */
+  async signer(): Promise<Voice> {
+    const signer = await this.author.signer();
+    return "kind" in signer ? this.stop(signer) : signer;
   }
 
   progress(stage: PublishProgress["stage"]): void {
@@ -1528,6 +1644,7 @@ class Run {
         contentId,
         size,
         mediaType,
+        organisation: this.pending.organisation,
         state: () => this.pending.uploads[contentId] ?? { step: "needs_grant", altered: 0 },
         setState: (state) => this.setUpload(contentId, state),
         provider: () => this.pending.provider,
@@ -1557,17 +1674,16 @@ class Run {
       if (manifest === null) {
         const provider = this.pending.provider;
         if (provider === null) this.refuse("unexpected");
-        const signed = this.#o.session.signManifest(
-          draftOf(this.pending),
-          fromHex(provider.id),
-          this.now(),
-        );
+        const { session, createdAt } = await this.signer();
+        const signed = session.signManifest(draftOf(this.pending), fromHex(provider.id), createdAt);
         await this.set({
           manifest: Object.freeze({
             envelope: toBase64Url(signed.envelope),
             id: signed.manifestIdText,
             registered: false,
             sentAt: null,
+            organisation: this.pending.organisation,
+            signer: toHex(session.deviceKeyId),
           }),
         });
         continue;
@@ -1584,6 +1700,10 @@ class Run {
       const error = answer.error;
       // This copy is settled: only an earlier one may still arrive.
       if (answered(error)) await this.set({ manifest: manifest });
+      if (this.author.lostKey(error)) {
+        await this.set({ manifest: null, retired: retire(this.pending) });
+        continue;
+      }
       // The account uploads to another provider now, which holds nothing of the post.
       const moved = error instanceof ApiProblem && error.is("unsupported_location");
       const lost = moved ? Object.keys(this.pending.uploads) : lostOriginals(error);
@@ -1623,9 +1743,17 @@ class Run {
       const post = this.pending.post;
       if (post === null) {
         const manifest = this.pending.manifest;
-        const signed = this.#o.session.signPost(draftOf(this.pending), {
+        const { session, createdAt } = await this.signer();
+        if (manifest !== null && manifest.signer !== toHex(session.deviceKeyId)) {
+          // Registered first, so that what it names stays at the provider.
+          await this.set({ manifest: null, retired: retire(this.pending) });
+          await this.register();
+          continue;
+        }
+        await this.deleteRetired();
+        const signed = session.signPost(draftOf(this.pending), {
           ...(manifest !== null && { manifest: fromBase64(manifest.envelope) }),
-          createdAt: this.now(),
+          createdAt,
         });
         await this.set({
           post: Object.freeze({
@@ -1675,6 +1803,11 @@ class Run {
       if (postStanding(error, first) === "not_published") await this.set({ post: null });
       // This copy is settled: only an earlier one may still arrive.
       else if (answered(error)) await this.set({ post });
+      if (this.author.lostKey(error)) {
+        if (this.pending.post === null) continue;
+        // An earlier copy may be published: another post could be a second one.
+        this.refuse("voice_key_ended");
+      }
       this.failed(error);
     }
   }
@@ -1710,6 +1843,8 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
       };
     }
     throw error;
+  } finally {
+    run.author.dispose();
   }
 }
 
@@ -1766,18 +1901,18 @@ export interface AbandonOptions {
   readonly signal?: AbortSignal;
 }
 
-/** Whether the signed list of the account's own posts holds the post `id`. */
+/** Whether the signed list of the author's own posts holds the post `id`. */
 async function inOwnList(
-  { client, signal }: AbandonOptions,
+  { client, pending, signal }: AbandonOptions,
   id: string,
 ): Promise<{ readonly held: boolean } | { readonly error: ApiError }> {
   let cursor: string | null | undefined;
   do {
     const answer = await client.get("/posts/own", {
-      query: { limit: 50, ...(cursor && { cursor }) },
+      query: { limit: 50, ...actingFor(pending.organisation), ...(cursor && { cursor }) },
       ...(signal !== undefined && { signal }),
     });
-    if (!answer.ok) return { error: answer.error };
+    if (!answer.ok) return isRoleGone(answer.error) ? { held: false } : { error: answer.error };
     if (answer.data.posts.some((post) => post.post_id === id)) return { held: true };
     cursor = answer.data.next_cursor;
   } while (cursor);
@@ -1789,8 +1924,8 @@ async function inOwnList(
  * revision on), so a run of `publishPost` on it sends nothing more and no
  * later run publishes it. Then, if a post was signed, it asks the hub for
  * it with the public `GET /posts/{post_id}`, which serves no post that
- * only some may read: for a post with `pages` a 404 there says nothing
- * yet, and the author's own list decides. A post the hub holds answers
+ * only some may read: for a post with `pages`, or by an organisation, a 404
+ * there says nothing yet, and the author's own list decides. A post the hub holds answers
  * `published`. A post it deleted is not served, so the abandon goes on and
  * deletes the manifests. A text post that may still be on its way answers
  * `in_flight` until the `Date` of the hub's 404 is `POST_SETTLED_SECS`
@@ -1831,7 +1966,7 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
     if (!(error instanceof ApiProblem && error.status === 404 && error.is("post_not_found"))) {
       return { kind: "retry", pending: left, error };
     }
-    if (left.pages !== null) {
+    if (left.pages !== null || left.organisation !== null) {
       const own = await inOwnList(options, post.id);
       if ("error" in own) return failed(own.error);
       if (own.held) return { kind: "published", postId: post.id };

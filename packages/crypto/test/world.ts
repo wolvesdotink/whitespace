@@ -127,7 +127,9 @@ export class World {
   };
 
   answer(request: Request): Response {
-    const { method, url, init } = request;
+    const { method, init } = request;
+    // Whom a media request acts for changes no answer here.
+    const url = request.url.replace(/^(\/media\/.*)\?organisation=[0-9a-f]{32}$/, "$1");
     if (method === "POST" && url === "/media/grants") {
       const body = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
         content_id: string;
