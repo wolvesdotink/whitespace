@@ -16,7 +16,9 @@
 //! clock and account standing through [`ws_core::KeyDirectory`] and
 //! [`ws_core::AccountStanding`], the posts module whether a post is
 //! published and whose it is through [`ws_core::PublishedPosts`], the social
-//! module about blocks through [`ws_core::BlockCheck`], and the
+//! module about blocks through [`ws_core::BlockCheck`] and about followers
+//! through [`ws_core::FollowGraph`], the organisations module about members
+//! through [`ws_core::ActsFor`], and the
 //! directory module for signed answers through [`ws_core::HubDirectory`].
 //! It has records signed with the hub media key through the
 //! [`ws_core::HubRecordSigner`] of the app state, which holds the key.
@@ -42,7 +44,7 @@ use std::time::Duration;
 use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentOf, DecidedComment, HeldComment, KeyDirectory, LookupError,
+    AccountExport, AppState, CommentLimit, CommentOf, DecidedComment, HeldComment, LookupError,
     LookupFuture, Migration, Module, PublishedComments, ReviewCounts, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
@@ -118,6 +120,11 @@ impl Module for Comments {
                 "comments for the members of a project",
                 include_str!("../migrations/0009_project.sql"),
             ),
+            Migration::new(
+                10,
+                "comments from followers only",
+                include_str!("../migrations/0010_followers.sql"),
+            ),
         ]
     }
 
@@ -169,12 +176,31 @@ pub async fn release_kept(state: &AppState) -> Result<(), String> {
 /// The module's answer to modules that keep records about a comment, such
 /// as the reports of the moderation module: whether a comment id names a
 /// published comment, who wrote it and under which post; and the
-/// withholding of a comment for a moderation decision. The app puts it
+/// withholding of a comment for a moderation decision; and to the posts
+/// module, whose new post limits who may comment. The app puts it
 /// into the [`AppState`] with [`AppState::with_published_comments`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommentRecords;
 
 impl PublishedComments for CommentRecords {
+    fn limit_comments<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        author: &'a AccountId,
+        limit: CommentLimit,
+    ) -> LookupFuture<'a, ()> {
+        let commenters = match limit {
+            CommentLimit::Followers => store::Commenters::Followers,
+            CommentLimit::Nobody => store::Commenters::Nobody,
+        };
+        Box::pin(async move {
+            store::write_commenters(conn, post_id, author, commenters)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
     fn sent_at<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -285,10 +311,10 @@ impl PublishedComments for CommentRecords {
         tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         post_id: &'a ContentId,
-        directory: &'a dyn KeyDirectory,
+        state: &'a AppState,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            store::publish_appealed(tx, directory, comment_id, post_id)
+            store::publish_appealed(tx, state, comment_id, post_id)
                 .await
                 .map_err(lookup_error)
         })

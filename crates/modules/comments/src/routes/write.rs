@@ -12,7 +12,7 @@ use super::bodies::{NewComment, OwnComment, own_view};
 use super::parse::{COMMENT_ID, POST_ID, PathParam, malformed, no_body, path_id, pick};
 use super::{cases, directory, hub, media_key, posts, standing};
 use crate::error::{Code, Failure};
-use crate::store::{self, Collaborators, Sent};
+use crate::store::{self, Collaborators, Commenters, Sent};
 use crate::text;
 
 /// Send a comment.
@@ -39,7 +39,8 @@ use crate::text;
 ///    publish rule: `invalid_characters`, `not_normalized`,
 ///    `invalid_format`, `cluster_too_long`, `too_long` above 2000
 ///    grapheme clusters or 10000 bytes. Then `comments_closed` if the
-///    post's author turned comments off, and `comment_not_allowed` if a
+///    post's author turned comments off, `followers_only` if they limited
+///    them to followers and the caller is none, and `comment_not_allowed` if a
 ///    block stands between the caller and that author. Then
 ///    `too_many_waiting` if the caller has 20 comments waiting for review;
 ///    a replacement counts.
@@ -110,7 +111,9 @@ use crate::text;
                            waiting for review; nothing is stored, and the caller can delete \
                            one or wait until one is reviewed. `comments_closed`: the post's \
                            author turned comments off for the post; nothing is stored and no \
-                           review runs. `comment_not_allowed`: a block between the caller and \
+                           review runs. `followers_only`: the same, for a post that takes \
+                           comments only from followers of its account, which the caller does \
+                           not follow. `comment_not_allowed`: a block between the caller and \
                            the post's author prevents the comment; nothing is stored.",
             body = Problem,
             content_type = "application/problem+json",
@@ -187,7 +190,7 @@ pub(super) async fn put_comment(
         media_key: media_key(&state)?,
     };
     let sent = store::send(
-        state.pool(),
+        &state,
         &with,
         &signed.caller().account(),
         &comment,
@@ -556,12 +559,14 @@ async fn set_pinned(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Turn comments off for one of the caller's posts.
+/// Turn comments off for one of the caller's posts, or limit them to followers.
 ///
-/// The post's author stops accepting new comments under the post. Comments
+/// The post's author stops accepting new comments under the post, with
+/// `except=followers` from everybody but followers of the post's account, the
+/// members of its organisation and the account itself. Comments
 /// already published stay where they are, and a comment waiting for review
-/// is not published until comments are on again. Idempotent: 204 also when
-/// comments are already off. A post of another account gets the same 404 as
+/// is not published until the post takes comments of its writer again.
+/// Idempotent: 204 also when the post is set so already. A post of another account gets the same 404 as
 /// a post the hub does not serve.
 #[utoipa::path(
     put,
@@ -570,10 +575,11 @@ async fn set_pinned(
     params(
         ("post_id" = String, Path, description = "The post, 66 lowercase hex digits."),
         ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits. Its editors, admins and owners act as the post's author."),
+        ("except" = Option<String>, Query, description = "`followers`: the post still takes comments from followers. Left out, from nobody."),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 204, description = "Comments are off for the post."),
+        (status = 204, description = "Comments are off for the post, but for those of `except`."),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
@@ -616,7 +622,13 @@ pub(super) async fn close_comments(
     post_id: PathParam,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    set_closed(&state, post_id, &signed, true).await
+    let [_, except] = pick(signed.query_pairs(), [b"organisation", b"except"])?;
+    let commenters = match except {
+        None => Commenters::Nobody,
+        Some(b"followers") => Commenters::Followers,
+        Some(_) => return Err(malformed("except is followers, or left out.")),
+    };
+    set_commenters(&state, post_id, &signed, commenters).await
 }
 
 /// Turn comments on again for one of the caller's posts.
@@ -678,25 +690,25 @@ pub(super) async fn open_comments(
     post_id: PathParam,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    set_closed(&state, post_id, &signed, false).await
+    pick(signed.query_pairs(), [b"organisation"])?;
+    set_commenters(&state, post_id, &signed, Commenters::Everyone).await
 }
 
-async fn set_closed(
+async fn set_commenters(
     state: &AppState,
     post_id: PathParam,
     signed: &SignedRequest,
-    closed: bool,
+    commenters: Commenters,
 ) -> Result<StatusCode, Failure> {
     let post_id = path_id(post_id, POST_ID)?;
-    pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
-    store::set_closed(
+    store::set_commenters(
         state,
         posts(state)?,
         standing(state)?,
         signed,
         &post_id,
-        closed,
+        commenters,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

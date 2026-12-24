@@ -1,5 +1,5 @@
-// The author's comment switch with react-native-web in a DOM, where focus
-// is the browser's: it stays on the switch after a press and after a retry.
+// The author's choice of who can comment with react-native-web in a DOM, where focus
+// is the browser's: it stays on the pressed choice, also after a retry.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { ThemeProvider } from "@whitespace/ui";
@@ -41,11 +41,11 @@ async function press(name: string) {
   });
 }
 
-it("keeps focus on the comment switch when the hub refuses and when the retry succeeds", async () => {
+it("keeps focus on the pressed choice when the hub refuses and when the retry succeeds", async () => {
   const { api, queue } = memoryApi({
     posts: new Map([[OWN, [textPost(POST, OWN, "My own post.", 1_800_000_100)]]]),
   });
-  queue("setCommentsClosed", refused({ kind: "unreachable" }));
+  queue("setCommentsFrom", refused({ kind: "unreachable" }));
   process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
   const container = document.createElement("div");
   document.body.append(container);
@@ -64,10 +64,10 @@ it("keeps focus on the comment switch when the hub refuses and when the retry su
   await act(async () => root.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
   expect(document.activeElement).toBe(document.body);
 
-  await press(en["comments.turnOff"]);
-  expect(document.activeElement).toBe(button(en["comments.turnOff"]));
+  await press(en["comments.fromFollowers"]);
+  expect(document.activeElement).toBe(button(en["comments.fromFollowers"]));
   await press(en["common.tryAgain"]);
-  expect(document.activeElement).toBe(button(en["comments.turnOn"]));
+  expect(document.activeElement).toBe(button(en["comments.fromFollowers"]));
 
   await act(async () => root.unmount());
   container.remove();

@@ -2,11 +2,12 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AccountStanding, BlockCheck, KeyDirectory, PublishedPosts, ReviewCounts, Standing, Verdict,
+    AccountStanding, AppState, BlockCheck, KeyDirectory, PublishedPosts, ReviewCounts, Standing,
+    Verdict,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::{State, begin, is_closed, lock_switch_shared, publish_comment, publish_decided};
+use super::{State, begin, lock_switch_shared, not_taken, publish_comment, publish_decided};
 use crate::error::Failure;
 use crate::review::Health;
 use crate::text;
@@ -166,7 +167,7 @@ pub(crate) const CLAIM: &str = "WITH due AS (
 /// `comments.comment_decided`. The verdict counts for the transparency
 /// numbers in the same transaction, so each comment's counts once.
 pub(crate) async fn apply(
-    pool: &PgPool,
+    state: &AppState,
     directory: &dyn KeyDirectory,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
@@ -174,11 +175,11 @@ pub(crate) async fn apply(
     due: &Due,
     verdict: Verdict,
 ) -> Result<Applied, Failure> {
-    let mut tx = begin(pool).await?;
-    let gone = match posts
+    let mut tx = begin(state.pool()).await?;
+    let author = posts
         .lock_post(&mut tx, &due.post_id, Some(&due.account))
-        .await?
-    {
+        .await?;
+    let gone = match author {
         None => true,
         Some(author) => {
             let standings = standing
@@ -192,20 +193,26 @@ pub(crate) async fn apply(
         }
     };
     lock_switch_shared(&mut tx, &due.post_id).await?;
-    let closed = !gone && is_closed(&mut tx, &due.post_id).await?;
+    let put_off = match author {
+        Some(author) if !gone => {
+            let taken = not_taken(&mut tx, state, &due.post_id, &author, &due.account);
+            taken.await?.is_some()
+        }
+        Some(_) | None => true,
+    };
     let row: Option<(String, i64)> = sqlx::query_as(
         "SELECT state, received_at FROM comments.comments WHERE comment_id = $1 FOR UPDATE",
     )
     .bind(&due.comment_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((state, received_at)) = row else {
+    let Some((held, received_at)) = row else {
         return Ok(Applied::Gone);
     };
-    if State::from_db(&state)? != State::Waiting {
+    if State::from_db(&held)? != State::Waiting {
         return Ok(Applied::Gone);
     }
-    if gone || closed {
+    if put_off {
         let now = directory.peek_hub_clock(&mut tx).await?;
         sqlx::query("UPDATE comments.comments SET review_after = $2 WHERE comment_id = $1")
             .bind(&due.comment_id.to_bytes()[..])
@@ -407,18 +414,18 @@ pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(
 
 /// Whether the hub may still publish a comment of `writer` on `post_id`: the
 /// post is published where the writer reads it, neither the writer nor the
-/// post's account is deleted, no block stands between them, and comments are
-/// not closed for the post. Locks nothing; [`apply`] decides again under its
-/// locks.
+/// post's account is deleted, no block stands between them, and the post takes
+/// comments of the writer ([`not_taken`]). Locks nothing; [`apply`] decides
+/// again under its locks.
 pub(crate) async fn may_publish(
-    pool: &PgPool,
+    state: &AppState,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
     blocks: &dyn BlockCheck,
     writer: &AccountId,
     post_id: &ContentId,
 ) -> Result<bool, Failure> {
-    let mut conn = pool.acquire().await?;
+    let mut conn = state.pool().acquire().await?;
     let accounts = posts
         .post_accounts(&mut conn, std::slice::from_ref(post_id), Some(writer))
         .await?;
@@ -433,5 +440,6 @@ pub(crate) async fn may_publish(
     {
         return Ok(false);
     }
-    Ok(!is_closed(&mut conn, post_id).await?)
+    let refused = not_taken(&mut conn, state, post_id, author, writer).await?;
+    Ok(refused.is_none())
 }

@@ -193,8 +193,8 @@ impl Fixture {
     }
 
     /// Turns comments under the post off with `PUT`, on with `DELETE`.
-    async fn switch(&self, method: &str) {
-        let path = format!("/comments/by-post/{}/closed", self.post);
+    async fn switch(&self, method: &str, query: &str) {
+        let path = format!("/comments/by-post/{}/closed{query}", self.post);
         let reply = self.setup.call(&self.author, method, &path).await;
         assert_eq!(reply.status, StatusCode::NO_CONTENT);
     }
@@ -454,9 +454,15 @@ async fn a_decision_that_cannot_publish_leaves_the_case_open_and_rejection_then_
 
     let cl = held(s, &f.writer, &f.post).await;
     let case = case_id(&appeal(s, &f.writer, &cl).await.1);
-    f.switch("PUT").await;
+    f.switch("PUT", "").await;
     f.only_rejects(&case, "Closed.").await;
-    f.switch("DELETE").await;
+    f.switch("DELETE", "").await;
+
+    let limited = held(s, &f.writer, &f.post).await;
+    let case = case_id(&appeal(s, &f.writer, &limited).await.1);
+    f.switch("PUT", "?except=followers").await;
+    f.only_rejects(&case, "For followers.").await;
+    f.switch("DELETE", "").await;
 
     let renv = comment(&f.writer, &f.post, "I will replace this.");
     let rid = comment_id(&renv);

@@ -17,7 +17,7 @@ use super::parse::{
 };
 use super::{directory, hub, posts, standing};
 use crate::error::{Code, Failure};
-use crate::store::{self, Listed, Own, Readers, Shown};
+use crate::store::{self, Commenters, Listed, Own, Readers, Shown};
 use crate::text;
 
 /// A read makes at most three attempts to assemble a page whose comments
@@ -453,7 +453,8 @@ async fn post_page(
                 directory: answers,
                 next_cursor,
                 pinned: page.pinned.as_ref().map(published_view),
-                closed: page.closed,
+                closed: page.commenters == Commenters::Nobody,
+                followers_only: page.commenters == Commenters::Followers,
             }));
         }
     }

@@ -27,10 +27,10 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, ActingRole, AnsweredStanding, AppState, ContentCases, DerivationView,
-    FollowGraph, HubDirectory, ImageHints, KeyDirectory, LimitClass, ManifestRecords, Problem,
-    Reader, SeenContent, SignedRequest, ViewCounts, asked_ids, limited, open_to_closed,
-    reading_account, reading_member, seen_ids,
+    AccountStanding, ActingRole, AnsweredStanding, AppState, CommentLimit, ContentCases,
+    DerivationView, FollowGraph, HubDirectory, ImageHints, KeyDirectory, LimitClass,
+    ManifestRecords, Problem, Reader, SeenContent, SignedRequest, ViewCounts, asked_ids, limited,
+    open_to_closed, reading_account, reading_member, seen_ids,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -46,7 +46,7 @@ use ws_core::HubRecordSigner;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// member names and the pages.
+/// member names, the pages and the limit of the comments.
 pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 256;
 
 /// `Cache-Control` of every answer of the module. A deleted post must stop
@@ -117,6 +117,10 @@ pub struct NewPost {
     /// timeline alone.
     #[serde(default)]
     pub pages: Option<PostPlaces>,
+    /// Whose comments the post takes from the start. Without it,
+    /// everyone's.
+    #[serde(default)]
+    pub comments: Option<CommentLimit>,
 }
 
 /// Where a post shows.
@@ -823,7 +827,7 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             body = PublishedView,
             headers(("Location" = String, description = "The path of the post.")),
         ),
-        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post.", body = PublishedView),
+        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it.", body = PublishedView),
         (
             status = 400,
             description = "`malformed`: the path, the query or the body does not parse, or the \
@@ -935,8 +939,9 @@ async fn put_post(
 ) -> Result<Response, Failure> {
     let post_id = path_post_id(post_id)?;
     pick(signed.query_pairs(), [])?;
-    let body: NewPost = serde_json::from_slice(signed.body())
-        .map_err(|_| malformed("The body is not a JSON object with a post and its pages."))?;
+    let body: NewPost = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a JSON object with a post, its pages and its limit of comments.")
+    })?;
     let wanted = body.pages.map(PostPlaces::places).transpose()?;
     if wanted.is_some() {
         store::require_open(&state)?;
@@ -959,6 +964,7 @@ async fn put_post(
         &signed,
         &post,
         wanted,
+        body.comments,
         &shared.env,
     )
     .await?;
@@ -2450,6 +2456,7 @@ mod tests {
                 project: Some("0".repeat(32)),
                 on_timeline: false,
             }),
+            comments: Some(CommentLimit::Followers),
         })
         .unwrap_or_default();
         assert!(body.len() <= BODY_LIMIT_BYTES, "{}", body.len());

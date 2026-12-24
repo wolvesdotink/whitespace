@@ -51,6 +51,7 @@ import {
   type AccountApi,
   type AccountStories,
   type AccountsPage,
+  type CommentsFrom,
   type CommentsPage,
   type ComplaintAbout,
   type ComplaintReceived,
@@ -244,8 +245,8 @@ export type World = {
    * post id. A comment sent here waits; a test moves it on.
    */
   ownComments: Map<string, OwnComment[]>;
-  /** The post ids whose author turned comments off. */
-  closedPosts: Set<string>;
+  /** Whose new comments a post takes, by post id: everyone's if it is not here. */
+  commentsFrom: Map<string, CommentsFrom>;
   /** Each account's live stories that verify, oldest first, by account. */
   stories: Map<string, Story[]>;
   /** The time `storyTime` answers, in seconds; the test moves it. */
@@ -402,7 +403,7 @@ export function memoryApi(
     hiddenComments: world.hiddenComments ?? new Set(),
     pinnedComments: world.pinnedComments ?? new Set(),
     ownComments: world.ownComments ?? new Map(),
-    closedPosts: world.closedPosts ?? new Set(),
+    commentsFrom: world.commentsFrom ?? new Map(),
     stories: world.stories ?? new Map(),
     time: world.time ?? 1_800_000_000,
     statements: world.statements ?? [],
@@ -1041,7 +1042,7 @@ export function memoryApi(
         (comment) => !state.hiddenComments.has(comment.id),
       );
       const { items, nextCursor } = page(shown, cursor);
-      const isClosed = state.closedPosts.has(postId);
+      const commentsFrom = state.commentsFrom.get(postId);
       const pinned = shown.find(({ id }) => cursor === null && state.pinnedComments.has(id));
       return {
         ok: true,
@@ -1050,7 +1051,7 @@ export function memoryApi(
           failed: false,
           nextCursor,
           ...(pinned !== undefined && { pinned }),
-          ...(isClosed && { closed: true }),
+          ...(commentsFrom !== undefined && { commentsFrom }),
         },
       };
     },
@@ -1084,13 +1085,15 @@ export function memoryApi(
       }
       return { ok: true, value: "done" };
     },
-    setCommentsClosed: async (postId, closed) => {
-      requests.push(`${closed ? "PUT" : "DELETE"} /comments/by-post/${postId}/closed`);
-      const answer = queued<"done" | "gone">("setCommentsClosed");
+    setCommentsFrom: async (postId, from) => {
+      const except = from === "followers" ? "?except=followers" : "";
+      const method = from === "everyone" ? "DELETE" : "PUT";
+      requests.push(`${method} /comments/by-post/${postId}/closed${except}`);
+      const answer = queued<"done" | "gone">("setCommentsFrom");
       if (answer !== undefined) return answer;
       if (authorOfPost(postId) !== OWN) return { ok: true, value: "gone" };
-      if (closed) state.closedPosts.add(postId);
-      else state.closedPosts.delete(postId);
+      if (from === "everyone") state.commentsFrom.delete(postId);
+      else state.commentsFrom.set(postId, from);
       return { ok: true, value: "done" };
     },
     signComment: (postId, text) => {
@@ -1123,7 +1126,11 @@ export function memoryApi(
       if (own.some((comment) => comment.id === id)) {
         return answer ?? { ok: true, value: "waiting" };
       }
-      if (state.closedPosts.has(postId)) return refused({ kind: "comments_closed" });
+      const from = state.commentsFrom.get(postId);
+      if (from === "nobody") return refused({ kind: "comments_closed" });
+      if (from === "followers" && authorOfPost(postId) !== OWN) {
+        return refused({ kind: "followers_only" });
+      }
       if (replaces !== undefined) {
         const found = own.find((c) => c.id === replaces);
         if (found === undefined) return refused({ kind: "not_replaceable" });
@@ -1222,6 +1229,7 @@ export function memoryApi(
         language: post.language,
         paidPartnership: post.paidPartnership,
         pages: pagesOf(post.places),
+        comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
         provider: null,
         uploads: from?.uploads ?? {},
         manifest: null,
@@ -1331,6 +1339,7 @@ export function memoryApi(
         const { paidPartnership } = pending;
         const stored = { ...imagePost(post.id, OWN, parts, newest), paidPartnership };
         state.posts.set(OWN, [stored, ...own]);
+        if (pending.comments !== null) state.commentsFrom.set(post.id, pending.comments);
       }
       if (step?.kind === "stored_then_lost") {
         await next({ post: { ...post, sentAt: 1_800_000_000 } });

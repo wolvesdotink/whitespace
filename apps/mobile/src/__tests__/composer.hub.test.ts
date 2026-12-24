@@ -132,6 +132,7 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
       paidPartnership: false,
       recording: null,
       places: ON_PROFILE,
+      commentsFrom: "everyone",
       photos: [
         {
           contentId: crypto.contentIdText(WITH_LOCATION),

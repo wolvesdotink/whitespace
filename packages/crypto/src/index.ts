@@ -33,6 +33,7 @@ export {
   type CommentPage,
   type CommentReason,
   type CommentState,
+  type CommentsFrom,
   deleteComment,
   type OwnComment,
   type PageOptions,
@@ -43,7 +44,7 @@ export {
   sendComment,
   setCommentHidden,
   setCommentPinned,
-  setCommentsClosed,
+  setCommentsFrom,
   verifyOwnComments,
 } from "./comments.ts";
 export {

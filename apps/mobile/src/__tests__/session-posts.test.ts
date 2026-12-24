@@ -7,11 +7,17 @@
 import * as core from "@whitespace/crypto";
 import { loadCrypto, type PostBlock, ViewerState, type WhitespaceCrypto } from "@whitespace/crypto";
 import { readReportsPage } from "../reports/reports";
-import { OWN_COMMENTS_PAGES, type PostPlaces, type SessionState } from "../session/controller";
+import {
+  type CommentsFrom,
+  OWN_COMMENTS_PAGES,
+  type PostPlaces,
+  type SessionState,
+} from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { readStatementsPage } from "../statements/read";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
+import { ON_PROFILE } from "../testing/publish";
 import {
   type EnvironmentExtras,
   environmentFor,
@@ -352,19 +358,20 @@ describe("where an own post shows", () => {
     });
   });
 
-  it("goes with a new post, and a post on no page names none", async () => {
+  it("goes with a new post as whose comments it takes does, and a post without either names none", async () => {
     const { api } = await signedIn();
     const none = { language: null, paidPartnership: false, photos: [], recording: null };
-    const pagesAt = (places: PostPlaces) => {
-      const prepared = api.preparePost({ ...none, text: "Dusk", places }, null);
-      return prepared.ok && prepared.pending.pages;
+    const pending = (places: PostPlaces, commentsFrom: CommentsFrom) => {
+      const prepared = api.preparePost({ ...none, text: "Dusk", places, commentsFrom }, null);
+      return prepared.ok ? prepared.pending : null;
     };
-    expect(pagesAt({ organisation: null, project: B, onTimeline: false })).toEqual({
-      organisation: null,
-      project: B,
-      on_timeline: false,
+    expect(
+      pending({ organisation: null, project: B, onTimeline: false }, "followers"),
+    ).toMatchObject({
+      pages: { organisation: null, project: B, on_timeline: false },
+      comments: "followers",
     });
-    expect(pagesAt({ organisation: null, project: null, onTimeline: true })).toBeNull();
+    expect(pending(ON_PROFILE, "everyone")).toMatchObject({ pages: null, comments: null });
   });
 });
 

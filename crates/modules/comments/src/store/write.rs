@@ -13,8 +13,8 @@ use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 use super::accounts::ERASE_BATCH;
 use super::moderation::keep;
 use super::{
-    Own, State, account_deleted, begin, comment_not_found, is_closed, lock_standing, lock_switch,
-    lock_switch_shared, own_of, post_not_found,
+    Commenters, Own, State, account_deleted, begin, comment_not_found, lock_standing, lock_switch,
+    lock_switch_shared, not_taken, own_of, post_not_found,
 };
 use crate::error::{Code, Failure};
 use crate::text;
@@ -128,8 +128,11 @@ pub(crate) struct Collaborators<'a> {
 ///    if it is deleted, else its state.
 /// 7. No extension: `unreviewed_extension`. The reviewer reads only the
 ///    text and its language, so the hub publishes nothing else.
-///    Then the publish rule. Then `comments_closed` if the post's author
-///    turned comments off, and `comment_not_allowed` if a block stands.
+///    Then the publish rule. Then `comments_closed` or `followers_only`
+///    if the post takes no comment of the writer ([`not_taken`]), and
+///    `comment_not_allowed` if a block stands. A block ends the follow, so
+///    in this order whom the author blocked reads what every other person
+///    who does not follow reads.
 ///    Then the writer's waiting comments: with
 ///    [`MAX_WAITING`](crate::review::MAX_WAITING) of them,
 ///    `too_many_waiting`.
@@ -145,14 +148,14 @@ pub(crate) struct Collaborators<'a> {
 /// answers with that row if it sends the same comment, and counts it if
 /// it sends another.
 pub(crate) async fn send(
-    pool: &PgPool,
+    state: &AppState,
     with: &Collaborators<'_>,
     account: &AccountId,
     signed: &SignedComment,
     replaces: Option<&ContentId>,
 ) -> Result<Sent, Failure> {
     let comment_id = signed.content_id();
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
     let unverified = signed.read_stored().ok();
     let mut post = None;
     if let Some(comment) = &unverified {
@@ -225,10 +228,13 @@ pub(crate) async fn send(
         .contents()
         .check_publishable()
         .map_err(Failure::publish)?;
-    if is_closed(&mut tx, &post_id).await? {
+    if let Some(code) = not_taken(&mut tx, state, &post_id, &author, account).await? {
         return Err(Failure::refuse(
-            Code::CommentsClosed,
-            "The post's author turned comments off for this post.",
+            code,
+            match code {
+                Code::FollowersOnly => "Only followers of the post's account comment on this post.",
+                _ => "The post's author turned comments off for this post.",
+            },
         ));
     }
     if blocked {
@@ -284,7 +290,7 @@ pub(crate) async fn send(
         // Another send of the same comment committed first, and it holds
         // the row. Its answer is this one's too.
         tx.rollback().await?;
-        let mut conn = pool.acquire().await?;
+        let mut conn = state.pool().acquire().await?;
         return match own_of(&mut conn, account, &comment_id).await? {
             Some(held) => Ok(Sent::Existing(held)),
             None => Err(Failure::refuse(
@@ -613,34 +619,53 @@ async fn lock_own_post(
     Ok(author)
 }
 
-/// Turns comments off or on for `post_id` of its author, the account that
+/// Sets whose new comments `post_id` of its author takes, the account that
 /// `signed` acts for. Converges on what
 /// it finds already so. Refuses with `post_not_found` for a post of
 /// another account or one the hub does not serve, and with
 /// `account_deleted` for a deleted caller on any post.
-pub(crate) async fn set_closed(
+pub(crate) async fn set_commenters(
     state: &AppState,
     posts: &dyn PublishedPosts,
     standing: &dyn AccountStanding,
     signed: &SignedRequest,
     post_id: &ContentId,
-    closed: bool,
+    commenters: Commenters,
 ) -> Result<(), Failure> {
     let mut tx = begin(state.pool()).await?;
     let author = lock_own_post(&mut tx, state, posts, standing, signed, post_id).await?;
     lock_switch(&mut tx, post_id).await?;
-    let sql = match closed {
-        true => {
-            "INSERT INTO comments.closed_posts (post_id, post_account) VALUES ($1, $2)
-             ON CONFLICT (post_id) DO NOTHING"
+    write_commenters(&mut tx, post_id, &author, commenters).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Stores whose new comments `post_id` of `author` takes. The caller holds
+/// the switch lock, or publishes the post in this transaction, so that
+/// nobody else can find it yet.
+pub(crate) async fn write_commenters(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    author: &AccountId,
+    commenters: Commenters,
+) -> Result<(), Failure> {
+    let sql = match commenters {
+        Commenters::Everyone => {
+            "DELETE FROM comments.closed_posts WHERE post_id = $1 AND post_account = $2"
         }
-        false => "DELETE FROM comments.closed_posts WHERE post_id = $1 AND post_account = $2",
+        Commenters::Followers => {
+            "INSERT INTO comments.closed_posts (post_id, post_account, open_to_followers)
+             VALUES ($1, $2, true) ON CONFLICT (post_id) DO UPDATE SET open_to_followers = true"
+        }
+        Commenters::Nobody => {
+            "INSERT INTO comments.closed_posts (post_id, post_account, open_to_followers)
+             VALUES ($1, $2, false) ON CONFLICT (post_id) DO UPDATE SET open_to_followers = false"
+        }
     };
     sqlx::query(sql)
         .bind(&post_id.to_bytes()[..])
         .bind(&author.as_bytes()[..])
-        .execute(&mut *tx)
+        .execute(conn)
         .await?;
-    tx.commit().await?;
     Ok(())
 }

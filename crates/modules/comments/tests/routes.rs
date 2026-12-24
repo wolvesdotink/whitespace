@@ -1242,6 +1242,66 @@ async fn a_waiting_comment_is_deferred_while_comments_are_off(pool: sqlx::PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_post_for_followers_takes_comments_of_followers_and_its_author_only(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let p = post("a photo");
+    let author = site.writer(account(9), 9).await;
+    let (fan, other) = (
+        site.writer(account(1), 1).await,
+        site.writer(account(2), 2).await,
+    );
+    site.publish_post(p, author.account).await;
+    TestGraph::follow(&site.pool, fan.account, author.account).await;
+    let standing = other.comment(p, "Written before.");
+    let sent = site.comment(other.account, &standing).await;
+    sent.assert_status(StatusCode::ACCEPTED);
+    site.review().await;
+    let waiting = other.comment(p, "Waiting then.");
+    let sent = site.comment(other.account, &waiting).await;
+    sent.assert_status(StatusCode::ACCEPTED);
+
+    // From nobody to followers: the later choice stands.
+    for set in [
+        site.close(author.account, p).await,
+        site.limit(author.account, p).await,
+    ] {
+        set.assert_status(StatusCode::NO_CONTENT);
+    }
+    let page = site.page(p, "").await;
+    let body = page.assert_status(StatusCode::OK);
+    assert_eq!(body["followers_only"], true);
+    assert_eq!(body.get("closed"), None);
+
+    for by in [&fan, &author] {
+        let taken = site.comment(by.account, &by.comment(p, "From me.")).await;
+        taken.assert_status(StatusCode::ACCEPTED);
+    }
+    // Whom the author blocks reads what everybody reads who does not follow.
+    let refused = other.comment(p, "And me?");
+    for blocked in [false, true] {
+        if blocked {
+            TestBlockCheck::block(&site.pool, author.account, other.account).await;
+        }
+        site.comment(other.account, &refused)
+            .await
+            .assert_refused(StatusCode::CONFLICT, "followers_only");
+    }
+    TestBlockCheck::unblock(&site.pool).await;
+
+    // What stands stays. What waited is put off, and what followers sent is not.
+    site.review().await;
+    assert_eq!(site.state_of(other.account, &waiting).await, "waiting");
+    assert_eq!(site.page(p, "").await.comment_ids().len(), 3);
+
+    let back = site.close(author.account, p).await;
+    back.assert_status(StatusCode::NO_CONTENT);
+    let late = fan.comment(p, "Too late.");
+    site.comment(fan.account, &late)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "comments_closed");
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_verdict_under_a_closed_post_defers_the_comment(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
     let p = post("a photo");

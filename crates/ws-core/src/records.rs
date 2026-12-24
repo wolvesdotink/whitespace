@@ -1030,6 +1030,17 @@ pub struct LiveStory {
     pub project: Option<AccountId>,
 }
 
+/// Whose new comments a post takes, when it does not take everyone's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CommentLimit {
+    /// The followers of the post's account, its members if it is an
+    /// organisation, and the account itself.
+    Followers,
+    /// Nobody.
+    Nobody,
+}
+
 /// Who a comment a moderator can read is served to now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentStanding {
@@ -1098,7 +1109,7 @@ pub struct ReviewCounts {
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
 /// under which post it stands, and the appeal of a comment the reviewer
-/// held or sent back.
+/// held or sent back; and for the posts module, whose new post limits them.
 ///
 /// The comments module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction. Whether
@@ -1107,6 +1118,17 @@ pub struct ReviewCounts {
 /// [`AccountStanding`]: the comments module removes their comments in its
 /// own handlers, later.
 pub trait PublishedComments: Any + Send + Sync + 'static {
+    /// Limits who may comment under `post_id` of `author`, which the caller's
+    /// transaction publishes. The posts module calls it before it commits, so
+    /// nobody finds the post without its limit, and locks nothing here.
+    fn limit_comments<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        author: &'a AccountId,
+        limit: CommentLimit,
+    ) -> LookupFuture<'a, ()>;
+
     /// When the hub received `comment_id`, before any review of it, in seconds
     /// since the Unix epoch, whatever became of it, or `None` for an unknown
     /// one. Locks nothing.
@@ -1232,12 +1254,12 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
 
     /// Publishes `comment_id` on a moderator's `appeal_upheld` decision,
     /// exactly as a pass of the review would: takes the switch lock shared,
-    /// checks that comments are open, locks the comment row, takes the next
-    /// position and reads the hub clock. The caller checked that the post,
+    /// locks the comment row, checks that the post takes comments of its
+    /// writer, takes the next position and reads the hub clock. The caller checked that the post,
     /// the writer and the post's account exist. `post_id` is the post the
     /// case names. Returns whether the comment was published; false when the
     /// comment left its state another way (the writer deleted or replaced
-    /// it, or comments are closed for the post), or when the comment's row
+    /// it, or the post takes none of theirs now), or when the comment's row
     /// belongs to another post.
     ///
     /// Locks the switch shared, the comment's row, the post's position row
@@ -1248,7 +1270,7 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         post_id: &'a ContentId,
-        directory: &'a dyn KeyDirectory,
+        state: &'a AppState,
     ) -> LookupFuture<'a, bool>;
 
     /// Marks `comment_id` as having the appeal state `appeal`, so the

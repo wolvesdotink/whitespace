@@ -18,7 +18,14 @@ import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
-import type { AccountApi, CommentsPage, Outcome, Post, PostComment } from "../session/controller";
+import type {
+  AccountApi,
+  CommentsFrom,
+  CommentsPage,
+  Outcome,
+  Post,
+  PostComment,
+} from "../session/controller";
 import {
   authorOf,
   type Byline,
@@ -71,12 +78,12 @@ export const LABELS = {
  * Metadata the list carries from each accepted page, with the post the
  * comments stand under, or `null` where the reader blocks its author.
  */
-type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry | null };
+type CommentsMeta = { readonly from: CommentsFrom; readonly above?: FeedEntry | null };
 
 /**
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
- * The page's `closed` flag is stored in the list's metadata, so only
+ * Whose comments the post takes is stored in the list's metadata, so only
  * accepted pages can set it. The pinned comment stands first and not a
  * second time at its place. With `post`, the first page reads that post
  * too, so what the screen shows of both loads, fails and refreshes as one.
@@ -92,7 +99,7 @@ export function commentList(
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
-    const { comments, pinned, failed, nextCursor, closed } = answer.value;
+    const { comments, pinned, failed, nextCursor, commentsFrom = "everyone" } = answer.value;
     // The list keeps the first row of an id, so the pinned comment does not
     // stand at its place as well.
     const rows = [...(pinned === undefined ? [] : [pinned]), ...comments].map(
@@ -109,7 +116,7 @@ export function commentList(
       value: {
         items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...rows] : rows,
         nextCursor,
-        meta: { closed: closed === true },
+        meta: { from: commentsFrom },
       },
     };
   };
@@ -171,10 +178,10 @@ export function commentList(
           ? row
           : { ...row, byline: bylines.get(row.comment.writer) ?? UNKNOWN },
     );
-    const closed = answer.value.meta?.closed === true;
+    const from = answer.value.meta?.from ?? "everyone";
     return {
       ok: true,
-      value: { ...answer.value, items, meta: { closed, ...(above !== undefined && { above }) } },
+      value: { ...answer.value, items, meta: { from, ...(above !== undefined && { above }) } },
     };
   });
   return list;
@@ -304,7 +311,8 @@ export function CommentsScreen({
   );
   useLeaveOut(blockStore, list, writerOf);
   const snapshot = useSnapshot(list);
-  const closed = snapshot.meta?.closed ?? false;
+  const from = snapshot.meta?.from ?? "everyone";
+  const closed = from === "nobody";
   const above = snapshot.meta?.above;
   // A block made on a page opened from here takes the post away too. Its
   // lift reads it again once this screen is back in view.
@@ -359,7 +367,7 @@ export function CommentsScreen({
   const sendProblem = mode.sending.kind === "open" ? mode.sending.problem : null;
   useEffect(() => {
     if (sendProblem?.kind === "comments_closed") {
-      list.setMeta({ ...list.getSnapshot().meta, closed: true });
+      list.setMeta({ ...list.getSnapshot().meta, from: "nobody" });
       focus(start.current);
       void list.refresh();
     }
@@ -407,8 +415,8 @@ export function CommentsScreen({
   // A shared address names no author, so the post does once it is there.
   const authored = (above ? (authorOf(above.post) ?? author) : author) === api.account;
 
-  const setClosed = useCallback(
-    (next: boolean) => list.setMeta({ ...list.getSnapshot().meta, closed: next }),
+  const setFrom = useCallback(
+    (next: CommentsFrom) => list.setMeta({ ...list.getSnapshot().meta, from: next }),
     [list],
   );
   const hideComment = useCallback(
@@ -524,13 +532,19 @@ export function CommentsScreen({
               <AuthorControls
                 api={api}
                 post={post}
-                closed={closed}
-                onClosed={setClosed}
+                from={from}
+                onChanged={setFrom}
                 signal={stop.signal}
               />
             )}
             {closed && !gone && (
               <Notice testID="closed-notice" text={intl.formatMessage({ id: "comments.closed" })} />
+            )}
+            {from === "followers" && !authored && !gone && (
+              <Notice
+                testID="followers-notice"
+                text={intl.formatMessage({ id: "comments.followersOnly" })}
+              />
             )}
             {closed && sendProblem?.kind === "comments_closed" && mode.text !== "" && (
               <View style={{ gap: theme.space.sm }} testID="unsent-text">

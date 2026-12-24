@@ -186,6 +186,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
 
 fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
     Ok(store::Restrictions {
+        state,
         posts: posts(state)?,
         comments: comments(state)?,
         stories: stories(state)?,

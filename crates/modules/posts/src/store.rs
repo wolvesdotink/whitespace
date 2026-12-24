@@ -305,8 +305,8 @@ use std::collections::HashSet;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
 use ws_core::{
-    AccountStanding, ActingRole, AppState, ContentCases, DeviceKeyRecord, FollowGraph,
-    HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
+    AccountStanding, ActingRole, AppState, CommentLimit, ContentCases, DeviceKeyRecord,
+    FollowGraph, HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
     ManifestRecords, ManifestReleased, ManifestUse, PageKind, PageStanding, Pages, PostStanding,
     SignedRequest, Standing, acting_account, may_act, publish as publish_event,
 };
@@ -565,7 +565,8 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///    reading. Sign the record
 ///    with it: received at the receipt time and
 ///    published at the publication time. Store the envelope, the record,
-///    the publication request and the event, take the next
+///    the publication request, whose comments the post takes and the event,
+///    take the next
 ///    sequence number, and commit.
 ///
 /// A retry of a published or deleted post id, and a post the checks of
@@ -597,6 +598,7 @@ pub(crate) async fn publish(
     asked: &SignedRequest,
     signed: &SignedPost,
     wanted: Option<Places>,
+    limit: Option<CommentLimit>,
     env: &Env,
 ) -> Result<Outcome, Failure> {
     let post_id = signed.content_id();
@@ -844,6 +846,13 @@ pub(crate) async fn publish(
         .bind(&post_id.to_bytes()[..])
         .execute(&mut *tx)
         .await?;
+    if let Some(limit) = limit {
+        state
+            .published_comments()
+            .ok_or(Failure::Internal("the app has no comments to limit"))?
+            .limit_comments(&mut tx, &post_id, &account, limit)
+            .await?;
+    }
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))

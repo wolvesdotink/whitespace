@@ -37,12 +37,12 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldPage, HeldPost, HeldProfile,
-    HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, PageWords, Problem,
-    ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
-    PublishedProfiles, PublishedStories, RequestVerifier, ReviewCounts, StaffAction, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
-    Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentLimit, CommentOf, HeldComment, HeldPage, HeldPost,
+    HeldProfile, HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry,
+    PageWords, Problem, ProfileField, ProfileWords, PublishedComments, PublishedPages,
+    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, ReviewCounts,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -300,6 +300,17 @@ impl PublishedPosts for Posts {
 pub struct Comments;
 
 impl PublishedComments for Comments {
+    /// No test here publishes a post.
+    fn limit_comments<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: &'a AccountId,
+        _: CommentLimit,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// The counting began on 1 March 2025; each year has 41 verdicts.
     fn review_counts<'a>(
         &'a self,
@@ -426,7 +437,7 @@ impl PublishedComments for Comments {
         _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _comment_id: &'a ContentId,
         _post_id: &'a ContentId,
-        _directory: &'a dyn ws_core::KeyDirectory,
+        _state: &'a ws_core::AppState,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
     }
@@ -694,13 +705,13 @@ impl ws_core::AccountSuspension for NoSuspensions {
     }
 }
 
-/// A stand-in key directory that is never called: the test's
-/// `publish_on_appeal` ignores it, and no other path needs it.
+/// A stand-in key directory whose keys nothing asks for: the test's
+/// `publish_on_appeal` ignores the state, and no other path needs them.
 pub struct KeyDir;
 
 #[expect(
     clippy::unimplemented,
-    reason = "the test's publish_on_appeal ignores the directory"
+    reason = "the test's publish_on_appeal ignores the state"
 )]
 impl ws_core::KeyDirectory for KeyDir {
     fn lock_device_key<'a>(

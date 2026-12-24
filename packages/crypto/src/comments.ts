@@ -42,6 +42,12 @@ export interface PublishedComment {
 }
 
 /** A page of comments: those that passed, in the hub's order, and those that failed. */
+/**
+ * Whose new comments a post takes, as its author set it. `followers` lets in
+ * the author too, and the members of the organisation whose post it is.
+ */
+export type CommentsFrom = "everyone" | "followers" | "nobody";
+
 export type CommentPage<C> =
   | {
       readonly ok: true;
@@ -59,8 +65,8 @@ export type CommentPage<C> =
        * the first page of a post's list, and lists it at its place as well.
        */
       readonly pinned?: C;
-      /** Whether the post's author turned comments off, from the hub's answer. */
-      readonly closed?: boolean;
+      /** Whose new comments the post takes, from the hub's answer: left out for everyone's. */
+      readonly commentsFrom?: CommentsFrom;
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -282,23 +288,26 @@ export async function setCommentPinned(options: {
 }
 
 /**
- * Turns comments off for one of the caller's posts, or with `closed: false`
- * turns them on again. Doing it twice converges: the hub answers 204 also
- * when comments are already in that state.
+ * Sets whose new comments one of the caller's posts takes. Doing it twice
+ * converges: the hub answers 204 also when the post is already set so.
  */
-export async function setCommentsClosed(options: {
+export async function setCommentsFrom(options: {
   readonly client: ApiClient;
   readonly postId: string;
-  readonly closed: boolean;
+  readonly from: CommentsFrom;
   readonly signal?: AbortSignal;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
   const request = {
     path: { post_id: options.postId },
     ...(options.signal !== undefined && { signal: options.signal }),
   };
-  const answer = options.closed
-    ? await options.client.put("/comments/by-post/{post_id}/closed", request)
-    : await options.client.delete("/comments/by-post/{post_id}/closed", request);
+  const answer =
+    options.from === "everyone"
+      ? await options.client.delete("/comments/by-post/{post_id}/closed", request)
+      : await options.client.put("/comments/by-post/{post_id}/closed", {
+          ...request,
+          ...(options.from === "followers" && { query: { except: "followers" } }),
+        });
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
@@ -341,7 +350,8 @@ async function verifyPostPage(
     failedIds: [...failedIds, ...repeats],
     nextCursor: page.next_cursor ?? null,
     ...(pinned !== undefined && { pinned }),
-    ...(page.closed === true && { closed: true }),
+    ...(page.followers_only === true && { commentsFrom: "followers" }),
+    ...(page.closed === true && { commentsFrom: "nobody" }),
   };
 }
 

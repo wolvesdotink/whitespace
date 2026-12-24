@@ -7,7 +7,8 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::{
-    Own, OwnRow, State, account_deleted, begin_read, comment_not_found, is_closed, own, own_of,
+    Commenters, Own, OwnRow, State, account_deleted, begin_read, comment_not_found, commenters,
+    own, own_of,
 };
 use crate::error::Failure;
 use crate::text;
@@ -37,8 +38,8 @@ pub(crate) struct Page {
     /// The comment the post's author pinned, on the first page of the
     /// published ones, wherever it stands in the list.
     pub(crate) pinned: Option<Shown>,
-    /// Whether the post's author turned comments off for the post.
-    pub(crate) closed: bool,
+    /// Whose new comments the post takes, with its published ones.
+    pub(crate) commenters: Commenters,
 }
 
 impl Page {
@@ -389,7 +390,10 @@ pub(crate) async fn page(
     let projects: Vec<AccountId> = projects.collect::<Result<_, _>>()?;
     let read_there = read_as_member(pages, &mut tx, member, &projects).await?;
     let read_there: Vec<Vec<u8>> = read_there.iter().map(|id| id.as_bytes().to_vec()).collect();
-    let closed = matches!(listed, Listed::Published) && is_closed(&mut tx, post_id).await?;
+    let commenters = match listed {
+        Listed::Published => commenters(&mut tx, post_id).await?,
+        Listed::HiddenFor(_) => Commenters::Everyone,
+    };
     let mut pinned: Vec<Shown> = Vec::new();
     if matches!(listed, Listed::Published) && after == 0 {
         let row: Option<ShownRow> = sqlx::query_as(concat!(
@@ -443,6 +447,6 @@ pub(crate) async fn page(
         comments: kept,
         following,
         pinned: pinned.pop(),
-        closed,
+        commenters,
     }))
 }
