@@ -828,7 +828,7 @@ pub(super) fn refuse_delisting(
 }
 
 /// Refuses, at `pointer`, a removal of a profile that names no field or the
-/// bio, goal or links of a profile without any, and any other decision that names a
+/// bio, goal, links or title of a profile without any, and any other decision that names a
 /// field.
 pub(super) fn refuse_fields(
     content: &Content,
@@ -840,8 +840,8 @@ pub(super) fn refuse_fields(
     let missing = |words: &ProfileWords| decision.fields.iter().any(|f| words.of(*f).is_none());
     let detail = match (of_profile, decision.fields.is_empty()) {
         (true, true) => {
-            "A removal of a profile names the handle, the display name, the bio, the goal or the \
-             links."
+            "A removal of a profile names the handle, the display name, the bio, the goal, the \
+             links or the title."
         }
         (true, false) if content.words().is_some_and(missing) => {
             "The profile this case is about does not have this field."
@@ -1061,6 +1061,7 @@ pub(super) async fn log_decision(
         (withheld(ProfileField::Bio), StaffAction::BioRemove),
         (withheld(ProfileField::Goal), StaffAction::GoalRemove),
         (withheld(ProfileField::Links), StaffAction::LinksRemove),
+        (withheld(ProfileField::Title), StaffAction::TitleRemove),
     ];
     for (_, action) in actions.into_iter().filter(|(taken, _)| *taken) {
         let entry = StaffLogEntry {

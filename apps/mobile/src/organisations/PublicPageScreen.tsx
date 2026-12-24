@@ -8,6 +8,7 @@ import { VOICES_OFFERED } from "../members/offered";
 import { PublicPage } from "../members/PublicPage";
 import { Section } from "../members/Section";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { PersonTitle } from "../page/PersonTitle";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
@@ -99,6 +100,7 @@ function Members({ api, id }: { api: AccountApi; id: string }) {
               <BylineView
                 byline={bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, account)))}
               />
+              <PersonTitle title={byline.kind === "profile" ? byline.profile.title : null} />
             </Panel>
           )}
         </PagedEntries>

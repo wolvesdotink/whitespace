@@ -41,7 +41,7 @@ crates/       Rust library crates
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
-    profiles  The public face of an account: handle, display name, bio and links
+    profiles  The public face of an account: handle, display name, bio, links and title
     social    The follow graph, blocks and likes of posts: who follows whom, who blocks whom, who likes what, and each account's own counts
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
@@ -586,7 +586,7 @@ The other routes need certificates and signatures made with ML-DSA, which no com
 
 ## Profiles
 
-The profiles module in `crates/modules/profiles` keeps the public face of an account in the Postgres schema `profiles`: a unique handle, a display name, an optional bio and optional links. An account has at most one profile. The module knows an account only by the id a signed request hands it.
+The profiles module in `crates/modules/profiles` keeps the public face of an account in the Postgres schema `profiles`: a unique handle, a display name, an optional bio, optional links and an optional title. An account has at most one profile. The module knows an account only by the id a signed request hands it.
 
 | Route | Signed | Does |
 |---|---|---|

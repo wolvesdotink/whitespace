@@ -1375,6 +1375,8 @@ pub enum ProfileField {
     Goal,
     /// The links, all together.
     Links,
+    /// What the person says they are.
+    Title,
 }
 
 impl ProfileField {
@@ -1386,6 +1388,7 @@ impl ProfileField {
             Self::Bio => "bio",
             Self::Goal => "goal",
             Self::Links => "links",
+            Self::Title => "title",
         }
     }
 
@@ -1397,6 +1400,7 @@ impl ProfileField {
             Self::Bio,
             Self::Goal,
             Self::Links,
+            Self::Title,
         ]
         .into_iter()
         .find(|field| field.as_str() == name)
@@ -1417,10 +1421,12 @@ pub struct ProfileWords {
     pub goal: Option<String>,
     /// The links, one to a line, if there are any.
     pub links: Option<String>,
+    /// What the person says they are, if they say it.
+    pub title: Option<String>,
 }
 
 impl ProfileWords {
-    /// What `field` says, or `None` for a missing bio, goal or links.
+    /// What `field` says, or `None` for a missing bio, goal, links or title.
     pub fn of(&self, field: ProfileField) -> Option<&str> {
         match field {
             ProfileField::Handle => Some(&self.handle),
@@ -1428,6 +1434,7 @@ impl ProfileWords {
             ProfileField::Bio => self.bio.as_deref(),
             ProfileField::Goal => self.goal.as_deref(),
             ProfileField::Links => self.links.as_deref(),
+            ProfileField::Title => self.title.as_deref(),
         }
     }
 }

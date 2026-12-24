@@ -386,6 +386,7 @@ function PostsPage({
               {...(profile.bio !== null &&
                 profile.bio !== undefined && { description: profile.bio })}
               links={profile.links}
+              title={profile.title}
               actions={
                 <>
                   {links}

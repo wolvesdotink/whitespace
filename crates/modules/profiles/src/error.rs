@@ -41,7 +41,7 @@ pub enum Code {
     /// with this handle.
     HandleRemoved,
     /// `value_removed`: a moderation decision removed this display name or
-    /// bio, or these links, from the caller's profile.
+    /// bio or title, or these links, from the caller's profile.
     ValueRemoved,
     /// `profile_not_found`: no profile matches.
     ProfileNotFound,

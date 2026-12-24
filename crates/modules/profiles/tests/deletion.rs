@@ -144,6 +144,7 @@ async fn the_export_holds_the_profile_and_the_held_handles(pool: sqlx::PgPool) {
                 "handle": "fern",
                 "display_name": "Quill Fern",
                 "bio": "Hello", "goal": null, "goal_public": false, "links": [],
+                "title": null,
                 "created_at": T0,
                 "updated_at": T0 + 14 * DAY,
             }}),

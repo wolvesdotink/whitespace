@@ -157,7 +157,7 @@ use crate::error::Code;
 pub const HANDLE_MIN: usize = 3;
 /// The most characters of a handle.
 pub const HANDLE_MAX: usize = 30;
-/// The most grapheme clusters of a display name.
+/// The most grapheme clusters of a display name, and of a title.
 pub const DISPLAY_NAME_MAX: usize = 60;
 /// The most grapheme clusters of a bio.
 pub const BIO_MAX: usize = 300;
@@ -165,8 +165,8 @@ pub const BIO_MAX: usize = 300;
 pub const BIO_MAX_LINE_BREAKS: usize = 5;
 /// The most code points in one grapheme cluster.
 pub const CLUSTER_MAX: usize = 16;
-/// The most code points of a display name as sent: the size of the
-/// largest valid one.
+/// The most code points of a display name or a title as sent: the size of
+/// the largest valid one.
 pub const DISPLAY_NAME_MAX_CHARS: usize = DISPLAY_NAME_MAX * CLUSTER_MAX;
 /// The most code points of a bio as sent, after CR LF became LF: the size
 /// of the largest valid one.
@@ -190,6 +190,8 @@ pub enum Field {
     Bio,
     /// `links`, whose rules are in [`ws_core::text::parse_links`]
     Links,
+    /// `title`
+    Title,
 }
 
 impl Field {
@@ -200,6 +202,7 @@ impl Field {
             Self::DisplayName => "display_name",
             Self::Bio => "bio",
             Self::Links => "links",
+            Self::Title => "title",
         }
     }
 
@@ -210,6 +213,7 @@ impl Field {
             Self::DisplayName => "/display_name",
             Self::Bio => "/bio",
             Self::Links => "/links",
+            Self::Title => "/title",
         }
     }
 }
@@ -311,21 +315,7 @@ impl DisplayName {
     /// Parses and normalises a display name. See the module docs for the
     /// rules.
     pub fn parse(input: &str) -> Result<Self, FieldError> {
-        check_size(Field::DisplayName, input, DISPLAY_NAME_MAX_CHARS, false)?;
-        check_characters(Field::DisplayName, input)?;
-        let name: String = input.trim_matches(' ').nfc().collect();
-        // NFC keeps every rule of the characters. Checking again costs
-        // little and keeps that true for any later Unicode version.
-        check_characters(Field::DisplayName, &name)?;
-        check_text(Field::DisplayName, &name, DISPLAY_NAME_MAX, None)?;
-        if !name.chars().any(shows_something) {
-            return Err(FieldError::new(
-                Field::DisplayName,
-                Code::TooShort,
-                "A display name has at least 1 letter, number or emoji.",
-            ));
-        }
-        Ok(Self(name))
+        parse_name(Field::DisplayName, input).map(Self)
     }
 
     /// The display name.
@@ -337,6 +327,36 @@ impl DisplayName {
     pub fn into_string(self) -> String {
         self.0
     }
+}
+
+/// Parses and normalises a title by the rules of a display name. `Ok(None)`
+/// means no title: the input was empty or only spaces.
+pub fn parse_title(input: &str) -> Result<Option<String>, FieldError> {
+    if input.trim_matches(' ').is_empty() {
+        return Ok(None);
+    }
+    parse_name(Field::Title, input).map(Some)
+}
+
+fn parse_name(field: Field, input: &str) -> Result<String, FieldError> {
+    check_size(field, input, DISPLAY_NAME_MAX_CHARS, false)?;
+    check_characters(field, input)?;
+    let name: String = input.trim_matches(' ').nfc().collect();
+    // NFC keeps every rule of the characters. Checking again costs
+    // little and keeps that true for any later Unicode version.
+    check_characters(field, &name)?;
+    check_text(field, &name, DISPLAY_NAME_MAX, None)?;
+    if !name.chars().any(shows_something) {
+        return Err(FieldError::new(
+            field,
+            Code::TooShort,
+            match field {
+                Field::Title => "A title has at least 1 letter, number or emoji.",
+                _ => "A display name has at least 1 letter, number or emoji.",
+            },
+        ));
+    }
+    Ok(name)
 }
 
 /// A valid bio: line breaks as LF, trimmed, in NFC, and not empty.
@@ -376,6 +396,7 @@ fn too_long(field: Field) -> FieldError {
         Code::TooLong,
         match field {
             Field::Bio => "A bio has at most 300 characters.",
+            Field::Title => "A title has at most 60 characters.",
             _ => "A display name has at most 60 characters.",
         },
     )

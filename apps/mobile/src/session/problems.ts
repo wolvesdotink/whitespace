@@ -18,7 +18,7 @@ import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
 
 /** A profile field the hub can refuse, by its name in the request body. */
-export type ProfileField = "handle" | "display_name" | "bio" | "links";
+export type ProfileField = "handle" | "display_name" | "bio" | "links" | "title";
 
 /** The rules of a profile field that the hub reports by code. */
 export const FIELD_CODES = [
@@ -528,6 +528,7 @@ const FIELDS: Record<string, ProfileField> = {
   "/display_name": "display_name",
   "/bio": "bio",
   "/links": "links",
+  "/title": "title",
 };
 
 const CLOCK_CODES = new Set(["expired", "not_yet_valid"]);
@@ -1046,6 +1047,7 @@ function fieldMessage(
   code: FieldCode,
   retryAt: number | undefined,
 ): { id: MessageId; values?: Record<string, string | number | Date> } {
+  if (field === "title") return { id: code === "value_removed" ? "title.removed" : "title.error" };
   switch (code) {
     case "handle_taken":
       return { id: "profileForm.error.handleTaken" };

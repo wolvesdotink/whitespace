@@ -113,12 +113,13 @@ pub(crate) async fn export_appeals(
 }
 
 /// The columns of a removed profile as its owner exports it: the case id,
-/// the handle, the display name, the bio, the goal, the links, the names of the
-/// fields the decision withheld and its time.
+/// the handle, the display name, the bio, the goal, the links, the title, the
+/// names of the fields the decision withheld and its time.
 pub(crate) type RemovedProfileRow = (
     Vec<u8>,
     String,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -136,7 +137,7 @@ pub(crate) async fn export_removed_profiles(
     after: &[u8],
 ) -> Result<Vec<RemovedProfileRow>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT c.case_id, c.handle, c.display_name, c.bio, c.goal, c.links,
+        "SELECT c.case_id, c.handle, c.display_name, c.bio, c.goal, c.links, c.title,
                 d.withheld_fields, d.decided_at
          FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
          WHERE c.author = $1 AND c.kind = 'profile' AND d.fields <> '{}' AND c.case_id > $2
@@ -181,7 +182,7 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
     for sql in [
         "UPDATE moderation.cases
          SET author = NULL, handle = NULL, display_name = NULL, bio = NULL, goal = NULL,
-             links = NULL,
+             links = NULL, title = NULL,
              content_id = CASE WHEN kind = 'profile' THEN NULL ELSE content_id END
          WHERE case_id IN (
              SELECT case_id FROM moderation.cases WHERE author = $1

@@ -357,12 +357,14 @@ impl Content {
             (Named::Comment { comment_id, .. }, _) => Some(*comment_id),
             (Named::Profile(Some(words)), Some(account)) => {
                 let bio = words.bio.as_deref().unwrap_or_default();
-                let texts = [&words.handle, &words.display_name, bio];
-                // Without a goal or links, the id stays what it was before there
-                // were any. The place of a missing goal before links is empty.
-                let (goal, links) = (words.goal.as_deref(), words.links.as_deref());
-                let goal = goal.or(links.map(|_| ""));
-                let texts: Vec<&str> = texts.into_iter().chain(goal).chain(links).collect();
+                let mut texts = vec![words.handle.as_str(), &words.display_name, bio];
+                // Without a goal, links and a title, the id stays what it was before
+                // there were any. The place of a missing one before another is empty.
+                let later = [&words.goal, &words.links, &words.title];
+                texts.extend(later.map(|text| text.as_deref().unwrap_or_default()));
+                while texts.len() > 3 && texts.last() == Some(&"") {
+                    texts.pop();
+                }
                 Some(words_id(account.as_bytes(), &texts))
             }
             (Named::Page { id, words, .. }, _) => {
@@ -404,7 +406,7 @@ fn words_id(whose: &[u8; 16], texts: &[&str]) -> ContentId {
 macro_rules! content_columns {
     () => {
         "c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio, c.goal, c.links,
-         c.organisation, c.project, c.page"
+         c.title, c.organisation, c.project, c.page"
     };
 }
 use content_columns;
@@ -437,12 +439,12 @@ async fn open_case(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
               handle, display_name, bio, organisation, page, project, sent_at, goal, links,
-              started_by)
+              title, started_by)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
                  $8, $9, $10, $11, $12, $13,
                  coalesce($14, (SELECT w.sent_at FROM moderation.complaints k
                                 JOIN moderation.cases w USING (case_id)
-                                WHERE k.complaint_id = $7)), $15, $16, $17)
+                                WHERE k.complaint_id = $7)), $15, $16, $17, $18)
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
@@ -463,6 +465,7 @@ async fn open_case(
     .bind(sent_at)
     .bind(words.and_then(|words| words.goal.as_ref()))
     .bind(words.and_then(|words| words.links.as_ref()))
+    .bind(words.and_then(|words| words.title.as_ref()))
     .bind(by.as_str())
     .fetch_one(conn)
     .await?;
@@ -506,6 +509,7 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
             bio: row.try_get("bio")?,
             goal: row.try_get("goal")?,
             links: row.try_get("links")?,
+            title: row.try_get("title")?,
         })),
         (Some(ContentKind::Organisation), Some(_), None) => page(PageOf::Organisation)?,
         (Some(ContentKind::Project), Some(_), None) => page(PageOf::Project)?,
