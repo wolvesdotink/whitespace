@@ -29,7 +29,7 @@ crates/
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
   ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
   ws-mls          spike: MLS with the pure post-quantum suite
-  ws-imaging      image inspection, display hints, previews and smaller versions (the package ws-media is the media module)
+  ws-imaging      image inspection, display hints, previews, fingerprints and smaller versions (the package ws-media is the media module)
   ws-storage      StorageBackend trait, filesystem and S3 backends
   ws-ffi          UniFFI bindings for the app
   modules/
@@ -397,7 +397,7 @@ Rules that make it work with real uploads:
 The whole codebase is public from the first commit.
 
 - One licence for everything: AGPL-3.0. Anyone can use, change and self-host Whitespace. Whoever runs a changed version as a service must publish the changes, so nobody can add ads and close the code.
-- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`. So does a part of `jpeg-encoder`, which it uses. The word list of the recovery phrase is an unaltered MIT file, see `crates/ws-ffi/third_party/bip39`.
+- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`. So does a part of `jpeg-encoder`, which it uses. Its fingerprints follow PDQ's C++ under the BSD licence, see `crates/ws-imaging/licenses/pdq`. The word list of the recovery phrase is an unaltered MIT file, see `crates/ws-ffi/third_party/bip39`.
 - The storage protocol is also written up as a plain specification in `docs/`. Someone who wants a storage provider under another licence can implement it from the spec without touching our crates.
 - Apple's store terms conflict with the AGPL for code we do not own. Contributors sign a short agreement that lets us ship their code through the app stores.
 - `cargo deny` checks every dependency's licence in CI.

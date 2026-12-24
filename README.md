@@ -922,6 +922,6 @@ One directory or bucket belongs to one provider process, and opening one that an
 
 Whitespace is licensed under the GNU Affero General Public License, version 3 only. See [LICENSE](LICENSE).
 
-This software is based in part on the work of the Independent JPEG Group. The JPEG decoder in `crates/ws-imaging` follows libjpeg-turbo's routines under the IJG licence; [crates/ws-imaging/licenses/libjpeg-turbo](crates/ws-imaging/licenses/libjpeg-turbo) holds its README and notices. The hub encodes the smaller versions of photos with `jpeg-encoder`, which ports a part of the same work.
+This software is based in part on the work of the Independent JPEG Group. The JPEG decoder in `crates/ws-imaging` follows libjpeg-turbo's routines under the IJG licence; [crates/ws-imaging/licenses/libjpeg-turbo](crates/ws-imaging/licenses/libjpeg-turbo) holds its README and notices. The hub encodes the smaller versions of photos with `jpeg-encoder`, which ports a part of the same work. The fingerprints of pictures follow PDQ's C++ by Meta Platforms under the BSD licence in [crates/ws-imaging/licenses/pdq](crates/ws-imaging/licenses/pdq).
 
 The word list of the recovery phrase is the English list of BIP-39, unaltered, under the MIT licence in [crates/ws-ffi/third_party/bip39](crates/ws-ffi/third_party/bip39).

@@ -31,7 +31,7 @@ pub struct Limits {
     /// README lists its terms and the measurements. The Huffman bound can
     /// be many times the real tables, which are small in ordinary files.
     /// The estimate leaves out the input, buffers of fixed size and the
-    /// small image that derive scales to.
+    /// small images that derive scales to.
     pub max_decoded_bytes: u64,
     /// Most frames. 0 refuses every image. 1 accepts still images and
     /// refuses every animation, a WebP with an `ANIM` chunk or a PNG with
