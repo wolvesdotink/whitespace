@@ -221,6 +221,8 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   // "Your reports" shows it as a report of a comment, not decided yet.
   await openApp(page);
   await openProfile(page);
+  // The profile has read its posts, so no request of its own follows.
+  await expect(page.getByText(text("timeline.emptyTitle"))).toBeVisible();
   await openAccount(page);
   const reading = recordHubRequests(page);
   await page.getByRole("button", { name: text("reports.link") }).click();
