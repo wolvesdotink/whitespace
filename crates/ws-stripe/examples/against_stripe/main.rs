@@ -10,6 +10,7 @@
     reason = "a command that prints its result to the terminal"
 )]
 
+mod months;
 mod transfers;
 
 use std::collections::BTreeMap;
@@ -38,7 +39,7 @@ const BACK: &str = "https://example.org/";
 const COUNTRY: &str = "DE";
 
 /// The open points that a run can show: a name for the code, and the point.
-const POINTS: [(&str, &str); 15] = [
+const POINTS: [(&str, &str); 22] = [
     ("form", "Stripe's form makes an account that can receive"),
     (
         "bank",
@@ -78,10 +79,29 @@ const POINTS: [(&str, &str); 15] = [
         "The hub knows every kind of movement of the balance",
     ),
     ("list", "The movements of the balance fit into 30 seconds"),
+    (
+        "begins",
+        "A page can begin a monthly support, whose charge has a group",
+    ),
+    ("ends", "Reading the paid page gives the support its end"),
+    (
+        "month",
+        "A month the hub asked for is charged in full, with its group",
+    ),
+    (
+        "last day",
+        "A support begun on the 31st keeps its day when the hub asks for a month",
+    ),
+    ("unasked", "A month that nobody asked for is not charged"),
+    (
+        "cancel",
+        "Ending a support stops an invoice that Stripe tries again",
+    ),
+    ("gives up", "A support ends once Stripe gives up on a month"),
 ];
 
 /// The open points that no run can show, and what can.
-const OUT_OF_REACH: [(&str, &str); 5] = [
+const OUT_OF_REACH: [(&str, &str); 6] = [
     (
         "The login of a former owner can be ended",
         "no call does it. Ask Stripe before support opens to organisations",
@@ -101,6 +121,10 @@ const OUT_OF_REACH: [(&str, &str); 5] = [
     (
         "The total fee is enough on interchange-plus pricing",
         "it needs an account with that pricing",
+    ),
+    (
+        "A supporter can put another card on a support",
+        "the hub has no call for that page yet",
     ),
 ];
 
@@ -148,6 +172,10 @@ async fn run(key: &str) -> Result<(), Error> {
         let done = run.bank(&account, &mut page).await;
         page.reached("the bank", done);
     }
+    let done = run.monthly_page(&mut page).await;
+    page.reached("the monthly page", done);
+    let done = run.months(&mut page).await;
+    page.reached("the months", done);
     let done = run.books(&mut page).await;
     page.reached("the balance and the events", done);
     page.print();
@@ -247,7 +275,7 @@ impl Run {
 
     /// What a supporter does on Stripe's page.
     async fn pages(&self, page: &mut Page) -> Result<(), Error> {
-        let (group, session) = self.checkout("page").await?;
+        let (group, session) = self.checkout("page", false).await?;
         ask("Try the card 4000 0000 0000 0002, which is declined. Leave the page open")?;
         let read = self.stripe.read_checkout(&session.id).await?;
         let is_open = matches!(read.state, CheckoutState::Open { .. });
@@ -265,7 +293,7 @@ impl Run {
         Ok(())
     }
 
-    async fn checkout(&self, name: &str) -> Result<(String, Checkout), Error> {
+    async fn checkout(&self, name: &str, monthly: bool) -> Result<(String, Checkout), Error> {
         let group = self.name(name);
         let session = CreateCheckout {
             amount: euros(12),
@@ -273,7 +301,7 @@ impl Run {
             expires_at: now() + 12 * 60 * 60,
             success_url: BACK.to_owned(),
             cancel_url: BACK.to_owned(),
-            monthly: false,
+            monthly,
         };
         let session = self.stripe.create_checkout(&session).await?;
         let CheckoutState::Open { url } = &session.state else {
