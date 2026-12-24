@@ -9,8 +9,8 @@ use ws_core::{HubDirectory, KeyDirectory, ManifestRecords};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{
-    Audience, DbRow, Eligibility, MAX_BATCH, Page, Row, begin, begin_page, begin_read, media_data,
-    published_accounts, row, servable, served,
+    Audience, DbRow, MAX_BATCH, Page, Row, begin, begin_page, begin_read, page_of,
+    published_accounts, row, servable,
 };
 use crate::env::Env;
 use crate::error::Failure;
@@ -270,21 +270,14 @@ pub(crate) async fn explore_page(
         }
         batch = (batch * 2).min(MAX_BATCH);
     }
-    let following = rows.get(take).map(|row| row.seq);
-    let following_post = rows.get(take).map(Eligibility::of);
-    rows.truncate(take);
-    let last = rows.last().filter(|_| following.is_some()).and_then(|row| {
+    let page = page_of(&mut tx, directory, hub, records, rows, take).await?;
+    tx.commit().await?;
+    let last = page.next().and_then(|_| page.served.posts.last());
+    let last = last.and_then(|post| {
         positions
             .iter()
-            .find(|(post_id, _)| *post_id == row.post_id)
+            .find(|(post_id, _)| *post_id == post.post_id)
             .map(|(_, position)| *position)
     });
-    let media = media_data(&mut tx, directory, hub, records, &rows).await?;
-    tx.commit().await?;
-    let page = Page {
-        served: served(rows, &media)?,
-        following,
-        following_post,
-    };
     Ok((page, last))
 }

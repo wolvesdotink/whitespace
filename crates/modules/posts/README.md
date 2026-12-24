@@ -21,14 +21,15 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/by-project/{project}` | yes | The posts in a project for its members, also while it is not public, newest first, in pages | 200, 400, 401, 413, 500, 503 |
 | `GET /posts/{post_id}/in-project` | yes | A post in a project for its members, also while it is not public | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
+| `GET /posts/search` | no | The posts with the words a person looks for, newest or oldest first, in pages, see "Search" | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
 | `POST /posts/views` | yes | Counts a view of each post the caller's device showed | 204, 400, 401, 413 |
 | `GET /posts/views` | yes | How often posts of the caller were viewed | 200, 400, 401, 404, 413 |
 
-The three unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore leaves the posts out.
+The four unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore and the search leave the posts out.
 
-Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -41,9 +42,10 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
 - `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
+- `GET /posts/search?q=<query>`, with `sort=newest` (the default) or `sort=oldest`: the same shape as a creator's posts, with `"rule": "newest_first"` or `"oldest_first"`.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
-- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list) and 8 payload bytes, big-endian. Clients pass them back unchanged.
+- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list) and 8 payload bytes, big-endian. A cursor of a search has 34: 06 for the newest first or 07 for the oldest first, and 16 payload bytes. Clients pass them back unchanged.
 
 Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`, on any page.
 
@@ -359,6 +361,33 @@ The constants of `src/ordering.rs`:
 | `EXPLORE_MAX_SAMPLE` | 500 | About 25 full pages of 20, more than a person scrolls in an hour |
 | `EXPLORE_POSTS_PER_ACCOUNT` | 3 | Prevents one prolific account from crowding the sample |
 
+## Search
+
+A search finds the posts whose text blocks have every word a person typed, in any order and in any of the blocks. It does not look into the text beside an image or the title of a recording, nor for the name of the author, whom the search for people finds.
+
+What finds what:
+
+- A word finds every word it starts: `Haus` finds `Haustür`. A word of one character finds only itself.
+- A word finds its other forms in German and in English: `Haus` finds `Häuser`, `photo` finds `photos`. Every post is read in both languages, whatever language it names, because many name none and many mix them.
+- A German compound is found by its beginning and not by its later parts: `Tür` does not find `Haustür`.
+- Marks of ASCII separate words, in the post as in the query.
+
+No text is refused. The first 8 different words of the first 100 characters count, and a text without a word finds nothing.
+
+The person chooses the order, the newest first or the oldest first, and the answer names it in `rule`. Nothing else decides it: the index does not hold how often or where in a post a word stands, so nothing could be ranked by that. No answer says how many match.
+
+A search finds what the same reader can open. It asks `places::shown` and leaves out what every other public read leaves out: closed and deleted accounts, posts in a project that is not public, posts of a revoked key and, without a reading pass, those of an account that keeps them for people who are signed in. A page reads on past what it leaves out, and ends the search when 1000 matches did not fill it, as the [search for people](../profiles/README.md#search) does.
+
+The hub stores nothing about a search. The request is not signed, and no log line, metric or staff log holds its words.
+
+The words are a column of the post, `words`. The publication writes it in its transaction. A deletion clears it, and a removal takes the post out of the index, each in the transaction that does it. The column is empty for the posts from before the search: the worker reads their words from the envelopes at its start and then looks every 5 minutes. Until it has read a post, a search does not find it. If a deletion comes first, the worker finds the post deleted once it gets the row, and writes nothing.
+
+What it costs, measured with Postgres 19 in memory:
+
+- The migration that adds the column reads no post and takes a few milliseconds. The one that builds the two indexes holds up publications and no reads: 13 ms for 10,000 posts, in proportion 0.15 s for 100,000. Working out and storing the words of 10,000 posts takes Postgres 2.3 s. The worker stores each post on its own, so that it holds no lock for longer than one.
+- With 100,000 posts of 25 words the index takes 31 MB and the column 45 MB. A search takes 0.5 to 2.3 ms. It reads the next 1000 posts of the order first, which fills a page of a common word, and asks the index only if they do not.
+- A publication works out the words while it holds the counter: 0.3 ms for a short post and 2.5 ms for one of 5000 letters.
+
 ## Decisions
 
 These are the choices of the first version. The project owner may change any of them.
@@ -388,6 +417,9 @@ These are the choices of the first version. The project owner may change any of 
 | Unsigned reads | One post and a creator's posts | Signed reads: posts are public in version 1 |
 | Own posts in the feed | Left out, also on a page the reader follows | Mixing them in: the feed is about others |
 | A post on several followed pages | Once. The query merges three rows for each post it needs, since a post has at most three sources, and drops the repeats | Dropping them after the query: a page of repeats would need another batch. A condition in each read: it would have to know every other source |
+| Who a search tells the hub | Nobody: it is unsigned, with a reading pass. The app leaves out whom the reader blocks. Somebody blocked learns nothing they cannot open today | A signed search that leaves out blocks in both directions: the hub would get the account and its words together |
+| Where the words live | A column of the post, written and cleared with it, in the index of Postgres | A table or a module of its own, fed by events: a second copy that lags behind a removal. An engine beside Postgres: the same, and one more service to run |
+| German compounds | Found by their beginning | A dictionary that takes them apart: one more file to choose, install and keep. Matching any three letters in a row: `Tür` would then also find `Natürlich` |
 | Collapsing runs of one account | Left to the app | Doing it on the hub: it would be a second rule |
 | Page size | 20 by default, 50 at most | |
 | Withheld posts in a list | A page reads on past withheld rows until it holds `limit` servable posts and knows whether one more follows. The answers equal the answers with the withheld post deleted, and a cursor names only a post the hub served. The `mark` still counts the withheld publication, as it counts every publication on the hub | Dropping withheld rows after a fixed `LIMIT`: the cursor named a withheld post and its time, and a withheld row decided whether the page before it advertised a continuation |
@@ -500,7 +532,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 - Editorial collections in explore.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
-- Search of posts.
+- Alt texts and the titles of recordings in the search.
 - Making posts with video and sound on the phones, and playing them there: they show the fallback card. On the web the composer offers them behind a switch. Build steps 14 to 17 of [the decision](../../../docs/decisions/0004-video-and-audio.md).
 - Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
 - A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.

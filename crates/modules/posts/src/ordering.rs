@@ -29,6 +29,9 @@
 //! The answers name the rule in their `rule` member, so the app can show
 //! "How this is sorted" from it.
 //!
+//! [`Rule::OldestFirst`] is the same order from its other end. Only the search
+//! has it, for whoever asks for it.
+//!
 //! # Enforced in the type system
 //!
 //! An ordering function receives an [`OrderingInput`] and nothing else. It
@@ -157,6 +160,8 @@ pub enum Rule {
     /// publication sequence number first. Nothing else counts and nothing
     /// is inserted.
     NewestFirst,
+    /// Oldest first: the order of [`Rule::NewestFirst`] from its other end.
+    OldestFirst,
     /// A random sample of recent posts, the same for everyone who asks in
     /// the same period: an hour, or less while the hub has few posts. The
     /// hub draws the order once per period at random,
@@ -171,6 +176,7 @@ impl Rule {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NewestFirst => "newest_first",
+            Self::OldestFirst => "oldest_first",
             Self::ExploreSample => "explore_sample",
         }
     }
@@ -183,6 +189,7 @@ impl Rule {
     pub(crate) fn sql_order(self) -> Option<&'static str> {
         match self {
             Self::NewestFirst => Some("seq DESC"),
+            Self::OldestFirst => Some("seq ASC"),
             Self::ExploreSample => None,
         }
     }
@@ -193,6 +200,7 @@ impl Rule {
     pub fn compare(self, a: &PostAttributes, b: &PostAttributes) -> Option<Ordering> {
         match self {
             Self::NewestFirst => Some(b.seq.cmp(&a.seq)),
+            Self::OldestFirst => Some(a.seq.cmp(&b.seq)),
             Self::ExploreSample => None,
         }
     }
@@ -218,6 +226,7 @@ impl Rule {
             Self::NewestFirst => {
                 posts.sort_by_key(|a| std::cmp::Reverse(a.seq));
             }
+            Self::OldestFirst => posts.sort_by_key(|a| a.seq),
             Self::ExploreSample => {
                 posts.sort_by_cached_key(|a| explore_key(&seed, &a.post_id));
             }
@@ -329,7 +338,7 @@ mod tests {
 
     #[test]
     fn the_rule_has_one_name() {
-        for rule in [Rule::NewestFirst, Rule::ExploreSample] {
+        for rule in [Rule::NewestFirst, Rule::OldestFirst, Rule::ExploreSample] {
             assert_eq!(
                 serde_json::to_value(rule).ok(),
                 Some(serde_json::json!(rule.as_str())),

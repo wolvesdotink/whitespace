@@ -90,6 +90,8 @@
 //!   locks, through [`ws_core::PublishedPosts::lift`] in the moderation
 //!   module's decision of a complaint, before its complaint row and the
 //!   staff log.
+//! - The task that stores the words of older posts ([`index`]) locks one post's
+//!   row for one statement, and nothing else.
 //! - A like of the social module takes the post id lock shared, through
 //!   [`ws_core::PublishedPosts::lock_post`] ([`lock_published`]), then the
 //!   shared locks on the standing of the liker and the post's account,
@@ -326,6 +328,7 @@ use ws_core::HubRecordSigner;
 
 mod explore;
 mod places;
+mod search;
 pub(crate) mod views;
 
 pub(crate) use explore::{draw_explore, explore_page};
@@ -333,6 +336,7 @@ pub(crate) use places::{
     Audience, Places, author_left, closed_to, detach, leave_project, place, private_project,
     require_open,
 };
+pub(crate) use search::{Place, index, search_page};
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other
@@ -460,6 +464,27 @@ impl Page {
         self.following?;
         self.served.posts.last().map(|post| post.seq)
     }
+}
+
+/// The page of the first `take` of `rows`, which [`servable`] passed, and what
+/// follows it.
+async fn page_of(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    mut rows: Vec<Row>,
+    take: usize,
+) -> Result<Page, Failure> {
+    let following = rows.get(take).map(|row| row.seq);
+    let following_post = rows.get(take).map(Eligibility::of);
+    rows.truncate(take);
+    let media = media_data(conn, directory, hub, records, &rows).await?;
+    Ok(Page {
+        served: served(rows, &media)?,
+        following,
+        following_post,
+    })
 }
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
@@ -721,6 +746,7 @@ pub(crate) async fn publish(
             )),
         };
     };
+    let words = search::indexed_text(post.contents());
     // The receipt time: read after the keys' locks are held, and before
     // the wait for the counter, by a reading that holds no lock of the
     // clock. See the module docs.
@@ -810,15 +836,17 @@ pub(crate) async fn publish(
         .execute(&mut *tx)
         .await?;
     hook!(env, PublishCounted);
-    sqlx::query(
+    sqlx::query(concat!(
         "INSERT INTO posts.posts (post_id, account, received_at, published_at, seq, envelope,
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
                                   request_query, request_body_hash, request_body, manifest_id,
-                                  published_by, organisation, project, on_timeline)
+                                  published_by, organisation, project, on_timeline, words)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                 $18, $19, $20, $21)",
-    )
+                 $18, $19, $20, $21, ",
+        search::words!("$22"),
+        ")"
+    ))
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
     .bind(received)
@@ -840,6 +868,7 @@ pub(crate) async fn publish(
     .bind(page(wanted.and_then(|wanted| wanted.organisation)))
     .bind(page(wanted.and_then(|wanted| wanted.project)))
     .bind(wanted.is_none_or(|wanted| wanted.on_timeline))
+    .bind(words)
     .execute(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO posts.views (post_id) VALUES ($1)")
@@ -1141,7 +1170,7 @@ pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(
 /// Deletes the row of `post_id` of `account` as its author's deletion
 /// does, with the cases [`lift`] recorded for it, and publishes that, on the
 /// caller's transaction. The caller holds the post id lock.
-async fn delete_row(
+pub(crate) async fn delete_row(
     tx: &mut Transaction<'_, Postgres>,
     post_id: &ContentId,
     account: &AccountId,
@@ -1150,7 +1179,7 @@ async fn delete_row(
     sqlx::query(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
-             media_key_id = NULL, request_body = NULL, manifest_id = NULL,
+             media_key_id = NULL, request_body = NULL, manifest_id = NULL, words = NULL,
              withheld_by = NULL, delete_on_lift = false, kept = false,
              organisation = NULL, project = NULL, placed_with = NULL
          WHERE post_id = $1",
