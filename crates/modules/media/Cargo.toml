@@ -35,6 +35,7 @@ ws-video.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+jpeg-encoder.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }

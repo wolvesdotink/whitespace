@@ -382,6 +382,7 @@
 
 mod derivation;
 pub(crate) mod nodes;
+pub(crate) mod photos;
 /// The condition for a manifest `m` with the lease `l` whose objects the hub
 /// keeps: it renews the lease, moderators need it, or it is a story that the
 /// stories module did not release yet, at [`released_before`] as `$3`.
@@ -2085,7 +2086,8 @@ pub(crate) fn backoff(failures: u32) -> u64 {
         .min(RENEW_RETRY_MAX_SECS)
 }
 
-/// Inserts the manifest, its objects, its lease and the event.
+/// Inserts the manifest, its objects, its lease, the jobs for its photos and
+/// the event.
 async fn record(
     tx: &mut Transaction<'static, Postgres>,
     manifest: &Manifest,
@@ -2148,6 +2150,9 @@ async fn record(
     publish_event(tx, &event)
         .await
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    if manifest.expires_at().is_none() {
+        photos::queue(tx, manifest_id).await?;
+    }
     let objects: Vec<ContentId> = manifest.objects().iter().map(ObjectEntry::id).collect();
     record_at_provider(tx, &lease.provider, &objects).await
 }

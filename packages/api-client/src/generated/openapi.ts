@@ -3727,9 +3727,9 @@ export interface paths {
          *     directory's answers a viewer needs to verify them (section 11 of
          *     docs/protocol/posts.md): the key standing of the post's device key,
          *     signed by the hub directory key, and the hub key certificates of the
-         *     media key that signed the record and of the directory key. A post with a
-         *     video or a recording also carries the derivations a player reads: no list
-         *     of posts has them.
+         *     media key that signed the record and of the directory key. A post with
+         *     media also carries what the hub derived from it, as soon as there is any: no
+         *     list of posts has that.
          *     A viewer can verify the post from this response after it authenticates and pins the account's root key.
          *     The directory answers are read after the post: a revocation recorded in
          *     between shows in them. A post id the hub never published, one that was deleted, one whose
@@ -5362,7 +5362,7 @@ export interface components {
              */
             delisted: string[];
             /**
-             * @description What the hub derived from each video and each file of sound of the
+             * @description What the hub derived from each photo, video and file of sound of the
              *     post, as `GET /posts/{post_id}` answers it. `GET
              *     /moderation/cases/{case_id}/images/{content_id}` serves the derived
              *     objects, also when nobody else gets them. Absent if there is none.
@@ -8697,9 +8697,10 @@ export interface components {
          */
         PostAnswer: components["schemas"]["PostView"] & {
             /**
-             * @description What the hub derived from each video and each file of sound of the
-             *     manifest, in the manifest's order. The member is absent if there is
-             *     none. No list of posts carries it.
+             * @description What the hub derived from each original of the manifest, in the
+             *     manifest's order: what a video or a file of sound plays from, and the
+             *     smaller versions of a photo once it made them. The member is absent if
+             *     there is none. No list of posts carries it.
              */
             derivations?: components["schemas"]["DerivationView"][];
             /**

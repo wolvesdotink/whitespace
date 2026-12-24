@@ -133,7 +133,7 @@ pub async fn convert_next_video(state: &AppState) -> Result<bool, DerivationErro
     Ok(go_on)
 }
 
-fn users(state: &AppState) -> Result<&dyn ManifestUsers, Failure> {
+pub(crate) fn users(state: &AppState) -> Result<&dyn ManifestUsers, Failure> {
     state
         .manifest_users()
         .ok_or(Failure::Internal("the app does not say who uses manifests"))

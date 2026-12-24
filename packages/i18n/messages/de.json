@@ -899,7 +899,7 @@
   "footprint.summaryStorage": "Durchschnittlicher Speicher: {size}",
   "footprint.summaryServed": "Insgesamt ausgeliefert: {size}",
   "footprint.summaryUpdates": "Diese Zahlen gelten für die angezeigten Tage. Tage ohne Verbrauch dazwischen zählen als null. Sie ändern sich, wenn du mehr Tage lädst.",
-  "footprint.explain": "Speicher zählt deine Fotos und Storys auf der Plattform, solange du sie dort hast. Ausgelieferte Bytes zählen, was gesendet wurde, als jemand deine Medien geladen hat. Der Hub zeichnet nicht auf, wer. Heute ist nicht enthalten, und gestern kann noch wachsen.",
+  "footprint.explain": "Speicher zählt deine Fotos und Storys auf der Plattform, solange du sie dort hast, mit den kleineren Versionen, die Whitespace davon macht. Ausgelieferte Bytes zählen, was gesendet wurde, als jemand deine Medien geladen hat. Der Hub zeichnet nicht auf, wer. Heute ist nicht enthalten, und gestern kann noch wachsen.",
   "footprint.unreadableWeb": "Diese Version der Seite kann den Verbrauch deines Kontos nicht lesen. Um die neueste Version zu bekommen, lade die Seite neu, oder schließe die App und öffne sie wieder.",
   "footprint.unreadableApp": "Diese Version der App kann den Verbrauch deines Kontos nicht lesen. Aktualisiere die App, um ihn zu sehen.",
   "comments.open": "Kommentare zu diesem Beitrag",

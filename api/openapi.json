@@ -17424,7 +17424,7 @@
           "posts"
         ],
         "summary": "Read a post.",
-        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key. A post with a\nvideo or a recording also carries the derivations a player reads: no list\nof posts has them.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, one whose\nsigning key was revoked at or before its receipt time, and one whose\nsigning key a hub key certificate also names all get the same 404.",
+        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key. A post with\nmedia also carries what the hub derived from it, as soon as there is any: no\nlist of posts has that.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, one whose\nsigning key was revoked at or before its receipt time, and one whose\nsigning key a hub key certificate also names all get the same 404.",
         "operationId": "get_post",
         "parameters": [
           {
@@ -24986,7 +24986,7 @@
             "items": {
               "$ref": "#/components/schemas/DerivationView"
             },
-            "description": "What the hub derived from each video and each file of sound of the\npost, as `GET /posts/{post_id}` answers it. `GET\n/moderation/cases/{case_id}/images/{content_id}` serves the derived\nobjects, also when nobody else gets them. Absent if there is none."
+            "description": "What the hub derived from each photo, video and file of sound of the\npost, as `GET /posts/{post_id}` answers it. `GET\n/moderation/cases/{case_id}/images/{content_id}` serves the derived\nobjects, also when nobody else gets them. Absent if there is none."
           },
           "directory": {
             "$ref": "#/components/schemas/CaseDirectory",
@@ -31147,7 +31147,7 @@
                 "items": {
                   "$ref": "#/components/schemas/DerivationView"
                 },
-                "description": "What the hub derived from each video and each file of sound of the\nmanifest, in the manifest's order. The member is absent if there is\nnone. No list of posts carries it."
+                "description": "What the hub derived from each original of the manifest, in the\nmanifest's order: what a video or a file of sound plays from, and the\nsmaller versions of a photo once it made them. The member is absent if\nthere is none. No list of posts carries it."
               },
               "directory": {
                 "$ref": "#/components/schemas/DirectoryAnswers",

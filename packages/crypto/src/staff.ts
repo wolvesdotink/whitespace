@@ -304,7 +304,10 @@ export class StaffClient {
     const given = { ...beside, post, record };
     const read = await verifyGivenPost({ ...target, client, author, given });
     if (read.kind !== "verified") return { state, read, recordings: none };
-    const recordings = recordingsOf(derivations, (source, derivation) => {
+    // The hub also derives smaller versions of photos, which nobody plays.
+    const played = new Set(read.post.blocks.map((block) => block.recordingOriginal));
+    const ofPlayed = derivations.filter(({ source }) => played.has(source));
+    const recordings = recordingsOf(ofPlayed, (source, derivation) => {
       const input = {
         record: fromBase64(record),
         post: fromBase64(post),

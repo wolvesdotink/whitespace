@@ -78,7 +78,8 @@
 //! derivation the hub media key signed, and leases it with the manifest.
 //! [`scan_next_video`] derives the segments and playlists of a video, and the
 //! registration attaches them. [`convert_next_video`] has a service make
-//! smaller versions of it, after the post is out.
+//! smaller versions of it, after the post is out, and
+//! [`make_next_photo_versions`] makes those of a photo.
 //!
 //! # Storage nodes
 //!
@@ -160,6 +161,7 @@ mod hosted;
 mod keys;
 mod nodes;
 mod peaks;
+mod photos;
 mod records;
 mod renditions;
 mod routes;
@@ -191,6 +193,7 @@ pub use hosted::{
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
+pub use photos::{PHOTO_POLL_SECS, make_next_photo_versions};
 pub use records::{Delister, MediaRecords};
 pub use renditions::{
     CONVERSION_POLL_SECS, CONVERSIONS_PER_SERVER, InvalidAddress, Transcoders, convert_next_video,
@@ -327,6 +330,11 @@ impl Module for Media {
                 18,
                 "media kept of a removal",
                 include_str!("../migrations/0018_preserved.sql"),
+            ),
+            Migration::new(
+                19,
+                "smaller versions of photos",
+                include_str!("../migrations/0019_photo_jobs.sql"),
             ),
         ]
     }
