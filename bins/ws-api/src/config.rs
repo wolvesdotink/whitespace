@@ -31,6 +31,7 @@
 //! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
 //! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
 //! | `WS_STRIPE_KEY`, `WS_STRIPE_WEBHOOK_SECRETS`, `WS_STRIPE_LIVE`, `WS_PAYMENTS_APP_URL` | unset: no payments | The payment provider. See [`Config::payments`] |
+//! | `WS_PAYMENTS_ALSO` | unset: none | What support is open for besides one gift to a person. See [`Config::payments`] |
 //! | `WS_PAYMENTS_GIVER_CAP_CENTS`, `WS_PAYMENTS_RECIPIENT_CAP_CENTS`, `WS_PAYMENTS_RESERVE_CENTS`, `WS_PAYMENTS_PAYOUT_FROM_CENTS` | 25000, 100000, 50000, 2500 | The limits of payments. See [`Config::payments`] |
 
 //!

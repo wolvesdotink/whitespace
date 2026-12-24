@@ -23,14 +23,14 @@ use ws_protocol::AccountId;
 
 use crate::book::Book;
 use crate::error::{Code, Failure};
-use crate::onboarding::{Refusals, service, standing};
+use crate::onboarding::{Refusals, opened, service, standing};
 use crate::payees::payees_of;
 use crate::recipients::takes;
 use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::terms::giving;
 use crate::transfers::{DAY, ask};
 use crate::words::{BackReason, GoalState, Kind, SupportState, Visibility};
-use crate::{PaymentService, log_word, split};
+use crate::{PaymentService, SupportKind, log_word, split};
 
 /// The version of the words a giver states now. The README holds them.
 const WORDS: i32 = 1;
@@ -173,8 +173,8 @@ impl SupportView {
             body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`amount_too_small`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "`payments_off`: the hub has no payment provider, or no \
-            terms for supporters. \
+        (status = 503, description = "`payments_off`: the hub has no payment provider or no \
+            terms for supporters, or is not open for monthly support. \
             `provider_unavailable`: it answered no page. Repeat the request with the same id.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
@@ -204,6 +204,9 @@ async fn give(
     let Some((id, recipient, goal, input)) = input else {
         return refuse(Code::Malformed, "The body is no support by an adult.");
     };
+    if input.monthly {
+        opened(&state, SupportKind::Monthly)?;
+    }
     if input.words != WORDS {
         return refuse(Code::WordsOutdated, "Show the current words first.");
     }

@@ -114,6 +114,42 @@ pub struct PaymentService {
     /// From how many euro cents on a recipient's balance at the provider goes
     /// to their bank within the month.
     pub payout_from: u32,
+    /// What support is open for besides one gift to a person, by the
+    /// operator's word. Without it nothing of that kind begins. What came in
+    /// before is still paid out, given back and read.
+    pub also: Vec<SupportKind>,
+}
+
+impl PaymentService {
+    pub(crate) fn opens(&self, kind: SupportKind) -> bool {
+        self.also.contains(&kind)
+    }
+}
+
+/// A kind of support with conditions of its own in decision 0006, so an
+/// operator opens each by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupportKind {
+    /// To an organisation, once or each month.
+    Organisations,
+    /// To a project, once or each month.
+    Projects,
+    /// The same amount each month, to anybody who can receive.
+    Monthly,
+}
+
+impl SupportKind {
+    /// Every kind.
+    pub const ALL: [Self; 3] = [Self::Organisations, Self::Projects, Self::Monthly];
+
+    /// Its name in the operator's settings.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Organisations => "organisations",
+            Self::Projects => "projects",
+            Self::Monthly => "monthly",
+        }
+    }
 }
 
 /// The payments module.

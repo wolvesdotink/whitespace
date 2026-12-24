@@ -25,6 +25,8 @@ export type Terms = {
   /** The most an account can give in a day. */
   readonly maximum: number;
   readonly commission: number;
+  /** Whether the hub lets somebody give the same amount each month. */
+  readonly monthly: boolean;
 };
 
 /** Who learns who gave. */
@@ -192,8 +194,8 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
           ? { ok: true, value: null }
           : failed(problemOf(error, "payment"));
       }
-      const { can_receive, minimum, maximum, commission_basis_points } = answer.data;
-      const terms = { minimum, maximum, commission: commission_basis_points };
+      const { can_receive, minimum, maximum, commission_basis_points, monthly } = answer.data;
+      const terms = { minimum, maximum, commission: commission_basis_points, monthly };
       return { ok: true, value: can_receive ? terms : null };
     },
     pay: async (payment) => {

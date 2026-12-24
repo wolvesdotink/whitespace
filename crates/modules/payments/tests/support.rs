@@ -287,6 +287,7 @@ async fn a_refusal_stores_nothing_and_does_not_say_what_is_with_the_recipient(po
     is(&own, 409, "cannot_receive");
     let mut terms = json!({
         "can_receive": false, "minimum": 200, "maximum": 2500, "commission_basis_points": 825,
+        "monthly": true,
     });
     assert_eq!(hub.terms(1).await.assert_status(OK), &terms, "herself");
     for seed in 4..=10 {

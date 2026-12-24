@@ -22,7 +22,7 @@ use crate::onboarding::{Refusals, service, standing};
 use crate::recipients::takes;
 use crate::split::{NOT_A_PROJECT, SupportSplit, for_supporters};
 use crate::support::MINIMUM;
-use crate::{PaymentService, Recipient};
+use crate::{PaymentService, Recipient, SupportKind};
 
 /// The operator's texts for people who give money, by their version, which is
 /// the SHA-256 of the text. The binary puts them into the [`AppState`]. A hub
@@ -83,6 +83,8 @@ struct RecipientView {
     maximum: u32,
     /// The commission a payment made now carries, in hundredths of a percent.
     commission_basis_points: u16,
+    /// Whether the hub lets the caller give the same amount each month.
+    monthly: bool,
 }
 
 /// The same for a project, and who gets the money.
@@ -180,6 +182,7 @@ async fn terms(
         minimum: MINIMUM,
         maximum: service.giver_cap,
         commission_basis_points: service.rates.rate(&mut tx).await?.value(),
+        monthly: service.opens(SupportKind::Monthly),
     };
     Ok((tx, terms))
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tracing::{info, warn};
 use ws_core::AppState;
-use ws_payments::PaymentService;
+use ws_payments::{PaymentService, SupportKind};
 use ws_stripe::{Mode, SecretKey, SetupError, Stripe, WebhookSecret};
 use zeroize::Zeroizing;
 
@@ -20,6 +20,7 @@ const GIVER_CAP: &str = "WS_PAYMENTS_GIVER_CAP_CENTS";
 const RECIPIENT_CAP: &str = "WS_PAYMENTS_RECIPIENT_CAP_CENTS";
 const RESERVE: &str = "WS_PAYMENTS_RESERVE_CENTS";
 const PAYOUT_FROM: &str = "WS_PAYMENTS_PAYOUT_FROM_CENTS";
+const ALSO: &str = "WS_PAYMENTS_ALSO";
 
 /// The most euro cents that a limit can be: a million euros.
 const MOST: u32 = 100_000_000;
@@ -35,6 +36,7 @@ struct On {
     /// The web app, to which the provider sends browsers back.
     app: String,
     limits: Limits,
+    also: Vec<SupportKind>,
 }
 
 /// In euro cents, as [`PaymentService`] says.
@@ -62,6 +64,7 @@ impl Payments {
             platform_reserve: vars.integer(RESERVE, 50_000, 0..=MOST)?,
             payout_from: vars.integer(PAYOUT_FROM, 2_500, 100..=MOST)?,
         };
+        let also = also(vars)?;
         let wanted = match vars.get(LIVE).as_deref() {
             None | Some("off") => Mode::Test,
             Some("on") => Mode::Live,
@@ -120,6 +123,7 @@ impl Payments {
             mode,
             app,
             limits,
+            also,
         })))
     }
 
@@ -131,6 +135,7 @@ impl Payments {
             mode,
             app,
             limits,
+            also,
         }) = self.0
         else {
             return state;
@@ -156,6 +161,7 @@ impl Payments {
             recipient_cap: limits.recipient_cap,
             platform_reserve: limits.platform_reserve,
             payout_from: limits.payout_from,
+            also,
         })
     }
 }
@@ -165,6 +171,21 @@ impl fmt::Debug for Payments {
         let mode = self.0.as_ref().map(|on| on.mode);
         f.debug_tuple("Payments").field(&mode).finish()
     }
+}
+
+/// The kinds of support that the operator opened, by their names.
+fn also(vars: &Vars<'_>) -> Result<Vec<SupportKind>, ConfigError> {
+    let names = vars.get(ALSO).unwrap_or_default();
+    let names = names.split(',').filter(|name| !name.is_empty());
+    let kind = |name| {
+        SupportKind::ALL
+            .into_iter()
+            .find(|kind| kind.name() == name)
+    };
+    let reason = "holds something else than `organisations`, `projects` and `monthly` with commas";
+    names
+        .map(|name| kind(name).ok_or_else(|| refused(ALSO, reason)))
+        .collect()
 }
 
 fn refused(var: &'static str, reason: &str) -> ConfigError {
@@ -227,6 +248,7 @@ mod tests {
             let service = on.extension::<PaymentService>().unwrap();
             assert_eq!(service.support_page, format!("{APP}/from-provider/support"));
             assert_eq!((service.giver_cap, service.payout_from), (300, 2_500));
+            assert_eq!(service.also, []);
         }
     }
 
@@ -263,6 +285,7 @@ mod tests {
                 APP_URL,
             ),
             (vec![(RECIPIENT_CAP, "199")], RECIPIENT_CAP),
+            (vec![(ALSO, "projects,made_up")], ALSO),
             (
                 vec![key, secrets, app, (LEGAL_TEXTS_DIR, "none")],
                 LEGAL_TEXTS_DIR,

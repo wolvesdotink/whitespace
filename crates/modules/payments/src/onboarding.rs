@@ -24,7 +24,10 @@ use crate::payees::{self, Payee};
 use crate::recipients::{self, owners_if_open};
 use crate::store::clock;
 use crate::transfers::ask;
-use crate::{PaymentService, cases, goals, lists, log_word, monthly, split, support, terms, years};
+use crate::{
+    PaymentService, SupportKind, cases, goals, lists, log_word, monthly, split, support, terms,
+    years,
+};
 
 /// The version of the words a person states now, for themself or for an
 /// organisation. The README holds both.
@@ -124,8 +127,9 @@ pub(crate) enum NotItsOwner {
 #[derive(IntoResponses)]
 #[expect(dead_code, reason = "it only describes the answers")]
 enum NoLink {
-    /// `payments_off`: the hub has no payment provider. `provider_unavailable`:
-    /// it answered no link. A statement is stored: ask for a link later.
+    /// `payments_off`: the hub has no payment provider, or is not open for an
+    /// organisation that begins. `provider_unavailable`: it answered no link. A
+    /// statement is stored: ask for a link later.
     #[response(status = 503, content_type = "application/problem+json")]
     Later(Problem),
 }
@@ -167,6 +171,9 @@ async fn start(
     };
     if input.may_act != organisation_query::<Code>(&signed)? {
         return refuse(Code::Malformed, "It states for whom the person acts.");
+    }
+    if input.may_act {
+        opened(&state, SupportKind::Organisations)?;
     }
     if input.words != WORDS {
         return refuse(Code::WordsOutdated, "Show the current words first.");
@@ -231,7 +238,8 @@ async fn renew_link(
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The state.", body = OnboardingView),
-        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+        (status = 503, description = "`payments_off`: the hub has no payment provider, or is \
+            not open for an organisation that begins.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
         NotItsOwner,
@@ -242,10 +250,14 @@ async fn read(
     signed: SignedRequest,
 ) -> Result<Json<OnboardingView>, Failure> {
     service(&state)?;
-    organisation_query::<Code>(&signed)?;
+    let is_organisation = organisation_query::<Code>(&signed)?;
     let account = recipients::reading(&state, &signed).await?;
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &account).await?;
-    let state = payees::find(&mut tx, &account).await?.map(|p| p.state);
+    let found = payees::find(&mut tx, &account).await?;
+    if is_organisation && found.is_none() {
+        opened(&state, SupportKind::Organisations)?;
+    }
+    let state = found.map(|payee| payee.state);
     let countries = COUNTRIES.split(' ').collect();
     Ok(Json(OnboardingView { state, countries }))
 }
@@ -253,6 +265,15 @@ async fn read(
 pub(crate) fn service(state: &AppState) -> Result<&PaymentService, Failure> {
     let off = Failure::refuse(Code::PaymentsOff, "This hub takes no payments.");
     state.extension::<PaymentService>().ok_or(off)
+}
+
+/// The service of a hub that is open for `kind`. Any other answers as one
+/// without a provider.
+pub(crate) fn opened(state: &AppState, kind: SupportKind) -> Result<&PaymentService, Failure> {
+    let off = Failure::refuse(Code::PaymentsOff, "This hub takes no such payments.");
+    Some(service(state)?)
+        .filter(|service| service.opens(kind))
+        .ok_or(off)
 }
 
 pub(crate) fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {

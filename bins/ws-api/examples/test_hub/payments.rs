@@ -31,8 +31,8 @@ use ws_core::{
     SubscriptionId, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, closing_step, monthly_step, payout_step, reconcile_step, refund_step,
-    share_step, transfer_step,
+    PaymentService, SupportKind, closing_step, monthly_step, payout_step, reconcile_step,
+    refund_step, share_step, transfer_step,
 };
 use ws_protocol::UnixTime;
 
@@ -97,6 +97,7 @@ impl Provider {
                 recipient_cap: 100_000,
                 platform_reserve: FLOAT,
                 payout_from: 2_500,
+                also: SupportKind::ALL.to_vec(),
             },
             double,
             pool,

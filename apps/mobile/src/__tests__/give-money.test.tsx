@@ -6,7 +6,7 @@ import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Linking } from "react-native";
 import { centsOf } from "../money/amount";
-import { type GivenPayment, moneyApi, storedPayment } from "../money/api";
+import { type GivenPayment, moneyApi, storedPayment, type Terms } from "../money/api";
 import { PaymentScreen } from "../money/PaymentPart";
 import { SupportLink, SupportScreen } from "../money/SupportScreen";
 import type { Outcome } from "../session/controller";
@@ -19,7 +19,7 @@ const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
 const ID = "1".repeat(32);
 const PAGE = "https://provider.example/pay/1";
-const TERMS = { minimum: 200, maximum: 25_000, commission: 825 };
+const TERMS = { minimum: 200, maximum: 25_000, commission: 825, monthly: true };
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed", terms: "t1" } as const;
@@ -46,11 +46,11 @@ beforeEach(() => {
 });
 
 /** A hub on which Mira can receive money, and, with `id`, the payment this device has under way. */
-function hub(id?: string, storage = memoryStorage()) {
+function hub(id?: string, storage = memoryStorage(), terms: Outcome<Terms | null> = answer(TERMS)) {
   if (id !== undefined) storedPayment(storage).of(OWN).write(id);
   const profiles = new Map([[MIRA, profileOf(MIRA, "mira", "Mira")]]);
   const memory = memoryApi({ profiles }, { storage });
-  memory.queue("readTerms", answer(TERMS));
+  memory.queue("readTerms", terms);
   return memory;
 }
 
@@ -112,6 +112,14 @@ it("gives every month only once chosen, after it said what, when again, and how 
   await screen.findByTestId("money-problem");
   expect(posts(memory)).toEqual([expect.stringContaining(" 1000 recipient monthly ")]);
   now.mockRestore();
+});
+
+it("offers no monthly support on a hub that is not open for it", async () => {
+  const body = { can_receive: true, minimum: 200, maximum: 25_000, commission_basis_points: 825 };
+  const closed = clientAnswering({ status: 200, body: { ...body, monthly: false } });
+  const terms = await moneyApi(closed, kept(), device).readTerms(MIRA);
+  await open(hub(undefined, undefined, terms));
+  expect(screen.queryByTestId("rhythm")).toBeNull();
 });
 
 it("repeats a lost request as the same payment, and another amount or rhythm as a new one", async () => {
