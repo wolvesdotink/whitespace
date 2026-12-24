@@ -4490,7 +4490,7 @@ async fn a_kind_of_support_that_the_operator_did_not_open_does_not_begin(pool: P
     let (to_project, to_org) = (till.to.clone(), ("recipient", id(&till.org)));
     let org = till.of_org(ONBOARDING);
     till.to = person.clone();
-    till.begin("01").await;
+    let running = till.begin("01").await;
 
     till.opens(&[]);
     let (owner, reporter) = (&till.site.owner, &till.site.reporter);
@@ -4518,6 +4518,13 @@ async fn a_kind_of_support_that_the_operator_did_not_open_does_not_begin(pool: P
         last["end_reason"], "not_renewed",
         "the worker asks for no month"
     );
+    till.renew(MONTH + ONE_DAY).await;
+    let charged = till.provider.charge_month(&running, true);
+    assert!(charged.is_err(), "{charged:?}");
+    till.site.run_outbox().await;
+    let heard = told(&till.site, reporter, NOTIFICATIONS).await;
+    let ended = json!({"kind": "monthly_ended", "support": last["id"]});
+    assert_eq!(heard, [ended.to_string()], "the giver, and nothing else");
 
     // One that is set up already gets nothing new, and still reads its state.
     till.opens(&SupportKind::ALL);
