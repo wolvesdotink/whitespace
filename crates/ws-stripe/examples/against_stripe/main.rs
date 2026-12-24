@@ -10,29 +10,35 @@
     reason = "a command that prints its result to the terminal"
 )]
 
+mod transfers;
+
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use serde_json::Value;
 use time::OffsetDateTime;
 use tokio::time::{Instant, sleep};
 use ws_core::{
     AccountHolder, AccountStatus, Checkout, CheckoutState, ConnectedAccountId, CreateCheckout,
     Currency, Money,
 };
-use ws_stripe::{API_VERSION, Mode, SecretKey, Stripe};
+use ws_fetch::{HubClient, Method};
+use ws_stripe::{API, API_VERSION, MAX_ANSWER_LEN, Mode, SecretKey, Stripe, WebhookSecret};
 use zeroize::Zeroizing;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const KEY: &str = "WS_STRIPE_KEY";
+/// Signs the events that this program hands to the client itself.
+const WEBHOOK_SECRET: &str = "whsec_of_this_program";
 /// Where Stripe's pages lead back to. Nothing has to answer there.
 const BACK: &str = "https://example.org/";
 const COUNTRY: &str = "DE";
 
 /// The open points that a run can show: a name for the code, and the point.
-const POINTS: [(&str, &str); 4] = [
+const POINTS: [(&str, &str); 15] = [
     ("form", "Stripe's form makes an account that can receive"),
     (
         "bank",
@@ -43,6 +49,35 @@ const POINTS: [(&str, &str); 4] = [
         "confirmed",
         "A payment that the bank has to confirm is paid",
     ),
+    ("pending", "The money of a card is pending first"),
+    ("settled", "A transfer draws on a charge that settled"),
+    (
+        "waits",
+        "The money of a transfer waits as long as that of its charge",
+    ),
+    (
+        "beside",
+        "A payout of money that was just taken back is refused",
+    ),
+    (
+        "again",
+        "A transfer taken back frees its charge for another",
+    ),
+    ("least", "The least amount of a payout in euros"),
+    (
+        "below",
+        "Taking a transfer back can bring an account below zero",
+    ),
+    (
+        "disputed",
+        "Stripe's answer to a transfer while a dispute is open",
+    ),
+    ("events", "The hub can read the events of its own calls"),
+    (
+        "kinds",
+        "The hub knows every kind of movement of the balance",
+    ),
+    ("list", "The movements of the balance fit into 30 seconds"),
 ];
 
 /// The open points that no run can show, and what can.
@@ -93,9 +128,11 @@ fn test_key(text: &str) -> Result<SecretKey, Error> {
 }
 
 async fn run(key: &str) -> Result<(), Error> {
-    let stripe = Stripe::new(test_key(key)?, Vec::new())?;
+    let stripe = Stripe::new(test_key(key)?, vec![WebhookSecret::new(WEBHOOK_SECRET)?])?;
     let run = Run {
         stripe,
+        plain: HubClient::new(API)?,
+        bearer: Zeroizing::new(format!("Bearer {key}")),
         began: now(),
     };
     let mut page = Page::default();
@@ -104,9 +141,15 @@ async fn run(key: &str) -> Result<(), Error> {
     let done = run.pages(&mut page).await;
     page.reached("the payment pages", done);
     if let Some(account) = account {
+        let done = run.transfers(&account, &mut page).await;
+        page.reached("the transfers", done);
+        let done = run.dispute(&account, &mut page).await;
+        page.reached("the dispute", done);
         let done = run.bank(&account, &mut page).await;
         page.reached("the bank", done);
     }
+    let done = run.books(&mut page).await;
+    page.reached("the balance and the events", done);
     page.print();
     Ok(())
 }
@@ -150,6 +193,9 @@ impl Page {
 
 struct Run {
     stripe: Stripe,
+    /// For the calls that no hub makes.
+    plain: HubClient,
+    bearer: Zeroizing<String>,
     began: i64,
 }
 
@@ -237,6 +283,41 @@ impl Run {
         Ok((group, session))
     }
 
+    /// A call that no hub makes. The fields need no escape: all of them are
+    /// names, ids and numbers of this file or of Stripe.
+    async fn plain(
+        &self,
+        method: Method,
+        path: &str,
+        form: &[(&str, &str)],
+    ) -> Result<Value, Error> {
+        let form: Vec<_> = form
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let headers = [
+            ("authorization", self.bearer.as_str()),
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("stripe-version", API_VERSION),
+        ];
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let sent = self.plain.send(
+            method,
+            path,
+            &headers,
+            form.join("&").into(),
+            MAX_ANSWER_LEN,
+            deadline,
+        );
+        let answer = sent.await?;
+        let body: Value = serde_json::from_slice(&answer.body)?;
+        if answer.status != 200 {
+            // All data here is made up, so the sentence names nobody.
+            return Err(format!("{path}: {} {}", answer.status, body["error"]["message"]).into());
+        }
+        Ok(body)
+    }
+
     /// An id for something of this run alone.
     fn name(&self, of: &str) -> String {
         format!("run-{}-{}", self.began, of.replace(' ', "-"))
@@ -273,6 +354,11 @@ fn state(of: &Checkout) -> &'static str {
         CheckoutState::Paid { .. } => "the page is paid",
         CheckoutState::Expired => "the page has expired",
     }
+}
+
+fn text<'a>(object: &'a Value, field: &str) -> Result<&'a str, Error> {
+    let found = object[field].as_str();
+    found.ok_or_else(|| format!("Stripe's answer has no {field}").into())
 }
 
 fn now() -> i64 {

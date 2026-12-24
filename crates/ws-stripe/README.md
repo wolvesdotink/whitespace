@@ -40,7 +40,7 @@ The hub answers any other event and does nothing.
 
 ## Against a test account
 
-`against_stripe` shows with a Stripe test account what decision 0006 leaves open for step 17. It does what the hub does, asks a person to fill in Stripe's forms, and prints one page: each open point is shown or not shown, with what Stripe answered. The points that no test account can show say who can.
+`against_stripe` shows with a Stripe test account what decision 0006 leaves open for step 17. It does what the hub does, pays with Stripe's test cards, asks a person to fill in Stripe's forms, and prints one page: each open point is shown or not shown, with what Stripe answered. The points that no test account can show say who can.
 
 ```sh
 WS_STRIPE_KEY=sk_test_... cargo run -p ws-stripe --example against_stripe
