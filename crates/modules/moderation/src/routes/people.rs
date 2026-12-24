@@ -126,7 +126,8 @@ pub(super) async fn post_appeal(
     }))
 }
 
-fn statement_view(statement: store::Statement) -> Statement {
+/// `statement` as its reader gets it, from the route and in the export.
+pub(crate) fn statement_view(statement: store::Statement) -> Statement {
     let request = match &statement.content.named {
         Named::Request { words, .. } => words.clone(),
         _ => None,

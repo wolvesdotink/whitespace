@@ -321,6 +321,9 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
         json!({"name": "Moss Works", "description": "Sells moss.",
                "links": ["https://example.org/shop"], "website": "https://example.org"})
     );
+    assert_eq!(site.exported_statements(&later, None).await, statements[..]);
+    let exported = site.exported_statements(&admin, None).await;
+    assert_eq!(exported, Vec::<Value>::new());
 
     // Any owner contests a removal, and the page waits for both.
     let complaint = json!({"case_id": first_case, "explanation": "It is our name."});

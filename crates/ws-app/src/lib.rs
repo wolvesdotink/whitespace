@@ -59,7 +59,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     registry.register(ws_comments::Comments::new())?;
     registry.register(ws_staff::Staff::new())?;
     registry.register(ws_stories::Stories::new())?;
-    registry.register(ws_moderation::Moderation::new())?;
+    registry.register(moderation())?;
     registry.register(ws_notifications::Notifications::new())?;
     registry.register(ws_organisations::Organisations::new())?;
     registry.register(ws_projects::Projects::new())?;
@@ -144,6 +144,15 @@ pub fn published_stories() -> ws_stories::StoryRecords {
 /// The social module, whose export asks for the posts, stories and pages.
 pub fn social() -> ws_social::Social {
     ws_social::Social::new(published_posts(), published_stories(), pages())
+}
+
+/// The moderation module, whose export asks whose pages an account owns.
+pub fn moderation() -> ws_moderation::Moderation {
+    let owners = Box::new(ws_identity::IdentityDirectory::new());
+    ws_moderation::Moderation::new(
+        ws_organisations::OrganisationRecords(owners),
+        ws_projects::PlaceRecords,
+    )
 }
 
 fn pages() -> Vec<Box<dyn ws_core::Pages>> {

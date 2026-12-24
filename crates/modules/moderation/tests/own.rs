@@ -153,6 +153,12 @@ async fn an_author_reads_the_statement_of_each_removal_and_nothing_of_the_report
     sorted.sort_by(|a, b| b.cmp(a));
     sorted.dedup();
     assert_eq!((read.len(), &order), (51, &sorted));
+    // Each person's export holds the ones that person reads.
+    assert_eq!(exported_statements(&site, author).await, read);
+    assert_eq!(
+        exported_statements(&site, reporter).await,
+        Vec::<Value>::new()
+    );
     let signature = format!("test {}", hex(author.as_bytes()));
     let (status, refused) = site
         .send(
@@ -445,7 +451,18 @@ async fn the_export_holds_own_appeals_with_their_decisions(pool: PgPool) {
         .await;
 
     records.sort_by_key(|record| record["data"]["case_id"].to_string());
-    assert_eq!(export(&site, writer).await, records);
+    let mut exported = export(&site, writer).await;
+    exported.retain(|record| record["kind"] == "appeal");
+    assert_eq!(exported, records);
+}
+
+/// The statements in `account`'s export.
+async fn exported_statements(site: &Site, account: AccountId) -> Vec<Value> {
+    let records = export(site, account).await.into_iter();
+    records
+        .filter(|record| record["kind"] == "statement")
+        .map(|record| record["data"].clone())
+        .collect()
 }
 
 /// How many rows of the module's tables, whatever the column, and how many

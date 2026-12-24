@@ -1209,6 +1209,15 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
             assert!(!read.to_string().contains(&id(hidden)), "{read}");
         }
     }
+    // Its export holds them too, and that of its owner does not.
+    let exported = site.exported_statements(owner, Some(org.account)).await;
+    let read = site.own(owner, &of_org(STATEMENTS)).await;
+    for list in ["statements", "organisation_statements"] {
+        assert!(exported.contains(&read[list][0]), "{exported:?}");
+    }
+    assert_eq!(exported.len(), 2);
+    let own = site.exported_statements(owner, None).await;
+    assert_eq!(own, Vec::<Value>::new());
 
     // Who published it reads why it is gone and the post, and nothing else.
     let read = site.own(&editor, &of_org(STATEMENTS)).await;
